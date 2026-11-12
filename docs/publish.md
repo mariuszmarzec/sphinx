@@ -1,15 +1,16 @@
-# Publish as a private GitHub repository
+# Repository setup
 
-The local Git history is included in `sphinx.bundle` on branch `master`.
+The project is published in the private GitHub repository `mariuszmarzec/sphinx`.
 
-1. In GitHub, create `mariuszmarzec/sphinx` with **Private** visibility. Leave it empty: do not initialize it with a README, license, or `.gitignore`.
-2. Download `sphinx.bundle` and clone it locally:
+- Remote: `git@github.com:mariuszmarzec/sphinx.git`
+- Current default branch: `main`
+- Local data, Slack credentials, browser profiles, and Manul credentials must never be committed.
 
-   ```bash
-   git clone /path/to/sphinx.bundle sphinx
-   cd sphinx
-   git remote add origin git@github.com:mariuszmarzec/sphinx.git
-   git push -u origin master
-   ```
+Clone the project:
 
-For HTTPS, use `https://github.com/mariuszmarzec/sphinx.git` as the remote URL instead.
+```bash
+git clone git@github.com:mariuszmarzec/sphinx.git
+cd sphinx
+```
+
+The initial project foundation is committed to the repository. Use feature branches and pull requests for subsequent work.
