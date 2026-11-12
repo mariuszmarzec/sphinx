@@ -1,0 +1,309 @@
+package dev.mariusz.sphinx.desktop
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Divider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import dev.mariusz.sphinx.application.InboxService
+import dev.mariusz.sphinx.domain.InboxItem
+import dev.mariusz.sphinx.domain.InboxItemId
+import dev.mariusz.sphinx.domain.InboxStatus
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
+import kotlinx.coroutines.launch
+import java.awt.Desktop
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
+import java.net.URI
+import java.nio.file.Path
+
+fun main() = application {
+    Window(
+        onCloseRequest = ::exitApplication,
+        title = "Sphinx — Slack Inbox",
+    ) {
+        MaterialTheme {
+            SphinxRoot()
+        }
+    }
+}
+
+@Composable
+private fun SphinxRoot() {
+    val repository = remember { SqliteInboxRepository(defaultDatabasePath()) }
+    DisposableEffect(repository) {
+        onDispose { repository.close() }
+    }
+    val inboxService = remember(repository) { InboxService(repository) }
+    InboxScreen(inboxService)
+}
+
+@Composable
+private fun InboxScreen(inboxService: InboxService) {
+    val scope = rememberCoroutineScope()
+    var inboxItems by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
+    var selectedId by remember { mutableStateOf<InboxItemId?>(null) }
+    var suggestedReply by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    suspend fun refresh() {
+        runCatching { inboxService.getInboxItems() }
+            .onSuccess { items ->
+                inboxItems = items
+                if (selectedId == null || items.none { it.id == selectedId }) {
+                    selectedId = items.firstOrNull()?.id
+                }
+                suggestedReply = items.firstOrNull { it.id == selectedId }?.suggestedReply.orEmpty()
+                errorMessage = null
+            }
+            .onFailure { errorMessage = it.message ?: "Could not load inbox." }
+        loading = false
+    }
+
+    LaunchedEffect(inboxService) { refresh() }
+
+    val selectedItem = inboxItems.firstOrNull { it.id == selectedId }
+
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Sphinx", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Personal communication inbox", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("READ-ONLY MVP", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    OutlinedButton(onClick = { scope.launch { refresh() } }) { Text("Refresh") }
+                }
+            }
+
+            if (errorMessage != null) {
+                Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
+            }
+
+            Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Surface(
+                    modifier = Modifier.width(360.dp).fillMaxHeight(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                ) {
+                    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Inbox", style = MaterialTheme.typography.titleMedium)
+                            Text("${inboxItems.size}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Divider()
+                        when {
+                            loading -> Text("Loading…", modifier = Modifier.padding(12.dp))
+                            inboxItems.isEmpty() -> Text(
+                                "No messages yet. Connect a source to start collecting messages.",
+                                modifier = Modifier.padding(12.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                items(inboxItems, key = { it.id.value }) { item ->
+                                    InboxRow(
+                                        item = item,
+                                        selected = item.id == selectedId,
+                                        onClick = {
+                                            selectedId = item.id
+                                            suggestedReply = item.suggestedReply.orEmpty()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
+                ) {
+                    if (selectedItem == null) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(28.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("Nothing selected", style = MaterialTheme.typography.titleLarge)
+                            Text("New Slack conversations will appear in the inbox.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                selectedItem.message.sender.displayName,
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                            Text(
+                                selectedItem.message.conversation.name ?: selectedItem.message.conversation.kind.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Divider()
+                            Text(selectedItem.message.text, style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.height(8.dp))
+                            Text("Suggested reply", style = MaterialTheme.typography.titleMedium)
+                            OutlinedTextField(
+                                value = suggestedReply,
+                                onValueChange = { suggestedReply = it },
+                                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                                minLines = 3,
+                                placeholder = { Text("A draft will appear here when configured.") },
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    enabled = suggestedReply.isNotBlank(),
+                                    onClick = {
+                                        scope.launch {
+                                            inboxService.saveSuggestedReply(selectedItem.id, suggestedReply)
+                                            refresh()
+                                        }
+                                    },
+                                ) { Text("Save draft") }
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            inboxService.updateStatus(selectedItem.id, InboxStatus.NEEDS_REPLY)
+                                            refresh()
+                                        }
+                                    },
+                                ) { Text("Needs reply") }
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            inboxService.updateStatus(selectedItem.id, InboxStatus.FYI)
+                                            refresh()
+                                        }
+                                    },
+                                ) { Text("FYI") }
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            inboxService.updateStatus(selectedItem.id, InboxStatus.IGNORED)
+                                            refresh()
+                                        }
+                                    },
+                                ) { Text("Ignore") }
+                                if (suggestedReply.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                Toolkit.getDefaultToolkit().systemClipboard.setContents(
+                                                    StringSelection(suggestedReply),
+                                                    null,
+                                                )
+                                            }.onFailure { errorMessage = it.message ?: "Could not copy draft." }
+                                        },
+                                    ) { Text("Copy draft") }
+                                }
+                                selectedItem.message.permalink?.let { permalink ->
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching { openInBrowser(permalink) }
+                                                .onFailure { errorMessage = it.message ?: "Could not open Slack message." }
+                                        },
+                                    ) { Text("Open in Slack") }
+                                }
+                            }
+                            Text(
+                                "Sphinx does not send messages. Copy or use the draft manually in Slack.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxRow(
+    item: InboxItem,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(item.message.sender.displayName, fontWeight = FontWeight.Medium)
+                Text(item.status.name, style = MaterialTheme.typography.labelSmall)
+            }
+            Text(
+                item.message.conversation.name ?: item.message.conversation.kind.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(item.message.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private fun defaultDatabasePath(): Path {
+    val localAppData = System.getenv("LOCALAPPDATA")
+    val base = if (!localAppData.isNullOrBlank()) {
+        Path.of(localAppData, "Sphinx")
+    } else {
+        Path.of(System.getProperty("user.home"), ".local", "share", "sphinx")
+    }
+    return base.resolve("inbox.db")
+}
+
+private fun openInBrowser(url: String) {
+    val uri = URI(url)
+    require(uri.scheme.equals("https", ignoreCase = true)) { "Only HTTPS message links can be opened." }
+    check(Desktop.isDesktopSupported()) { "Desktop browser integration is unavailable." }
+    Desktop.getDesktop().browse(uri)
+}

@@ -1,0 +1,24 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        mavenCentral()
+    }
+}
+
+rootProject.name = "sphinx"
+
+include(
+    ":core:domain",
+    ":core:application",
+    ":connectors:slack",
+    ":infrastructure:sqlite",
+    ":infrastructure:manul",
+    ":app:desktop",
+)

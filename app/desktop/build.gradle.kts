@@ -1,0 +1,19 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.compose.compiler)
+}
+
+dependencies {
+    implementation(project(":core:domain"))
+    implementation(project(":core:application"))
+    implementation(project(":infrastructure:sqlite"))
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+}
+
+compose.desktop {
+    application {
+        mainClass = "dev.mariusz.sphinx.desktop.MainKt"
+    }
+}
