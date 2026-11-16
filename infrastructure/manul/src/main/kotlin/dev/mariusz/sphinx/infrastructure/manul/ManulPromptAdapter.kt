@@ -1,34 +1,54 @@
 package dev.mariusz.sphinx.infrastructure.manul
 
-import dev.mariusz.sphinx.application.PromptExecutor
+import dev.mariusz.sphinx.application.SlackEventTaskProcessor
+import dev.mariusz.sphinx.application.SlackIntakeOutcome
+import dev.mariusz.sphinx.application.SlackIntakeResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.contentOrNull
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Thin process adapter around the installed `manul --prompt` CLI.
- * It deliberately knows nothing about Slack, inbox state, or reply sending.
+ * Calls the installed Manul zsh function through a login+interactive shell.
+ * The Slack event is sent on stdin, never placed in process arguments.
  */
 class ManulPromptAdapter(
-    private val executable: String = "manul",
-    private val timeout: Duration = Duration.ofMinutes(2),
-) : PromptExecutor {
-    override suspend fun execute(prompt: String): String = withContext(Dispatchers.IO) {
-        require(prompt.isNotBlank()) { "Prompt must not be blank." }
+    private val shellExecutable: String = "zsh",
+    private val shellCommand: String = "manul --prompt '' --todo-local --json",
+    private val timeout: Duration = Duration.ofMinutes(5),
+) : SlackEventTaskProcessor {
+    override suspend fun process(eventJson: String): SlackIntakeResult = withContext(Dispatchers.IO) {
+        require(eventJson.isNotBlank()) { "Slack event JSON must not be blank." }
         require(!timeout.isNegative && !timeout.isZero) { "Timeout must be positive." }
 
         val process = try {
-            ProcessBuilder(executable, "--prompt", prompt)
-                .redirectErrorStream(true)
-                .start()
+            ProcessBuilder(shellExecutable, "-lic", shellCommand).start()
         } catch (error: Exception) {
-            throw ManulExecutionException("Could not start '$executable'. Is Manul installed and on PATH?", error)
+            return@withContext unavailable("Could not start the Manul login shell: ${error.message ?: error::class.simpleName}")
         }
 
-        val output = CompletableFuture.supplyAsync {
+        val stdout = CompletableFuture.supplyAsync {
             process.inputStream.bufferedReader().use { it.readText() }
+        }
+        val stderr = CompletableFuture.supplyAsync {
+            process.errorStream.bufferedReader().use { it.readText() }
+        }
+
+        try {
+            process.outputStream.bufferedWriter().use { writer ->
+                writer.write(eventJson)
+                writer.newLine()
+            }
+        } catch (error: Exception) {
+            process.destroyForcibly()
+            return@withContext unavailable("Could not pass the Slack event to Manul stdin: ${error.message ?: error::class.simpleName}")
         }
 
         val completed = try {
@@ -36,32 +56,76 @@ class ManulPromptAdapter(
         } catch (error: InterruptedException) {
             process.destroyForcibly()
             Thread.currentThread().interrupt()
-            throw ManulExecutionException("Manul execution was interrupted.", error)
+            return@withContext unavailable("Manul intake was interrupted.")
         }
 
         if (!completed) {
             process.destroyForcibly()
-            output.cancel(true)
-            throw ManulExecutionException("Manul did not finish within $timeout.")
+            stdout.cancel(true)
+            stderr.cancel(true)
+            return@withContext unavailable("Manul intake timed out after $timeout.")
         }
 
-        val outputText = try {
-            output.get(5, TimeUnit.SECONDS).trim()
-        } catch (error: Exception) {
-            throw ManulExecutionException("Could not read Manul output.", error)
-        }
+        val output = runCatching { stdout.get(5, TimeUnit.SECONDS) }.getOrDefault("")
+        // Drain diagnostics without retaining them; stderr can include machine paths.
+        runCatching { stderr.get(5, TimeUnit.SECONDS) }
 
-        if (process.exitValue() != 0) {
-            throw ManulExecutionException(
-                message = "Manul exited with code ${process.exitValue()}: ${outputText.take(2_000)}",
+        val envelope = findJsonEnvelope(output)
+            ?: return@withContext unavailable(
+                if (process.exitValue() == 0) "Manul returned no machine-readable result." else "Manul exited with code ${process.exitValue()} without a machine-readable result.",
+                output,
+            )
+
+        val status = envelope["status"]?.jsonPrimitive?.contentOrNull
+        if (status == "UNAVAILABLE") {
+            return@withContext unavailable(
+                envelope["reason"]?.jsonPrimitive?.contentOrNull ?: "Manul Todo Local action mode is unavailable.",
+                output,
             )
         }
 
-        outputText
-    }
-}
+        if (status != "COMPLETED") {
+            return@withContext unavailable(
+                envelope["error"]?.jsonPrimitive?.contentOrNull
+                    ?: envelope["summary"]?.jsonPrimitive?.contentOrNull
+                    ?: "Manul did not complete the Slack intake action.",
+                output,
+            )
+        }
 
-class ManulExecutionException(
-    message: String,
-    cause: Throwable? = null,
-) : RuntimeException(message, cause)
+        val answer = envelope["answer"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val resultLine = answer.lineSequence()
+            .map(String::trim)
+            .lastOrNull { it.startsWith("SPHINX_RESULT_JSON:") }
+            ?: return@withContext unavailable("Manul completed without the required Sphinx result marker.", output)
+
+        val resultObject = runCatching {
+            Json.parseToJsonElement(resultLine.substringAfter("SPHINX_RESULT_JSON:").trim()).jsonObject
+        }.getOrNull() ?: return@withContext unavailable("Manul returned an invalid Sphinx result JSON object.", output)
+
+        val outcomeName = resultObject["outcome"]?.jsonPrimitive?.contentOrNull
+        val outcome = runCatching { SlackIntakeOutcome.valueOf(outcomeName.orEmpty()) }.getOrNull()
+            ?: return@withContext unavailable("Manul returned an unsupported Slack intake outcome.", output)
+
+        SlackIntakeResult(
+            outcome = outcome,
+            rootTaskId = resultObject["rootTaskId"]?.jsonPrimitive?.intOrNull,
+            replyTaskId = resultObject["replyTaskId"]?.jsonPrimitive?.intOrNull,
+            reason = resultObject["reason"]?.jsonPrimitive?.contentOrNull,
+            rawResponse = output,
+        )
+    }
+
+    private fun findJsonEnvelope(stdout: String): JsonObject? =
+        stdout.lineSequence()
+            .mapNotNull { line ->
+                runCatching { Json.parseToJsonElement(line.trim()).jsonObject }.getOrNull()
+            }
+            .lastOrNull { it["status"] != null }
+
+    private fun unavailable(reason: String, rawResponse: String? = null) = SlackIntakeResult(
+        outcome = SlackIntakeOutcome.TODO_UNAVAILABLE,
+        reason = reason,
+        rawResponse = rawResponse,
+    )
+}
