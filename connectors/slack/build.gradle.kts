@@ -8,6 +8,8 @@ dependencies {
     implementation(libs.coroutines.core)
     implementation(libs.playwright)
     implementation(libs.serialization.json)
+    testImplementation(kotlin("test-junit5"))
+    testRuntimeOnly(libs.junit.jupiter.engine)
 }
 
 tasks.register<JavaExec>("installSlackBrowser") {
@@ -16,4 +18,8 @@ tasks.register<JavaExec>("installSlackBrowser") {
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("com.microsoft.playwright.CLI")
     args("install", "chromium")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
