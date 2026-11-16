@@ -1,0 +1,305 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import com.microsoft.playwright.BrowserContext
+import com.microsoft.playwright.Locator
+import com.microsoft.playwright.Page
+import com.microsoft.playwright.Playwright
+import dev.mariusz.sphinx.application.MessageSource
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.IncomingMessage
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.util.concurrent.Executors
+
+data class PlaywrightSlackConfig(
+    val workspaceName: String,
+    val workspaceUrl: String,
+    val currentUserId: String,
+    val profileDirectory: Path,
+    val selectors: SlackDomSelectors,
+    val pollIntervalMillis: Long = 8_000,
+    val maxConversationsPerCycle: Int = 100,
+    val maxMessagesPerConversation: Int = 40,
+    val navigationTimeoutMillis: Double = 12_000.0,
+    val headless: Boolean = false,
+) {
+    init {
+        require(workspaceName.isNotBlank())
+        require(workspaceUrl.startsWith("https://")) { "Slack workspaceUrl must use HTTPS" }
+        require(currentUserId.isNotBlank()) { "currentUserId must be configured" }
+        require(pollIntervalMillis >= 1_000)
+        require(maxConversationsPerCycle > 0)
+        require(maxMessagesPerConversation > 0)
+        selectors.validate()
+    }
+}
+
+/**
+ * Reads Slack through the visible web application only.
+ *
+ * Every selector is injected from config because Slack's DOM has not yet been
+ * verified against the operator's workspace. The source uses a persistent,
+ * separately-owned Playwright browser profile and never reads Slack APIs.
+ */
+class PlaywrightSlackMessageSource(
+    private val config: PlaywrightSlackConfig,
+    private val onScanError: (Throwable) -> Unit = {},
+) : MessageSource, AutoCloseable {
+    override val sourceName: String = "slack-playwright"
+
+    private val browserDispatcher: ExecutorCoroutineDispatcher =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "sphinx-slack-playwright").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+
+    private var playwright: Playwright? = null
+    private var context: BrowserContext? = null
+    private var page: Page? = null
+
+    fun observeSnapshots(): Flow<SlackMessageSnapshot> = flow {
+        while (currentCoroutineContext().isActive) {
+            try {
+                val batch = withContext(browserDispatcher) { scanOnce() }
+                batch.forEach { emit(it) }
+            } catch (error: Exception) {
+                onScanError(error)
+            }
+            delay(config.pollIntervalMillis)
+        }
+    }
+
+    override fun observeMessages(): Flow<IncomingMessage> = flow {
+        val mapper = SlackMessageMapper(config.currentUserId)
+        observeSnapshots().collect { emit(mapper.map(it)) }
+    }
+
+    private fun scanOnce(): List<SlackMessageSnapshot> {
+        val activePage = ensureBrowser()
+        val selectors = config.selectors
+        val navigation = activePage.locator(selectors.conversationItems)
+        val navigationCount = navigation.count()
+        if (navigationCount == 0) {
+            throw IllegalStateException(
+                "No Slack conversation items matched the configured DOM selector. Confirm that Slack is signed in and re-check the selector profile.",
+            )
+        }
+
+        data class ConversationTarget(
+            val id: String,
+            val name: String,
+            val kind: ConversationKind,
+            val url: String,
+        )
+
+        val targets = buildList {
+            val limit = minOf(navigationCount, config.maxConversationsPerCycle)
+            for (index in 0 until limit) {
+                val item = navigation.nth(index)
+                val href = item.getAttribute("href")?.takeIf(String::isNotBlank) ?: continue
+                val id = item.getAttribute(selectors.conversationIdAttribute)?.takeIf(String::isNotBlank) ?: continue
+                val kindText = item.getAttribute(selectors.conversationKindAttribute)?.takeIf(String::isNotBlank) ?: continue
+                val name = runCatching { item.innerText().trim() }.getOrDefault(id)
+                add(
+                    ConversationTarget(
+                        id = id,
+                        name = name,
+                        kind = parseConversationKind(kindText),
+                        url = URI(config.workspaceUrl).resolve(href).toString(),
+                    ),
+                )
+            }
+        }
+
+        val collected = ArrayList<SlackMessageSnapshot>()
+        for (target in targets.distinctBy { it.id }) {
+            activePage.navigate(target.url)
+            activePage.setDefaultTimeout(config.navigationTimeoutMillis)
+            val containers = activePage.locator(selectors.messageContainers)
+            val count = containers.count()
+            if (count == 0) continue
+
+            val title = activePage.locator(selectors.conversationTitle)
+            val conversationName = if (title.count() > 0) {
+                runCatching { title.first().innerText().trim() }.getOrDefault(target.name).ifBlank { target.name }
+            } else {
+                target.name
+            }
+
+            val startIndex = maxOf(0, count - config.maxMessagesPerConversation)
+            for (index in startIndex until count) {
+                val message = containers.nth(index)
+                val messageId = message.getAttribute(selectors.messageIdAttribute)?.takeIf(String::isNotBlank) ?: continue
+                val text = innerText(message, selectors.messageText)
+                if (text.isBlank()) continue
+
+                val senderId = attribute(message, selectors.senderIdSelector, selectors.senderIdAttribute).orEmpty()
+                val senderName = innerText(message, selectors.senderName).ifBlank { "Unknown sender" }
+                val timestampValue = attribute(message, selectors.timestampSelector, selectors.timestampAttribute)
+                    ?: continue
+                val sentAt = parseSlackTimestamp(timestampValue) ?: continue
+                val permalink = selectors.permalinkSelector?.let { href(message, it) }
+                val threadRoot = selectors.threadRootAttribute?.let { message.getAttribute(it) }
+                val threadContext = selectors.threadContextSelector?.let { innerText(message, it).ifBlank { null } }
+                val mentionIds = selectorAttributeValues(
+                    message,
+                    selectors.mentionTargetSelector,
+                    selectors.mentionTargetAttribute,
+                )
+                val attachments = readAttachments(message, selectors)
+                val threadMessages = if (threadContext == null) emptyList() else listOf(
+                    SlackThreadMessageSnapshot(
+                        messageId = threadRoot,
+                        senderId = null,
+                        senderName = null,
+                        sentAt = null,
+                        text = threadContext,
+                        permalink = null,
+                    ),
+                )
+
+                collected += SlackMessageSnapshot(
+                    workspaceName = config.workspaceName,
+                    workspaceUrl = config.workspaceUrl,
+                    conversationId = target.id,
+                    conversationName = conversationName,
+                    conversationKind = target.kind,
+                    messageTs = messageId,
+                    senderId = senderId,
+                    senderDisplayName = senderName,
+                    senderUsername = null,
+                    text = text,
+                    sentAt = sentAt,
+                    collectedAt = Instant.now(),
+                    permalink = permalink,
+                    threadRootTs = threadRoot,
+                    threadContextText = threadContext,
+                    threadMessages = threadMessages,
+                    mentionedUserIds = mentionIds,
+                    hasHereMention = HERE_MENTION.containsMatchIn(text),
+                    attachments = attachments,
+                )
+            }
+        }
+
+        // Return the browser to the workspace landing view so the next poll
+        // starts from the same navigation surface.
+        activePage.navigate(config.workspaceUrl)
+        return collected
+    }
+
+    private fun ensureBrowser(): Page {
+        page?.let { return it }
+
+        Files.createDirectories(config.profileDirectory)
+        val pw = Playwright.create()
+        val options = com.microsoft.playwright.BrowserType.LaunchPersistentContextOptions()
+            .setHeadless(config.headless)
+            .setArgs(listOf("--start-maximized"))
+        val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
+        val activePage = browserContext.pages().firstOrNull() ?: browserContext.newPage()
+        activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
+        activePage.navigate(config.workspaceUrl)
+
+        playwright = pw
+        context = browserContext
+        page = activePage
+        return activePage
+    }
+
+    private fun parseConversationKind(value: String): ConversationKind = when (value.lowercase()) {
+        "im", "dm", "direct_message", "direct-message" -> ConversationKind.DIRECT_MESSAGE
+        "mpim", "group_dm", "group-direct-message", "group_direct_message" -> ConversationKind.GROUP_DIRECT_MESSAGE
+        "private_channel", "private-channel", "private" -> ConversationKind.PRIVATE_CHANNEL
+        "channel", "public_channel", "public-channel", "public" -> ConversationKind.PUBLIC_CHANNEL
+        else -> throw IllegalArgumentException("Unsupported Slack conversation kind '$value' from configured DOM attribute")
+    }
+
+    private fun innerText(parent: Locator, selector: String): String =
+        runCatching {
+            val locator = parent.locator(selector)
+            if (locator.count() == 0) "" else locator.first().innerText().trim()
+        }.getOrDefault("")
+
+    private fun attribute(parent: Locator, selector: String, name: String): String? =
+        runCatching {
+            val locator = parent.locator(selector)
+            if (locator.count() == 0) null else locator.first().getAttribute(name)
+        }.getOrNull()
+
+    private fun href(parent: Locator, selector: String): String? =
+        runCatching {
+            val locator = parent.locator(selector)
+            if (locator.count() == 0) null else locator.first().getAttribute("href")
+        }.getOrNull()
+
+    private fun selectorAttributeValues(
+        parent: Locator,
+        selector: String?,
+        attribute: String?,
+    ): Set<String> {
+        if (selector == null || attribute == null) return emptySet()
+        val locator = parent.locator(selector)
+        return buildSet {
+            for (index in 0 until locator.count()) {
+                locator.nth(index).getAttribute(attribute)?.takeIf(String::isNotBlank)?.let(::add)
+            }
+        }
+    }
+
+    private fun readAttachments(
+        parent: Locator,
+        selectors: SlackDomSelectors,
+    ): List<SlackAttachmentSnapshot> {
+        val selector = selectors.attachmentSelector ?: return emptyList()
+        val nameSelector = selectors.attachmentNameSelector
+        val locator = parent.locator(selector)
+        return buildList {
+            for (index in 0 until locator.count()) {
+                val item = locator.nth(index)
+                val url = item.getAttribute("href")?.takeIf(String::isNotBlank) ?: continue
+                val name = nameSelector?.let { innerText(item, it).ifBlank { null } }
+                add(SlackAttachmentSnapshot(name, url))
+            }
+        }
+    }
+
+    private fun parseSlackTimestamp(value: String): Instant? {
+        runCatching { Instant.parse(value) }.getOrNull()?.let { return it }
+        runCatching { OffsetDateTime.parse(value).toInstant() }.getOrNull()?.let { return it }
+        val epoch = value.toDoubleOrNull() ?: return null
+        val seconds = epoch.toLong()
+        val nanos = ((epoch - seconds) * 1_000_000_000).toLong().coerceIn(0, 999_999_999)
+        return runCatching { Instant.ofEpochSecond(seconds, nanos) }.getOrNull()
+    }
+
+    override fun close() {
+        runBlocking {
+            withContext(browserDispatcher) {
+                runCatching { context?.close() }
+                runCatching { playwright?.close() }
+                context = null
+                playwright = null
+                page = null
+            }
+        }
+        browserDispatcher.close()
+    }
+
+    private companion object {
+        val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
+    }
+}
