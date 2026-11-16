@@ -22,6 +22,9 @@ data class SlackThreadMessageSnapshot(
     val sentAt: String?,
     val text: String,
     val permalink: String?,
+    val mentionedUserIds: Set<String> = emptySet(),
+    val hasHereMention: Boolean = false,
+    val attachments: List<SlackAttachmentSnapshot> = emptyList(),
 )
 
 data class SlackMessageSnapshot(
