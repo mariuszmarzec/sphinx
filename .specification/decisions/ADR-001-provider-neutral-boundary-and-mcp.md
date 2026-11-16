@@ -1,0 +1,30 @@
+# ADR-001: Provider-neutral connector boundary and local MCP hosting
+
+**Status:** Proposed in Specification PR #20  
+**Date:** 2026-11-16
+
+## Context
+
+Sphinx currently has a Slack Playwright intake path. The next milestone needs provider-neutral MCP tools and future Teams support without coupling core/application logic to Slack.
+
+## Decision
+
+1. Define provider-neutral references for provider, workspace, user, conversation, message, thread and attachment.
+2. Define application ports for recent messages, conversation history, destination resolution and outbound messages.
+3. Each connector declares capabilities. Unsupported operations return typed errors.
+4. Slack is the first connector and stays Playwright-only. Teams implementation is not part of this milestone.
+5. MCP tools depend only on application ports and normalized domain models.
+6. Host MCP as a local Sphinx service using MCP Streamable HTTP bound to loopback. Reject remote binding and validate Host/Origin. Document and test the local authentication/origin protection before release.
+7. The running Sphinx service owns the persistent browser profile. MCP refresh and background polling use one scan coordinator to prevent concurrent Playwright access.
+
+## Canonical destination identity
+
+`<provider>://<workspace-id>/<destination-kind>/<destination-id>`
+
+Only stable provider/workspace/user/channel IDs are used for authorization. Display names are presentation/resolution data only.
+
+## Consequences
+
+- Teams later requires a connector plus contract tests, not new MCP tools.
+- MCP is local-only; remote network exposure requires a separate approved requirement.
+- The process needs a single profile/scan owner.
