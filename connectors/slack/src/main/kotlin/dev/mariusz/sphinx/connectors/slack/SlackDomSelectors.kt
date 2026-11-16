@@ -17,6 +17,15 @@ data class SlackDomSelectors(
     val permalinkSelector: String? = null,
     val threadRootAttribute: String? = null,
     val threadContextSelector: String? = null,
+    val threadMessageContainers: String? = null,
+    val threadMessageIdAttribute: String? = null,
+    val threadMessageSenderIdSelector: String? = null,
+    val threadMessageSenderIdAttribute: String? = null,
+    val threadMessageSenderNameSelector: String? = null,
+    val threadMessageTimestampSelector: String? = null,
+    val threadMessageTimestampAttribute: String? = null,
+    val threadMessageTextSelector: String? = null,
+    val threadMessagePermalinkSelector: String? = null,
     val mentionTargetSelector: String? = null,
     val mentionTargetAttribute: String? = null,
     val attachmentSelector: String? = null,
@@ -36,6 +45,19 @@ data class SlackDomSelectors(
         }
         require(!mentionTargetSelector.isNullOrBlank() && !mentionTargetAttribute.isNullOrBlank()) {
             "mentionTargetSelector and mentionTargetAttribute are required to detect configured user mentions"
+        }
+        val threadFields = listOf(
+            threadMessageContainers,
+            threadMessageIdAttribute,
+            threadMessageSenderIdSelector,
+            threadMessageSenderIdAttribute,
+            threadMessageSenderNameSelector,
+            threadMessageTimestampSelector,
+            threadMessageTimestampAttribute,
+            threadMessageTextSelector,
+        )
+        require(threadFields.all { it == null } || threadFields.all { !it.isNullOrBlank() }) {
+            "Thread message selectors must be configured as a complete set"
         }
     }
 }
