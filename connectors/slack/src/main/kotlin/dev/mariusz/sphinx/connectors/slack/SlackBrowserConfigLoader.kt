@@ -34,6 +34,10 @@ object SlackBrowserConfigLoader {
             source[key]?.jsonPrimitive?.longOrNull ?: default
 
         val currentUserId = requiredString(slack, "currentUserId")
+        val workspaceUrl = requiredString(slack, "workspaceUrl")
+        require(!currentUserId.startsWith("YOUR_") && !workspaceUrl.contains("YOUR_")) {
+            "Replace Slack workspaceUrl and currentUserId placeholders before starting the watcher."
+        }
         val selectors = SlackDomSelectors(
             conversationItems = requiredString(selectorsJson, "conversationItems"),
             conversationIdAttribute = requiredString(selectorsJson, "conversationIdAttribute"),
@@ -59,7 +63,7 @@ object SlackBrowserConfigLoader {
         return LoadedSlackSettings(
             browser = PlaywrightSlackConfig(
                 workspaceName = requiredString(slack, "workspaceName"),
-                workspaceUrl = requiredString(slack, "workspaceUrl"),
+                workspaceUrl = workspaceUrl,
                 currentUserId = currentUserId,
                 profileDirectory = optionalString(slack, "profileDirectory")?.let(Path::of)
                     ?: defaultProfileDirectory,
