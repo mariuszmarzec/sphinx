@@ -211,7 +211,7 @@ class PlaywrightSlackMessageSource(
                 val renderedThreadMessages = readThreadMessages(message, selectors)
                 val threadContext = selectors.threadContextSelector
                     ?.let { innerText(message, it).ifBlank { null } }
-                    ?: renderedThreadMessages.takeIf(List<*>::isNotEmpty)
+                    ?: renderedThreadMessages.takeIf { it.isNotEmpty() }
                         ?.joinToString("\\n") { "${it.senderName ?: it.senderId ?: "Unknown"}: ${it.text}" }
                 val mentionIds = selectorAttributeValues(
                     message,
