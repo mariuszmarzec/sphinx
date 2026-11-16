@@ -15,7 +15,7 @@
 
 ## Current behavior (observed from repository)
 
-1. Slack DOM selectors are supplied by local config and explicitly remain placeholders until inspected against a real Slack web session.
+1. Slack DOM selectors are supplied by local config and remain placeholders until inspected against a real Slack web session.
 2. Playwright uses a dedicated persistent browser profile; login is manual.
 3. Incoming DMs/group DMs, configured-user mentions and @here candidates are recognized by the intake policy.
 4. New messages are persisted and deduplicated; per-conversation cursors are used.
@@ -23,8 +23,8 @@
 6. Sphinx has no outbound Slack sender.
 7. No MCP server is present in the Gradle module list.
 8. No provider-neutral Teams connector exists.
-9. Existing watcher interval config is inconsistent: `config/sphinx.example.json` currently says 8000ms, while `config/sphinx.mock.json` says 60000ms. Desired default is not yet approved.
-10. The current README/architecture/roadmap explicitly state that live Slack DOM inspection and live Sphinx→Manul→Todo E2E are deferred/unverified.
+9. Existing watcher interval config is inconsistent: `config/sphinx.example.json` says 8000ms, while `config/sphinx.mock.json` says 60000ms. Desired default is not yet approved.
+10. Live Slack DOM inspection and live Sphinx→Manul→Todo E2E are deferred/unverified.
 
 ## Desired direction (request captured; requirements to be approved separately)
 
@@ -55,7 +55,7 @@ This bootstrap is tracked by [#5](https://github.com/mariuszmarzec/sphinx/issues
 
 1. Baseline PR contains only SDD config and baseline/specification documentation — no product code or tests.
 2. SDD becomes active only after human approval and merge.
-3. The desired product behavior is specified in a separate Specification PR [#6](https://github.com/mariuszmarzec/sphinx/issues/6).
+3. Desired product behavior is specified in a separate Specification PR [#6](https://github.com/mariuszmarzec/sphinx/issues/6).
 4. Functional implementation starts only after that PR is merged and its exact commit SHA is recorded.
 5. Each implementation PR must map stable REQ IDs to code and concrete verification; post-merge registry close-out is mandatory.
 
@@ -63,14 +63,14 @@ This bootstrap is tracked by [#5](https://github.com/mariuszmarzec/sphinx/issues
 
 - [#4 Slack Lab setup (human-owned)](https://github.com/mariuszmarzec/sphinx/issues/4)
 - [#6 Product specification](https://github.com/mariuszmarzec/sphinx/issues/6)
-- [#7–#15 Implementation tasks](https://github.com/mariuszmarzec/sphinx/issues/7) — all blocked until specification approval.
+- [#7–#15 Implementation tasks](https://github.com/mariuszmarzec/sphinx/issues/7) — blocked until specification approval.
 
 ## Unresolved decisions for the specification stage
 
 1. “Messages to me”: only DMs and explicit mentions, or also channel messages in watched conversations and replies to my threads?
 2. MCP identity and addressing: provider-native user/channel ID only, human-readable names as secondary lookup, or both?
 3. Send approval interaction: explicit MCP parameter/confirmation handshake, or external MCP host elicitation? Must not be implicit.
-4. Allowlist matching target: workspace + destination kind + destination ID/name, sender/recipient, or a canonical composite string?
+4. Allowlist matching target: workspace + destination kind + destination ID/name, recipient identity, or a canonical composite string?
 5. Multiple regex policy semantics: any-match allow vs explicit deny precedence and scoped rules.
 6. Notification delivery for blocked outbound attempts: local Sphinx UI/log, MCP error metadata, or both?
 7. Should polling scan all conversations or only selected/pinned conversations? How should first-run baseline work?
