@@ -1,0 +1,11 @@
+version: 1
+mode: specification-driven
+
+specification:
+  root: .specification
+  requirements: .specification/specs
+  decisions: .specification/decisions
+
+policy:
+  functional_changes_require_approved_specification: true
+  implementation_requires_requirement_ids: true
