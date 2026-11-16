@@ -31,6 +31,9 @@ data class SlackDomSelectors(
         require(required.all(String::isNotBlank)) {
             "Slack DOM selectors are incomplete. Inspect the Slack UI and configure every required selector; defaults are intentionally not guessed."
         }
+        require(required.none { it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__") }) {
+            "Slack DOM selector placeholders remain. Inspect a real Slack workspace and replace every placeholder before starting the watcher."
+        }
         require(!mentionTargetSelector.isNullOrBlank() && !mentionTargetAttribute.isNullOrBlank()) {
             "mentionTargetSelector and mentionTargetAttribute are required to detect configured user mentions"
         }
