@@ -65,7 +65,7 @@ object SlackBrowserConfigLoader {
                 workspaceName = requiredString(slack, "workspaceName"),
                 workspaceUrl = workspaceUrl,
                 currentUserId = currentUserId,
-                profileDirectory = optionalString(slack, "profileDirectory")?.let(Path::of)
+                profileDirectory = optionalString(slack, "profileDirectory")?.let { Path.of(it) }
                     ?: defaultProfileDirectory,
                 selectors = selectors,
                 pollIntervalMillis = optionalLong(slack, "pollIntervalMillis", 8_000),
