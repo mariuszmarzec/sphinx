@@ -29,9 +29,9 @@ class PlaywrightSlackDomFixtureTest {
 
                 val conversations = page.locator(selectors.conversationItems)
                 assertEquals(2, conversations.count())
-                assertTrue(conversations.nth(0).getAttribute("href").endsWith("C-MOCK-CHANNEL"))
+                assertTrue(conversations.nth(0).getAttribute("href").orEmpty().endsWith("C-MOCK-CHANNEL"))
                 assertEquals("channel", conversations.nth(0).getAttribute(selectors.conversationKindAttribute))
-                assertTrue(conversations.nth(1).getAttribute("href").endsWith("D-MOCK-DM"))
+                assertTrue(conversations.nth(1).getAttribute("href").orEmpty().endsWith("D-MOCK-DM"))
 
                 val messages = page.locator(selectors.messageContainers)
                 assertEquals(2, messages.count())
