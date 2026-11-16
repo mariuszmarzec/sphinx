@@ -5,4 +5,10 @@ plugins {
 dependencies {
     implementation(project(":core:domain"))
     implementation(libs.coroutines.core)
+    testImplementation(kotlin("test-junit5"))
+    testRuntimeOnly(libs.junit.jupiter.engine)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
