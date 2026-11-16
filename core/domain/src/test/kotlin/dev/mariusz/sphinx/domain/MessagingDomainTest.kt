@@ -25,7 +25,7 @@ class MessagingDomainTest {
     }
 
     @Test
-    fun messageCarriesThreadMentionsAttachmentsAndMutationState() {
+    fun messageCarriesThreadMentionsAttachmentsReadStateAndMutations() {
         val workspace = workspace("slack", "T123")
         val conversation = ScopedConversationReference(
             workspace = workspace,
@@ -44,21 +44,25 @@ class MessagingDomainTest {
             thread = ThreadReference(root),
             mentions = listOf(MentionTarget(MentionKind.USER, user = author)),
             attachments = listOf(AttachmentMetadata(fileName = "brief.pdf", mediaType = "application/pdf", sizeBytes = 12)),
+            readState = MessageReadState.UNREAD,
             mutation = MessageMutationState(editedAt = editedAt, deletedAt = deletedAt),
         )
 
         assertEquals(root, message.thread?.rootMessage)
         assertEquals(author, message.mentions.single().user)
         assertEquals("brief.pdf", message.attachments.single().fileName)
+        assertEquals(MessageReadState.UNREAD, message.readState)
         assertTrue(message.mutation.isEdited)
         assertTrue(message.mutation.isDeleted)
     }
 
     @Test
-    fun mutationStateDefaultsToUnmodified() {
+    fun mutationAndReadStateDefaultsAreConservative() {
         val state = MessageMutationState()
+        val message = message("future-provider", "tenant-1", "room-2", "member-3")
         assertFalse(state.isEdited)
         assertFalse(state.isDeleted)
+        assertEquals(MessageReadState.UNKNOWN, message.readState)
     }
 
     private fun message(

@@ -93,6 +93,12 @@ data class AttachmentMetadata(
     }
 }
 
+enum class MessageReadState {
+    READ,
+    UNREAD,
+    UNKNOWN,
+}
+
 /** Edit/delete information is explicit; a deleted message is not represented as an empty message. */
 data class MessageMutationState(
     val editedAt: Instant? = null,
@@ -112,6 +118,7 @@ data class NormalizedMessage(
     val permalink: String? = null,
     val mentions: List<MentionTarget> = emptyList(),
     val attachments: List<AttachmentMetadata> = emptyList(),
+    val readState: MessageReadState = MessageReadState.UNKNOWN,
     val mutation: MessageMutationState = MessageMutationState(),
     val collectedAt: Instant? = null,
 )

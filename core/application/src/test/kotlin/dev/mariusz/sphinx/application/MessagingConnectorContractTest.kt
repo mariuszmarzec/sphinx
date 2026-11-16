@@ -12,20 +12,18 @@ import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.MessagePageRequest
+import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
-import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
-import dev.mariusz.sphinx.domain.MessagingDestination
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 
 class MessagingConnectorContractTest {
     @Test
@@ -35,16 +33,13 @@ class MessagingConnectorContractTest {
             RecentMessagesQuery(workspace = workspace, page = MessagePageRequest(limit = 10)),
         )
 
-        assertEquals(
-            ConnectorResult.Success(MessagePage(emptyList())),
-            result,
-        )
+        assertEquals(ConnectorResult.Success(MessagePage(emptyList())), result)
         assertEquals("fake-provider", connector.descriptor.provider.id.value)
         assertEquals(setOf(ConnectorCapability.READ_RECENT_MESSAGES), connector.descriptor.capabilities.supported)
     }
 
     @Test
-    fun unsupportedOperationsReturnTypedErrorsInsteadOfEmptySuccess() = runBlocking {
+    fun unsupportedOperationsReturnTypedErrorsBeforeAdapterCodeRuns() = runBlocking {
         val connector = FakeReadOnlyConnector()
         val conversation = ScopedConversationReference(
             workspace = workspace,
@@ -74,17 +69,28 @@ class MessagingConnectorContractTest {
             ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES)),
             send,
         )
-        assertIs<ConnectorResult.Failure>(history)
     }
 
-    private class FakeReadOnlyConnector : MessagingConnector {
-        override val descriptor = ConnectorDescriptor(
+    private class FakeReadOnlyConnector : CapabilityAwareMessagingConnector(
+        ConnectorDescriptor(
             provider = ProviderReference(ProviderId("fake-provider"), "Fake provider"),
             capabilities = ConnectorCapabilities(setOf(ConnectorCapability.READ_RECENT_MESSAGES)),
-        )
-
-        override suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
+        ),
+    ) {
+        override suspend fun readRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
             ConnectorResult.Success(MessagePage(emptyList()))
+
+        override suspend fun readConversationHistory(query: ConversationHistoryQuery): ConnectorResult<MessagePage> {
+            error("Unsupported provider code must not be invoked")
+        }
+
+        override suspend fun resolve(query: DestinationQuery): ConnectorResult<dev.mariusz.sphinx.domain.DestinationResolution> {
+            error("Unsupported provider code must not be invoked")
+        }
+
+        override suspend fun send(command: SendMessageCommand): ConnectorResult<dev.mariusz.sphinx.domain.SentMessage> {
+            error("Unsupported provider code must not be invoked")
+        }
     }
 
     private companion object {
