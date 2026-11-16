@@ -1,7 +1,12 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -29,7 +34,7 @@ class PlaywrightSlackDomFixtureTest {
                 assertEquals("D-MOCK-DM", conversations.nth(1).getAttribute(selectors.conversationIdAttribute))
 
                 val messages = page.locator(selectors.messageContainers)
-                assertEquals(1, messages.count())
+                assertEquals(2, messages.count())
                 val message = messages.first()
                 assertEquals("1794852000.000100", message.getAttribute(selectors.messageIdAttribute))
                 assertEquals("U-ALICE", message.locator(selectors.senderIdSelector).getAttribute(selectors.senderIdAttribute))
@@ -60,6 +65,49 @@ class PlaywrightSlackDomFixtureTest {
         }
     }
 
+    @Test
+    fun `Playwright source emits full DM and mention snapshots from mock Slack UI`() {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-playwright-test")
+        val selectors = fixtureSelectors()
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://mock.invalid/client/T-MOCK",
+                currentUserId = "U-MARIUSZ",
+                profileDirectory = temporaryDirectory.resolve("browser-profile"),
+                cursorFile = temporaryDirectory.resolve("cursor.json"),
+                selectors = selectors,
+                mockFixturePath = fixture,
+                emitExistingMessagesOnFirstScan = true,
+                pollIntervalMillis = 60_000,
+                headless = true,
+            ),
+        )
+
+        val snapshots = try {
+            runBlocking { source.observeSnapshots().take(2).toList() }
+        } finally {
+            source.close()
+        }
+
+        assertEquals(2, snapshots.size)
+        val channel = snapshots.single { it.conversationId == "C-MOCK-CHANNEL" }
+        assertEquals("U-ALICE", channel.senderId)
+        assertTrue(channel.text.contains("@here"))
+        assertEquals(setOf("U-MARIUSZ"), channel.mentionedUserIds)
+        assertEquals(2, channel.threadMessages.size)
+        assertEquals("U-BOB", channel.threadMessages.first().senderId)
+        assertEquals("release-plan.pdf", channel.attachments.single().name)
+
+        val dm = snapshots.single { it.conversationId == "D-MOCK-DM" }
+        assertEquals("DIRECT_MESSAGE", dm.conversationKind.name)
+        assertEquals("U-ALEX", dm.senderId)
+        assertTrue(dm.text.contains("API migration"))
+    }
+
     private fun fixtureSelectors() = SlackDomSelectors(
         conversationItems = "[data-sphinx='conversation']",
         conversationIdAttribute = "data-channel-id",
@@ -67,6 +115,7 @@ class PlaywrightSlackDomFixtureTest {
         conversationTitle = "[data-sphinx='conversation-title']",
         messageContainers = "[data-sphinx='message']",
         messageIdAttribute = "data-message-id",
+        messageConversationIdAttribute = "data-conversation-id",
         messageText = "[data-sphinx='message-text']",
         senderName = "[data-sphinx='sender-name']",
         senderIdSelector = "[data-sphinx='sender']",
