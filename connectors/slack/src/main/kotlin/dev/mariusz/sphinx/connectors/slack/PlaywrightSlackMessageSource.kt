@@ -208,23 +208,31 @@ class PlaywrightSlackMessageSource(
                 val sentAt = parseSlackTimestamp(timestampValue) ?: continue
                 val permalink = selectors.permalinkSelector?.let { href(message, it) }
                 val threadRoot = selectors.threadRootAttribute?.let { message.getAttribute(it) }
-                val threadContext = selectors.threadContextSelector?.let { innerText(message, it).ifBlank { null } }
+                val renderedThreadMessages = readThreadMessages(message, selectors)
+                val threadContext = selectors.threadContextSelector
+                    ?.let { innerText(message, it).ifBlank { null } }
+                    ?: renderedThreadMessages.takeIf(List<*>::isNotEmpty)
+                        ?.joinToString("\\n") { "${it.senderName ?: it.senderId ?: "Unknown"}: ${it.text}" }
                 val mentionIds = selectorAttributeValues(
                     message,
                     selectors.mentionTargetSelector,
                     selectors.mentionTargetAttribute,
                 )
                 val attachments = readAttachments(message, selectors)
-                val threadMessages = if (threadContext == null) emptyList() else listOf(
-                    SlackThreadMessageSnapshot(
-                        messageId = threadRoot,
-                        senderId = null,
-                        senderName = null,
-                        sentAt = null,
-                        text = threadContext,
-                        permalink = null,
-                    ),
-                )
+                val threadMessages = when {
+                    renderedThreadMessages.isNotEmpty() -> renderedThreadMessages
+                    threadContext != null -> listOf(
+                        SlackThreadMessageSnapshot(
+                            messageId = threadRoot,
+                            senderId = null,
+                            senderName = null,
+                            sentAt = null,
+                            text = threadContext,
+                            permalink = null,
+                        ),
+                    )
+                    else -> emptyList()
+                }
 
                 collected += SlackMessageSnapshot(
                     workspaceName = config.workspaceName,
@@ -356,6 +364,38 @@ class PlaywrightSlackMessageSource(
         return buildSet {
             for (index in 0 until locator.count()) {
                 locator.nth(index).getAttribute(attribute)?.takeIf(String::isNotBlank)?.let(::add)
+            }
+        }
+    }
+
+    private fun readThreadMessages(
+        parent: Locator,
+        selectors: SlackDomSelectors,
+    ): List<SlackThreadMessageSnapshot> {
+        val containersSelector = selectors.threadMessageContainers ?: return emptyList()
+        val messageIdAttribute = selectors.threadMessageIdAttribute ?: return emptyList()
+        val senderIdSelector = selectors.threadMessageSenderIdSelector ?: return emptyList()
+        val senderIdAttribute = selectors.threadMessageSenderIdAttribute ?: return emptyList()
+        val senderNameSelector = selectors.threadMessageSenderNameSelector ?: return emptyList()
+        val timestampSelector = selectors.threadMessageTimestampSelector ?: return emptyList()
+        val timestampAttribute = selectors.threadMessageTimestampAttribute ?: return emptyList()
+        val textSelector = selectors.threadMessageTextSelector ?: return emptyList()
+        val containers = parent.locator(containersSelector)
+        return buildList {
+            for (index in 0 until containers.count()) {
+                val item = containers.nth(index)
+                val text = innerText(item, textSelector)
+                if (text.isBlank()) continue
+                add(
+                    SlackThreadMessageSnapshot(
+                        messageId = item.getAttribute(messageIdAttribute),
+                        senderId = attribute(item, senderIdSelector, senderIdAttribute),
+                        senderName = innerText(item, senderNameSelector).ifBlank { null },
+                        sentAt = attribute(item, timestampSelector, timestampAttribute),
+                        text = text,
+                        permalink = selectors.threadMessagePermalinkSelector?.let { href(item, it) },
+                    ),
+                )
             }
         }
     }
