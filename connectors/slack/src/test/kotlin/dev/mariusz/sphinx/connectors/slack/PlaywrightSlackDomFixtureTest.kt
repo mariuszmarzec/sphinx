@@ -53,7 +53,7 @@ class PlaywrightSlackDomFixtureTest {
                 assertEquals(2, thread.count())
                 assertEquals("U-BOB", thread.nth(0).locator(selectors.threadMessageSenderIdSelector!!)
                     .getAttribute(selectors.threadMessageSenderIdAttribute!!))
-                assertEquals("I can take the QA checklist.", thread.nth(1).locator(selectors.threadMessageTextSelector!!).innerText())
+                assertTrue(thread.nth(1).locator(selectors.threadMessageTextSelector!!).innerText().contains("@Mariusz"))
 
                 val attachment = message.locator(selectors.attachmentSelector!!)
                 assertEquals(1, attachment.count())
@@ -88,13 +88,13 @@ class PlaywrightSlackDomFixtureTest {
         )
 
         val snapshots = try {
-            runBlocking { source.observeSnapshots().take(2).toList() }
+            runBlocking { source.observeSnapshots().take(4).toList() }
         } finally {
             source.close()
         }
 
-        assertEquals(2, snapshots.size)
-        val channel = snapshots.single { it.conversationId == "C-MOCK-CHANNEL" }
+        assertEquals(4, snapshots.size)
+        val channel = snapshots.single { it.messageTs == "1794852000.000100" }
         assertEquals("U-ALICE", channel.senderId)
         assertTrue(channel.text.contains("@here"))
         assertEquals(setOf("U-MARIUSZ"), channel.mentionedUserIds)
@@ -102,7 +102,13 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals("U-BOB", channel.threadMessages.first().senderId)
         assertEquals("release-plan.pdf", channel.attachments.single().name)
 
-        val dm = snapshots.single { it.conversationId == "D-MOCK-DM" }
+        val threadReply = snapshots.single { it.messageTs == "1794852100.000100" }
+        assertEquals("U-BOB", threadReply.senderId)
+        assertEquals(setOf("U-MARIUSZ"), threadReply.mentionedUserIds)
+        assertTrue(threadReply.text.contains("@Mariusz"))
+        assertEquals("1794851900.000100", threadReply.threadRootTs)
+
+        val dm = snapshots.single { it.messageTs == "1794852200.000100" }
         assertEquals("DIRECT_MESSAGE", dm.conversationKind.name)
         assertEquals("U-ALEX", dm.senderId)
         assertTrue(dm.text.contains("API migration"))
