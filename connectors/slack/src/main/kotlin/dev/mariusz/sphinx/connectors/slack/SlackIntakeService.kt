@@ -157,6 +157,14 @@ class SlackIntakeService(
                     put("sentAt", reply.sentAt?.let(::JsonPrimitive) ?: JsonNull)
                     put("text", reply.text)
                     put("permalink", reply.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                    put("mentionedUserIds", JsonArray(reply.mentionedUserIds.sorted().map(::JsonPrimitive)))
+                    put("hasHereMention", reply.hasHereMention)
+                    put("attachments", JsonArray(reply.attachments.map { attachment ->
+                        buildJsonObject {
+                            put("name", attachment.name?.let(::JsonPrimitive) ?: JsonNull)
+                            put("url", attachment.url)
+                        }
+                    }))
                 }
             }))
             put("attachments", JsonArray(message.attachments.map { attachment ->
