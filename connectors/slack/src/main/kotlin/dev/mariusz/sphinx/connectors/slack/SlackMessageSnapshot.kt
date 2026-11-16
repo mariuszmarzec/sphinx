@@ -10,26 +10,45 @@ import dev.mariusz.sphinx.domain.Person
 import dev.mariusz.sphinx.domain.PersonId
 import java.time.Instant
 
-/**
- * Source-neutral snapshot of the Slack fields needed by the inbox.
- * API, browser, or imported-history adapters should map into this type.
- */
+data class SlackAttachmentSnapshot(
+    val name: String?,
+    val url: String,
+)
+
+data class SlackThreadMessageSnapshot(
+    val messageId: String?,
+    val senderId: String?,
+    val senderName: String?,
+    val sentAt: String?,
+    val text: String,
+    val permalink: String?,
+)
+
 data class SlackMessageSnapshot(
-    val messageTs: String,
+    val workspaceName: String,
+    val workspaceUrl: String,
     val conversationId: String,
-    val conversationName: String?,
+    val conversationName: String,
     val conversationKind: ConversationKind,
+    val messageTs: String,
     val senderId: String,
     val senderDisplayName: String,
+    val senderUsername: String?,
     val text: String,
     val sentAt: Instant,
     val collectedAt: Instant,
-    val permalink: String? = null,
-    val threadRootTs: String? = null,
-    val mentionedCurrentUser: Boolean = false,
+    val permalink: String?,
+    val threadRootTs: String?,
+    val threadContextText: String?,
+    val threadMessages: List<SlackThreadMessageSnapshot>,
+    val mentionedUserIds: Set<String>,
+    val hasHereMention: Boolean,
+    val attachments: List<SlackAttachmentSnapshot>,
 )
 
-class SlackMessageMapper {
+class SlackMessageMapper(
+    private val currentUserId: String,
+) {
     fun map(snapshot: SlackMessageSnapshot): IncomingMessage = IncomingMessage(
         id = MessageId(snapshot.messageTs),
         source = MessageSourceType.SLACK,
@@ -37,6 +56,7 @@ class SlackMessageMapper {
             id = ConversationId(snapshot.conversationId),
             name = snapshot.conversationName,
             kind = snapshot.conversationKind,
+            permalink = snapshot.permalink,
         ),
         sender = Person(
             id = PersonId(snapshot.senderId),
@@ -47,6 +67,6 @@ class SlackMessageMapper {
         collectedAt = snapshot.collectedAt,
         permalink = snapshot.permalink,
         threadRootMessageId = snapshot.threadRootTs?.let(::MessageId),
-        mentionedCurrentUser = snapshot.mentionedCurrentUser,
+        mentionedCurrentUser = currentUserId in snapshot.mentionedUserIds,
     )
 }

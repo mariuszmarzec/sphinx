@@ -7,7 +7,11 @@ plugins {
 dependencies {
     implementation(project(":core:domain"))
     implementation(project(":core:application"))
+    implementation(project(":connectors:slack"))
     implementation(project(":infrastructure:sqlite"))
+    implementation(project(":infrastructure:manul"))
+    implementation(project(":infrastructure:logging"))
+    implementation(libs.serialization.json)
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }

@@ -40,13 +40,12 @@ import dev.mariusz.sphinx.application.InboxService
 import dev.mariusz.sphinx.domain.InboxItem
 import dev.mariusz.sphinx.domain.InboxItemId
 import dev.mariusz.sphinx.domain.InboxStatus
-import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.net.URI
-import java.nio.file.Path
 
 fun main() = application {
     Window(
@@ -61,16 +60,17 @@ fun main() = application {
 
 @Composable
 private fun SphinxRoot() {
-    val repository = remember { SqliteInboxRepository(defaultDatabasePath()) }
-    DisposableEffect(repository) {
-        onDispose { repository.close() }
+    val runtime = remember { SphinxDesktopRuntime.create() }
+    DisposableEffect(runtime) {
+        runtime.start()
+        onDispose { runtime.close() }
     }
-    val inboxService = remember(repository) { InboxService(repository) }
-    InboxScreen(inboxService)
+    val inboxService = remember(runtime) { InboxService(runtime.repository) }
+    InboxScreen(inboxService, runtime.startupMessage)
 }
 
 @Composable
-private fun InboxScreen(inboxService: InboxService) {
+private fun InboxScreen(inboxService: InboxService, runtimeStatus: String?) {
     val scope = rememberCoroutineScope()
     var inboxItems by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
     var selectedId by remember { mutableStateOf<InboxItemId?>(null) }
@@ -92,7 +92,12 @@ private fun InboxScreen(inboxService: InboxService) {
         loading = false
     }
 
-    LaunchedEffect(inboxService) { refresh() }
+    LaunchedEffect(inboxService) {
+        while (true) {
+            refresh()
+            delay(2_500)
+        }
+    }
 
     val selectedItem = inboxItems.firstOrNull { it.id == selectedId }
 
@@ -116,6 +121,9 @@ private fun InboxScreen(inboxService: InboxService) {
                 }
             }
 
+            runtimeStatus?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (errorMessage != null) {
                 Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
             }
@@ -289,16 +297,6 @@ private fun InboxRow(
             Text(item.message.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
-}
-
-private fun defaultDatabasePath(): Path {
-    val localAppData = System.getenv("LOCALAPPDATA")
-    val base = if (!localAppData.isNullOrBlank()) {
-        Path.of(localAppData, "Sphinx")
-    } else {
-        Path.of(System.getProperty("user.home"), ".local", "share", "sphinx")
-    }
-    return base.resolve("inbox.db")
 }
 
 private fun openInBrowser(url: String) {

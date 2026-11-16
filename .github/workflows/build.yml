@@ -19,5 +19,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.7.0'
-      - name: Assemble
-        run: gradle assemble
+      - name: Install Playwright Chromium
+        run: gradle :connectors:slack:installSlackBrowser
+      - name: Build and test
+        run: gradle check assemble

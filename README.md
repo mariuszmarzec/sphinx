@@ -1,53 +1,79 @@
 # Sphinx
 
-A local-first personal communication inbox. The first milestone collects and organizes messages, tracks which conversations need attention, and stores suggested replies. Sending messages is intentionally not implemented in the MVP.
+Sphinx is a local-first Slack communication triage assistant built with Kotlin/JVM and Compose Desktop.
 
-## Current scope
+**Slack collection is Playwright-only.** Sphinx reads the visible Slack web application in a dedicated persistent browser profile. It does not use Slack Web API, Events API, Socket Mode, OAuth tokens, or bot tokens.
 
-- Normalized message and conversation domain model.
-- Inbox application service and source/repository ports.
-- SQLite persistence with source-message deduplication.
-- Slack message mapper that can be reused by a future approved API connector, browser-based connector, or import source.
-- `ManulPromptAdapter` as a thin boundary around the installed `manul --prompt` command.
-- Compose Desktop shell for the inbox.
+## What the first intake path does
 
-## Explicit non-goals for the first milestone
+1. Playwright opens Slack in a separate Chromium profile. You sign in manually in that browser.
+2. A configurable DOM reader scans conversation navigation and rendered messages. DOM selectors are supplied by local config; they are not guessed or claimed to be verified before real UI inspection.
+3. A persistent per-conversation cursor establishes a baseline on first observation, then detects messages new since Sphinx started. Cursors survive restarts.
+4. Incoming 1:1 DMs and group DMs are candidates automatically. Channel messages are candidates when the configured Slack user ID is mentioned. @here is also forwarded as a candidate.
+5. Sphinx saves the normalized message to SQLite and appends the full event context to a local JSONL log before calling Manul.
+6. Manul receives workspace, conversation, author, timestamps, message text, permalink, mention IDs, available thread context and attachment links.
+7. With OpenCode and Manul's Todo Local MCP available, a dedicated Manul Slack-intake agent creates one review task and a child task containing a proposed reply. For @here, Manul decides whether the message actually expects every notified person to contribute.
+8. If Todo Local is unavailable, Manul cannot start, or the action fails, the event remains in SQLite and the JSONL log records the fallback result.
 
-- No automatic Slack replies.
-- No Slack credentials or session scraping implementation.
-- No automatic Manul task creation or Todo mutation.
-- No autonomous agent loop.
+Sphinx never sends a Slack message. Reply generation/task creation and any future send capability remain separate.
 
-The future sending capability must remain a separate module/port from reply generation. Message ingestion and analysis must never send a Slack message as a side effect.
-
-## Modules
+## Module layout
 
 | Module | Responsibility |
 | --- | --- |
-| `core:domain` | Normalized messages, conversations, inbox state |
-| `core:application` | Use cases and ports |
-| `connectors:slack` | Slack payload-to-domain mapping; source implementations are added separately |
-| `infrastructure:sqlite` | Local inbox persistence and deduplication |
-| `infrastructure:manul` | Process adapter for `manul --prompt` |
-| `app:desktop` | Compose Desktop shell |
+| core:domain | Normalized messages, conversations, Inbox state |
+| core:application | Inbox and intake ports/use cases |
+| connectors:slack | Playwright browser collector, DOM selector profile, message mapping and trigger policy |
+| infrastructure:sqlite | Inbox persistence and source-message deduplication |
+| infrastructure:logging | Append-only local intake and fallback log |
+| infrastructure:manul | Restricted Manul Todo Local process adapter |
+| app:desktop | Compose Desktop UI and runtime assembly |
 
-## Requirements
+## Requirements and setup
 
 - JDK 21
-- Gradle 9.7.0 (or the included Gradle wrapper once generated)
-- `manul` on `PATH` only when the Manul adapter is used
+- Gradle 9.7.0
+- Playwright Chromium browser
+- Manul installed and available through a login Zsh session
+- Manul configured with automation.agentRuntime=opencode
+- Todo Desktop Local MCP available to Manul's OpenCode runtime for task creation
 
-## Build and run
+Install the Playwright browser once:
 
 ```bash
-gradle assemble
+gradle :connectors:slack:installSlackBrowser
+```
+
+Copy config/sphinx.example.json to the application data directory as sphinx.json:
+
+- Windows: %LOCALAPPDATA%\Sphinx\sphinx.json
+- Linux/WSL: ~/.local/share/sphinx/sphinx.json
+
+Fill in workspaceName, workspaceUrl, and currentUserId. Selector values in the example are intentionally placeholders. Inspect a real Slack UI and replace them with selectors/attributes from that DOM before launching the watcher. Sphinx refuses to start when selector placeholders remain.
+
+The first run opens Chromium with a separate persistent profile. Sign in manually. No existing Chrome profile or Slack cookie store is reused.
+
+Run:
+
+```bash
 gradle :app:desktop:run
 ```
 
-## Local data
+The desktop app refreshes the Inbox periodically. The detailed recovery log is stored at:
 
-The SQLite repository accepts an explicit database path. Keep the database in a user-local application data directory, never inside the repository. Database files are excluded by `.gitignore`. The MVP stores message content as plaintext in SQLite; filesystem permissions are restricted where supported, but database encryption is not implemented yet.
+- Windows: %LOCALAPPDATA%\Sphinx\logs\slack-intake.jsonl
+- Linux/WSL: ~/.local/share/sphinx/logs/slack-intake.jsonl
 
-## Manul adapter note
+## Important limitations before the Slack Lab validation
 
-The adapter currently invokes `manul --prompt <prompt>` and returns stdout as plain text. Verify the installed Manul CLI's exact argument and output contract before enabling it in the application. Prompt text is passed as a process argument in this initial adapter; this may be visible to other local processes through process listings. A stdin-based transport should be preferred if the installed CLI supports it.
+- Slack's real DOM/selectors have not yet been inspected in a test workspace. A selector profile must be validated against a real UI before the collector can be considered operational.
+- Only conversations exposed by the configured conversation-list selector and messages rendered in the DOM are scanned. Slack virtualisation, collapsed navigation groups and scroll/pagination behavior need validation in Sphinx Lab.
+- Thread context is captured only when the configured thread-context selector exposes it inside the message row. Full thread-pane navigation needs UI-specific selectors and validation.
+- On first observation of each conversation, existing history is baselined rather than sent to Manul. Later new messages are cursor-tracked. Messages that disappear from Slack's loaded DOM before a scan cannot be recovered by this UI-only collector.
+- No automatic Slack reply sending is implemented.
+
+## Local data and privacy
+
+The Inbox database and JSONL log contain message bodies and discussion context in plaintext. POSIX permissions are restricted where supported; Windows relies on the user's application-data directory ACLs. There is no database/log encryption yet. Do not use the collector for sensitive company content until storage and browser-automation policies have been reviewed.
+
+See docs/architecture.md, docs/roadmap.md, and SECURITY.md.

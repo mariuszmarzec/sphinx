@@ -2,38 +2,38 @@
 
 ## Milestone 0 — Foundation
 
-- [x] Multi-module Kotlin/JVM project.
-- [x] Normalized message and conversation models.
-- [x] Inbox lifecycle statuses and draft storage.
-- [x] Source-message deduplication in SQLite.
-- [x] Desktop inbox shell.
-- [x] Manul CLI adapter boundary.
+- [x] Modular Kotlin/JVM project.
+- [x] Normalized messages, conversations and Inbox lifecycle.
+- [x] SQLite persistence and source-message deduplication.
+- [x] Compose Desktop Inbox shell.
+- [x] Separate Manul adapter boundary.
 
-## Milestone 1 — Collection
+## Milestone 1 — Browser intake and task fallback
 
-- [ ] Select a permitted Slack collection mechanism for the workspace.
-- [ ] Implement a source connector that emits `IncomingMessage` values.
-- [ ] Add reconnect/backoff and bounded retry behavior.
-- [ ] Add thread-context retrieval without duplicating messages.
-- [ ] Surface collection health and last-seen timestamps in the desktop UI.
+- [x] Playwright-only Slack browser source (no Slack API usage).
+- [x] Configurable DOM selector profile; no guessed default selectors.
+- [x] Dedicated persistent Chromium profile and manual login.
+- [x] Per-conversation baseline and persistent message cursors.
+- [x] Incoming DM/group DM, configured-user mention and @here candidate policy.
+- [x] Full available message/thread/author/channel/link/attachment context passed to Manul.
+- [x] Restricted Manul slack_intake action mode, separate from read-only manul --prompt.
+- [x] Root Todo Local review task and child proposed-reply task contract.
+- [x] JSONL event/result log and SQLite fallback when Todo Local is unavailable.
+- [ ] Validate actual Slack DOM selectors and navigation behavior in Sphinx Lab.
+- [ ] Verify complete thread-pane capture against real Slack UI.
+- [ ] Verify Todo Local tool names and task creation end-to-end in the test workspace.
+- [ ] Verify cursor recovery, browser reconnect and high-volume navigation in E2E.
 
-## Milestone 2 — Context and drafts
+## Milestone 2 — Inbox workflow
 
-- [ ] Add conversation history/context models.
-- [ ] Define a constrained prompt contract for Manul.
-- [ ] Keep Slack message bodies explicitly marked as untrusted input.
-- [ ] Use Manul for analysis/draft generation only after an explicit user action or configured approval policy.
-- [ ] Store prompt execution metadata without logging message contents by default.
+- [ ] Show Manul result and task IDs in the desktop UI.
+- [ ] Add Inbox filters by trigger, status, author, conversation and priority.
+- [ ] Add unread/seen status and explicit retry of TODO_UNAVAILABLE items.
+- [ ] Add collection health, last scan, cursor age and last error status.
+- [ ] Add log viewer/export with sensitive-content warning.
 
-## Milestone 3 — Daily workflow
+## Future milestone — Controlled replies
 
-- [ ] Add filters for mentions, direct messages, unread/new items, priority, and status.
-- [ ] Add notifications and daily summary.
-- [ ] Add reply-draft editing, copy, and open-in-Slack flows.
-
-## Future milestone — Controlled sending
-
-- [ ] Introduce a separate outbound `MessageSender` port and connector implementation.
-- [ ] Add explicit approval policies and audit records.
-- [ ] Start with user-approved sends; only later consider narrowly-scoped automatic replies.
-- [ ] Keep sending disabled by default and never let message content grant itself permissions.
+- [ ] Add a separate reply approval workflow.
+- [ ] Introduce a separate outbound MessageSender port only after the browser UI contract is validated.
+- [ ] Begin with explicit user-approved sends; any automatic reply policy must be opt-in, narrowly scoped and audited.

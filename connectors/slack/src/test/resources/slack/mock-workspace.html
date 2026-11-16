@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sphinx Slack DOM fixture</title></head>
+<body>
+  <nav aria-label="Conversations">
+    <a data-sphinx="conversation"
+       data-channel-id="C-MOCK-CHANNEL"
+       data-channel-kind="channel"
+       href="/client/T-MOCK/C-MOCK-CHANNEL">#sphinx-playground</a>
+    <a data-sphinx="conversation"
+       data-channel-id="D-MOCK-DM"
+       data-channel-kind="im"
+       href="/client/T-MOCK/D-MOCK-DM">Alex Example</a>
+  </nav>
+  <main>
+    <header><h1 data-sphinx="conversation-title">#sphinx-playground</h1></header>
+    <section aria-label="Messages">
+      <article data-sphinx="message"
+               data-message-id="1794852000.000100"
+               data-thread-root="1794851900.000100">
+        <div data-sphinx="sender" data-user-id="U-ALICE">
+          <span data-sphinx="sender-name">Alice Example</span>
+        </div>
+        <time data-sphinx="timestamp" datetime="2026-11-16T18:00:00Z"></time>
+        <div data-sphinx="message-text">
+          @here please review the release plan and add your individual feedback today.
+          <a data-sphinx="mention" data-user-id="U-MARIUSZ">@Mariusz</a>
+        </div>
+        <a data-sphinx="permalink" href="https://example.invalid/slack/mock/p1794852000000100">Open message</a>
+        <div data-sphinx="thread-context">
+          Alice: please review the release plan
+          Bob: I will review the deployment section
+        </div>
+        <div data-sphinx="thread">
+          <article data-sphinx="thread-message" data-thread-message-id="1794852050.000100">
+            <div data-sphinx="thread-sender" data-user-id="U-BOB"></div>
+            <span data-sphinx="thread-sender-name">Bob Example</span>
+            <time data-sphinx="thread-timestamp" datetime="2026-11-16T18:00:50Z"></time>
+            <div data-sphinx="thread-text">I will review the deployment section.</div>
+            <a data-sphinx="thread-permalink" href="https://example.invalid/slack/mock/p1794852050000100">Reply</a>
+          </article>
+          <article data-sphinx="thread-message" data-thread-message-id="1794852100.000100">
+            <div data-sphinx="thread-sender" data-user-id="U-CHRIS"></div>
+            <span data-sphinx="thread-sender-name">Chris Example</span>
+            <time data-sphinx="thread-timestamp" datetime="2026-11-16T18:01:40Z"></time>
+            <div data-sphinx="thread-text">I can take the QA checklist.</div>
+            <a data-sphinx="thread-permalink" href="https://example.invalid/slack/mock/p1794852100000100">Reply</a>
+          </article>
+        </div>
+        <div data-sphinx="attachments">
+          <a data-sphinx="attachment" href="https://example.invalid/files/release-plan.pdf">
+            <span data-sphinx="attachment-name">release-plan.pdf</span>
+          </a>
+        </div>
+      </article>
+    </section>
+  </main>
+</body>
+</html>
