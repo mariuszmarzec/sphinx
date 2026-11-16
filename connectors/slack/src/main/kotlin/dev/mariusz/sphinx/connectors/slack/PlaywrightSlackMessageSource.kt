@@ -7,12 +7,11 @@ import com.microsoft.playwright.Playwright
 import dev.mariusz.sphinx.application.MessageSource
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.IncomingMessage
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -146,7 +145,7 @@ class PlaywrightSlackMessageSource(
                 val text = innerText(message, selectors.messageText)
                 if (text.isBlank()) continue
 
-                val senderId = attribute(message, selectors.senderIdSelector, selectors.senderIdAttribute).orEmpty()
+                val senderId = attribute(message, selectors.senderIdSelector, selectors.senderIdAttribute)?.takeIf(String::isNotBlank) ?: continue
                 val senderName = innerText(message, selectors.senderName).ifBlank { "Unknown sender" }
                 val timestampValue = attribute(message, selectors.timestampSelector, selectors.timestampAttribute)
                     ?: continue
