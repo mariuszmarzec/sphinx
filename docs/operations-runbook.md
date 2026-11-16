@@ -23,7 +23,7 @@ Do not copy browser cookies, credentials, local database files, logs or `sphinx.
    ```
 
 2. Copy `config/sphinx.example.json` to the application data directory:
-   - Windows: `%LOCALAPPDATA%\\Sphinx\\sphinx.json`
+   - Windows: `%LOCALAPPDATA%\Sphinx\sphinx.json`
    - Linux/WSL: `~/.local/share/sphinx/sphinx.json`
 
 3. Fill in `slack.workspaceName`, `slack.workspaceUrl`, and `slack.currentUserId`. Inspect the real Slack UI in the dedicated Sphinx Lab workspace and replace every selector placeholder with values verified against that DOM. Do not copy selectors from the mock fixture and assume they match Slack.
@@ -50,11 +50,11 @@ Application data is stored outside the repository:
 
 | Data | Windows | Linux/WSL |
 | --- | --- | --- |
-| Config | `%LOCALAPPDATA%\\Sphinx\\sphinx.json` | `~/.local/share/sphinx/sphinx.json` |
-| Inbox DB | `%LOCALAPPDATA%\\Sphinx\\inbox.db` | `~/.local/share/sphinx/inbox.db` |
-| Browser profile (default) | `%LOCALAPPDATA%\\Sphinx\\slack-browser-profile` | `~/.local/share/sphinx/slack-browser-profile` |
-| Intake/recovery log | `%LOCALAPPDATA%\\Sphinx\\logs\\slack-intake.jsonl` | `~/.local/share/sphinx/logs/slack-intake.jsonl` |
-| Message cursor | `%LOCALAPPDATA%\\Sphinx\\slack-message-cursor.json` | `~/.local/share/sphinx/slack-message-cursor.json` |
+| Config | `%LOCALAPPDATA%\Sphinx\sphinx.json` | `~/.local/share/sphinx/sphinx.json` |
+| Inbox DB | `%LOCALAPPDATA%\Sphinx\inbox.db` | `~/.local/share/sphinx/inbox.db` |
+| Browser profile (default) | `%LOCALAPPDATA%\Sphinx\slack-browser-profile` | `~/.local/share/sphinx/slack-browser-profile` |
+| Intake/recovery log | `%LOCALAPPDATA%\Sphinx\logs\slack-intake.jsonl` | `~/.local/share/sphinx/logs/slack-intake.jsonl` |
+| Message cursor | `%LOCALAPPDATA%\Sphinx\slack-message-cursor.json` | `~/.local/share/sphinx/slack-message-cursor.json` |
 
 The SQLite Inbox deduplicates source messages by source, conversation ID and source message ID. The JSONL log records the full event before Manul is invoked, then records the processing result. If Manul or Todo Local is unavailable, the Inbox item and recovery log remain available for later operator handling.
 
