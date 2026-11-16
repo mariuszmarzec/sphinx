@@ -107,11 +107,29 @@ class ManulPromptAdapter(
         val outcome = runCatching { SlackIntakeOutcome.valueOf(outcomeName.orEmpty()) }.getOrNull()
             ?: return@withContext unavailable("Manul returned an unsupported Slack intake outcome.", output)
 
+        val rootTaskId = resultObject["rootTaskId"]?.jsonPrimitive?.intOrNull
+        val replyTaskId = resultObject["replyTaskId"]?.jsonPrimitive?.intOrNull
+        val reason = resultObject["reason"]?.jsonPrimitive?.contentOrNull
+
+        val resultIsConsistent = when (outcome) {
+            SlackIntakeOutcome.TASK_CREATED -> rootTaskId != null && replyTaskId != null
+            SlackIntakeOutcome.EXISTING_TASK -> rootTaskId != null
+            SlackIntakeOutcome.PARTIAL -> rootTaskId != null
+            SlackIntakeOutcome.IGNORED,
+            SlackIntakeOutcome.TODO_UNAVAILABLE -> true
+        }
+        if (!resultIsConsistent) {
+            return@withContext unavailable(
+                "Manul returned $outcome without the task IDs required by the result contract.",
+                output,
+            )
+        }
+
         SlackIntakeResult(
             outcome = outcome,
-            rootTaskId = resultObject["rootTaskId"]?.jsonPrimitive?.intOrNull,
-            replyTaskId = resultObject["replyTaskId"]?.jsonPrimitive?.intOrNull,
-            reason = resultObject["reason"]?.jsonPrimitive?.contentOrNull,
+            rootTaskId = rootTaskId,
+            replyTaskId = replyTaskId,
+            reason = reason,
             rawResponse = output,
         )
     }
