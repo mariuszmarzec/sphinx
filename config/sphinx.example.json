@@ -1,0 +1,41 @@
+{
+  "slack": {
+    "workspaceName": "YOUR_TEST_OR_WORKSPACE_NAME",
+    "workspaceUrl": "https://app.slack.com/client/YOUR_WORKSPACE_ID",
+    "currentUserId": "YOUR_SLACK_USER_ID",
+    "profileDirectory": "",
+    "pollIntervalMillis": 8000,
+    "maxConversationsPerCycle": 100,
+    "maxMessagesPerConversation": 40,
+    "navigationTimeoutMillis": 12000,
+    "headless": false,
+    "includeDirectMessages": true,
+    "includeGroupDirectMessages": true,
+    "includeHereMentions": true,
+    "selectors": {
+      "conversationItems": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "conversationIdAttribute": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "conversationKindAttribute": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "conversationTitle": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "messageContainers": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "messageIdAttribute": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "messageText": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "senderName": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "senderIdSelector": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "senderIdAttribute": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "timestampSelector": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "timestampAttribute": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "permalinkSelector": null,
+      "threadRootAttribute": null,
+      "threadContextSelector": null,
+      "mentionTargetSelector": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "mentionTargetAttribute": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
+      "attachmentSelector": null,
+      "attachmentNameSelector": null
+    }
+  },
+  "manul": {
+    "shellExecutable": "zsh",
+    "shellCommand": "manul --prompt '' --todo-local --json"
+  }
+}
