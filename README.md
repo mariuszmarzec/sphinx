@@ -78,4 +78,4 @@ The desktop app refreshes the Inbox periodically. The detailed recovery log is s
 
 The Inbox database and JSONL log contain message bodies and discussion context in plaintext. POSIX permissions are restricted where supported; Windows relies on the user's application-data directory ACLs. There is no database/log encryption yet. Do not use the collector for sensitive company content until storage and browser-automation policies have been reviewed.
 
-See docs/architecture.md, docs/roadmap.md, and SECURITY.md.
+See [docs/operations-runbook.md](docs/operations-runbook.md) for setup, recovery and troubleshooting, plus docs/architecture.md, docs/roadmap.md, and SECURITY.md.
