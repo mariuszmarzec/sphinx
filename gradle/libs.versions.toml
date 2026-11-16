@@ -3,10 +3,14 @@ kotlin = "2.4.21"
 compose = "1.12.2"
 coroutines = "1.11.0"
 sqlite = "3.54.1.0"
+playwright = "1.64.0"
+serialization = "1.9.0"
 
 [libraries]
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
+playwright = { module = "com.microsoft.playwright:playwright", version.ref = "playwright" }
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
