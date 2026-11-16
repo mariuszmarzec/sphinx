@@ -103,7 +103,7 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals("release-plan.pdf", channel.attachments.single().name)
 
         val threadReply = snapshots.single { it.messageTs == "1794852100.000100" }
-        assertEquals("U-BOB", threadReply.senderId)
+        assertEquals("U-CHRIS", threadReply.senderId)
         assertEquals(setOf("U-MARIUSZ"), threadReply.mentionedUserIds)
         assertTrue(threadReply.text.contains("@Mariusz"))
         assertEquals("1794851900.000100", threadReply.threadRootTs)
