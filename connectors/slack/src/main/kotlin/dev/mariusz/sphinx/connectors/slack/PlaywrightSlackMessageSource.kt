@@ -17,6 +17,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -30,6 +38,8 @@ data class PlaywrightSlackConfig(
     val currentUserId: String,
     val profileDirectory: Path,
     val selectors: SlackDomSelectors,
+    val cursorFile: Path = profileDirectory.resolveSibling("slack-message-cursor.json"),
+    val maxTrackedMessageIdsPerConversation: Int = 1_000,
     val pollIntervalMillis: Long = 8_000,
     val maxConversationsPerCycle: Int = 100,
     val maxMessagesPerConversation: Int = 40,
@@ -43,6 +53,7 @@ data class PlaywrightSlackConfig(
         require(pollIntervalMillis >= 1_000)
         require(maxConversationsPerCycle > 0)
         require(maxMessagesPerConversation > 0)
+        require(maxTrackedMessageIdsPerConversation >= maxMessagesPerConversation)
         selectors.validate()
     }
 }
@@ -70,10 +81,51 @@ class PlaywrightSlackMessageSource(
     private var page: Page? = null
 
     fun observeSnapshots(): Flow<SlackMessageSnapshot> = flow {
+        val cursor = withContext(browserDispatcher) { loadCursor() }
+        val watcherStartedAt = Instant.now()
+
         while (currentCoroutineContext().isActive) {
             try {
-                val batch = withContext(browserDispatcher) { scanOnce() }
-                batch.forEach { emit(it) }
+                val scan = withContext(browserDispatcher) { scanOnce() }
+                for (conversationId in scan.conversationIds) {
+                    val messages = scan.messages
+                        .asSequence()
+                        .filter { it.conversationId == conversationId }
+                        .sortedBy { it.sentAt }
+                        .toList()
+                    val knownIds = cursor[conversationId]
+                    if (knownIds == null) {
+                        // First observation of an existing conversation establishes
+                        // a baseline. Messages older than watcher start are not sent
+                        // to Manul as a backlog. New conversations discovered later
+                        // still pass messages created after this Sphinx process began.
+                        val baselineIds = messages
+                            .filter { it.sentAt.isBefore(watcherStartedAt) }
+                            .takeLast(config.maxTrackedMessageIdsPerConversation)
+                            .mapTo(linkedSetOf()) { it.messageTs }
+                        cursor[conversationId] = baselineIds
+                        withContext(browserDispatcher) { persistCursor(cursor) }
+                    }
+
+                    val seen = cursor.getValue(conversationId)
+                    val eligible = if (knownIds == null) {
+                        messages.filter { !it.sentAt.isBefore(watcherStartedAt) }
+                    } else {
+                        messages
+                    }
+
+                    for (message in eligible) {
+                        if (message.messageTs in seen) continue
+                        // Flow emission suspends until the downstream intake has
+                        // persisted the Inbox/log record. Only then advance the cursor.
+                        emit(message)
+                        seen += message.messageTs
+                        while (seen.size > config.maxTrackedMessageIdsPerConversation) {
+                            seen.remove(seen.first())
+                        }
+                        withContext(browserDispatcher) { persistCursor(cursor) }
+                    }
+                }
             } catch (error: Exception) {
                 onScanError(error)
             }
@@ -86,7 +138,7 @@ class PlaywrightSlackMessageSource(
         observeSnapshots().collect { emit(mapper.map(it)) }
     }
 
-    private fun scanOnce(): List<SlackMessageSnapshot> {
+    private fun scanOnce(): SlackScanResult {
         val activePage = ensureBrowser()
         val selectors = config.selectors
         val navigation = activePage.locator(selectors.conversationItems)
@@ -197,7 +249,52 @@ class PlaywrightSlackMessageSource(
         // Return the browser to the workspace landing view so the next poll
         // starts from the same navigation surface.
         activePage.navigate(config.workspaceUrl)
-        return collected
+        return SlackScanResult(
+            conversationIds = targets.mapTo(linkedSetOf()) { it.id },
+            messages = collected,
+        )
+    }
+
+    private data class SlackScanResult(
+        val conversationIds: Set<String>,
+        val messages: List<SlackMessageSnapshot>,
+    )
+
+    private fun loadCursor(): MutableMap<String, LinkedHashSet<String>> {
+        if (!Files.isRegularFile(config.cursorFile)) return linkedMapOf()
+        val parsed = Json.parseToJsonElement(config.cursorFile.toFile().readText()).jsonObject
+        return parsed.mapValuesTo(linkedMapOf()) { (_, value) ->
+            value.jsonArray.mapNotNullTo(linkedSetOf()) { it.jsonPrimitive.contentOrNull }
+        }
+    }
+
+    private fun persistCursor(cursor: Map<String, Set<String>>) {
+        val target = config.cursorFile.toAbsolutePath()
+        Files.createDirectories(target.parent)
+        val json = buildJsonObject {
+            cursor.forEach { (conversationId, messageIds) ->
+                put(
+                    conversationId,
+                    JsonArray(messageIds.map(::JsonPrimitive)),
+                )
+            }
+        }.toString()
+        val temporary = target.resolveSibling(target.fileName.toString() + ".tmp")
+        Files.writeString(temporary, json)
+        runCatching {
+            Files.setPosixFilePermissions(target.parent, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+            Files.setPosixFilePermissions(temporary, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+        }
+        try {
+            Files.move(
+                temporary,
+                target,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     private fun ensureBrowser(): Page {
