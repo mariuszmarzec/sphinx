@@ -40,6 +40,10 @@ data class PlaywrightSlackConfig(
     val currentUserId: String,
     val profileDirectory: Path,
     val selectors: SlackDomSelectors,
+    /** Optional synthetic HTML fixture used by deterministic tests/local demos only. */
+    val mockFixturePath: Path? = null,
+    /** Include fixture history on the first scan; never enable this for a live workspace. */
+    val emitExistingMessagesOnFirstScan: Boolean = false,
     val cursorFile: Path = profileDirectory.resolveSibling("slack-message-cursor.json"),
     val maxTrackedMessageIdsPerConversation: Int = 1_000,
     val pollIntervalMillis: Long = 8_000,
@@ -101,17 +105,22 @@ class PlaywrightSlackMessageSource(
                         // a baseline. Messages older than watcher start are not sent
                         // to Manul as a backlog. New conversations discovered later
                         // still pass messages created after this Sphinx process began.
-                        val baselineIds = messages
-                            .filter { it.sentAt.isBefore(watcherStartedAt) }
-                            .takeLast(config.maxTrackedMessageIdsPerConversation)
-                            .mapTo(linkedSetOf()) { it.messageTs }
+                        val baselineIds = if (config.emitExistingMessagesOnFirstScan) {
+                            linkedSetOf()
+                        } else {
+                            messages
+                                .filter { it.sentAt.isBefore(watcherStartedAt) }
+                                .takeLast(config.maxTrackedMessageIdsPerConversation)
+                                .mapTo(linkedSetOf()) { it.messageTs }
+                        }
                         cursor[conversationId] = baselineIds
                         withContext(browserDispatcher) { persistCursor(cursor) }
                     }
 
                     val seen = cursor.getValue(conversationId)
                     val eligible = if (knownIds == null) {
-                        messages.filter { !it.sentAt.isBefore(watcherStartedAt) }
+                        if (config.emitExistingMessagesOnFirstScan) messages
+                        else messages.filter { !it.sentAt.isBefore(watcherStartedAt) }
                     } else {
                         messages
                     }
@@ -145,6 +154,11 @@ class PlaywrightSlackMessageSource(
     private fun scanOnce(): SlackScanResult {
         val activePage = ensureBrowser()
         val selectors = config.selectors
+        config.mockFixturePath?.let { fixture ->
+            require(Files.isRegularFile(fixture)) { "Configured Slack mock fixture does not exist: $fixture" }
+            activePage.setContent(Files.readString(fixture))
+        }
+
         val navigation = activePage.locator(selectors.conversationItems)
         val navigationCount = navigation.count()
         if (navigationCount == 0) {
@@ -165,7 +179,11 @@ class PlaywrightSlackMessageSource(
             for (index in 0 until limit) {
                 val item = navigation.nth(index)
                 val href = item.getAttribute("href")?.takeIf(String::isNotBlank) ?: continue
-                val id = item.getAttribute(selectors.conversationIdAttribute)?.takeIf(String::isNotBlank) ?: continue
+                val resolvedUrl = URI(config.workspaceUrl).resolve(href)
+                val id = item.getAttribute(selectors.conversationIdAttribute)
+                    ?.takeIf(String::isNotBlank)
+                    ?: resolvedUrl.path.substringAfterLast('/').takeIf(String::isNotBlank)
+                    ?: continue
                 val kindText = item.getAttribute(selectors.conversationKindAttribute)?.takeIf(String::isNotBlank) ?: continue
                 val name = runCatching { item.innerText().trim() }.getOrDefault(id)
                 add(
@@ -173,7 +191,7 @@ class PlaywrightSlackMessageSource(
                         id = id,
                         name = name,
                         kind = parseConversationKind(kindText),
-                        url = URI(config.workspaceUrl).resolve(href).toString(),
+                        url = resolvedUrl.toString(),
                     ),
                 )
             }
@@ -181,14 +199,27 @@ class PlaywrightSlackMessageSource(
 
         val collected = ArrayList<SlackMessageSnapshot>()
         for (target in targets.distinctBy { it.id }) {
-            activePage.navigate(target.url)
+            if (config.mockFixturePath == null) activePage.navigate(target.url)
             activePage.setDefaultTimeout(config.navigationTimeoutMillis)
-            val containers = activePage.locator(selectors.messageContainers)
-            val count = containers.count()
+            val allContainers = activePage.locator(selectors.messageContainers)
+            val containers = buildList {
+                for (index in 0 until allContainers.count()) {
+                    val candidate = allContainers.nth(index)
+                    val conversationAttribute = selectors.messageConversationIdAttribute
+                    if (conversationAttribute == null ||
+                        candidate.getAttribute(conversationAttribute) == target.id
+                    ) {
+                        add(candidate)
+                    }
+                }
+            }
+            val count = containers.size
             if (count == 0) continue
 
             val title = activePage.locator(selectors.conversationTitle)
-            val conversationName = if (title.count() > 0) {
+            val conversationName = if (config.mockFixturePath != null) {
+                target.name
+            } else if (title.count() > 0) {
                 runCatching { title.first().innerText().trim() }.getOrDefault(target.name).ifBlank { target.name }
             } else {
                 target.name
@@ -196,7 +227,7 @@ class PlaywrightSlackMessageSource(
 
             val startIndex = maxOf(0, count - config.maxMessagesPerConversation)
             for (index in startIndex until count) {
-                val message = containers.nth(index)
+                val message = containers[index]
                 val messageId = message.getAttribute(selectors.messageIdAttribute)?.takeIf(String::isNotBlank) ?: continue
                 val text = innerText(message, selectors.messageText)
                 if (text.isBlank()) continue
@@ -234,7 +265,7 @@ class PlaywrightSlackMessageSource(
                     else -> emptyList()
                 }
 
-                collected += SlackMessageSnapshot(
+                val rootSnapshot = SlackMessageSnapshot(
                     workspaceName = config.workspaceName,
                     workspaceUrl = config.workspaceUrl,
                     conversationId = target.id,
@@ -255,12 +286,50 @@ class PlaywrightSlackMessageSource(
                     hasHereMention = HERE_MENTION.containsMatchIn(text),
                     attachments = attachments,
                 )
+                collected += rootSnapshot
+
+                // A thread reply is a message in its own right. Emit it with
+                // its own timestamp/ID so a new @mention in an old thread is
+                // not hidden behind an already-seen root message ID.
+                for (reply in renderedThreadMessages) {
+                    val replyId = reply.messageId?.takeIf(String::isNotBlank) ?: continue
+                    if (replyId == messageId) continue
+                    val replySenderId = reply.senderId?.takeIf(String::isNotBlank) ?: continue
+                    val replySentAt = reply.sentAt?.let(::parseSlackTimestamp) ?: continue
+                    val replyName = reply.senderName?.takeIf(String::isNotBlank) ?: "Unknown sender"
+                    val replyContext = buildString {
+                        append("Parent message: ")
+                        append(text)
+                        if (threadMessages.isNotEmpty()) {
+                            append("\\nThread replies:")
+                            threadMessages.forEach { threadMessage ->
+                                append("\\n")
+                                append(threadMessage.senderName ?: threadMessage.senderId ?: "Unknown sender")
+                                append(": ")
+                                append(threadMessage.text)
+                            }
+                        }
+                    }
+                    collected += rootSnapshot.copy(
+                        messageTs = replyId,
+                        senderId = replySenderId,
+                        senderDisplayName = replyName,
+                        text = reply.text,
+                        sentAt = replySentAt,
+                        permalink = reply.permalink ?: permalink,
+                        threadRootTs = threadRoot ?: messageId,
+                        threadContextText = replyContext,
+                        mentionedUserIds = reply.mentionedUserIds,
+                        hasHereMention = reply.hasHereMention,
+                        attachments = reply.attachments,
+                    )
+                }
             }
         }
 
         // Return the browser to the workspace landing view so the next poll
         // starts from the same navigation surface.
-        activePage.navigate(config.workspaceUrl)
+        if (config.mockFixturePath == null) activePage.navigate(config.workspaceUrl)
         return SlackScanResult(
             conversationIds = targets.mapTo(linkedSetOf()) { it.id },
             messages = collected,
@@ -320,7 +389,7 @@ class PlaywrightSlackMessageSource(
         val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
         val activePage = browserContext.pages().firstOrNull() ?: browserContext.newPage()
         activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
-        activePage.navigate(config.workspaceUrl)
+        if (config.mockFixturePath == null) activePage.navigate(config.workspaceUrl)
 
         playwright = pw
         context = browserContext
@@ -394,6 +463,13 @@ class PlaywrightSlackMessageSource(
                         sentAt = attribute(item, timestampSelector, timestampAttribute),
                         text = text,
                         permalink = selectors.threadMessagePermalinkSelector?.let { href(item, it) },
+                        mentionedUserIds = selectorAttributeValues(
+                            item,
+                            selectors.mentionTargetSelector,
+                            selectors.mentionTargetAttribute,
+                        ),
+                        hasHereMention = HERE_MENTION.containsMatchIn(text),
+                        attachments = readAttachments(item, selectors),
                     ),
                 )
             }

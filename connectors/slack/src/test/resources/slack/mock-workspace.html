@@ -16,6 +16,7 @@
     <header><h1 data-sphinx="conversation-title">#sphinx-playground</h1></header>
     <section aria-label="Messages">
       <article data-sphinx="message"
+               data-conversation-id="C-MOCK-CHANNEL"
                data-message-id="1794852000.000100"
                data-thread-root="1794851900.000100">
         <div data-sphinx="sender" data-user-id="U-ALICE">
@@ -43,7 +44,7 @@
             <div data-sphinx="thread-sender" data-user-id="U-CHRIS"></div>
             <span data-sphinx="thread-sender-name">Chris Example</span>
             <time data-sphinx="thread-timestamp" datetime="2026-11-16T18:01:40Z"></time>
-            <div data-sphinx="thread-text">I can take the QA checklist.</div>
+            <div data-sphinx="thread-text">I can take the QA checklist. <a data-sphinx="mention" data-user-id="U-MARIUSZ">@Mariusz, please verify the deployment note.</a></div>
             <a data-sphinx="thread-permalink" href="https://example.invalid/slack/mock/p1794852100000100">Reply</a>
           </article>
         </div>
@@ -52,6 +53,16 @@
             <span data-sphinx="attachment-name">release-plan.pdf</span>
           </a>
         </div>
+      </article>
+      <article data-sphinx="message"
+               data-conversation-id="D-MOCK-DM"
+               data-message-id="1794852200.000100">
+        <div data-sphinx="sender" data-user-id="U-ALEX">
+          <span data-sphinx="sender-name">Alex Example</span>
+        </div>
+        <time data-sphinx="timestamp" datetime="2026-11-16T18:03:20Z"></time>
+        <div data-sphinx="message-text">Could you take a look at the API migration plan?</div>
+        <a data-sphinx="permalink" href="https://example.invalid/slack/mock/dm/p1794852200000100">Open DM</a>
       </article>
     </section>
   </main>

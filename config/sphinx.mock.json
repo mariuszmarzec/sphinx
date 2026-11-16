@@ -1,0 +1,48 @@
+{
+  "slack": {
+    "workspaceName": "Sphinx Mock Workspace",
+    "workspaceUrl": "https://mock.invalid/client/T-MOCK",
+    "currentUserId": "U-MARIUSZ",
+    "mockFixturePath": "./connectors/slack/src/test/resources/slack/mock-workspace.html",
+    "emitExistingMessagesOnFirstScan": true,
+    "pollIntervalMillis": 60000,
+    "maxConversationsPerCycle": 100,
+    "maxMessagesPerConversation": 40,
+    "headless": true,
+    "selectors": {
+      "conversationItems": "[data-sphinx='conversation']",
+      "conversationIdAttribute": "data-channel-id",
+      "conversationKindAttribute": "data-channel-kind",
+      "conversationTitle": "[data-sphinx='conversation-title']",
+      "messageContainers": "[data-sphinx='message']",
+      "messageIdAttribute": "data-message-id",
+      "messageConversationIdAttribute": "data-conversation-id",
+      "messageText": "[data-sphinx='message-text']",
+      "senderName": "[data-sphinx='sender-name']",
+      "senderIdSelector": "[data-sphinx='sender']",
+      "senderIdAttribute": "data-user-id",
+      "timestampSelector": "[data-sphinx='timestamp']",
+      "timestampAttribute": "datetime",
+      "permalinkSelector": "[data-sphinx='permalink']",
+      "threadRootAttribute": "data-thread-root",
+      "threadContextSelector": "[data-sphinx='thread-context']",
+      "threadMessageContainers": "[data-sphinx='thread-message']",
+      "threadMessageIdAttribute": "data-thread-message-id",
+      "threadMessageSenderIdSelector": "[data-sphinx='thread-sender']",
+      "threadMessageSenderIdAttribute": "data-user-id",
+      "threadMessageSenderNameSelector": "[data-sphinx='thread-sender-name']",
+      "threadMessageTimestampSelector": "[data-sphinx='thread-timestamp']",
+      "threadMessageTimestampAttribute": "datetime",
+      "threadMessageTextSelector": "[data-sphinx='thread-text']",
+      "threadMessagePermalinkSelector": "[data-sphinx='thread-permalink']",
+      "mentionTargetSelector": "[data-sphinx='mention']",
+      "mentionTargetAttribute": "data-user-id",
+      "attachmentSelector": "[data-sphinx='attachment']",
+      "attachmentNameSelector": "[data-sphinx='attachment-name']"
+    }
+  },
+  "manul": {
+    "shellExecutable": "zsh",
+    "shellCommand": "manul --prompt '' --todo-local --json"
+  }
+}

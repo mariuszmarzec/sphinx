@@ -8,6 +8,7 @@ data class SlackDomSelectors(
     val conversationTitle: String,
     val messageContainers: String,
     val messageIdAttribute: String,
+    val messageConversationIdAttribute: String? = null,
     val messageText: String,
     val senderName: String,
     val senderIdSelector: String,

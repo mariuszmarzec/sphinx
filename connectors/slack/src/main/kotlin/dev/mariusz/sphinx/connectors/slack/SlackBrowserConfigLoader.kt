@@ -45,6 +45,7 @@ object SlackBrowserConfigLoader {
             conversationTitle = requiredString(selectorsJson, "conversationTitle"),
             messageContainers = requiredString(selectorsJson, "messageContainers"),
             messageIdAttribute = requiredString(selectorsJson, "messageIdAttribute"),
+            messageConversationIdAttribute = optionalString(selectorsJson, "messageConversationIdAttribute"),
             messageText = requiredString(selectorsJson, "messageText"),
             senderName = requiredString(selectorsJson, "senderName"),
             senderIdSelector = requiredString(selectorsJson, "senderIdSelector"),
@@ -77,6 +78,8 @@ object SlackBrowserConfigLoader {
                 profileDirectory = optionalString(slack, "profileDirectory")?.let { Path.of(it) }
                     ?: defaultProfileDirectory,
                 selectors = selectors,
+                mockFixturePath = optionalString(slack, "mockFixturePath")?.let { Path.of(it) },
+                emitExistingMessagesOnFirstScan = optionalBoolean(slack, "emitExistingMessagesOnFirstScan", false),
                 pollIntervalMillis = optionalLong(slack, "pollIntervalMillis", 8_000),
                 maxConversationsPerCycle = optionalLong(slack, "maxConversationsPerCycle", 100).toInt(),
                 maxMessagesPerConversation = optionalLong(slack, "maxMessagesPerConversation", 40).toInt(),
