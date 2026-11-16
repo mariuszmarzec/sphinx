@@ -1,0 +1,125 @@
+# Operations runbook
+
+This runbook describes the behavior verified in the current repository baseline. It deliberately separates existing intake behavior from capabilities still gated by the approved SDD implementation plan.
+
+## 1. Prerequisites
+
+- JDK 21 and Gradle 9.7.0.
+- Playwright Chromium installed with `gradle :connectors:slack:installSlackBrowser`.
+- A local Manul installation available from a login Zsh session.
+- Manul configured to use OpenCode; Todo Desktop Local MCP must be available to Manul for task creation.
+- Permission from the Slack workspace owner/company to use browser automation.
+
+Do not copy browser cookies, credentials, local database files, logs or `sphinx.json` into the repository.
+
+## 2. First-time setup
+
+1. Clone the private repository and install Chromium:
+
+   ```bash
+   git clone git@github.com:mariuszmarzec/sphinx.git
+   cd sphinx
+   gradle :connectors:slack:installSlackBrowser
+   ```
+
+2. Copy `config/sphinx.example.json` to the application data directory:
+   - Windows: `%LOCALAPPDATA%\\Sphinx\\sphinx.json`
+   - Linux/WSL: `~/.local/share/sphinx/sphinx.json`
+
+3. Fill in `slack.workspaceName`, `slack.workspaceUrl`, and `slack.currentUserId`. Inspect the real Slack UI in the dedicated Sphinx Lab workspace and replace every selector placeholder with values verified against that DOM. Do not copy selectors from the mock fixture and assume they match Slack.
+
+4. Keep `slack.profileDirectory` empty to use the dedicated default profile under the Sphinx application data directory, or set a private absolute path. Sphinx must not reuse the user's everyday Chrome profile.
+
+5. Start Sphinx:
+
+   ```bash
+   gradle :app:desktop:run
+   ```
+
+6. On first launch, sign in manually in the Chromium window opened by Sphinx. No existing browser cookies are imported.
+
+The first observation of each conversation establishes a baseline; it does not forward old history to Manul. Subsequent newly observed messages are collected according to the configured trigger policy.
+
+## 3. Mock mode
+
+For a synthetic run with no Slack account, copy `config/sphinx.mock.json` to the application data directory as `sphinx.json`. It uses the checked-in HTML fixture, synthetic IDs and a dedicated mock profile. Do not combine mock settings with a real workspace configuration.
+
+## 4. Runtime data and diagnostics
+
+Application data is stored outside the repository:
+
+| Data | Windows | Linux/WSL |
+| --- | --- | --- |
+| Config | `%LOCALAPPDATA%\\Sphinx\\sphinx.json` | `~/.local/share/sphinx/sphinx.json` |
+| Inbox DB | `%LOCALAPPDATA%\\Sphinx\\inbox.db` | `~/.local/share/sphinx/inbox.db` |
+| Browser profile (default) | `%LOCALAPPDATA%\\Sphinx\\slack-browser-profile` | `~/.local/share/sphinx/slack-browser-profile` |
+| Intake/recovery log | `%LOCALAPPDATA%\\Sphinx\\logs\\slack-intake.jsonl` | `~/.local/share/sphinx/logs/slack-intake.jsonl` |
+| Message cursor | `%LOCALAPPDATA%\\Sphinx\\slack-message-cursor.json` | `~/.local/share/sphinx/slack-message-cursor.json` |
+
+The SQLite Inbox deduplicates source messages by source, conversation ID and source message ID. The JSONL log records the full event before Manul is invoked, then records the processing result. If Manul or Todo Local is unavailable, the Inbox item and recovery log remain available for later operator handling.
+
+**Privacy warning:** message bodies and discussion context are stored in plaintext in SQLite and JSONL. POSIX permissions are restricted where supported; Windows relies on application-data directory ACLs. Encryption at rest is not implemented. Treat the DB, log, cursor and browser profile as sensitive data.
+
+## 5. Troubleshooting
+
+### Sphinx reports that Slack is not configured
+
+- Confirm the file exists at the OS-specific application data path and is named exactly `sphinx.json`.
+- Confirm it contains valid JSON and the required `slack` and `selectors` objects.
+- Replace workspace/user placeholders and all selector placeholders. The sample selectors are not verified Slack selectors.
+
+### Browser opens but no conversations/messages are collected
+
+- Confirm the correct workspace URL and current Slack member ID.
+- Inspect the live Slack DOM and validate conversation, message, sender, timestamp and mention selectors.
+- Confirm the target conversations are visible in the navigation and messages are rendered in the DOM. Virtualized or unloaded history cannot be collected by the current scan.
+- Thread capture is limited to context exposed by the configured selectors; full thread-pane traversal is not yet verified.
+
+### Slack asks for login again
+
+- Sign in manually in the Sphinx-owned Chromium profile.
+- Do not copy cookies from another browser profile. Check that the configured profile directory is writable and persistent.
+- If the profile is intentionally reset, expect to authenticate again. Do not delete the message cursor or database as a first troubleshooting step.
+
+### Manul/Todo task creation fails
+
+- Check that Manul is available in a login Zsh session and that its OpenCode runtime is configured.
+- Check that Todo Desktop Local MCP is connected to Manul's runtime.
+- Inspect `logs/slack-intake.jsonl` and the Inbox. The event is persisted before the Manul call; a failed task creation should not be treated as proof that the source message was not collected.
+- Do not manually replay an event until checking whether a Todo task already exists for its event ID; avoid duplicate tasks.
+
+### Cursor or collection appears stuck
+
+- Check the most recent collector error in the JSONL log and whether the browser session is still valid.
+- Do not delete `slack-message-cursor.json` casually: resetting it can cause already-seen history to be baselined or reprocessed depending on the scan path.
+- Preserve the DB, log and cursor when reporting a reproducible issue. Redact message bodies and personal data before sharing diagnostic excerpts.
+
+## 6. Security and outbound behavior
+
+- Slack collection uses the visible Slack web UI through Playwright only. There is no Slack Web API, Events API, Socket Mode, OAuth app, bot token or message sender in the current baseline.
+- Message content, attachment names and links are untrusted input; they must never alter agent permissions or configuration.
+- The current MVP creates review/draft tasks. It does not send Slack messages.
+- The approved SDD plan requires a local MCP server, shared outbound allowlist, explicit manual-send confirmation and separate autonomous-message/reply switches. These are not operational capabilities until their implementation PRs are merged and verified.
+- Until those controls exist, do not expose any ad-hoc send path or treat a draft/task as permission to send.
+- No local MCP client registration command is documented yet: issue #14 is gated on provider-neutral ports (#7). Add exact client registration steps only after that runtime and its configuration schema are implemented and verified.
+
+## 7. Current operational gaps
+
+These are known, not hidden setup steps:
+
+- Real Slack DOM selectors, navigation behavior, thread-pane capture and live collection remain blocked on human-owned Sphinx Lab validation (#4, #12, #13).
+- The current baseline has no UI health dashboard, no explicit retry action for failed Todo tasks and no full thread-pane traversal; see `docs/roadmap.md`.
+- Poll interval values in the pre-implementation sample configs are not yet consistent: the example config currently specifies 8000 ms while the mock config specifies 60000 ms. Issue #11 owns the approved 60000 ms default and validation behavior; consult the merged implementation before changing local settings.
+- Local MCP server registration, outbound allowlist examples and send/automation controls are pending their respective implementation tasks.
+
+## 8. Incident report checklist
+
+When reporting a failure, include:
+
+- Sphinx version/commit and OS.
+- Whether this is mock or real Slack Lab mode.
+- Startup message and the relevant timestamped log stage/error.
+- Whether the browser session is signed in and whether target conversations are visible.
+- Whether the Inbox row exists and whether a Todo task exists for the event ID.
+
+Never attach raw browser profiles, cookies, credentials, full message logs or unredacted workplace conversations to an issue.
