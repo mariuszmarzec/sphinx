@@ -179,7 +179,11 @@ class PlaywrightSlackMessageSource(
             for (index in 0 until limit) {
                 val item = navigation.nth(index)
                 val href = item.getAttribute("href")?.takeIf(String::isNotBlank) ?: continue
-                val id = item.getAttribute(selectors.conversationIdAttribute)?.takeIf(String::isNotBlank) ?: continue
+                val resolvedUrl = URI(config.workspaceUrl).resolve(href)
+                val id = item.getAttribute(selectors.conversationIdAttribute)
+                    ?.takeIf(String::isNotBlank)
+                    ?: resolvedUrl.path.substringAfterLast('/').takeIf(String::isNotBlank)
+                    ?: continue
                 val kindText = item.getAttribute(selectors.conversationKindAttribute)?.takeIf(String::isNotBlank) ?: continue
                 val name = runCatching { item.innerText().trim() }.getOrDefault(id)
                 add(
@@ -187,7 +191,7 @@ class PlaywrightSlackMessageSource(
                         id = id,
                         name = name,
                         kind = parseConversationKind(kindText),
-                        url = URI(config.workspaceUrl).resolve(href).toString(),
+                        url = resolvedUrl.toString(),
                     ),
                 )
             }
