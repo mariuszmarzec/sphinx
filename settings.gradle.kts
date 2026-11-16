@@ -20,5 +20,6 @@ include(
     ":connectors:slack",
     ":infrastructure:sqlite",
     ":infrastructure:manul",
+    ":infrastructure:logging",
     ":app:desktop",
 )
