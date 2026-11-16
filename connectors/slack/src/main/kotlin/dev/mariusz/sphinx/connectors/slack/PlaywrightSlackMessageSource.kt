@@ -265,7 +265,7 @@ class PlaywrightSlackMessageSource(
                     else -> emptyList()
                 }
 
-                collected += SlackMessageSnapshot(
+                val rootSnapshot = SlackMessageSnapshot(
                     workspaceName = config.workspaceName,
                     workspaceUrl = config.workspaceUrl,
                     conversationId = target.id,
@@ -286,6 +286,44 @@ class PlaywrightSlackMessageSource(
                     hasHereMention = HERE_MENTION.containsMatchIn(text),
                     attachments = attachments,
                 )
+                collected += rootSnapshot
+
+                // A thread reply is a message in its own right. Emit it with
+                // its own timestamp/ID so a new @mention in an old thread is
+                // not hidden behind an already-seen root message ID.
+                for (reply in renderedThreadMessages) {
+                    val replyId = reply.messageId?.takeIf(String::isNotBlank) ?: continue
+                    if (replyId == messageId) continue
+                    val replySenderId = reply.senderId?.takeIf(String::isNotBlank) ?: continue
+                    val replySentAt = reply.sentAt?.let(::parseSlackTimestamp) ?: continue
+                    val replyName = reply.senderName?.takeIf(String::isNotBlank) ?: "Unknown sender"
+                    val replyContext = buildString {
+                        append("Parent message: ")
+                        append(text)
+                        if (threadMessages.isNotEmpty()) {
+                            append("\\nThread replies:")
+                            threadMessages.forEach { threadMessage ->
+                                append("\\n")
+                                append(threadMessage.senderName ?: threadMessage.senderId ?: "Unknown sender")
+                                append(": ")
+                                append(threadMessage.text)
+                            }
+                        }
+                    }
+                    collected += rootSnapshot.copy(
+                        messageTs = replyId,
+                        senderId = replySenderId,
+                        senderDisplayName = replyName,
+                        text = reply.text,
+                        sentAt = replySentAt,
+                        permalink = reply.permalink ?: permalink,
+                        threadRootTs = threadRoot ?: messageId,
+                        threadContextText = replyContext,
+                        mentionedUserIds = reply.mentionedUserIds,
+                        hasHereMention = reply.hasHereMention,
+                        attachments = reply.attachments,
+                    )
+                }
             }
         }
 
@@ -425,6 +463,13 @@ class PlaywrightSlackMessageSource(
                         sentAt = attribute(item, timestampSelector, timestampAttribute),
                         text = text,
                         permalink = selectors.threadMessagePermalinkSelector?.let { href(item, it) },
+                        mentionedUserIds = selectorAttributeValues(
+                            item,
+                            selectors.mentionTargetSelector,
+                            selectors.mentionTargetAttribute,
+                        ),
+                        hasHereMention = HERE_MENTION.containsMatchIn(text),
+                        attachments = readAttachments(item, selectors),
                     ),
                 )
             }
