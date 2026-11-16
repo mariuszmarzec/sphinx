@@ -37,35 +37,46 @@ class SlackIntakeService(
         val incoming = mapper.map(message)
 
         if (!inboxRepository.addIncomingMessage(incoming)) {
+            runCatching {
+                eventLogger.append(
+                    IntakeLogRecord(
+                        occurredAt = clock.instant(),
+                        eventId = eventId,
+                        stage = "DUPLICATE_SKIPPED",
+                        eventJson = eventJson,
+                    ),
+                )
+            }
+            return null
+        }
+
+        // Persist the full message before calling Manul. If the log filesystem
+        // is unavailable, the Inbox row remains the durable fallback and the
+        // Manul attempt must still proceed rather than dropping this event.
+        var logFailure: String? = null
+        runCatching {
             eventLogger.append(
                 IntakeLogRecord(
                     occurredAt = clock.instant(),
                     eventId = eventId,
-                    stage = "DUPLICATE_SKIPPED",
+                    stage = "RECEIVED",
                     eventJson = eventJson,
                 ),
             )
-            return null
+        }.onFailure {
+            logFailure = "Intake log write failed: ${it.message ?: it::class.simpleName}"
         }
 
-        // Persist the full message before calling Manul. This is the guaranteed
-        // recovery record if the Todo Local MCP is missing or disconnected.
-        eventLogger.append(
-            IntakeLogRecord(
-                occurredAt = clock.instant(),
-                eventId = eventId,
-                stage = "RECEIVED",
-                eventJson = eventJson,
-            ),
-        )
-
-        val result = try {
+        var result = try {
             taskProcessor.process(eventJson)
         } catch (error: Exception) {
             SlackIntakeResult(
                 outcome = SlackIntakeOutcome.TODO_UNAVAILABLE,
                 reason = error.message ?: error::class.simpleName ?: "Manul execution failed",
             )
+        }
+        if (logFailure != null) {
+            result = result.copy(reason = listOfNotNull(result.reason, logFailure, "Original message is retained in the local Inbox database.").joinToString("; "))
         }
 
         val resultJson = buildJsonObject {
@@ -75,22 +86,28 @@ class SlackIntakeService(
             put("reason", result.reason?.let(::JsonPrimitive) ?: JsonNull)
         }.toString()
 
-        eventLogger.append(
-            IntakeLogRecord(
-                occurredAt = clock.instant(),
-                eventId = eventId,
-                stage = when (result.outcome) {
-                    SlackIntakeOutcome.TASK_CREATED -> "TODO_TASKS_CREATED"
-                    SlackIntakeOutcome.EXISTING_TASK -> "TODO_TASK_ALREADY_EXISTS"
-                    SlackIntakeOutcome.IGNORED -> "MANUL_IGNORED"
-                    SlackIntakeOutcome.PARTIAL -> "TODO_PARTIAL"
-                    SlackIntakeOutcome.TODO_UNAVAILABLE -> "TODO_UNAVAILABLE_FALLBACK_LOGGED"
-                },
-                eventJson = eventJson,
-                resultJson = resultJson,
-                error = result.reason,
-            ),
-        )
+        runCatching {
+            eventLogger.append(
+                IntakeLogRecord(
+                    occurredAt = clock.instant(),
+                    eventId = eventId,
+                    stage = when (result.outcome) {
+                        SlackIntakeOutcome.TASK_CREATED -> "TODO_TASKS_CREATED"
+                        SlackIntakeOutcome.EXISTING_TASK -> "TODO_TASK_ALREADY_EXISTS"
+                        SlackIntakeOutcome.IGNORED -> "MANUL_IGNORED"
+                        SlackIntakeOutcome.PARTIAL -> "TODO_PARTIAL"
+                        SlackIntakeOutcome.TODO_UNAVAILABLE -> "TODO_UNAVAILABLE_FALLBACK_LOGGED"
+                    },
+                    eventJson = eventJson,
+                    resultJson = resultJson,
+                    error = result.reason,
+                ),
+            )
+        }.onFailure {
+            result = result.copy(
+                reason = listOfNotNull(result.reason, "Result log write failed: ${it.message ?: it::class.simpleName}").joinToString("; "),
+            )
+        }
         return result
     }
 
