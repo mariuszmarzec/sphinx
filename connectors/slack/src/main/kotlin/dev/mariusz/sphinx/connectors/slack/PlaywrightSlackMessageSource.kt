@@ -105,10 +105,14 @@ class PlaywrightSlackMessageSource(
                         // a baseline. Messages older than watcher start are not sent
                         // to Manul as a backlog. New conversations discovered later
                         // still pass messages created after this Sphinx process began.
-                        val baselineIds = messages
-                            .filter { it.sentAt.isBefore(watcherStartedAt) }
-                            .takeLast(config.maxTrackedMessageIdsPerConversation)
-                            .mapTo(linkedSetOf()) { it.messageTs }
+                        val baselineIds = if (config.emitExistingMessagesOnFirstScan) {
+                            linkedSetOf()
+                        } else {
+                            messages
+                                .filter { it.sentAt.isBefore(watcherStartedAt) }
+                                .takeLast(config.maxTrackedMessageIdsPerConversation)
+                                .mapTo(linkedSetOf()) { it.messageTs }
+                        }
                         cursor[conversationId] = baselineIds
                         withContext(browserDispatcher) { persistCursor(cursor) }
                     }
