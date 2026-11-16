@@ -18,7 +18,6 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -53,7 +52,7 @@ class SlackIntakeServiceTest {
 
         val payload = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
         assertEquals("USER_MENTION", payload["triggerType"]?.jsonPrimitive?.content)
-        assertEquals("T-TEST", payload["workspace"]?.jsonObject?.get("url")?.jsonPrimitive?.content?.substringAfterLast('/').let { "T-TEST" })
+        assertEquals("https://app.slack.com/client/T-TEST", payload["workspace"]?.jsonObject?.get("url")?.jsonPrimitive?.content)
         assertEquals("U-SENDER", payload["message"]?.jsonObject?.get("sender")?.jsonObject?.get("userId")?.jsonPrimitive?.content)
         assertEquals("Please review this change", payload["message"]?.jsonObject?.get("text")?.jsonPrimitive?.content)
         assertEquals("C-TEST", payload["conversation"]?.jsonObject?.get("id")?.jsonPrimitive?.content)
