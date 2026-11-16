@@ -1,0 +1,84 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.contentOrNull
+import java.nio.file.Path
+
+data class LoadedSlackSettings(
+    val browser: PlaywrightSlackConfig,
+    val intake: SlackIntakeSettings,
+)
+
+object SlackBrowserConfigLoader {
+    fun load(file: Path, defaultProfileDirectory: Path): LoadedSlackSettings {
+        val root = Json.parseToJsonElement(file.toFile().readText()).jsonObject
+        val slack = root.requiredObject("slack")
+        val selectorsJson = slack.requiredObject("selectors")
+
+        fun requiredString(source: JsonObject, key: String): String =
+            source[key]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+                ?: throw IllegalArgumentException("Missing required config value: $key")
+
+        fun optionalString(source: JsonObject, key: String): String? =
+            source[key]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+
+        fun optionalBoolean(source: JsonObject, key: String, default: Boolean): Boolean =
+            source[key]?.jsonPrimitive?.booleanOrNull ?: default
+
+        fun optionalLong(source: JsonObject, key: String, default: Long): Long =
+            source[key]?.jsonPrimitive?.longOrNull ?: default
+
+        val currentUserId = requiredString(slack, "currentUserId")
+        val selectors = SlackDomSelectors(
+            conversationItems = requiredString(selectorsJson, "conversationItems"),
+            conversationIdAttribute = requiredString(selectorsJson, "conversationIdAttribute"),
+            conversationKindAttribute = requiredString(selectorsJson, "conversationKindAttribute"),
+            conversationTitle = requiredString(selectorsJson, "conversationTitle"),
+            messageContainers = requiredString(selectorsJson, "messageContainers"),
+            messageIdAttribute = requiredString(selectorsJson, "messageIdAttribute"),
+            messageText = requiredString(selectorsJson, "messageText"),
+            senderName = requiredString(selectorsJson, "senderName"),
+            senderIdSelector = requiredString(selectorsJson, "senderIdSelector"),
+            senderIdAttribute = requiredString(selectorsJson, "senderIdAttribute"),
+            timestampSelector = requiredString(selectorsJson, "timestampSelector"),
+            timestampAttribute = requiredString(selectorsJson, "timestampAttribute"),
+            permalinkSelector = optionalString(selectorsJson, "permalinkSelector"),
+            threadRootAttribute = optionalString(selectorsJson, "threadRootAttribute"),
+            threadContextSelector = optionalString(selectorsJson, "threadContextSelector"),
+            mentionTargetSelector = optionalString(selectorsJson, "mentionTargetSelector"),
+            mentionTargetAttribute = optionalString(selectorsJson, "mentionTargetAttribute"),
+            attachmentSelector = optionalString(selectorsJson, "attachmentSelector"),
+            attachmentNameSelector = optionalString(selectorsJson, "attachmentNameSelector"),
+        )
+
+        return LoadedSlackSettings(
+            browser = PlaywrightSlackConfig(
+                workspaceName = requiredString(slack, "workspaceName"),
+                workspaceUrl = requiredString(slack, "workspaceUrl"),
+                currentUserId = currentUserId,
+                profileDirectory = optionalString(slack, "profileDirectory")?.let(Path::of)
+                    ?: defaultProfileDirectory,
+                selectors = selectors,
+                pollIntervalMillis = optionalLong(slack, "pollIntervalMillis", 8_000),
+                maxConversationsPerCycle = optionalLong(slack, "maxConversationsPerCycle", 100).toInt(),
+                maxMessagesPerConversation = optionalLong(slack, "maxMessagesPerConversation", 40).toInt(),
+                navigationTimeoutMillis = optionalLong(slack, "navigationTimeoutMillis", 12_000).toDouble(),
+                headless = optionalBoolean(slack, "headless", false),
+            ),
+            intake = SlackIntakeSettings(
+                currentUserId = currentUserId,
+                includeDirectMessages = optionalBoolean(slack, "includeDirectMessages", true),
+                includeGroupDirectMessages = optionalBoolean(slack, "includeGroupDirectMessages", true),
+                includeHereMentions = optionalBoolean(slack, "includeHereMentions", true),
+            ),
+        )
+    }
+
+    private fun JsonObject.requiredObject(key: String): JsonObject =
+        this[key]?.jsonObject ?: throw IllegalArgumentException("Missing JSON object: $key")
+}
