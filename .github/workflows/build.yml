@@ -20,4 +20,4 @@ jobs:
         with:
           gradle-version: '9.7.0'
       - name: Assemble
-        run: gradle assemble
+        run: gradle check assemble
