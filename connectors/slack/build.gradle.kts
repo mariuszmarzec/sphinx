@@ -33,22 +33,22 @@ tasks.register<JavaExec>("captureSlackUiInventory") {
 
     doFirst {
         val cliArgs = mutableListOf<String>()
-        providers.gradleProperty("slackWorkspaceUrl").orNull?.let {
+        project.providers.gradleProperty("slackWorkspaceUrl").orNull?.let {
             cliArgs += listOf("--workspace-url", it)
         }
-        providers.gradleProperty("slackWorkspaceId").orNull?.let {
+        project.providers.gradleProperty("slackWorkspaceId").orNull?.let {
             cliArgs += listOf("--workspace-id", it)
         }
-        providers.gradleProperty("slackInventoryOutput").orNull?.let {
+        project.providers.gradleProperty("slackInventoryOutput").orNull?.let {
             cliArgs += listOf("--output-dir", it)
         }
-        providers.gradleProperty("slackInventoryProfile").orNull?.let {
+        project.providers.gradleProperty("slackInventoryProfile").orNull?.let {
             cliArgs += listOf("--profile-dir", it)
         }
-        providers.gradleProperty("slackInventoryMaxConversations").orNull?.let {
+        project.providers.gradleProperty("slackInventoryMaxConversations").orNull?.let {
             cliArgs += listOf("--max-conversations", it)
         }
-        if (providers.gradleProperty("slackInventoryPreview").orNull == "true") {
+        if (project.providers.gradleProperty("slackInventoryPreview").orNull == "true") {
             cliArgs += "--preview"
         }
         setArgs(cliArgs)
