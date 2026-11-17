@@ -31,6 +31,9 @@ tasks.register<JavaExec>("captureSlackUiInventory") {
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("dev.mariusz.sphinx.connectors.slack.SlackUiInventoryCapture")
 
+    // Keep the interactive READY/CAPTURE/NAVIGATE/SCROLL prompts connected to the user's terminal.
+    standardInput = System.`in`
+
     doFirst {
         val cliArgs = mutableListOf<String>()
         project.providers.gradleProperty("slackWorkspaceUrl").orNull?.let {
