@@ -71,7 +71,7 @@ class SlackUiInventorySnapshotTest {
     fun `snapshot strips query and only keeps links inside the selected workspace`() {
         val html = """
             <html><body>
-              <a href="/client/T0CJ373PAR1/C0CHU374G8P?search=secret">channel</a>
+              <a href="https://app.slack.com/client/T0CJ373PAR1/C0CHU374G8P?search=secret">channel</a>
               <a href="/client/TOTHER99/C1234567890">other workspace</a>
               <a href="https://evil.invalid/client/T0CJ373PAR1/C1234567890">external</a>
             </body></html>
