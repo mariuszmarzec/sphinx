@@ -9,6 +9,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -313,7 +314,7 @@ object SlackUiInventoryCapture {
                 }
             })
             put("warnings", buildJsonArray {
-                warnings.forEach { add(it) }
+                warnings.forEach { add(JsonPrimitive(it)) }
             })
         }
         Files.writeString(options.outputDirectory.resolve("manifest.json"), json.encodeToString(manifest))
