@@ -15,6 +15,10 @@ data class LoadedSlackSettings(
 )
 
 object SlackBrowserConfigLoader {
+    const val DEFAULT_POLL_INTERVAL_MILLIS = 60_000L
+    const val MIN_POLL_INTERVAL_MILLIS = 5_000L
+    const val MAX_POLL_INTERVAL_MILLIS = 3_600_000L
+
     fun load(file: Path, defaultProfileDirectory: Path): LoadedSlackSettings {
         val root = Json.parseToJsonElement(file.toFile().readText()).jsonObject
         val slack = root.requiredObject("slack")
@@ -80,12 +84,16 @@ object SlackBrowserConfigLoader {
                 selectors = selectors,
                 mockFixturePath = optionalString(slack, "mockFixturePath")?.let { Path.of(it) },
                 emitExistingMessagesOnFirstScan = optionalBoolean(slack, "emitExistingMessagesOnFirstScan", false),
-                pollIntervalMillis = optionalLong(slack, "pollIntervalMillis", 8_000),
+                pollIntervalMillis = optionalLong(slack, "pollIntervalMillis", DEFAULT_POLL_INTERVAL_MILLIS),
                 maxConversationsPerCycle = optionalLong(slack, "maxConversationsPerCycle", 100).toInt(),
                 maxMessagesPerConversation = optionalLong(slack, "maxMessagesPerConversation", 40).toInt(),
                 navigationTimeoutMillis = optionalLong(slack, "navigationTimeoutMillis", 12_000).toDouble(),
                 headless = optionalBoolean(slack, "headless", false),
-            ),
+            ).also { browser ->
+                require(browser.pollIntervalMillis in MIN_POLL_INTERVAL_MILLIS..MAX_POLL_INTERVAL_MILLIS) {
+                    "slack.pollIntervalMillis must be between $MIN_POLL_INTERVAL_MILLIS and $MAX_POLL_INTERVAL_MILLIS ms, was ${browser.pollIntervalMillis}"
+                }
+            },
             intake = SlackIntakeSettings(
                 currentUserId = currentUserId,
                 includeDirectMessages = optionalBoolean(slack, "includeDirectMessages", true),

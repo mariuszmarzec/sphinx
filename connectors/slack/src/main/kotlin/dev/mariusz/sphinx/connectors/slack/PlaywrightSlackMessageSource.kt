@@ -7,17 +7,19 @@ import com.microsoft.playwright.Playwright
 import dev.mariusz.sphinx.application.MessageSource
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.IncomingMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -33,6 +35,8 @@ import java.nio.file.Path
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class PlaywrightSlackConfig(
     val workspaceName: String,
@@ -46,7 +50,7 @@ data class PlaywrightSlackConfig(
     val emitExistingMessagesOnFirstScan: Boolean = false,
     val cursorFile: Path = profileDirectory.resolveSibling("slack-message-cursor.json"),
     val maxTrackedMessageIdsPerConversation: Int = 1_000,
-    val pollIntervalMillis: Long = 8_000,
+    val pollIntervalMillis: Long = SlackBrowserConfigLoader.DEFAULT_POLL_INTERVAL_MILLIS,
     val maxConversationsPerCycle: Int = 100,
     val maxMessagesPerConversation: Int = 40,
     val navigationTimeoutMillis: Double = 12_000.0,
@@ -56,7 +60,9 @@ data class PlaywrightSlackConfig(
         require(workspaceName.isNotBlank())
         require(workspaceUrl.startsWith("https://")) { "Slack workspaceUrl must use HTTPS" }
         require(currentUserId.isNotBlank()) { "currentUserId must be configured" }
-        require(pollIntervalMillis >= 1_000)
+        require(pollIntervalMillis in SlackBrowserConfigLoader.MIN_POLL_INTERVAL_MILLIS..SlackBrowserConfigLoader.MAX_POLL_INTERVAL_MILLIS) {
+            "pollIntervalMillis must be between ${SlackBrowserConfigLoader.MIN_POLL_INTERVAL_MILLIS} and ${SlackBrowserConfigLoader.MAX_POLL_INTERVAL_MILLIS} ms (inclusive), was $pollIntervalMillis"
+        }
         require(maxConversationsPerCycle > 0)
         require(maxMessagesPerConversation > 0)
         require(maxTrackedMessageIdsPerConversation >= maxMessagesPerConversation)
@@ -64,20 +70,39 @@ data class PlaywrightSlackConfig(
     }
 }
 
+/** Scan result carrier; top-level in this file so tests and subclasses can reference it. */
+data class SlackScanResult(
+    val conversationIds: Set<String>,
+    val messages: List<SlackMessageSnapshot>,
+)
+
 /**
  * Reads Slack through the visible web application only.
  *
  * Every selector is injected from config because Slack's DOM has not yet been
  * verified against the operator's workspace. The source uses a persistent,
  * separately-owned Playwright browser profile and never reads Slack APIs.
+ *
+ * Scans are serialized through a single in-flight lock so that scheduled
+ * ticks and on-demand MCP refreshes never navigate the browser concurrently.
+ * Cursor advancement happens after each snapshot has been handed to downstream
+ * processing, preserving the persistence boundary contract.
  */
-class PlaywrightSlackMessageSource(
+open class PlaywrightSlackMessageSource(
     private val config: PlaywrightSlackConfig,
     private val onScanError: (Throwable) -> Unit = {},
 ) : MessageSource, AutoCloseable {
     override val sourceName: String = "slack-playwright"
 
-    private val browserDispatcher: ExecutorCoroutineDispatcher =
+    /** Maximum number of concurrent in-flight Playwright scans per instance (observability). */
+    val maxConcurrentScans: AtomicInteger = AtomicInteger(0)
+    private val activeScans: AtomicInteger = AtomicInteger(0)
+    private val shuttingDown = AtomicBoolean(false)
+
+    /** Reentrant blocking lock that serializes scheduled ticks and on-demand refreshOnce calls. */
+    private val scanLock = Mutex()
+
+    private val browserDispatcher: kotlinx.coroutines.ExecutorCoroutineDispatcher =
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "sphinx-slack-playwright").apply { isDaemon = true }
         }.asCoroutineDispatcher()
@@ -87,62 +112,27 @@ class PlaywrightSlackMessageSource(
     private var page: Page? = null
 
     fun observeSnapshots(): Flow<SlackMessageSnapshot> = flow {
-        val cursor = withContext(browserDispatcher) { loadCursor() }
-        val watcherStartedAt = Instant.now()
+        if (shuttingDown.get()) return@flow
+        try {
+            val cursor = withContext(browserDispatcher) { loadCursor() }
+            val watcherStartedAt = Instant.now()
 
-        while (currentCoroutineContext().isActive) {
-            try {
-                val scan = withContext(browserDispatcher) { scanOnce() }
-                for (conversationId in scan.conversationIds) {
-                    val messages = scan.messages
-                        .asSequence()
-                        .filter { it.conversationId == conversationId }
-                        .sortedBy { it.sentAt }
-                        .toList()
-                    val knownIds = cursor[conversationId]
-                    if (knownIds == null) {
-                        // First observation of an existing conversation establishes
-                        // a baseline. Messages older than watcher start are not sent
-                        // to Manul as a backlog. New conversations discovered later
-                        // still pass messages created after this Sphinx process began.
-                        val baselineIds = if (config.emitExistingMessagesOnFirstScan) {
-                            linkedSetOf()
-                        } else {
-                            messages
-                                .filter { it.sentAt.isBefore(watcherStartedAt) }
-                                .takeLast(config.maxTrackedMessageIdsPerConversation)
-                                .mapTo(linkedSetOf()) { it.messageTs }
+            while (currentCoroutineContext().isActive && !shuttingDown.get()) {
+                try {
+                    scanLock.withLock {
+                        if (!shuttingDown.get()) {
+                            runScanIteration(cursor, watcherStartedAt) { msg -> emit(msg) }
                         }
-                        cursor[conversationId] = baselineIds
-                        withContext(browserDispatcher) { persistCursor(cursor) }
                     }
-
-                    val seen = cursor.getValue(conversationId)
-                    val eligible = if (knownIds == null) {
-                        if (config.emitExistingMessagesOnFirstScan) messages
-                        else messages.filter { !it.sentAt.isBefore(watcherStartedAt) }
-                    } else {
-                        messages
-                    }
-
-                    for (message in eligible) {
-                        if (message.messageTs in seen) continue
-                        // Flow emission suspends until the downstream intake has
-                        // persisted the Inbox/log record. Only then advance the cursor.
-                        emit(message)
-                        seen += message.messageTs
-                        while (seen.size > config.maxTrackedMessageIdsPerConversation) {
-                            seen.remove(seen.first())
-                        }
-                        withContext(browserDispatcher) { persistCursor(cursor) }
-                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    onScanError(error)
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                onScanError(error)
+                delay(config.pollIntervalMillis)
             }
-            delay(config.pollIntervalMillis)
+        } finally {
+            // Lock is released after each iteration; nothing to do here.
         }
     }
 
@@ -151,7 +141,94 @@ class PlaywrightSlackMessageSource(
         observeSnapshots().collect { emit(mapper.map(it)) }
     }
 
-    private fun scanOnce(): SlackScanResult {
+    /**
+     * On-demand single-scan entry point used by MCP refresh requests.
+     * Joins/serializes with an active scheduled tick via the same lock so no
+     * concurrent Playwright navigation is possible.
+     *
+     * Cursors advance only after `onNewMessage` returns (post-processing).
+     * If called while the scheduled collector is active, this call suspends
+     * until the scheduled iteration finishes; it does not wait for the next
+     * timer tick.
+     */
+    suspend fun refreshOnce(onNewMessage: suspend (SlackMessageSnapshot) -> Unit) {
+        if (shuttingDown.get()) return
+        scanLock.withLock {
+            if (shuttingDown.get()) return@withLock
+            val cursor = withContext(browserDispatcher) { loadCursor() }
+            val watcherStartedAt = Instant.now()
+            runScanIteration(cursor, watcherStartedAt, onNewMessage)
+        }
+    }
+
+    private suspend fun runScanIteration(
+        cursor: MutableMap<String, LinkedHashSet<String>>,
+        watcherStartedAt: Instant,
+        onNewMessage: suspend (SlackMessageSnapshot) -> Unit,
+    ) {
+        activeScans.incrementAndGet()
+        maxConcurrentScans.updateAndGet { maxConcurrentScans.get().coerceAtLeast(activeScans.get()) }
+        try {
+            val scan = withContext(browserDispatcher) { scanOnce() }
+            for (conversationId in scan.conversationIds) {
+                val messages = scan.messages
+                    .asSequence()
+                    .filter { it.conversationId == conversationId }
+                    .sortedBy { it.sentAt }
+                    .toList()
+                val knownIds = cursor[conversationId]
+                if (knownIds == null) {
+                    // First observation of an existing conversation establishes
+                    // a baseline. Messages older than watcher start are not sent
+                    // to Manul as a backlog. New conversations discovered later
+                    // still pass messages created after this Sphinx process began.
+                    val baselineIds = if (config.emitExistingMessagesOnFirstScan) {
+                        linkedSetOf()
+                    } else {
+                        messages
+                            .filter { it.sentAt.isBefore(watcherStartedAt) }
+                            .takeLast(config.maxTrackedMessageIdsPerConversation)
+                            .mapTo(linkedSetOf()) { it.messageTs }
+                    }
+                    cursor[conversationId] = baselineIds
+                    withContext(browserDispatcher) { persistCursor(cursor) }
+                }
+
+                val seen = cursor.getValue(conversationId)
+                val eligible = if (knownIds == null) {
+                    if (config.emitExistingMessagesOnFirstScan) messages
+                    else messages.filter { !it.sentAt.isBefore(watcherStartedAt) }
+                } else {
+                    messages
+                }
+
+                for (message in eligible) {
+                    if (message.messageTs in seen) continue
+                    // Process the message through the provided handler before advancing
+                    // the cursor. This preserves the persistence/processing boundary:
+                    // cursor only advances after successful inbox/log persistence.
+                    // onNewMessage throwing means the cursor does NOT advance for this message.
+                    try {
+                        onNewMessage(message)
+                    } catch (e: Exception) {
+                        onScanError(e)
+                        // Cursor not advanced — same message will be re-offered on next scan.
+                        continue
+                    }
+                    seen += message.messageTs
+                    while (seen.size > config.maxTrackedMessageIdsPerConversation) {
+                        seen.remove(seen.first())
+                    }
+                    withContext(browserDispatcher) { persistCursor(cursor) }
+                }
+            }
+        } finally {
+            activeScans.decrementAndGet()
+        }
+    }
+
+    /** Test hook: subclasses can override to provide deterministic scan results without a real browser. */
+    protected open suspend fun scanOnce(): SlackScanResult {
         val activePage = ensureBrowser()
         val selectors = config.selectors
         config.mockFixturePath?.let { fixture ->
@@ -243,7 +320,7 @@ class PlaywrightSlackMessageSource(
                 val threadContext = selectors.threadContextSelector
                     ?.let { innerText(message, it).ifBlank { null } }
                     ?: renderedThreadMessages.takeIf { it.isNotEmpty() }
-                        ?.joinToString("\\n") { "${it.senderName ?: it.senderId ?: "Unknown"}: ${it.text}" }
+                        ?.joinToString("\n") { "${it.senderName ?: it.senderId ?: "Unknown"}: ${it.text}" }
                 val mentionIds = selectorAttributeValues(
                     message,
                     selectors.mentionTargetSelector,
@@ -301,9 +378,9 @@ class PlaywrightSlackMessageSource(
                         append("Parent message: ")
                         append(text)
                         if (threadMessages.isNotEmpty()) {
-                            append("\\nThread replies:")
+                            append("\nThread replies:")
                             threadMessages.forEach { threadMessage ->
-                                append("\\n")
+                                append("\n")
                                 append(threadMessage.senderName ?: threadMessage.senderId ?: "Unknown sender")
                                 append(": ")
                                 append(threadMessage.text)
@@ -336,10 +413,7 @@ class PlaywrightSlackMessageSource(
         )
     }
 
-    private data class SlackScanResult(
-        val conversationIds: Set<String>,
-        val messages: List<SlackMessageSnapshot>,
-    )
+    
 
     private fun loadCursor(): MutableMap<String, LinkedHashSet<String>> {
         if (!Files.isRegularFile(config.cursorFile)) return linkedMapOf()
@@ -503,6 +577,18 @@ class PlaywrightSlackMessageSource(
     }
 
     override fun close() {
+        shuttingDown.set(true)
+        // Wait up to 30s for an in-flight scan to finish before destroying the browser.
+        try {
+            runBlocking {
+                withTimeoutOrNull(30_000) {
+                    scanLock.withLock { Unit }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        }
+        // Now it's safe to close the browser on the browser dispatcher.
         runBlocking {
             withContext(browserDispatcher) {
                 runCatching { context?.close() }
