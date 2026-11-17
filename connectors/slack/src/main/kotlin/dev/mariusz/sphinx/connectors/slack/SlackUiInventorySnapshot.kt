@@ -287,7 +287,7 @@ internal object SlackUiInventorySnapshot {
             .slice(0, 30);
 
           return JSON.stringify({
-            schemaVersion: 2,
+            schemaVersion: 3,
             routePath: safeRoutePath,
             titlePresent: Boolean(document.title),
             visibleNodeCount: nodes.length,
