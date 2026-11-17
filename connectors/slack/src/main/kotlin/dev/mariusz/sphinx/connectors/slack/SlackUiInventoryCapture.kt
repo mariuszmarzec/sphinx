@@ -157,7 +157,7 @@ object SlackUiInventoryCapture {
                 }
 
                 val pageUri = URI(page.url())
-                val origin = pageUri.scheme + "://" + pageUri.authority
+                val origin = "https://" + pageUri.host
                 routes.forEachIndexed { index, route ->
                     if (route.unread) {
                         skipped += SkippedRoute(route.id, route.kind, "unread-indicator-detected")
@@ -474,6 +474,9 @@ object SlackUiInventoryCapture {
         require(uri.scheme == "https" && isSlackHost(uri.host.orEmpty())) {
             "--workspace-url must be an HTTPS Slack workspace URL."
         }
+        require(uri.userInfo == null && (uri.port == -1 || uri.port == 443)) {
+            "Workspace URL must not include user information or a non-standard port."
+        }
         require(uri.rawQuery == null && uri.rawFragment == null) {
             "Workspace URL must not contain a query string or fragment."
         }
@@ -483,7 +486,9 @@ object SlackUiInventoryCapture {
         val uri = URI(url)
         uri.scheme == "https" &&
             isSlackHost(uri.host.orEmpty()) &&
-            uri.path.startsWith("/client/" + workspaceId + "/") &&
+            uri.userInfo == null &&
+            (uri.port == -1 || uri.port == 443) &&
+            Regex("^/client/" + Regex.escape(workspaceId) + "/[CDG][A-Z0-9]{4,30}$").matches(uri.path.orEmpty()) &&
             uri.rawQuery == null &&
             uri.rawFragment == null
     }.getOrDefault(false)
@@ -492,6 +497,8 @@ object SlackUiInventoryCapture {
         val uri = URI(url)
         uri.scheme == "https" &&
             isSlackHost(uri.host.orEmpty()) &&
+            uri.userInfo == null &&
+            (uri.port == -1 || uri.port == 443) &&
             uri.path.startsWith("/client/" + workspaceId + "/")
     }.getOrDefault(false)
 

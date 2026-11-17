@@ -134,6 +134,11 @@ internal object SlackUiInventorySnapshot {
             return false;
           };
 
+          const routeMatch = window.location.pathname.match(/^\/client\/(T[A-Z0-9]{6,20})(?:\/([CDG][A-Z0-9]{4,30}))?/);
+          const safeRoutePath = routeMatch && routeMatch[1] === workspaceId
+            ? '/client/' + routeMatch[1] + (routeMatch[2] ? '/' + routeMatch[2] : '')
+            : '/client/' + workspaceId;
+
           const all = Array.from(document.querySelectorAll('body *')).filter(visible).slice(0, 1800);
           const indexByElement = new Map(all.map((element, index) => [element, index]));
           const nodes = all.map((element, index) => {
@@ -207,7 +212,7 @@ internal object SlackUiInventorySnapshot {
 
           return JSON.stringify({
             schemaVersion: 1,
-            routePath: window.location.pathname,
+            routePath: safeRoutePath,
             titlePresent: Boolean(document.title),
             visibleNodeCount: nodes.length,
             nodes,

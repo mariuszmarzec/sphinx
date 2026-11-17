@@ -91,6 +91,7 @@ class SlackUiInventorySnapshotTest {
                 val serialized = snapshot.toString()
 
                 assertContains(serialized, "/client/T0CJ373PAR1/C0CHU374G8P")
+                assertContains(serialized, "\"routePath\":\"/client/T0CJ373PAR1\"")
                 assertFalse(serialized.contains("search=secret"))
                 assertFalse(serialized.contains("TOTHER99"))
                 assertFalse(serialized.contains("p1795000000"))
