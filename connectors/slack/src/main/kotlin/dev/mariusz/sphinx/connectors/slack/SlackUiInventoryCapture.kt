@@ -520,9 +520,11 @@ object SlackUiInventoryCapture {
           const target = candidates[0];
           if (!target) return JSON.stringify({found: false, reason: 'no-scrollable-main-history'});
           const max = Math.max(0, target.scrollHeight - target.clientHeight);
-          const first = Math.min(max, Math.round(target.clientHeight * 0.7));
-          const positions = [...new Set([first, max])]
-            .filter(position => position > target.scrollTop + 48)
+          // Slack opens conversations at the newest message (usually scrollTop=max).
+          // Sample up to two positions away from the current offset so history above
+          // the newest messages is inspected as well.
+          const positions = [...new Set([0, Math.round(max / 2), max])]
+            .filter(position => Math.abs(position - target.scrollTop) > 48)
             .slice(0, 2);
           return JSON.stringify({
             found: positions.length > 0,
