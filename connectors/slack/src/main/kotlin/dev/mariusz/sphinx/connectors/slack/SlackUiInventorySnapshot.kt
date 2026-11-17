@@ -131,24 +131,24 @@ internal object SlackUiInventorySnapshot {
             if (!rawValue || rawValue.length > 128) return null;
             const value = rawValue.trim();
             const slackId = /^[TCDGUW][A-Z0-9]{6,30}$/.test(value);
-            const messageTimestamp = /^p?\\d{10,20}(?:\\.\\d{1,9})?$/.test(value);
+            const messageTimestamp = /^p?\d{10,20}(?:\.\d{1,9})?$/.test(value);
             const isoTimestamp =
-              /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value) &&
+              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
               Number.isFinite(Date.parse(value));
 
             if (name === 'datetime') return isoTimestamp ? value : null;
             if (name === 'href') {
               try {
                 const url = new URL(value, window.location.href);
-                if (url.protocol !== 'https:' || !/(^|\\.)slack\\.com$/i.test(url.hostname)) return null;
+                if (url.protocol !== 'https:' || !/(^|\.)slack\.com$/i.test(url.hostname)) return null;
                 const conversation = url.pathname.match(
-                  /^\\/client\\/(T[A-Z0-9]{6,20})\\/([CDG][A-Z0-9]{4,30})(?:\\/.*)?$/
+                  /^\/client\/(T[A-Z0-9]{6,20})\/([CDG][A-Z0-9]{4,30})(?:\/.*)?$/
                 );
                 if (conversation && conversation[1] === workspaceId) {
                   return '/client/' + conversation[1] + '/' + conversation[2];
                 }
                 const permalink = url.pathname.match(
-                  /^\\/archives\\/([CDG][A-Z0-9]{4,30})\\/(p\\d{10,20})$/
+                  /^\/archives\/([CDG][A-Z0-9]{4,30})\/(p\d{10,20})$/
                 );
                 if (permalink) return '/archives/' + permalink[1] + '/' + permalink[2];
                 return null;
