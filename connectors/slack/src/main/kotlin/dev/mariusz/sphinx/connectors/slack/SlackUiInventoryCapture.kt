@@ -119,13 +119,27 @@ object SlackUiInventoryCapture {
                     .distinctBy { it.path }
                     .filter { it.path != currentPath }
                     .take(options.maxConversations)
+                // Current Slack renders sidebar conversations as clickable divs, not anchors.
+                // Resolve their route only after the operator approves NAVIGATE.
+                val sidebarItems = page.locator("[data-qa='channel-sidebar-channel']")
+                val sidebarItemCount = minOf(
+                    sidebarItems.count(),
+                    (options.maxConversations - routes.size).coerceAtLeast(0),
+                )
 
-                println("Discovered " + routes.size + " visible conversation links (" +
-                    routes.count { it.unread } + " flagged unread).")
+                println(
+                    "Discovered " + routes.size + " visible conversation links and " +
+                        sidebarItemCount + " clickable sidebar conversation items (" +
+                        routes.count { it.unread } + " link routes flagged unread)."
+                )
                 if (options.preview) {
                     routes.forEach { route ->
                         val status = if (route.unread) "SKIP unread" else "candidate"
                         println("  " + status + "  " + route.kind + "  " + route.id)
+                    }
+                    if (sidebarItemCount > 0) {
+                        warnings += sidebarItemCount.toString() +
+                            " clickable sidebar conversation items were detected; preview mode does not open them."
                     }
                     writeManifest(
                         options, startedAt, records,
@@ -139,10 +153,12 @@ object SlackUiInventoryCapture {
                 }
 
                 println()
-                println("The collector will open visible channels/DMs that have no detected unread marker.")
+                println("The collector will open visible conversation links and sidebar items without detected unread/badge markers.")
+                println("Sidebar items are clicked only after this confirmation; rows with badges or unread markers are skipped.")
                 println("Opening a conversation can still trigger Slack's normal read-state behavior if the UI does not expose its unread marker.")
                 println("Run this only in the disposable Sphinx Lab workspace. No message content will be exported.")
-                if (!confirm("Continue with automatic navigation through discovered conversations", "NAVIGATE")) {
+                if (!confirm("Continue with navigation through " +
+                        (routes.size + sidebarItemCount) + " discovered conversation candidates", "NAVIGATE")) {
                     println("Conversation navigation cancelled. The workspace-shell snapshot is saved.")
                     writeManifest(
                         options, startedAt, records,
@@ -163,6 +179,7 @@ object SlackUiInventoryCapture {
 
                 val pageUri = URI(page.url())
                 val origin = "https://" + pageUri.host
+                val capturedRoutePaths = mutableSetOf(currentPath)
                 routes.forEachIndexed { index, route ->
                     if (route.unread) {
                         skipped += SkippedRoute(route.id, route.kind, "unread-indicator-detected")
@@ -181,46 +198,60 @@ object SlackUiInventoryCapture {
                                     .setTimeout(45_000.0),
                             )
                             page.waitForTimeout(900.0)
-                            val snapshot = SlackUiInventorySnapshot.capture(page, options.workspaceId)
-                            saveSnapshot(options, records, route.kind, route.path, snapshot)
+                            captureConversationView(page, route, options, records, warnings, scrollApproved)
+                            capturedRoutePaths += route.path
                             println("[" + (index + 1) + "/" + routes.size + "] captured " + route.kind + " " + route.id)
-
-                            if (scrollApproved) {
-                                val scrollSnapshots = captureBoundedMainHistory(
-                                    page = page,
-                                    workspaceId = options.workspaceId,
-                                    options = options,
-                                    records = records,
-                                    routePath = route.path,
-                                )
-                                if (scrollSnapshots == 0) {
-                                    warnings += "No scrollable main history container was discovered for " + route.id + "."
-                                }
-                            }
-
-                            captureOptionalPanel(
-                                page, options.workspaceId, "message-actions-menu",
-                                { label ->
-                                    label.contains("more actions", ignoreCase = true) ||
-                                        label.contains("message actions", ignoreCase = true)
-                                },
-                                options, records, route.path,
-                            )
-                            captureOptionalPanel(
-                                page, options.workspaceId, "thread-panel",
-                                { label ->
-                                    label.contains("reply in thread", ignoreCase = true) ||
-                                        label.contains("open thread", ignoreCase = true) ||
-                                        label.contains("view thread", ignoreCase = true) ||
-                                        THREAD_REPLY_COUNT.matches(label.trim())
-                                },
-                                options, records, route.path,
-                            )
                         } catch (_: Exception) {
                             skipped += SkippedRoute(route.id, route.kind, "navigation-or-capture-failed")
                             println("[" + (index + 1) + "/" + routes.size + "] skipped " + route.kind + " " + route.id +
                                 " (navigation/capture failed)")
                         }
+                    }
+                }
+
+                // Resolve route identities from Slack's non-anchor sidebar rows by clicking
+                // each read-safe candidate and observing only the resulting same-workspace URL.
+                // The clicked element's text, labels and message content are never exported.
+                for (index in 0 until sidebarItemCount) {
+                    val item = sidebarItems.nth(index)
+                    val syntheticId = "sidebar-item-" + (index + 1)
+                    try {
+                        if (hasUnreadOrBadgeMarker(item)) {
+                            skipped += SkippedRoute(
+                                syntheticId, "sidebar", "unread-or-badge-indicator-detected",
+                            )
+                            println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] skipped unread/badge candidate")
+                            continue
+                        }
+
+                        val beforePath = currentConversationRoute(page.url(), options.workspaceId)?.path
+                        item.scrollIntoViewIfNeeded()
+                        item.click(Locator.ClickOptions().setTimeout(2_500.0))
+                        page.waitForTimeout(900.0)
+
+                        val route = currentConversationRoute(page.url(), options.workspaceId)
+                        when {
+                            route == null -> {
+                                skipped += SkippedRoute(
+                                    syntheticId, "sidebar", "click-did-not-open-workspace-conversation",
+                                )
+                                println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] no conversation route after click")
+                            }
+                            route.path == beforePath || route.path in capturedRoutePaths -> {
+                                println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] already captured/current")
+                            }
+                            else -> {
+                                captureConversationView(page, route, options, records, warnings, scrollApproved)
+                                capturedRoutePaths += route.path
+                                println(
+                                    "[sidebar " + (index + 1) + "/" + sidebarItemCount + "] captured " +
+                                        route.kind + " " + route.id
+                                )
+                            }
+                        }
+                    } catch (_: Exception) {
+                        skipped += SkippedRoute(syntheticId, "sidebar", "sidebar-navigation-or-capture-failed")
+                        println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] skipped (navigation/capture failed)")
                     }
                 }
 
@@ -238,6 +269,99 @@ object SlackUiInventoryCapture {
             playwright.close()
         }
     }
+
+    private fun captureConversationView(
+        page: Page,
+        route: RouteCandidate,
+        options: Options,
+        records: MutableList<SnapshotRecord>,
+        warnings: MutableList<String>,
+        scrollApproved: Boolean,
+    ) {
+        val snapshot = SlackUiInventorySnapshot.capture(page, options.workspaceId)
+        saveSnapshot(options, records, route.kind, route.path, snapshot)
+
+        if (scrollApproved) {
+            val scrollSnapshots = captureBoundedMainHistory(
+                page = page,
+                workspaceId = options.workspaceId,
+                options = options,
+                records = records,
+                routePath = route.path,
+            )
+            if (scrollSnapshots == 0) {
+                warnings += "No scrollable main history container was discovered for " + route.id + "."
+            }
+        }
+
+        captureOptionalPanel(
+            page, options.workspaceId, "message-actions-menu",
+            { label ->
+                label.contains("more actions", ignoreCase = true) ||
+                    label.contains("message actions", ignoreCase = true)
+            },
+            options, records, route.path,
+        )
+        captureOptionalPanel(
+            page, options.workspaceId, "thread-panel",
+            { label ->
+                label.contains("reply in thread", ignoreCase = true) ||
+                    label.contains("open thread", ignoreCase = true) ||
+                    label.contains("view thread", ignoreCase = true) ||
+                    THREAD_REPLY_COUNT.matches(label.trim())
+            },
+            options, records, route.path,
+        )
+    }
+
+    /**
+     * Slack Lab currently renders sidebar conversation rows as non-anchor
+     * elements. Any unread marker or generic badge in the row/subtree is treated
+     * conservatively as unread, because the badge's meaning is not exported.
+     */
+    private fun hasUnreadOrBadgeMarker(item: Locator): Boolean = runCatching {
+        item.evaluate(
+            """
+            element => {
+              const candidates = [element, ...element.querySelectorAll('*')];
+              for (let parent = element.parentElement, depth = 0;
+                   parent && depth < 4; parent = parent.parentElement, depth += 1) {
+                candidates.push(parent);
+              }
+              return candidates.some(node => {
+                const marker = [
+                  node.getAttribute('aria-label') || '',
+                  node.getAttribute('data-qa') || '',
+                  node.getAttribute('data-testid') || '',
+                  typeof node.className === 'string' ? node.className : ''
+                ].join(' ').toLowerCase();
+                return /(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/.test(marker);
+              }) || Boolean(element.querySelector('[data-qa="badge"]'));
+            }
+            """.trimIndent(),
+        ) as? Boolean ?: true
+    }.getOrDefault(true)
+
+    internal fun isConversationRoute(url: String, workspaceId: String): Boolean =
+        currentConversationRoute(url, workspaceId) != null
+
+    private fun currentConversationRoute(url: String, workspaceId: String): RouteCandidate? = runCatching {
+        val uri = URI(url)
+        if (uri.scheme != "https" || !isSlackHost(uri.host.orEmpty()) ||
+            uri.userInfo != null || (uri.port != -1 && uri.port != 443)
+        ) return null
+        val match = Regex(
+            "^/client/" + Regex.escape(workspaceId) + "/([CDG][A-Z0-9]{4,30})(?:/.*)?$",
+        ).matchEntire(uri.path.orEmpty()) ?: return null
+        val id = match.groupValues[1]
+        val path = "/client/" + workspaceId + "/" + id
+        val kind = when (id.first()) {
+            'C' -> "channel"
+            'G' -> "group-dm"
+            else -> "direct-message"
+        }
+        RouteCandidate(path, id, kind, unread = false)
+    }.getOrNull()
 
     private fun captureOptionalPanel(
         page: Page,
