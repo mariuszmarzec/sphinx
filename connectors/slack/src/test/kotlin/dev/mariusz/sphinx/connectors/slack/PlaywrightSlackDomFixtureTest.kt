@@ -3,10 +3,13 @@ package dev.mariusz.sphinx.connectors.slack
 import com.microsoft.playwright.Playwright
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -149,7 +152,7 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
-    fun `manual refresh is immediate and serializes overlapping scans for one profile`() = runBlocking {
+    fun `manual refresh is immediate and waits for the active watcher scan`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
         )
@@ -157,31 +160,34 @@ class PlaywrightSlackDomFixtureTest {
         val source = PlaywrightSlackMessageSource(
             fixtureConfig(fixture, 60_000L, temporaryDirectory),
         )
-        try {
-            val firstMessageStarted = CompletableDeferred<Unit>()
-            val releaseFirstMessage = CompletableDeferred<Unit>()
-            val first = async {
-                source.refreshNow {
-                    if (!firstMessageStarted.isCompleted) {
-                        firstMessageStarted.complete(Unit)
-                        releaseFirstMessage.await()
-                    }
+        val watcherFirstMessageStarted = CompletableDeferred<Unit>()
+        val releaseWatcher = CompletableDeferred<Unit>()
+        val watcher = launch {
+            source.observeSnapshots().collect {
+                if (!watcherFirstMessageStarted.isCompleted) {
+                    watcherFirstMessageStarted.complete(Unit)
+                    releaseWatcher.await()
                 }
             }
-            firstMessageStarted.await()
+        }
+        try {
+            watcherFirstMessageStarted.await()
 
-            val second = async { source.refreshNow { } }
+            val manualRefresh = async { source.refreshNow { } }
             delay(100)
-            assertFalse(second.isCompleted, "A second scan must wait while the first intake callback is active")
+            assertFalse(
+                manualRefresh.isCompleted,
+                "An on-demand refresh must serialize behind the active watcher scan",
+            )
 
-            releaseFirstMessage.complete(Unit)
-            first.await()
-            second.await()
+            releaseWatcher.complete(Unit)
+            manualRefresh.await()
         } finally {
+            releaseWatcher.complete(Unit)
+            watcher.cancelAndJoin()
             source.close()
         }
     }
-
     @Test
     fun `failed intake is retried and successful cursor survives source restart`() = runBlocking {
         val fixture = Path.of(
