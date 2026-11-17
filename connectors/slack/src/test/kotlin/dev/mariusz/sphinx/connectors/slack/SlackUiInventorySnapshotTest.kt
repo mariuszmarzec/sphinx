@@ -143,7 +143,7 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\"schemaVersion\":2")
+                assertContains(serialized, "\"schemaVersion\":3")
                 assertContains(serialized, "\"data-message-id\":\"$messageTs\"")
                 assertContains(serialized, "\"data-user-id\":\"$senderId\"")
                 assertContains(serialized, "\"data-mention-id\":\"$mentionId\"")
