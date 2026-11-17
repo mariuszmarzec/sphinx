@@ -8,6 +8,66 @@ class SlackUiInventoryCaptureTest {
     private val workspaceId = "T0CJ373PAR1"
 
     @Test
+    fun `channel conversation route is accepted`() {
+        assertTrue(
+            SlackUiInventoryCapture.isConversationRoute(
+                "https://app.slack.com/client/$workspaceId/C0CHU374G8P",
+                workspaceId,
+            ),
+        )
+    }
+
+    @Test
+    fun `direct message conversation route is accepted`() {
+        assertTrue(
+            SlackUiInventoryCapture.isConversationRoute(
+                "https://app.slack.com/client/$workspaceId/D1234567890",
+                workspaceId,
+            ),
+        )
+    }
+
+    @Test
+    fun `group direct message route is accepted with trailing route segment`() {
+        assertTrue(
+            SlackUiInventoryCapture.isConversationRoute(
+                "https://app.slack.com/client/$workspaceId/G1234567890/thread",
+                workspaceId,
+            ),
+        )
+    }
+
+    @Test
+    fun `workspace root is not a conversation route`() {
+        assertFalse(
+            SlackUiInventoryCapture.isConversationRoute(
+                "https://app.slack.com/client/$workspaceId",
+                workspaceId,
+            ),
+        )
+    }
+
+    @Test
+    fun `other workspace conversation route is rejected`() {
+        assertFalse(
+            SlackUiInventoryCapture.isConversationRoute(
+                "https://app.slack.com/client/TOTHER99/C0CHU374G8P",
+                workspaceId,
+            ),
+        )
+    }
+
+    @Test
+    fun `non Slack conversation route is rejected`() {
+        assertFalse(
+            SlackUiInventoryCapture.isConversationRoute(
+                "https://example.invalid/client/$workspaceId/C0CHU374G8P",
+                workspaceId,
+            ),
+        )
+    }
+
+    @Test
     fun `workspace root without trailing slash is accepted`() {
         assertTrue(
             SlackUiInventoryCapture.isAllowedWorkspacePage(
