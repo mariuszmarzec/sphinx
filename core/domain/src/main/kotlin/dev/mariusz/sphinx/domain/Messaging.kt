@@ -230,6 +230,16 @@ sealed interface ConnectorError {
     data class AuthenticationRequired(val detail: String? = null) : ConnectorError
     data class ProviderUnavailable(val detail: String? = null, val retryable: Boolean = true) : ConnectorError
     data class Failed(val code: String, val detail: String, val retryable: Boolean = false) : ConnectorError
+    /**
+     * The shared outbound authorization policy denied this send before any
+     * provider side effect. Carries the canonical destination and a stable,
+     * secret-free denial reason code (see security `DenialReason`).
+     */
+    data class OutboundDenied(
+        val canonicalAddress: String,
+        val reason: String,
+        val policyVersion: Long,
+    ) : ConnectorError
 }
 
 sealed interface ConnectorResult<out T> {

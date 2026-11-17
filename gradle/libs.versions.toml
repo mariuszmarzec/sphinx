@@ -6,9 +6,11 @@ sqlite = "3.54.1.0"
 playwright = "1.64.0"
 serialization = "1.9.0"
 junit = "5.11.4"
+re2j = "1.7"
 
 [libraries]
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+re2j = { module = "com.google.re2j:re2j", version.ref = "re2j" }
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
 playwright = { module = "com.microsoft.playwright:playwright", version.ref = "playwright" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }

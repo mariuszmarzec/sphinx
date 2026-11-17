@@ -13,6 +13,13 @@ import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.OutboundAuditRecord
+import dev.mariusz.sphinx.security.OutboundDecision
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.OutboundOperationType
+import dev.mariusz.sphinx.security.OutboundOutcome
 
 interface RecentMessageReader {
     suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage>
@@ -46,9 +53,18 @@ interface MessagingConnector :
 /**
  * Base adapter that makes the declared capability set authoritative. Unsupported operations
  * fail with a typed error before provider code can run; they are never represented as empty data.
+ *
+ * Every outbound send is additionally gated by a shared [OutboundAuthorizationPolicy], evaluated
+ * immediately before any provider side effect. The policy is a required constructor parameter with
+ * a fail-closed default (deny-all) so that a connector with SEND_MESSAGES capability cannot
+ * bypass authorization by omission.
  */
 abstract class CapabilityAwareMessagingConnector(
     final override val descriptor: ConnectorDescriptor,
+    private val outboundPolicy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
+    private val outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
+    private val outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
+    private val operationType: OutboundOperationType = OutboundOperationType.MANUAL,
 ) : MessagingConnector {
     final override suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
         execute(ConnectorCapability.READ_RECENT_MESSAGES) { readRecentMessages(query) }
@@ -65,7 +81,61 @@ abstract class CapabilityAwareMessagingConnector(
         ) { resolve(query) }
 
     final override suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage> =
-        execute(ConnectorCapability.SEND_MESSAGES) { send(command) }
+        execute(ConnectorCapability.SEND_MESSAGES) {
+            val decision = outboundPolicy.evaluate(command)
+            val record = OutboundAuditRecord.build(
+                command = command,
+                decision = decision,
+                operationType = operationType,
+            )
+            // Audit/notification failure must never change the authorization outcome.
+            safeRecord(record)
+
+            return@execute when (decision) {
+                is OutboundDecision.Allowed -> {
+                    val result = send(command)
+                    val audit = when (result) {
+                        is ConnectorResult.Success -> record.copy(
+                            outcome = OutboundOutcome.SENT,
+                            providerMessageId = result.value.message.reference.id.value,
+                            providerPermalink = result.value.message.permalink,
+                        )
+                        is ConnectorResult.Failure -> record.copy(
+                            outcome = OutboundOutcome.FAILURE,
+                            error = result.error.toString(),
+                        )
+                    }
+                    safeRecord(audit)
+                    result
+                }
+                is OutboundDecision.Denied -> {
+                    safeNotify(record)
+                    ConnectorResult.Failure(
+                        ConnectorError.OutboundDenied(
+                            canonicalAddress = decision.canonicalAddress,
+                            reason = decision.reason.code,
+                            policyVersion = decision.policyVersion,
+                        ),
+                    )
+                }
+            }
+        }
+
+    private suspend fun safeRecord(record: OutboundAuditRecord) {
+        try {
+            outboundAuditRecorder.record(record)
+        } catch (_: Throwable) {
+            // Recording failure must not abort the send decision.
+        }
+    }
+
+    private suspend fun safeNotify(record: OutboundAuditRecord) {
+        try {
+            outboundDenialNotifier.notify(record)
+        } catch (_: Throwable) {
+            // Notification failure must not abort the denial.
+        }
+    }
 
     protected open suspend fun readRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
         unsupported(ConnectorCapability.READ_RECENT_MESSAGES)

@@ -18,6 +18,7 @@ rootProject.name = "sphinx"
 
 include(
     ":core:domain",
+    ":core:security",
     ":core:application",
     ":connectors:slack",
     ":infrastructure:sqlite",
