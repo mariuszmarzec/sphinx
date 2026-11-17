@@ -119,6 +119,8 @@ class SlackUiInventorySnapshotTest {
                        data-message-id="$messageTs"
                        data-user-id="$senderId"
                        data-mention-id="$mentionId"
+                       data-file-id="F0123456789"
+                       data-reaction-count="3"
                        data-secret="$privateToken">
                 <time datetime="$sentAt">Timestamp</time>
                 <a data-qa="message_permalink"
@@ -141,6 +143,8 @@ class SlackUiInventorySnapshotTest {
                 assertContains(serialized, "\"data-message-id\":\"$messageTs\"")
                 assertContains(serialized, "\"data-user-id\":\"$senderId\"")
                 assertContains(serialized, "\"data-mention-id\":\"$mentionId\"")
+                assertContains(serialized, "\"data-file-id\":\"F0123456789\"")
+                assertContains(serialized, "\"data-reaction-count\":\"3\"")
                 assertContains(serialized, "\"datetime\":\"$sentAt\"")
                 assertContains(serialized, "/archives/C0CHU374G8P/p1795000000000100")
                 assertContains(serialized, "data-secret") // attribute name is useful for selector research
