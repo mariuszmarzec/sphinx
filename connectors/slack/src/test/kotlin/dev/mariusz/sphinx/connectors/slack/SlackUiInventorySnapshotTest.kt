@@ -7,7 +7,7 @@ import kotlin.test.assertFalse
 
 class SlackUiInventorySnapshotTest {
     @Test
-    fun \`snapshot preserves structure and safe controls but excludes private content\`() {
+    fun `snapshot preserves structure and safe controls but excludes private content`() {
         val privateMessage = "PRIVATE_MESSAGE_BODY_7fdc"
         val privateUser = "Private Person Name"
         val privateEmail = "person@example.invalid"
@@ -68,7 +68,7 @@ class SlackUiInventorySnapshotTest {
     }
 
     @Test
-    fun \`snapshot strips query and only keeps links inside the selected workspace\`() {
+    fun `snapshot strips query and only keeps links inside the selected workspace`() {
         val html = """
             <html><body>
               <a href="/client/T0CJ373PAR1/C0CHU374G8P?search=secret">channel</a>
