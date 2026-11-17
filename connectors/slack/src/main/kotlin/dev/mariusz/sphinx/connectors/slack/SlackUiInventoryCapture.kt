@@ -177,6 +177,11 @@ object SlackUiInventoryCapture {
                     warnings += "Bounded history scrolling was declined by the operator."
                 }
 
+                currentConversationRoute(page.url(), options.workspaceId)?.let { currentRoute ->
+                    captureConversationView(page, currentRoute, options, records, warnings, scrollApproved)
+                    println("Captured the initially open " + currentRoute.kind + " " + currentRoute.id)
+                }
+
                 val pageUri = URI(page.url())
                 val origin = "https://" + pageUri.host
                 val capturedRoutePaths = mutableSetOf(currentPath)
