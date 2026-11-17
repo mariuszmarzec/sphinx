@@ -120,7 +120,7 @@ class SlackUiInventorySnapshotTest {
                        data-user-id="$senderId"
                        data-mention-id="$mentionId"
                        data-secret="$privateToken">
-                <time datetime="$sentAt"></time>
+                <time datetime="$sentAt">Timestamp</time>
                 <a data-qa="message_permalink"
                    href="https://app.slack.com/archives/C0CHU374G8P/p1795000000000100?token=$privateToken">
                   message link
