@@ -4,7 +4,7 @@
     "workspaceUrl": "https://app.slack.com/client/YOUR_WORKSPACE_ID",
     "currentUserId": "YOUR_SLACK_USER_ID",
     "profileDirectory": "",
-    "pollIntervalMillis": 8000,
+    "pollIntervalMillis": 60000,
     "maxConversationsPerCycle": 100,
     "maxMessagesPerConversation": 40,
     "navigationTimeoutMillis": 12000,

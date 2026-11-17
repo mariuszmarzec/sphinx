@@ -30,6 +30,15 @@ class SlackIntakeService(
         source.observeSnapshots().collect { process(it) }
     }
 
+    /**
+     * Requests an immediate source scan for on-demand consumers such as MCP.
+     * It shares the watcher's profile lock and advances the source cursor only
+     * after this service has completed intake processing for each message.
+     */
+    suspend fun refreshNow(source: PlaywrightSlackMessageSource) {
+        source.refreshNow { process(it) }
+    }
+
     suspend fun process(message: SlackMessageSnapshot): SlackIntakeResult? {
         val trigger = policy.classify(message) ?: return null
         val eventId = stableEventId(message)
