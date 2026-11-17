@@ -24,6 +24,14 @@
 - [ ] Verify Todo Local tool names and task creation end-to-end in the test workspace.
 - [ ] Verify cursor recovery, browser reconnect and high-volume navigation in E2E.
 
+## Sphinx Lab DOM reconnaissance — 2026-11-17
+
+- [x] Human-run sanitized inventory completed: 32 manifest-listed snapshots across 8 channels and 3 DM routes; stale files outside the manifest were excluded.
+- [x] Observed structural tokens recorded in [docs/slack-lab-dom-evidence.md](slack-lab-dom-evidence.md): sidebar rows, conversation header, message pane, message containers/content, composer, thread replies and hover actions.
+- [ ] Production selectors are not complete yet: exact message/sender IDs, machine timestamps, mention target IDs, attachment/reaction metadata and all navigation/read-state cases still require sanitized value-level evidence and isolated tests.
+- [ ] Extend the capture schema with allowlisted attribute names and only validated Slack ID/timestamp/permalink values; rerun against Sphinx Lab before finalizing the production selector profile.
+- [ ] Keep live Slack E2E separate from mock fixture tests and never run it on the Manul host.
+
 ## Milestone 2 — Inbox workflow
 
 - [ ] Show Manul result and task IDs in the desktop UI.
