@@ -130,7 +130,7 @@ internal object SlackUiInventorySnapshot {
           const safeIdentityAttributeValue = (name, rawValue) => {
             if (!rawValue || rawValue.length > 128) return null;
             const value = rawValue.trim();
-            const slackId = /^[TCDGUW][A-Z0-9]{6,30}$/.test(value);
+            const slackId = /^[TCDFGUW][A-Z0-9]{6,30}$/.test(value);
             const messageTimestamp = /^p?\d{10,20}(?:\.\d{1,9})?$/.test(value);
             const isoTimestamp =
               /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
@@ -159,6 +159,11 @@ internal object SlackUiInventorySnapshot {
             const identityAttribute =
               name === 'id' ||
               (name.startsWith('data-') && /(?:^|[-_])(?:id|ts|timestamp|time|key)(?:$|[-_])/.test(name));
+            const boundedCountAttribute =
+              name.startsWith('data-') &&
+              /(?:reaction|reply|replies|count)/.test(name) &&
+              /^\d{1,4}$/.test(value);
+            if (boundedCountAttribute) return value;
             if (!identityAttribute) return null;
             return slackId || messageTimestamp ? value : null;
           };
