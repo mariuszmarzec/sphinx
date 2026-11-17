@@ -71,9 +71,14 @@ class SlackUiInventorySnapshotTest {
     fun `snapshot strips query and only keeps links inside the selected workspace`() {
         val html = """
             <html><body>
-              <a href="https://app.slack.com/client/T0CJ373PAR1/C0CHU374G8P?search=secret">channel</a>
-              <a href="/client/TOTHER99/C1234567890">other workspace</a>
+              <a href="https://app.slack.com/client/T0CJ373PAR1/C0CHU374G8P/p1795000000?search=secret">channel</a>
+              <a href="https://app.slack.com/client/TOTHER99/C1234567890">other workspace</a>
               <a href="https://evil.invalid/client/T0CJ373PAR1/C1234567890">external</a>
+              <main role="main">
+                <div style="height: 80px; width: 180px; overflow-y: auto">
+                  <div style="height: 480px; width: 100px">synthetic history</div>
+                </div>
+              </main>
             </body></html>
         """.trimIndent()
 
@@ -88,7 +93,10 @@ class SlackUiInventorySnapshotTest {
                 assertContains(serialized, "/client/T0CJ373PAR1/C0CHU374G8P")
                 assertFalse(serialized.contains("search=secret"))
                 assertFalse(serialized.contains("TOTHER99"))
+                assertFalse(serialized.contains("p1795000000"))
                 assertFalse(serialized.contains("evil.invalid"))
+                assertContains(serialized, "\"scrollTop\":0")
+                assertContains(serialized, "\"scrollTopMax\":400")
             } finally {
                 browser.close()
             }

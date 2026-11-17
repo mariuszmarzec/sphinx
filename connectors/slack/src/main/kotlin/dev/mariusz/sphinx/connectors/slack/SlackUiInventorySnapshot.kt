@@ -114,7 +114,8 @@ internal object SlackUiInventorySnapshot {
               if (url.protocol !== 'https:' || !/(^|\.)slack\.com$/i.test(url.hostname)) return null;
               const match = url.pathname.match(/^\/client\/(T[A-Z0-9]{6,20})\/([CDG][A-Z0-9]{4,30})(?:\/.*)?$/);
               if (!match || match[1] !== workspaceId) return null;
-              return url.pathname;
+              // Keep only canonical workspace/conversation identity; drop all trailing route data.
+              return '/client/' + match[1] + '/' + match[2];
             } catch (_) {
               return null;
             }
@@ -196,6 +197,8 @@ internal object SlackUiInventorySnapshot {
               index,
               clientHeight: element.clientHeight,
               scrollHeight: element.scrollHeight,
+              scrollTop: Math.round(element.scrollTop),
+              scrollTopMax: Math.max(0, Math.round(element.scrollHeight - element.clientHeight)),
               scrollWidth: element.scrollWidth,
               clientWidth: element.clientWidth
             }))

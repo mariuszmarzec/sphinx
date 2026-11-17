@@ -93,7 +93,7 @@ object SlackUiInventoryCapture {
                 }
 
                 val initialSnapshot = SlackUiInventorySnapshot.capture(page, options.workspaceId)
-                val currentPath = safePath(page.url())
+                val currentPath = safePath(page.url(), options.workspaceId)
                 saveSnapshot(
                     options,
                     records,
@@ -148,6 +148,13 @@ object SlackUiInventoryCapture {
                     )
                     return
                 }
+                val scrollApproved = confirm(
+                    "Allow at most two bounded scroll steps in each main history panel? This may update Slack read state",
+                    "SCROLL",
+                )
+                if (!scrollApproved) {
+                    warnings += "Bounded history scrolling was declined by the operator."
+                }
 
                 val pageUri = URI(page.url())
                 val origin = pageUri.scheme + "://" + pageUri.authority
@@ -172,6 +179,19 @@ object SlackUiInventoryCapture {
                             val snapshot = SlackUiInventorySnapshot.capture(page, options.workspaceId)
                             saveSnapshot(options, records, route.kind, route.path, snapshot)
                             println("[" + (index + 1) + "/" + routes.size + "] captured " + route.kind + " " + route.id)
+
+                            if (scrollApproved) {
+                                val scrollSnapshots = captureBoundedMainHistory(
+                                    page = page,
+                                    workspaceId = options.workspaceId,
+                                    options = options,
+                                    records = records,
+                                    routePath = route.path,
+                                )
+                                if (scrollSnapshots == 0) {
+                                    warnings += "No scrollable main history container was discovered for " + route.id + "."
+                                }
+                            }
 
                             captureOptionalPanel(
                                 page, options.workspaceId, "message-actions-menu",
@@ -199,7 +219,10 @@ object SlackUiInventoryCapture {
                     }
                 }
 
-                writeManifest(options, startedAt, records, skipped, warnings)
+                writeManifest(
+                    options, startedAt, records, skipped, warnings,
+                    boundedScrollApproved = scrollApproved,
+                )
                 println()
                 println("Capture complete: " + records.size + " snapshots, " + skipped.size + " skipped.")
                 println("Review the JSON files before sharing them: " + options.outputDirectory)
@@ -242,6 +265,125 @@ object SlackUiInventoryCapture {
         }
     }
 
+    /**
+     * Scrolls only the main-content history container, at most twice, after an
+     * explicit operator confirmation. The snapshots preserve numeric scroll
+     * dimensions/positions but never export message text.
+     */
+    private fun captureBoundedMainHistory(
+        page: Page,
+        workspaceId: String,
+        options: Options,
+        records: MutableList<SnapshotRecord>,
+        routePath: String,
+    ): Int {
+        val rawPlan = page.evaluate(SCROLL_PLAN_SCRIPT) as? String ?: return 0
+        val plan = runCatching { json.parseToJsonElement(rawPlan) as JsonObject }.getOrNull() ?: return 0
+        if (plan["found"]?.jsonPrimitive?.content != "true") return 0
+
+        val originalScrollTop = plan["originalScrollTop"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+        val positions = (plan["positions"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.content.toIntOrNull() }
+            .orEmpty()
+            .distinct()
+            .take(2)
+        if (positions.isEmpty()) return 0
+
+        var captured = 0
+        try {
+            positions.forEachIndexed { index, position ->
+                page.evaluate(SCROLL_TO_SCRIPT, position)
+                page.waitForTimeout(350.0)
+                val snapshot = SlackUiInventorySnapshot.capture(page, workspaceId)
+                saveSnapshot(
+                    options,
+                    records,
+                    kind = "history-scroll-" + (index + 1),
+                    routePath = routePath,
+                    snapshot = snapshot,
+                )
+                captured++
+            }
+        } finally {
+            runCatching {
+                page.evaluate(SCROLL_TO_SCRIPT, originalScrollTop)
+                page.waitForTimeout(150.0)
+            }
+        }
+        return captured
+    }
+
+    private val SCROLL_PLAN_SCRIPT = """
+        () => {
+          const visible = element => {
+            const rect = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            return rect.width > 0 && rect.height > 0 &&
+              style.visibility !== 'hidden' && style.display !== 'none';
+          };
+          const main = document.querySelector('main, [role="main"]');
+          if (!main) return JSON.stringify({found: false, reason: 'main-container-not-found'});
+          const candidates = [main, ...main.querySelectorAll('*')].filter(element =>
+            visible(element) &&
+            element.clientHeight >= 120 &&
+            element.scrollHeight > element.clientHeight + 120
+          );
+          candidates.sort((left, right) =>
+            (right.scrollHeight - right.clientHeight) - (left.scrollHeight - left.clientHeight)
+          );
+          const target = candidates[0];
+          if (!target) return JSON.stringify({found: false, reason: 'no-scrollable-main-history'});
+          const max = Math.max(0, target.scrollHeight - target.clientHeight);
+          const first = Math.min(max, Math.round(target.clientHeight * 0.7));
+          const positions = [...new Set([first, max])]
+            .filter(position => position > target.scrollTop + 48)
+            .slice(0, 2);
+          return JSON.stringify({
+            found: positions.length > 0,
+            reason: positions.length > 0 ? null : 'already-at-history-end',
+            originalScrollTop: Math.round(target.scrollTop),
+            positions,
+            clientHeight: target.clientHeight,
+            scrollHeight: target.scrollHeight,
+            maxScrollTop: max
+          });
+        }
+    """.trimIndent()
+
+    private val SCROLL_TO_SCRIPT = """
+        (requestedPosition) => {
+          const visible = element => {
+            const rect = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            return rect.width > 0 && rect.height > 0 &&
+              style.visibility !== 'hidden' && style.display !== 'none';
+          };
+          const main = document.querySelector('main, [role="main"]');
+          if (!main) return JSON.stringify({found: false});
+          const candidates = [main, ...main.querySelectorAll('*')].filter(element =>
+            visible(element) &&
+            element.clientHeight >= 120 &&
+            element.scrollHeight > element.clientHeight + 120
+          );
+          candidates.sort((left, right) =>
+            (right.scrollHeight - right.clientHeight) - (left.scrollHeight - left.clientHeight)
+          );
+          const target = candidates[0];
+          if (!target) return JSON.stringify({found: false});
+          const max = Math.max(0, target.scrollHeight - target.clientHeight);
+          const before = Math.round(target.scrollTop);
+          target.scrollTop = Math.max(0, Math.min(max, Number(requestedPosition) || 0));
+          return JSON.stringify({
+            found: true,
+            before,
+            after: Math.round(target.scrollTop),
+            maxScrollTop: max,
+            clientHeight: target.clientHeight,
+            scrollHeight: target.scrollHeight
+          });
+        }
+    """.trimIndent()
+
     private fun discoverRoutes(snapshot: JsonObject, workspaceId: String): List<RouteCandidate> {
         val links = snapshot["conversationLinks"] as? JsonArray ?: return emptyList()
         return links.mapNotNull { element ->
@@ -278,6 +420,7 @@ object SlackUiInventoryCapture {
         skipped: List<SkippedRoute>,
         warnings: List<String>,
         preview: Boolean = false,
+        boundedScrollApproved: Boolean = false,
     ) {
         val manifest = buildJsonObject {
             put("schemaVersion", 1)
@@ -293,6 +436,8 @@ object SlackUiInventoryCapture {
             put("networkRequestsUsed", false)
             put("mutatingMessageActionsUsed", false)
             put("maxConversationRoutes", options.maxConversations)
+            put("boundedHistoryScrollEnabled", boundedScrollApproved)
+            put("maxHistoryScrollStepsPerConversation", 2)
             put("snapshots", buildJsonArray {
                 records.forEach { record ->
                     add(buildJsonObject {
@@ -355,14 +500,20 @@ object SlackUiInventoryCapture {
         return normalized == "slack.com" || normalized.endsWith(".slack.com")
     }
 
-    private fun safePath(url: String): String = runCatching { URI(url).path.orEmpty() }.getOrDefault("")
+    private fun safePath(url: String, workspaceId: String): String = runCatching {
+        val path = URI(url).path.orEmpty()
+        val match = Regex("^/client/(T[A-Z0-9]{6,20})(?:/([CDG][A-Z0-9]{4,30}))?").find(path)
+        require(match?.groupValues?.get(1) == workspaceId) { "Unexpected Slack workspace route" }
+        val conversationId = match.groupValues.getOrNull(2).orEmpty()
+        if (conversationId.isBlank()) "/client/" + workspaceId else "/client/" + workspaceId + "/" + conversationId
+    }.getOrDefault("/client/" + workspaceId)
 
     private fun safeFilePart(value: String): String =
         value.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60)
 
     private fun confirm(prompt: String, expected: String): Boolean {
         print(prompt + " (type " + expected + "): ")
-        return readLine()?.trim() == expected
+        return readlnOrNull()?.trim() == expected
     }
 
     private fun parseArgs(args: Array<String>): Options {
