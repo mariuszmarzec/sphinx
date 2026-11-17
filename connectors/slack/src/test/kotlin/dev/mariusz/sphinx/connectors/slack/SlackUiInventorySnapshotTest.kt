@@ -119,10 +119,14 @@ class SlackUiInventorySnapshotTest {
                        data-message-id="$messageTs"
                        data-user-id="$senderId"
                        data-mention-id="$mentionId"
+                       data-message-sender="$senderId"
+                       data-qa-channel-sidebar-channel-type="im"
                        data-file-id="F0123456789"
                        data-reaction-count="3"
                        data-secret="$privateToken">
                 <time datetime="$sentAt">Timestamp</time>
+                <span data-qa="message_sender_name" data-stringify-type="user"
+                      data-member-id="$senderId">member</span>
                 <a data-qa="message_permalink"
                    href="https://app.slack.com/archives/C0CHU374G8P/p1795000000000100?token=$privateToken">
                   message link
@@ -139,15 +143,19 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\"schemaVersion\":2")
+                assertContains(serialized, "\"schemaVersion\":3")
                 assertContains(serialized, "\"data-message-id\":\"$messageTs\"")
                 assertContains(serialized, "\"data-user-id\":\"$senderId\"")
                 assertContains(serialized, "\"data-mention-id\":\"$mentionId\"")
+                assertContains(serialized, "\"data-message-sender\":\"$senderId\"")
+                assertContains(serialized, "\"data-qa-channel-sidebar-channel-type\":\"im\"")
+                assertContains(serialized, "\"data-stringify-type\":\"user\"")
                 assertContains(serialized, "\"data-file-id\":\"F0123456789\"")
                 assertContains(serialized, "\"data-reaction-count\":\"3\"")
                 assertContains(serialized, "\"datetime\":\"$sentAt\"")
                 assertContains(serialized, "/archives/C0CHU374G8P/p1795000000000100")
                 assertContains(serialized, "data-secret") // attribute name is useful for selector research
+                assertContains(serialized, "\"dataQa\":\"message_sender_name\"")
                 assertFalse(serialized.contains(privateMessage))
                 assertFalse(serialized.contains(privateToken))
                 assertFalse(serialized.contains("token="))

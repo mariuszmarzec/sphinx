@@ -47,3 +47,43 @@ The original snapshot schema deliberately omitted arbitrary attribute names and 
 ## Verification boundary
 
 These are real Sphinx Lab DOM observations, not a complete live E2E result. Mock fixtures and mock tests must remain explicitly separate from live Slack verification. Live E2E must run in an isolated environment and never on the machine hosting Manul.
+
+
+## Identity and message metadata — operator capture schema v2
+
+**Capture date:** 2026-11-17, 18:40:34–18:42:40 UTC  
+**Manifest:** 32 snapshots, all listed in `manifest.json`; schema version 2  
+**Routes:** 8 channel IDs and 4 direct-message IDs visible in the sidebar; 3 DM routes opened and captured. One additional unread DM route was deliberately skipped. No group-DM route was positively identified in this capture.
+
+| Purpose | Observed DOM selector / attribute | Result |
+| --- | --- | --- |
+| Sidebar item | `[data-qa="channel-sidebar-channel"]` | Clickable `div`, not an anchor; its `href` is absent. |
+| Sidebar conversation ID | `data-qa-channel-sidebar-channel-id` | Captured stable `C…` / `D…` IDs. The parent `[data-qa="virtual-list-item"]` has `role="treeitem"`, `id` and `data-item-key` matching the conversation ID. |
+| Message container | `[data-qa="message_container"]` | Present across channel and DM captures. |
+| Message ID | `data-msg-ts` | Captured Slack timestamp-shaped identifiers on message containers. |
+| Message conversation ID | `data-msg-channel-id` | Captured channel/DM ID on message containers. |
+| Message content region | `[data-qa="message_content"]` | Confirmed as the content subtree. The inventory does not export its text. |
+| Sender ID | `data-message-sender` | Attribute name observed on author buttons, but its value was intentionally not emitted by schema v2. Do not configure the production sender selector until schema v3 confirms the value is a Slack member ID. |
+| Mention target ID | `data-member-id`, `data-stringify-id` | Safe user IDs emitted for mention-like nodes. Their surrounding `data-stringify-type` enum was not emitted in v2, so mention classification is incomplete. |
+| Message timestamp | `data-ts`, `datetime` | Timestamp-shaped values captured on timestamp/link nodes. |
+| Message permalink | `a[href]` under message content | Sanitized same-workspace archive path captured, e.g. `/archives/{conversationId}/p{timestamp}`; query and fragment are omitted. |
+| Attachment ID | `data-file-id` | One file ID was captured. The attachment URL/name are not part of the sanitized inventory; runtime code may read them from the visible element only after selector validation. |
+| Thread root marker | `[data-qa="message_input"][data-thread-ts]` | Thread composer carries the conversation ID and root timestamp. |
+| Thread reply structure | `[data-qa="reply_container"]` | Observed in thread-panel snapshots, but the complete reply-to-root mapping and sender/timestamp fields are not yet proven. |
+| Reaction state | buttons with `aria-pressed="true"` / `"false"` | State attributes are visible. Emoji names/counts and a dedicated reaction selector are not yet established. |
+
+### Important runtime incompatibilities discovered
+
+The current production reader still expects every navigation item to provide an `href` plus a conversation-kind attribute. The real Slack sidebar items in this archive are non-anchor clickable rows and expose the conversation ID on `data-qa-channel-sidebar-channel-id`. As written, the existing live reader would skip these rows. Navigation needs a click-and-verify-route flow, not URL construction from a missing `href`.
+
+The current message reader can use the observed message container, timestamp, conversation ID and message-content selectors. It cannot yet be configured safely for sender ID because schema v2 hid the value of `data-message-sender`. Schema v3 adds only this attribute when its value matches the strict `U[A-Z0-9]+` Slack member-ID shape, plus a small allowlist of conversation-kind and stringify-type enum values.
+
+### Coverage limitations
+
+- Eight channels are represented, but only the first channel has two explicit history-scroll snapshots. The manifest reports no scrollable history container for most other routes.
+- One DM route was deliberately skipped due to an unread/badge indicator. The manifest also reports one DM with no rendered message containers.
+- The capture contains three direct-message routes; it does not establish group-DM behavior.
+- Thread panel, reaction controls and one attachment are visible, but not enough metadata is present to claim complete extraction.
+- The 156 message-container occurrences are repeated observations across snapshots, not 156 unique messages.
+
+These observations establish useful selectors and show where the current runtime needs changes. They do **not** constitute complete REQ-SLACK-002 verification or isolated live E2E coverage.

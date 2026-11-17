@@ -84,8 +84,9 @@ internal object SlackUiInventorySnapshot {
             if (exact[value]) return exact[value];
             if (value.includes('more actions')) return 'more-actions';
             if (value.includes('reply in thread')) return 'reply-in-thread';
-            if (value.includes('add reaction') || value === 'reactions') return 'add-reaction';
-            if (value.includes('attachment') || value.includes('attach file')) return 'attachment-control';
+            if (value.includes('add reaction')) return 'add-reaction';
+            if (value.includes('reaction')) return 'reaction-control';
+            if (value.includes('attachment') || value.includes('attach file') || value.includes('file')) return 'attachment-control';
             if (value.includes('mention')) return 'mention-control';
             if (/^[0-9]+ replies?$/.test(value)) return 'thread-replies-control';
             if (value.includes('notifications')) return 'notifications';
@@ -100,7 +101,9 @@ internal object SlackUiInventorySnapshot {
               'dialog','modal','toolbar','menu','nav','content','scroll','container',
               'member','user','mention','attachment','reaction','unread','history',
               'row','section','tab','link','icon','avatar','virtual','view','listbox',
-              'badge','pane','root','reply','replies','group','direct','dm','field'
+              'badge','pane','root','reply','replies','group','direct','dm','field',
+              'sender','author','name','timestamp','date','time','permalink',
+              'file','reaction','emoji','attachment','broadcast','count','download','metadata'
             ]);
             const parts = normalized.split(/[-_]/);
             return parts.length <= 5 && parts.every(part => structuralWords.has(part)) ? value : null;
@@ -131,10 +134,22 @@ internal object SlackUiInventorySnapshot {
             if (!rawValue || rawValue.length > 128) return null;
             const value = rawValue.trim();
             const slackId = /^[TCDFGUW][A-Z0-9]{6,30}$/.test(value);
+            const userId = /^U[A-Z0-9]{6,30}$/.test(value);
             const messageTimestamp = /^p?\d{10,20}(?:\.\d{1,9})?$/.test(value);
             const isoTimestamp =
               /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
               Number.isFinite(Date.parse(value));
+            const enumAttributeValues = {
+              'data-qa-channel-sidebar-channel-type': new Set([
+                'channel','public_channel','private_channel','im','mpim','direct_message','group_dm'
+              ]),
+              'data-stringify-type': new Set([
+                'user','broadcast','channel','emoji','special','file','mrkdwn','link'
+              ])
+            };
+            const enumValues = enumAttributeValues[name];
+            if (enumValues && enumValues.has(value.toLowerCase())) return value.toLowerCase();
+            if (name === 'data-message-sender') return userId ? value : null;
 
             if (name === 'datetime') return isoTimestamp ? value : null;
             if (name === 'href') {
@@ -272,7 +287,7 @@ internal object SlackUiInventorySnapshot {
             .slice(0, 30);
 
           return JSON.stringify({
-            schemaVersion: 2,
+            schemaVersion: 3,
             routePath: safeRoutePath,
             titlePresent: Boolean(document.title),
             visibleNodeCount: nodes.length,
