@@ -237,8 +237,17 @@ object SlackUiInventoryCapture {
                                 )
                                 println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] no conversation route after click")
                             }
-                            route.path == beforePath || route.path in capturedRoutePaths -> {
-                                println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] already captured/current")
+                            route.path == beforePath -> {
+                                skipped += SkippedRoute(
+                                    syntheticId, "sidebar", "current-or-no-route-change",
+                                )
+                                println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] current item or no route change")
+                            }
+                            route.path in capturedRoutePaths -> {
+                                skipped += SkippedRoute(
+                                    syntheticId, "sidebar", "duplicate-conversation-route",
+                                )
+                                println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] duplicate route")
                             }
                             else -> {
                                 captureConversationView(page, route, options, records, warnings, scrollApproved)
