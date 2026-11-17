@@ -197,7 +197,7 @@ object SlackUiInventoryCapture {
                                     .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
                                     .setTimeout(45_000.0),
                             )
-                            page.waitForTimeout(900.0)
+                            page.waitForTimeout(1_500.0)
                             captureConversationView(page, route, options, records, warnings, scrollApproved)
                             capturedRoutePaths += route.path
                             println("[" + (index + 1) + "/" + routes.size + "] captured " + route.kind + " " + route.id)
@@ -299,28 +299,70 @@ object SlackUiInventoryCapture {
                 routePath = route.path,
             )
             if (scrollSnapshots == 0) {
-                warnings += "No scrollable main history container was discovered for " + route.id + "."
+                warnings += "No scrollable message-history container was discovered for " + route.id + "."
             }
         }
 
-        captureOptionalPanel(
-            page, options.workspaceId, "message-actions-menu",
-            { label ->
-                label.contains("more actions", ignoreCase = true) ||
-                    label.contains("message actions", ignoreCase = true)
-            },
-            options, records, route.path,
-        )
-        captureOptionalPanel(
-            page, options.workspaceId, "thread-panel",
-            { label ->
-                label.contains("reply in thread", ignoreCase = true) ||
-                    label.contains("open thread", ignoreCase = true) ||
-                    label.contains("view thread", ignoreCase = true) ||
-                    THREAD_REPLY_COUNT.matches(label.trim())
-            },
-            options, records, route.path,
-        )
+        val messageCount = captureMessageInteractions(page, route, options, records)
+        if (messageCount == 0) {
+            warnings += "No rendered message containers were discovered for " + route.id +
+                "; message hover/actions/thread controls were not sampled."
+        }
+    }
+
+    /**
+     * Hover a small, bounded sample of rendered messages to reveal Slack's
+     * contextual action toolbar. The snapshot remains structural-only; no text
+     * or message content is read. The operator already approved NAVIGATE.
+     */
+    private fun captureMessageInteractions(
+        page: Page,
+        route: RouteCandidate,
+        options: Options,
+        records: MutableList<SnapshotRecord>,
+    ): Int {
+        val messages = page.locator("[data-qa='message_container']")
+        val count = minOf(messages.count(), MAX_MESSAGE_INTERACTION_SAMPLES)
+        var captured = 0
+        for (index in 0 until count) {
+            val message = messages.nth(index)
+            try {
+                message.scrollIntoViewIfNeeded()
+                message.hover(Locator.HoverOptions().setTimeout(2_500.0))
+                page.waitForTimeout(200.0)
+                val hoverSnapshot = SlackUiInventorySnapshot.capture(page, options.workspaceId)
+                saveSnapshot(
+                    options,
+                    records,
+                    kind = "message-hover-" + (index + 1),
+                    routePath = route.path,
+                    snapshot = hoverSnapshot,
+                )
+                captured++
+
+                captureOptionalPanel(
+                    page, options.workspaceId, "message-actions-menu",
+                    { label ->
+                        label.contains("more actions", ignoreCase = true) ||
+                            label.contains("message actions", ignoreCase = true)
+                    },
+                    options, records, route.path,
+                )
+                captureOptionalPanel(
+                    page, options.workspaceId, "thread-panel",
+                    { label ->
+                        label.contains("reply in thread", ignoreCase = true) ||
+                            label.contains("open thread", ignoreCase = true) ||
+                            label.contains("view thread", ignoreCase = true) ||
+                            THREAD_REPLY_COUNT.matches(label.trim())
+                    },
+                    options, records, route.path,
+                )
+            } catch (_: Exception) {
+                runCatching { page.keyboard().press("Escape") }
+            }
+        }
+        return captured
     }
 
     /**
@@ -459,8 +501,9 @@ object SlackUiInventoryCapture {
             return rect.width > 0 && rect.height > 0 &&
               style.visibility !== 'hidden' && style.display !== 'none';
           };
-          const main = document.querySelector('main, [role="main"]');
-          if (!main) return JSON.stringify({found: false, reason: 'main-container-not-found'});
+          const main = document.querySelector('[data-qa="message_pane"]') ||
+            document.querySelector('main, [role="main"]');
+          if (!main) return JSON.stringify({found: false, reason: 'message-pane-not-found'});
           const candidates = [main, ...main.querySelectorAll('*')].filter(element =>
             visible(element) &&
             element.clientHeight >= 120 &&
@@ -496,7 +539,8 @@ object SlackUiInventoryCapture {
             return rect.width > 0 && rect.height > 0 &&
               style.visibility !== 'hidden' && style.display !== 'none';
           };
-          const main = document.querySelector('main, [role="main"]');
+          const main = document.querySelector('[data-qa="message_pane"]') ||
+            document.querySelector('main, [role="main"]');
           if (!main) return JSON.stringify({found: false});
           const candidates = [main, ...main.querySelectorAll('*')].filter(element =>
             visible(element) &&
@@ -780,6 +824,7 @@ object SlackUiInventoryCapture {
 
     private data class SkippedRoute(val id: String, val kind: String, val reason: String)
 
+    private val MAX_MESSAGE_INTERACTION_SAMPLES = 3
     private val WORKSPACE_ID = Regex("^T[A-Z0-9]{6,20}$")
     private val CONVERSATION_ID = Regex("^[CDG][A-Z0-9]{4,30}$")
     private val ROUTE_ID = Regex("/client/T[A-Z0-9]+/([CDG][A-Z0-9]+)")
