@@ -17,6 +17,25 @@ Sphinx is a local-first Slack communication triage assistant built with Kotlin/J
 
 Sphinx never sends a Slack message. Reply generation/task creation and any future send capability remain separate.
 
+## Automated Slack UI inventory (Sphinx Lab)
+
+The one-command UI inventory collector uses a dedicated headed Chromium profile and the existing Playwright dependency. It does not reuse Chrome, Sphinx's runtime profile or Manul's browser state.
+
+~~~bash
+gradle :connectors:slack:installSlackBrowser
+gradle :connectors:slack:captureSlackUiInventory \
+  -PslackWorkspaceUrl=https://sphinx-lab.slack.com \
+  -PslackWorkspaceId=T0CJ373PAR1
+~~~
+
+On first run, sign in interactively in the opened Chromium window using Google or Slack's email sign-in flow. Return to the terminal and type READY, then CAPTURE. Review the visible route list; to let the tool visit discovered channel/DM routes without a detectable unread marker, type NAVIGATE. Unread-marked routes are skipped. Slack may still update read state when a conversation is opened if its UI does not expose the unread marker, so only run navigation against the disposable Sphinx Lab workspace.
+
+The output defaults to %LOCALAPPDATA%/Sphinx/slack-ui-inventory on Windows or ~/.local/share/sphinx/slack-ui-inventory on Linux/WSL. The persistent browser profile is stored separately in slack-ui-inventory-profile. Override paths with -PslackInventoryOutput=... and -PslackInventoryProfile=...; set -PslackInventoryMaxConversations=40 to bound route navigation. Add -PslackInventoryPreview=true to write the workspace-shell snapshot and a dry-run route manifest without navigating through conversations.
+
+Snapshots contain structural metadata only: element tags, roles, safe data-qa/data-testid tokens, selected ARIA state, generic categories for recognized controls, same-workspace route paths and scroll-container dimensions. The collector does not read/export message bodies, arbitrary element text, input values, user names, email addresses, cookies, local/session storage, auth headers or tokens. It does not submit forms or send/edit/delete/react to messages. The current route list is discovered from visible Slack links; hidden or inaccessible views are reported as unavailable rather than guessed.
+
+Inspect manifest.json and all snapshots before sharing. Upload only the sanitized JSON files; never upload the browser profile directory. Mock snapshots are not live E2E verification and do not substitute for real DOM evidence.
+
 ## Module layout
 
 | Module | Responsibility |
