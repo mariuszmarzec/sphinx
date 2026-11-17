@@ -84,8 +84,13 @@ object SlackUiInventoryCapture {
                     println("Capture cancelled.")
                     return
                 }
+                normalizeWorkspacePage(page, options)
                 if (!isAllowedWorkspacePage(page.url(), options.workspaceId)) {
-                    throw IllegalStateException("The browser is not on the expected Sphinx Lab workspace. Open the workspace and try again.")
+                    throw IllegalStateException(
+                        "The browser is not on the expected Sphinx Lab workspace. " +
+                            "Current page: " + safeLocation(page.url()) + ". " +
+                            "Open the Sphinx Lab workspace and type READY again."
+                    )
                 }
                 if (!confirm("The workspace is loaded. Inspect its current visible UI", "CAPTURE")) {
                     println("Capture cancelled.")
@@ -493,14 +498,43 @@ object SlackUiInventoryCapture {
             uri.rawFragment == null
     }.getOrDefault(false)
 
-    private fun isAllowedWorkspacePage(url: String, workspaceId: String): Boolean = runCatching {
+    private fun normalizeWorkspacePage(page: Page, options: Options) {
+        val current = runCatching { URI(page.url()) }.getOrNull() ?: return
+        val configuredHost = runCatching { URI(options.workspaceUrl).host }.getOrNull()
+        val isConfiguredWorkspaceRoot = current.scheme == "https" &&
+            current.host.equals(configuredHost, ignoreCase = true) &&
+            current.userInfo == null &&
+            (current.port == -1 || current.port == 443) &&
+            current.path.orEmpty().trimEnd('/').isEmpty()
+
+        // Slack's email magic-link flow can finish on the workspace's vanity
+        // domain root. Move to Slack's canonical workspace route before capture.
+        if (isConfiguredWorkspaceRoot) {
+            page.navigate(
+                "https://app.slack.com/client/" + options.workspaceId,
+                Page.NavigateOptions()
+                    .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
+                    .setTimeout(45_000.0),
+            )
+            page.waitForTimeout(1_500.0)
+        }
+    }
+
+    internal fun isAllowedWorkspacePage(url: String, workspaceId: String): Boolean = runCatching {
         val uri = URI(url)
+        val workspacePath = "/client/" + workspaceId
+        val path = uri.path.orEmpty().trimEnd('/')
         uri.scheme == "https" &&
             isSlackHost(uri.host.orEmpty()) &&
             uri.userInfo == null &&
             (uri.port == -1 || uri.port == 443) &&
-            uri.path.startsWith("/client/" + workspaceId + "/")
+            (path == workspacePath || path.startsWith(workspacePath + "/"))
     }.getOrDefault(false)
+
+    private fun safeLocation(url: String): String = runCatching {
+        val uri = URI(url)
+        uri.scheme + "://" + uri.host + uri.path.orEmpty()
+    }.getOrDefault("<unavailable>")
 
     private fun isSlackHost(host: String): Boolean {
         val normalized = host.lowercase()
