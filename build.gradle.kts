@@ -10,9 +10,20 @@ allprojects {
 }
 
 subprojects {
-    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    plugins.withId("org.jetbrains.kotlin.jvm") {
+        // Keep javac and kotlinc on the same JDK and bytecode target.
+        // Kotlin is explicitly configured for JVM 21 below, so Java must use
+        // the matching toolchain instead of Gradle's default JVM 17 target.
+        extensions.configure<org.gradle.api.plugins.JavaPluginExtension> {
+            toolchain {
+                languageVersion.set(org.gradle.jvm.toolchain.JavaLanguageVersion.of(21))
+            }
+        }
+
+        tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+            compilerOptions {
+                jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+            }
         }
     }
 }
