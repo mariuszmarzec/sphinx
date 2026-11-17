@@ -1,6 +1,9 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -9,6 +12,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class PlaywrightSlackDomFixtureTest {
@@ -113,6 +118,122 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals("U-ALEX", dm.senderId)
         assertTrue(dm.text.contains("API migration"))
     }
+
+    @Test
+    fun `poll interval defaults to sixty seconds and accepts inclusive bounds`() {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val selectors = fixtureSelectors()
+        val defaults = PlaywrightSlackConfig(
+            workspaceName = "Sphinx Mock",
+            workspaceUrl = "https://mock.invalid/client/T-MOCK",
+            currentUserId = "U-MARIUSZ",
+            profileDirectory = Files.createTempDirectory("sphinx-slack-default-profile"),
+            selectors = selectors,
+            mockFixturePath = fixture,
+        )
+        assertEquals(60_000L, defaults.pollIntervalMillis)
+
+        assertEquals(5_000L, fixtureConfig(fixture, 5_000L).pollIntervalMillis)
+        assertEquals(3_600_000L, fixtureConfig(fixture, 3_600_000L).pollIntervalMillis)
+    }
+
+    @Test
+    fun `poll interval rejects values outside the approved range`() {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        assertFailsWith<IllegalArgumentException> { fixtureConfig(fixture, 4_999L) }
+        assertFailsWith<IllegalArgumentException> { fixtureConfig(fixture, 3_600_001L) }
+    }
+
+    @Test
+    fun `manual refresh is immediate and serializes overlapping scans for one profile`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-refresh-lock-test")
+        val source = PlaywrightSlackMessageSource(
+            fixtureConfig(fixture, 60_000L, temporaryDirectory),
+        )
+        try {
+            val firstMessageStarted = CompletableDeferred<Unit>()
+            val releaseFirstMessage = CompletableDeferred<Unit>()
+            val first = async {
+                source.refreshNow {
+                    if (!firstMessageStarted.isCompleted) {
+                        firstMessageStarted.complete(Unit)
+                        releaseFirstMessage.await()
+                    }
+                }
+            }
+            firstMessageStarted.await()
+
+            val second = async { source.refreshNow { } }
+            delay(100)
+            assertFalse(second.isCompleted, "A second scan must wait while the first intake callback is active")
+
+            releaseFirstMessage.complete(Unit)
+            first.await()
+            second.await()
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
+    fun `failed intake is retried and successful cursor survives source restart`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-cursor-recovery-test")
+        val config = fixtureConfig(fixture, 60_000L, temporaryDirectory)
+
+        val firstSource = PlaywrightSlackMessageSource(config)
+        try {
+            assertFailsWith<IllegalStateException> {
+                firstSource.refreshNow { throw IllegalStateException("simulated inbox persistence failure") }
+            }
+        } finally {
+            firstSource.close()
+        }
+
+        val recovered = mutableListOf<SlackMessageSnapshot>()
+        val retrySource = PlaywrightSlackMessageSource(config)
+        try {
+            retrySource.refreshNow { recovered += it }
+        } finally {
+            retrySource.close()
+        }
+        assertEquals(4, recovered.size, "A failed callback must not advance the cursor")
+
+        val afterRestart = mutableListOf<SlackMessageSnapshot>()
+        val restartSource = PlaywrightSlackMessageSource(config)
+        try {
+            restartSource.refreshNow { afterRestart += it }
+        } finally {
+            restartSource.close()
+        }
+        assertTrue(afterRestart.isEmpty(), "A persisted cursor must prevent replay after restart")
+    }
+
+    private fun fixtureConfig(
+        fixture: Path,
+        pollIntervalMillis: Long,
+        temporaryDirectory: Path = Files.createTempDirectory("sphinx-slack-poll-test"),
+    ) = PlaywrightSlackConfig(
+        workspaceName = "Sphinx Mock",
+        workspaceUrl = "https://mock.invalid/client/T-MOCK",
+        currentUserId = "U-MARIUSZ",
+        profileDirectory = temporaryDirectory.resolve("browser-profile"),
+        cursorFile = temporaryDirectory.resolve("cursor.json"),
+        selectors = fixtureSelectors(),
+        mockFixturePath = fixture,
+        emitExistingMessagesOnFirstScan = true,
+        pollIntervalMillis = pollIntervalMillis,
+        headless = true,
+    )
 
     private fun fixtureSelectors() = SlackDomSelectors(
         conversationItems = "[data-sphinx='conversation']",
