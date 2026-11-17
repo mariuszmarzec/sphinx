@@ -23,3 +23,34 @@ tasks.register<JavaExec>("installSlackBrowser") {
 tasks.test {
     useJUnitPlatform()
 }
+
+
+tasks.register<JavaExec>("captureSlackUiInventory") {
+    group = "playwright"
+    description = "Open a dedicated Slack browser and save a sanitized structural UI inventory."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("dev.mariusz.sphinx.connectors.slack.SlackUiInventoryCapture")
+
+    doFirst {
+        val cliArgs = mutableListOf<String>()
+        project.providers.gradleProperty("slackWorkspaceUrl").orNull?.let {
+            cliArgs += listOf("--workspace-url", it)
+        }
+        project.providers.gradleProperty("slackWorkspaceId").orNull?.let {
+            cliArgs += listOf("--workspace-id", it)
+        }
+        project.providers.gradleProperty("slackInventoryOutput").orNull?.let {
+            cliArgs += listOf("--output-dir", it)
+        }
+        project.providers.gradleProperty("slackInventoryProfile").orNull?.let {
+            cliArgs += listOf("--profile-dir", it)
+        }
+        project.providers.gradleProperty("slackInventoryMaxConversations").orNull?.let {
+            cliArgs += listOf("--max-conversations", it)
+        }
+        if (project.providers.gradleProperty("slackInventoryPreview").orNull == "true") {
+            cliArgs += "--preview"
+        }
+        setArgs(cliArgs)
+    }
+}

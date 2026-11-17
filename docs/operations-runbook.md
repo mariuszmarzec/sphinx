@@ -40,6 +40,23 @@ Do not copy browser cookies, credentials, local database files, logs or `sphinx.
 
 The first observation of each conversation establishes a baseline; it does not forward old history to Manul. Subsequent newly observed messages are collected according to the configured trigger policy.
 
+## Automated Slack UI inventory
+
+For the Sphinx Lab DOM reconnaissance, use the automated Playwright inventory task instead of manually switching views or pasting DevTools snippets:
+
+~~~bash
+gradle :connectors:slack:installSlackBrowser
+gradle :connectors:slack:captureSlackUiInventory -PslackWorkspaceUrl=https://sphinx-lab.slack.com -PslackWorkspaceId=T0CJ373PAR1
+~~~
+
+Sign in interactively in the dedicated browser, then confirm READY and CAPTURE in the terminal. Review the discovered route list and type NAVIGATE to visit channels/DMs without a detected unread marker. The tool skips routes marked unread. Then type SCROLL to permit at most two bounded scroll steps in each main history panel, capturing virtualized-list structure without message text. Declining SCROLL leaves each route at its initial viewport. Opening or scrolling a conversation may still cause Slack to update read state if its UI does not expose reliable unread markers; use only the disposable Sphinx Lab workspace for this operation.
+
+The default output and persistent profile are kept separately under the Sphinx application data directory:
+- Windows: %LOCALAPPDATA%/Sphinx/slack-ui-inventory and %LOCALAPPDATA%/Sphinx/slack-ui-inventory-profile.
+- Linux/WSL: ~/.local/share/sphinx/slack-ui-inventory and ~/.local/share/sphinx/slack-ui-inventory-profile.
+
+Use -PslackInventoryPreview=true to save the shell snapshot and route preview without navigating conversations. Use -PslackInventoryOutput=... and -PslackInventoryProfile=... to override the defaults. Review manifest.json and the snapshots before sharing. Only share sanitized JSON output; never share the browser profile. Message bodies, form values, user names, emails, cookies and browser storage are not exported.
+
 ## 3. Mock mode
 
 For a synthetic run with no Slack account, copy `config/sphinx.mock.json` to the application data directory as `sphinx.json`. It uses the checked-in HTML fixture, synthetic IDs and a dedicated mock profile. Do not combine mock settings with a real workspace configuration.
