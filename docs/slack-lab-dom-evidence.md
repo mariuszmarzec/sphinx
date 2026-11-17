@@ -87,3 +87,19 @@ The current message reader can use the observed message container, timestamp, co
 - The 156 message-container occurrences are repeated observations across snapshots, not 156 unique messages.
 
 These observations establish useful selectors and show where the current runtime needs changes. They do **not** constitute complete REQ-SLACK-002 verification or isolated live E2E coverage.
+
+
+## Capture utility schema v3 — merged 2026-11-17
+
+PR [#35](https://github.com/mariuszmarzec/sphinx/pull/35) is merged at `bde03dec234ab7a5f525f0b512c7243f6c1f60c3`; Build run [44154064597](https://github.com/mariuszmarzec/sphinx/actions/runs/44154064597) passed.
+
+Schema v3 extends the **capture utility**, not the uploaded schema-v2 archive:
+
+- `data-message-sender` is emitted only when its value matches the strict Slack member ID pattern `U[A-Z0-9]{6,30}`.
+- `data-qa-channel-sidebar-channel-type` is emitted only for a fixed allowlist of conversation-kind enums.
+- `data-stringify-type` is emitted only for fixed enum values such as user/broadcast/channel/emoji/file.
+- Structural `data-qa` tokens can now include safe words for sender/author/name/timestamp/permalink/file/reaction/attachment; free-form labels and text remain excluded.
+- Reaction accessible labels are categorized generically; their original text is still not exported.
+
+**Next evidence step:** run one fresh schema-v3 capture and inspect the actual allowed sender IDs, conversation-kind enum values and newly visible structural tokens. The existing uploaded archive remains historical schema v2 and does not contain sender-ID values.
+
