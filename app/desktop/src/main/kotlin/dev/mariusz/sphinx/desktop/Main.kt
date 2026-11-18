@@ -36,6 +36,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import dev.mariusz.sphinx.application.ConnectorHealthSnapshot
+import dev.mariusz.sphinx.application.ConnectorHealthState
+import dev.mariusz.sphinx.application.ConnectorHealthTracker
 import dev.mariusz.sphinx.application.InboxService
 import dev.mariusz.sphinx.domain.InboxItem
 import dev.mariusz.sphinx.domain.InboxItemId
@@ -66,17 +69,22 @@ private fun SphinxRoot() {
         onDispose { runtime.close() }
     }
     val inboxService = remember(runtime) { InboxService(runtime.repository) }
-    InboxScreen(inboxService, runtime.startupMessage)
+    InboxScreen(inboxService, runtime.startupMessage, runtime.healthTracker)
 }
 
 @Composable
-private fun InboxScreen(inboxService: InboxService, runtimeStatus: String?) {
+private fun InboxScreen(
+    inboxService: InboxService,
+    runtimeStatus: String?,
+    healthTracker: ConnectorHealthTracker,
+) {
     val scope = rememberCoroutineScope()
     var inboxItems by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
     var selectedId by remember { mutableStateOf<InboxItemId?>(null) }
     var suggestedReply by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var healthSnapshot by remember { mutableStateOf(healthTracker.snapshot()) }
 
     suspend fun refresh() {
         runCatching { inboxService.getInboxItems() }
@@ -89,6 +97,7 @@ private fun InboxScreen(inboxService: InboxService, runtimeStatus: String?) {
                 errorMessage = null
             }
             .onFailure { errorMessage = it.message ?: "Could not load inbox." }
+        healthSnapshot = healthTracker.snapshot()
         loading = false
     }
 
@@ -124,6 +133,7 @@ private fun InboxScreen(inboxService: InboxService, runtimeStatus: String?) {
             runtimeStatus?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            ConnectorHealthLine(snapshot = healthSnapshot, inboxItemCount = inboxItems.size)
             if (errorMessage != null) {
                 Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
             }
@@ -271,6 +281,34 @@ private fun InboxScreen(inboxService: InboxService, runtimeStatus: String?) {
             }
         }
     }
+}
+
+
+@Composable
+private fun ConnectorHealthLine(
+    snapshot: ConnectorHealthSnapshot,
+    inboxItemCount: Int,
+) {
+    val stateLabel = when (snapshot.state) {
+        ConnectorHealthState.NOT_CONFIGURED -> "not configured"
+        ConnectorHealthState.CONNECTING -> "connecting"
+        ConnectorHealthState.SCANNING -> "scanning"
+        ConnectorHealthState.CONNECTED -> if (inboxItemCount == 0) "connected · Inbox empty" else "connected"
+        ConnectorHealthState.DEGRADED -> "degraded · last scan failed"
+        ConnectorHealthState.STOPPED -> "stopped"
+    }
+    val lastSuccess = snapshot.lastSuccessfulScanAt?.toString() ?: "never"
+    val cursor = snapshot.lastCursorAdvancedAt?.toString() ?: "not advanced"
+    val error = snapshot.lastErrorCode?.let { " · error: $it" }.orEmpty()
+    Text(
+        "Slack collector: $stateLabel · last successful scan: $lastSuccess · cursor: $cursor$error",
+        style = MaterialTheme.typography.labelSmall,
+        color = if (snapshot.state == ConnectorHealthState.DEGRADED) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+    )
 }
 
 @Composable
