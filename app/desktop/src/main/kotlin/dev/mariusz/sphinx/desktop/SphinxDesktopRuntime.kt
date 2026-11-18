@@ -86,22 +86,22 @@ class SphinxDesktopRuntime private constructor(
                     config = loaded.browser,
                     onScanError = { error ->
                         healthTracker.scanFailed(error)
-                    scope.launch {
-                        val event = buildJsonObject {
-                            put("kind", "PLAYWRIGHT_SCAN_ERROR")
-                            put("message", error.message ?: error::class.simpleName ?: "Unknown browser error")
-                        }.toString()
-                        log.append(
-                            IntakeLogRecord(
-                                occurredAt = Instant.now(),
-                                eventId = "collector-${Instant.now().toEpochMilli()}",
-                                stage = "COLLECTOR_ERROR",
-                                eventJson = event,
-                                error = error.message,
-                            ),
-                        )
-                    }
-                },
+                        scope.launch {
+                            val event = buildJsonObject {
+                                put("kind", "PLAYWRIGHT_SCAN_ERROR")
+                                put("message", error.message ?: error::class.simpleName ?: "Unknown browser error")
+                            }.toString()
+                            log.append(
+                                IntakeLogRecord(
+                                    occurredAt = Instant.now(),
+                                    eventId = "collector-${Instant.now().toEpochMilli()}",
+                                    stage = "COLLECTOR_ERROR",
+                                    eventJson = event,
+                                    error = error.message,
+                                ),
+                            )
+                        }
+                    },
                     onScanStarted = { healthTracker.scanStarted() },
                     onScanSucceeded = { cursorPersisted -> healthTracker.scanSucceeded(cursorPersisted) },
                 )
