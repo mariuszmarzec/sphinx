@@ -24,7 +24,7 @@ data class ConnectorHealthSnapshot(
     val state: ConnectorHealthState = ConnectorHealthState.NOT_CONFIGURED,
     val lastScanStartedAt: Instant? = null,
     val lastSuccessfulScanAt: Instant? = null,
-    val lastCursorAdvancedAt: Instant? = null,
+    val lastCursorPersistedAt: Instant? = null,
     val lastErrorCode: String? = null,
     val lastErrorAt: Instant? = null,
 )
@@ -48,13 +48,13 @@ class ConnectorHealthTracker(
         }
     }
 
-    fun scanSucceeded(cursorAdvanced: Boolean) {
+    fun scanSucceeded(cursorPersisted: Boolean) {
         val now = clock.instant()
         update {
             it.copy(
                 state = ConnectorHealthState.CONNECTED,
                 lastSuccessfulScanAt = now,
-                lastCursorAdvancedAt = if (cursorAdvanced) now else it.lastCursorAdvancedAt,
+                lastCursorPersistedAt = if (cursorPersisted) now else it.lastCursorPersistedAt,
                 lastErrorCode = null,
                 lastErrorAt = null,
             )
