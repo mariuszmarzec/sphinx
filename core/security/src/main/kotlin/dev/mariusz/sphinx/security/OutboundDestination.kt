@@ -37,7 +37,7 @@ value class OutboundAddress(val value: String) {
             require(provider.isNotBlank()) { "Provider must not be blank" }
             require(destinationId.isNotBlank()) { "Destination ID must not be blank" }
             return OutboundAddress(
-                "${provider.lowercase()}://${workspace.id.value.lowercase()}/${kind.canonicalName()}/${destinationId.lowercase()}",
+                "${provider.lowercase()}://${workspace.id.value}/${kind.canonicalName()}/${destinationId}",
             )
         }
 
