@@ -84,6 +84,10 @@ internal object SlackUiInventorySnapshot {
             if (exact[value]) return exact[value];
             if (value.includes('more actions')) return 'more-actions';
             if (value.includes('reply in thread')) return 'reply-in-thread';
+            if (value.includes('add reaction')) return 'add-reaction';
+            if (value.includes('reaction')) return 'reaction-control';
+            if (value.includes('attachment') || value.includes('attach file') || value.includes('file')) return 'attachment-control';
+            if (value.includes('mention')) return 'mention-control';
             if (/^[0-9]+ replies?$/.test(value)) return 'thread-replies-control';
             if (value.includes('notifications')) return 'notifications';
             return 'redacted';
@@ -97,7 +101,9 @@ internal object SlackUiInventorySnapshot {
               'dialog','modal','toolbar','menu','nav','content','scroll','container',
               'member','user','mention','attachment','reaction','unread','history',
               'row','section','tab','link','icon','avatar','virtual','view','listbox',
-              'badge','pane','root','reply','replies','group','direct','dm','field'
+              'badge','pane','root','reply','replies','group','direct','dm','field',
+              'sender','author','name','timestamp','date','time','permalink',
+              'file','reaction','emoji','attachment','broadcast','count','download','metadata'
             ]);
             const parts = normalized.split(/[-_]/);
             return parts.length <= 5 && parts.every(part => structuralWords.has(part)) ? value : null;
@@ -120,6 +126,63 @@ internal object SlackUiInventorySnapshot {
               return null;
             }
           };
+          const attributeNameAllowed = (name) =>
+            name.length <= 64 &&
+            /^(?:id|href|datetime|role|type|tabindex|contenteditable|data-[a-z0-9_-]+|aria-[a-z0-9_-]+)$/.test(name);
+
+          const safeIdentityAttributeValue = (name, rawValue) => {
+            if (!rawValue || rawValue.length > 128) return null;
+            const value = rawValue.trim();
+            const slackId = /^[TCDFGUW][A-Z0-9]{6,30}$/.test(value);
+            const userId = /^U[A-Z0-9]{6,30}$/.test(value);
+            const messageTimestamp = /^p?\d{10,20}(?:\.\d{1,9})?$/.test(value);
+            const isoTimestamp =
+              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+              Number.isFinite(Date.parse(value));
+            const enumAttributeValues = {
+              'data-qa-channel-sidebar-channel-type': new Set([
+                'channel','public_channel','private_channel','im','mpim','direct_message','group_dm'
+              ]),
+              'data-stringify-type': new Set([
+                'user','broadcast','channel','emoji','special','file','mrkdwn','link'
+              ])
+            };
+            const enumValues = enumAttributeValues[name];
+            if (enumValues && enumValues.has(value.toLowerCase())) return value.toLowerCase();
+            if (name === 'data-message-sender') return userId ? value : null;
+
+            if (name === 'datetime') return isoTimestamp ? value : null;
+            if (name === 'href') {
+              try {
+                const url = new URL(value, window.location.href);
+                if (url.protocol !== 'https:' || !/(^|\.)slack\.com$/i.test(url.hostname)) return null;
+                const conversation = url.pathname.match(
+                  /^\/client\/(T[A-Z0-9]{6,20})\/([CDG][A-Z0-9]{4,30})(?:\/.*)?$/
+                );
+                if (conversation && conversation[1] === workspaceId) {
+                  return '/client/' + conversation[1] + '/' + conversation[2];
+                }
+                const permalink = url.pathname.match(
+                  /^\/archives\/([CDG][A-Z0-9]{4,30})\/(p\d{10,20})$/
+                );
+                if (permalink) return '/archives/' + permalink[1] + '/' + permalink[2];
+                return null;
+              } catch (_) {
+                return null;
+              }
+            }
+            const identityAttribute =
+              name === 'id' ||
+              (name.startsWith('data-') && /(?:^|[-_])(?:id|ts|timestamp|time|key)(?:$|[-_])/.test(name));
+            const boundedCountAttribute =
+              name.startsWith('data-') &&
+              /(?:reaction|reply|replies|count)/.test(name) &&
+              /^\d{1,4}$/.test(value);
+            if (boundedCountAttribute) return value;
+            if (!identityAttribute) return null;
+            return slackId || messageTimestamp ? value : null;
+          };
+
           const unreadDetected = (element) => {
             let current = element;
             for (let depth = 0; current && depth < 5; depth += 1, current = current.parentElement) {
@@ -148,9 +211,22 @@ internal object SlackUiInventorySnapshot {
               : [];
             const label = element.getAttribute('aria-label');
             const hrefPath = tag === 'a' ? allowedHrefPath(element) : null;
+            const attributeNames = Array.from(element.attributes)
+              .map(attribute => attribute.name.toLowerCase())
+              .filter(attributeNameAllowed)
+              .sort();
+            const safeAttributes = {};
+            for (const attribute of Array.from(element.attributes)) {
+              const name = attribute.name.toLowerCase();
+              if (!attributeNameAllowed(name)) continue;
+              const safeValue = safeIdentityAttributeValue(name, attribute.value);
+              if (safeValue !== null) safeAttributes[name] = safeValue;
+            }
             const attrs = {
               dataQa: safeStructuralToken(element.getAttribute('data-qa')),
               testId: safeStructuralToken(element.getAttribute('data-testid')),
+              attributeNames,
+              safeAttributes,
               ariaLabelKind: labelKind(label),
               ariaExpanded: enumAttribute(element, 'aria-expanded', ['true','false']),
               ariaHasPopup: enumAttribute(element, 'aria-haspopup', ['true','false','menu','listbox','tree','grid','dialog']),
@@ -211,7 +287,7 @@ internal object SlackUiInventorySnapshot {
             .slice(0, 30);
 
           return JSON.stringify({
-            schemaVersion: 1,
+            schemaVersion: 3,
             routePath: safeRoutePath,
             titlePresent: Boolean(document.title),
             visibleNodeCount: nodes.length,

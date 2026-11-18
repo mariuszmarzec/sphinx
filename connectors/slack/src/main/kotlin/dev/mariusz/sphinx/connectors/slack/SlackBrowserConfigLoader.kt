@@ -30,8 +30,11 @@ object SlackBrowserConfigLoader {
         fun optionalBoolean(source: JsonObject, key: String, default: Boolean): Boolean =
             source[key]?.jsonPrimitive?.booleanOrNull ?: default
 
-        fun optionalLong(source: JsonObject, key: String, default: Long): Long =
-            source[key]?.jsonPrimitive?.longOrNull ?: default
+        fun optionalLong(source: JsonObject, key: String, default: Long): Long {
+            val configured = source[key] ?: return default
+            return runCatching { configured.jsonPrimitive.longOrNull }.getOrNull()
+                ?: throw IllegalArgumentException("Slack config '$key' must be an integer; got $configured")
+        }
 
         val currentUserId = requiredString(slack, "currentUserId")
         val workspaceUrl = requiredString(slack, "workspaceUrl")
@@ -80,7 +83,7 @@ object SlackBrowserConfigLoader {
                 selectors = selectors,
                 mockFixturePath = optionalString(slack, "mockFixturePath")?.let { Path.of(it) },
                 emitExistingMessagesOnFirstScan = optionalBoolean(slack, "emitExistingMessagesOnFirstScan", false),
-                pollIntervalMillis = optionalLong(slack, "pollIntervalMillis", 8_000),
+                pollIntervalMillis = optionalLong(slack, "pollIntervalMillis", 60_000),
                 maxConversationsPerCycle = optionalLong(slack, "maxConversationsPerCycle", 100).toInt(),
                 maxMessagesPerConversation = optionalLong(slack, "maxMessagesPerConversation", 40).toInt(),
                 navigationTimeoutMillis = optionalLong(slack, "navigationTimeoutMillis", 12_000).toDouble(),

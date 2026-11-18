@@ -1,0 +1,105 @@
+# Sphinx Lab Slack DOM evidence
+
+**Observed:** 2026-11-17  
+**Workspace:** `sphinx-lab` (`T0CJ373PAR1`)  
+**Capture:** manifest-listed, sanitized Playwright inventory; 32 current snapshots across 8 channels and 3 direct/group DM routes. Two sidebar candidates were conservatively skipped. The archive also contained older JSON files not listed in the manifest; those are not part of this evidence set.
+
+This document records only structural/accessibility observations. It intentionally contains no message bodies, user names, email addresses, cookies, browser storage, authentication data or session artifacts. Repeated hover/scroll snapshots can contain the same DOM nodes, so raw node counts are not unique-message counts.
+
+## Observed structural selectors
+
+| Purpose | Observed selector / attribute | Evidence and caveat |
+| --- | --- | --- |
+| Sidebar conversation row | `[data-qa="channel-sidebar-channel"]` | Clickable non-anchor row; navigation is observed through the resulting same-workspace URL, not an `href` on the row. |
+| Workspace conversation header | `[data-qa="view_header"]` | Present in channel/DM snapshots. |
+| Conversation history pane | `[data-qa="message_pane"]` | Correct scroll root for the visible history; older content may be virtualized. |
+| Message container | `[data-qa="message_container"]` | Observed in channel and thread snapshots. |
+| Message content region | `[data-qa="message_content"]` | Structural content element; do not use its text in selector reconnaissance artifacts. |
+| Composer container | `[data-qa="message_input_container"]` | Observed in conversation views. |
+| Composer input | `[data-qa="message_input"]` | Observed in conversation views; no input value is exported. |
+| Thread reply container | `[data-qa="reply_container"]` | Present in thread-related snapshots. |
+| Context menu action | accessible label category `More actions` | Visible in hover snapshots; this is a role/name observation, not a stable DOM attribute selector. |
+| Thread action | accessible label category `Reply in thread` | Visible in hover snapshots; this is a role/name observation, not a stable DOM attribute selector. |
+
+## Interaction observations
+
+- The initial open conversation was captured in addition to sidebar navigation.
+- Hovering a bounded sample of messages exposes contextual action controls.
+- Thread-related snapshots expose reply containers and the thread action.
+- The conversation list uses non-anchor sidebar rows; code that expects `href` on every navigation item will not discover these conversations.
+- The history container can be positioned at the newest message. Sampling only toward increasing `scrollTop` misses older history; the inventory tool now samples positions away from the current offset.
+
+## Not yet established
+
+The current evidence is not sufficient to configure the production watcher completely. Exact selectors/attributes and live behavior for the following still need safe, value-level DOM evidence and isolated tests:
+
+- stable message ID and conversation ID on each message;
+- sender/member ID and display-name element;
+- machine-readable message timestamp and permalink;
+- mention target IDs, including direct mentions and `@here` semantics;
+- attachment identifier/type/name metadata;
+- reaction controls/state;
+- unread/read state and reliable history pagination across route changes;
+- edit/delete behavior and complete thread-pane traversal.
+
+The original snapshot schema deliberately omitted arbitrary attribute names and values, so absence of these details from the JSON does **not** prove Slack lacks them. The follow-up inventory schema adds attribute-name discovery and emits only values matching strict Slack ID/timestamp/permalink patterns; it still excludes arbitrary text, form values, credentials and storage. A fresh capture using that schema is required before finalizing the remaining selectors.
+
+## Verification boundary
+
+These are real Sphinx Lab DOM observations, not a complete live E2E result. Mock fixtures and mock tests must remain explicitly separate from live Slack verification. Live E2E must run in an isolated environment and never on the machine hosting Manul.
+
+
+## Identity and message metadata — operator capture schema v2
+
+**Capture date:** 2026-11-17, 18:40:34–18:42:40 UTC  
+**Manifest:** 32 snapshots, all listed in `manifest.json`; schema version 2  
+**Routes:** 8 channel IDs and 4 direct-message IDs visible in the sidebar; 3 DM routes opened and captured. One additional unread DM route was deliberately skipped. No group-DM route was positively identified in this capture.
+
+| Purpose | Observed DOM selector / attribute | Result |
+| --- | --- | --- |
+| Sidebar item | `[data-qa="channel-sidebar-channel"]` | Clickable `div`, not an anchor; its `href` is absent. |
+| Sidebar conversation ID | `data-qa-channel-sidebar-channel-id` | Captured stable `C…` / `D…` IDs. The parent `[data-qa="virtual-list-item"]` has `role="treeitem"`, `id` and `data-item-key` matching the conversation ID. |
+| Message container | `[data-qa="message_container"]` | Present across channel and DM captures. |
+| Message ID | `data-msg-ts` | Captured Slack timestamp-shaped identifiers on message containers. |
+| Message conversation ID | `data-msg-channel-id` | Captured channel/DM ID on message containers. |
+| Message content region | `[data-qa="message_content"]` | Confirmed as the content subtree. The inventory does not export its text. |
+| Sender ID | `data-message-sender` | Attribute name observed on author buttons, but its value was intentionally not emitted by schema v2. Do not configure the production sender selector until schema v3 confirms the value is a Slack member ID. |
+| Mention target ID | `data-member-id`, `data-stringify-id` | Safe user IDs emitted for mention-like nodes. Their surrounding `data-stringify-type` enum was not emitted in v2, so mention classification is incomplete. |
+| Message timestamp | `data-ts`, `datetime` | Timestamp-shaped values captured on timestamp/link nodes. |
+| Message permalink | `a[href]` under message content | Sanitized same-workspace archive path captured, e.g. `/archives/{conversationId}/p{timestamp}`; query and fragment are omitted. |
+| Attachment ID | `data-file-id` | One file ID was captured. The attachment URL/name are not part of the sanitized inventory; runtime code may read them from the visible element only after selector validation. |
+| Thread root marker | `[data-qa="message_input"][data-thread-ts]` | Thread composer carries the conversation ID and root timestamp. |
+| Thread reply structure | `[data-qa="reply_container"]` | Observed in thread-panel snapshots, but the complete reply-to-root mapping and sender/timestamp fields are not yet proven. |
+| Reaction state | buttons with `aria-pressed="true"` / `"false"` | State attributes are visible. Emoji names/counts and a dedicated reaction selector are not yet established. |
+
+### Important runtime incompatibilities discovered
+
+The current production reader still expects every navigation item to provide an `href` plus a conversation-kind attribute. The real Slack sidebar items in this archive are non-anchor clickable rows and expose the conversation ID on `data-qa-channel-sidebar-channel-id`. As written, the existing live reader would skip these rows. Navigation needs a click-and-verify-route flow, not URL construction from a missing `href`.
+
+The current message reader can use the observed message container, timestamp, conversation ID and message-content selectors. It cannot yet be configured safely for sender ID because schema v2 hid the value of `data-message-sender`. Schema v3 adds only this attribute when its value matches the strict `U[A-Z0-9]+` Slack member-ID shape, plus a small allowlist of conversation-kind and stringify-type enum values.
+
+### Coverage limitations
+
+- Eight channels are represented, but only the first channel has two explicit history-scroll snapshots. The manifest reports no scrollable history container for most other routes.
+- One DM route was deliberately skipped due to an unread/badge indicator. The manifest also reports one DM with no rendered message containers.
+- The capture contains three direct-message routes; it does not establish group-DM behavior.
+- Thread panel, reaction controls and one attachment are visible, but not enough metadata is present to claim complete extraction.
+- The 156 message-container occurrences are repeated observations across snapshots, not 156 unique messages.
+
+These observations establish useful selectors and show where the current runtime needs changes. They do **not** constitute complete REQ-SLACK-002 verification or isolated live E2E coverage.
+
+
+## Capture utility schema v3 — merged 2026-11-17
+
+PR [#35](https://github.com/mariuszmarzec/sphinx/pull/35) is merged at `bde03dec234ab7a5f525f0b512c7243f6c1f60c3`; Build run [44154064597](https://github.com/mariuszmarzec/sphinx/actions/runs/44154064597) passed.
+
+Schema v3 extends the **capture utility**, not the uploaded schema-v2 archive:
+
+- `data-message-sender` is emitted only when its value matches the strict Slack member ID pattern `U[A-Z0-9]{6,30}`.
+- `data-qa-channel-sidebar-channel-type` is emitted only for a fixed allowlist of conversation-kind enums.
+- `data-stringify-type` is emitted only for fixed enum values such as user/broadcast/channel/emoji/file.
+- Structural `data-qa` tokens can now include safe words for sender/author/name/timestamp/permalink/file/reaction/attachment; free-form labels and text remain excluded.
+- Reaction accessible labels are categorized generically; their original text is still not exported.
+
+**Next evidence step:** run one fresh schema-v3 capture and inspect the actual allowed sender IDs, conversation-kind enum values and newly visible structural tokens. The existing uploaded archive remains historical schema v2 and does not contain sender-ID values.
+
