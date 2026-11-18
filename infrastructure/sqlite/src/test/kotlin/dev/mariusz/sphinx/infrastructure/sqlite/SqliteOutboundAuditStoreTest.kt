@@ -1,6 +1,29 @@
 package dev.mariusz.sphinx.infrastructure.sqlite
 
+import dev.mariusz.sphinx.application.CapabilityAwareMessagingConnector
+import dev.mariusz.sphinx.domain.ConnectorCapabilities
+import dev.mariusz.sphinx.domain.ConnectorCapability
+import dev.mariusz.sphinx.domain.ConnectorDescriptor
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.NormalizedMessage
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.domain.UserId
+import dev.mariusz.sphinx.domain.UserReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.security.DenialReason
+import dev.mariusz.sphinx.security.OutboundAllowlistConfig
+import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
@@ -39,6 +62,7 @@ class SqliteOutboundAuditStoreTest {
             firstRun.record(allowed)
             firstRun.record(sent)
             firstRun.record(denied)
+            firstRun.notify(denied)
             firstRun.notify(denied)
 
             val records = firstRun.listAuditRecords()
@@ -108,6 +132,111 @@ class SqliteOutboundAuditStoreTest {
             assertTrue(columns.contains("body_length"))
         } finally {
             store.close()
+        }
+    }
+
+
+    @Test
+    fun `capability aware connector persists real deny allow and sent events through the shared store`() = runBlocking {
+        val database = Files.createTempDirectory("sphinx-outbound-audit-pipeline").resolve("inbox.db")
+        val store = SqliteOutboundAuditStore(database)
+        var providerInvocations = 0
+
+        try {
+            val deniedConnector = TestSendConnector(
+                store = store,
+                policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing()),
+                onSend = { providerInvocations++ },
+            )
+            val denied = deniedConnector.sendMessage(command("U-DENIED", "request-denied"))
+            assertTrue(denied is ConnectorResult.Failure)
+            assertTrue(denied.error is ConnectorError.OutboundDenied)
+            assertEquals(0, providerInvocations)
+            assertEquals(listOf(OutboundOutcome.DENIED), store.listAuditRecords().map { it.outcome })
+            assertEquals(1, store.listNotifications(unreadOnly = true).size)
+
+            val allowedConnector = TestSendConnector(
+                store = store,
+                policy = OutboundAuthorizationPolicy(
+                    OutboundAllowlistConfig(listOf("slack://T-AUDIT/user/U-ALLOWED")),
+                ),
+                onSend = { providerInvocations++ },
+            )
+            val allowed = allowedConnector.sendMessage(command("U-ALLOWED", "request-allowed"))
+            assertTrue(allowed is ConnectorResult.Success)
+            assertEquals(1, providerInvocations)
+
+            val audit = store.listAuditRecords()
+            assertEquals(3, audit.size)
+            assertEquals(
+                setOf(OutboundOutcome.DENIED, OutboundOutcome.ALLOWED, OutboundOutcome.SENT),
+                audit.map { it.outcome }.toSet(),
+            )
+            assertEquals(1, store.listNotifications(unreadOnly = true).size)
+            assertEquals("MSG-SENT", audit.single { it.outcome == OutboundOutcome.SENT }.providerMessageId)
+        } finally {
+            store.close()
+        }
+    }
+
+    @Test
+    fun `formatted outbound body digest is stored as its original SHA prefix`() = runBlocking {
+        val database = Files.createTempDirectory("sphinx-outbound-audit-digest").resolve("inbox.db")
+        val store = SqliteOutboundAuditStore(database)
+        try {
+            store.record(
+                record(
+                    occurredAt = Instant.parse("2026-11-18T18:20:00Z"),
+                    outcome = OutboundOutcome.DENIED,
+                    reason = DenialReason.NO_MATCH,
+                ).copy(bodyDigest = "0123456789abcdef (42 chars)"),
+            )
+            assertEquals("0123456789abcdef", store.listAuditRecords().single().bodyDigest)
+        } finally {
+            store.close()
+        }
+    }
+
+    private val workspace = WorkspaceReference(
+        provider = ProviderReference(ProviderId("slack")),
+        id = WorkspaceId("T-AUDIT"),
+    )
+
+    private fun command(destinationId: String, requestId: String) = SendMessageCommand(
+        destination = MessagingDestination.User(workspace, UserId(destinationId)),
+        body = "Sensitive message content must not be stored",
+        requestId = requestId,
+    )
+
+    private class TestSendConnector(
+        store: SqliteOutboundAuditStore,
+        policy: dev.mariusz.sphinx.security.OutboundAuthorizationPolicy,
+        private val onSend: () -> Unit,
+    ) : CapabilityAwareMessagingConnector(
+        descriptor = ConnectorDescriptor(
+            provider = ProviderReference(ProviderId("slack")),
+            capabilities = ConnectorCapabilities(setOf(ConnectorCapability.SEND_MESSAGES)),
+        ),
+        outboundPolicy = policy,
+        outboundAuditRecorder = store,
+        outboundDenialNotifier = store,
+    ) {
+        override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
+            onSend()
+            val message = NormalizedMessage(
+                reference = MessageReference(
+                    conversation = ScopedConversationReference(
+                        workspace = command.destination.workspace,
+                        id = ConversationId("C-AUDIT"),
+                        kind = ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                    id = MessageId("MSG-SENT"),
+                ),
+                author = UserReference(workspace, UserId("U-SPHINX"), "Sphinx"),
+                sentAt = Instant.parse("2026-11-18T18:20:00Z"),
+                body = "Sent",
+            )
+            return ConnectorResult.Success(SentMessage(message))
         }
     }
 

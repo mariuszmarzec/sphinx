@@ -235,7 +235,8 @@ class SqliteOutboundAuditStore(databasePath: Path) :
         require(destinationId.isNotBlank() && destinationId.length <= 512) { "Invalid audit destination identity" }
         return copy(
             correlationId = sha256(correlationId),
-            bodyDigest = if (HEX_DIGEST.matches(bodyDigest)) bodyDigest else sha256(bodyDigest).take(16),
+            bodyDigest = BODY_DIGEST_WITH_LENGTH.matchEntire(bodyDigest)?.groupValues?.get(1)
+                ?: if (HEX_DIGEST.matches(bodyDigest)) bodyDigest else sha256(bodyDigest).take(16),
             bodyLength = bodyLength.coerceAtLeast(0),
             providerMessageId = providerMessageId?.takeIf { SAFE_OPAQUE_ID.matches(it) },
             providerPermalink = providerPermalink?.let(::safePermalink),
@@ -279,6 +280,7 @@ class SqliteOutboundAuditStore(databasePath: Path) :
 
     private companion object {
         val HEX_DIGEST = Regex("[0-9a-f]{16}")
+        val BODY_DIGEST_WITH_LENGTH = Regex("^([0-9a-f]{16}) \\(\\d+ chars\\)$")
         val SAFE_OPAQUE_ID = Regex("[A-Za-z0-9._:-]{1,256}")
         val SAFE_ERROR_CODES = setOf(
             "AUTHENTICATION_REQUIRED",
