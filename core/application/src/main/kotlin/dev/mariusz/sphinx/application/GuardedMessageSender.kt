@@ -27,6 +27,14 @@ class GuardedMessageSender(
     private val denialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
     private val operationType: OutboundOperationType = OutboundOperationType.MANUAL,
 ) : MessageSender {
+    init {
+        require(auditRecorder !== OutboundAuditRecorder.NoOp) {
+            "GuardedMessageSender requires an explicit outbound audit recorder"
+        }
+        require(denialNotifier !== OutboundDenialNotifier.NoOp) {
+            "GuardedMessageSender requires an explicit outbound denial notifier"
+        }
+    }
 
     override suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage> {
         var decision = policy.evaluate(command)
