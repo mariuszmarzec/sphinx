@@ -1,0 +1,74 @@
+package dev.mariusz.sphinx.application
+
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ConnectorHealthTrackerTest {
+    private val now = Instant.parse("2026-11-18T16:00:00Z")
+    private val tracker = ConnectorHealthTracker(Clock.fixed(now, ZoneOffset.UTC))
+
+    @Test
+    fun `healthy empty inbox is distinct from unconfigured connector`() {
+        assertEquals(ConnectorHealthState.NOT_CONFIGURED, tracker.snapshot().state)
+
+        tracker.markConfigured()
+        assertEquals(ConnectorHealthState.CONNECTING, tracker.snapshot().state)
+
+        tracker.scanStarted()
+        assertEquals(ConnectorHealthState.SCANNING, tracker.snapshot().state)
+
+        tracker.scanSucceeded(cursorAdvanced = false)
+        val healthy = tracker.snapshot()
+        assertEquals(ConnectorHealthState.CONNECTED, healthy.state)
+        assertEquals(now, healthy.lastSuccessfulScanAt)
+        assertNull(healthy.lastCursorAdvancedAt)
+        assertNull(healthy.lastErrorCode)
+    }
+
+    @Test
+    fun `failed scan preserves last successful scan and exposes only safe error type`() {
+        tracker.markConfigured()
+        tracker.scanSucceeded(cursorAdvanced = true)
+
+        tracker.scanFailed(IllegalStateException("https://private.example/path?token=secret"))
+
+        val snapshot = tracker.snapshot()
+        assertEquals(ConnectorHealthState.DEGRADED, snapshot.state)
+        assertEquals(now, snapshot.lastSuccessfulScanAt)
+        assertEquals(now, snapshot.lastCursorAdvancedAt)
+        assertEquals("IllegalStateException", snapshot.lastErrorCode)
+        assertEquals(now, snapshot.lastErrorAt)
+        assertTrue(snapshot.lastErrorCode.orEmpty().none { it in "https:/?=" })
+    }
+
+    @Test
+    fun `successful scan clears prior error and preserves cursor timestamp when unchanged`() {
+        tracker.markConfigured()
+        tracker.scanSucceeded(cursorAdvanced = true)
+        tracker.scanFailed(IllegalArgumentException("sensitive detail"))
+        tracker.scanSucceeded(cursorAdvanced = false)
+
+        val snapshot = tracker.snapshot()
+        assertEquals(ConnectorHealthState.CONNECTED, snapshot.state)
+        assertEquals(now, snapshot.lastSuccessfulScanAt)
+        assertEquals(now, snapshot.lastCursorAdvancedAt)
+        assertNull(snapshot.lastErrorCode)
+        assertNull(snapshot.lastErrorAt)
+    }
+
+    @Test
+    fun `stopping collector retains its last useful health evidence`() {
+        tracker.markConfigured()
+        tracker.scanSucceeded(cursorAdvanced = false)
+        tracker.markStopped()
+
+        val snapshot = tracker.snapshot()
+        assertEquals(ConnectorHealthState.STOPPED, snapshot.state)
+        assertEquals(now, snapshot.lastSuccessfulScanAt)
+    }
+}
