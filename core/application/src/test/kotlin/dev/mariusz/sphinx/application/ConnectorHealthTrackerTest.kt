@@ -5,8 +5,8 @@ import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class ConnectorHealthTrackerTest {
     private val now = Instant.parse("2026-11-18T16:00:00Z")
@@ -43,7 +43,8 @@ class ConnectorHealthTrackerTest {
         assertEquals(now, snapshot.lastCursorPersistedAt)
         assertEquals("IllegalStateException", snapshot.lastErrorCode)
         assertEquals(now, snapshot.lastErrorAt)
-        assertTrue(snapshot.lastErrorCode.orEmpty().none { it in "https:/?=" })
+        assertFalse(snapshot.lastErrorCode.orEmpty().contains("private"))
+        assertFalse(snapshot.lastErrorCode.orEmpty().contains("secret"))
     }
 
     @Test
