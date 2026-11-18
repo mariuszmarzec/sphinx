@@ -305,7 +305,7 @@ private fun ConnectorHealthLine(
         ConnectorHealthState.STOPPED -> "stopped"
     }
     val lastSuccess = snapshot.lastSuccessfulScanAt?.toString() ?: "never"
-    val cursor = snapshot.lastCursorAdvancedAt?.toString() ?: "not advanced"
+    val cursor = snapshot.lastCursorPersistedAt?.toString() ?: "not advanced"
     val error = snapshot.lastErrorCode?.let { " · error: $it" }.orEmpty()
     Text(
         "Slack collector: $stateLabel · last successful scan: $lastSuccess · cursor persisted: $cursor$error",
