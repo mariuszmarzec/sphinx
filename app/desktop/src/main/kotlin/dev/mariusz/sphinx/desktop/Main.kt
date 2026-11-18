@@ -44,8 +44,8 @@ import dev.mariusz.sphinx.application.InboxService
 import dev.mariusz.sphinx.domain.InboxItem
 import dev.mariusz.sphinx.domain.InboxItemId
 import dev.mariusz.sphinx.domain.InboxStatus
-import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
 import dev.mariusz.sphinx.security.OutboundDenialNotification
+import dev.mariusz.sphinx.security.OutboundDenialNotificationStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.awt.Desktop
@@ -80,7 +80,7 @@ private fun InboxScreen(
     inboxService: InboxService,
     runtimeStatus: String?,
     healthTracker: ConnectorHealthTracker,
-    outboundAuditStore: SqliteOutboundAuditStore,
+    outboundAuditStore: OutboundDenialNotificationStore,
 ) {
     val scope = rememberCoroutineScope()
     var inboxItems by remember { mutableStateOf<List<InboxItem>>(emptyList()) }

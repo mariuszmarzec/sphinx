@@ -245,7 +245,22 @@ class SqliteOutboundAuditStore(databasePath: Path) :
     }
 
     private fun OutboundAuditRecord.eventId(): String =
-        sha256("$correlationId|$occurredAt|$policyVersion|$outcome|$destinationKind|$destinationId|$bodyDigest")
+        sha256(
+            listOf(
+                correlationId,
+                occurredAt,
+                provider,
+                workspaceId,
+                destinationKind,
+                destinationId,
+                operationType,
+                policyVersion,
+                outcome,
+                reason,
+                matchedRuleIndex,
+                bodyDigest,
+            ).joinToString("|"),
+        )
 
     private fun safePermalink(value: String): String? {
         val uri = runCatching { URI(value) }.getOrNull() ?: return null
