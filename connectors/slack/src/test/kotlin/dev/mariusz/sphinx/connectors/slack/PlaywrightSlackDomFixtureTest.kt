@@ -21,6 +21,30 @@ import kotlin.test.assertTrue
 
 class PlaywrightSlackDomFixtureTest {
     @Test
+    fun `source reports scan lifecycle and cursor persistence`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-health-callback-test")
+        var scanStarts = 0
+        val scanResults = mutableListOf<Boolean>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
+            onScanStarted = { scanStarts++ },
+            onScanSucceeded = { cursorAdvanced -> scanResults += cursorAdvanced },
+        )
+        try {
+            source.refreshNow { }
+            source.refreshNow { }
+        } finally {
+            source.close()
+        }
+
+        assertEquals(2, scanStarts)
+        assertEquals(listOf(true, false), scanResults)
+    }
+
+    @Test
     fun `mock Slack DOM exposes conversation message mention thread and attachment context`() {
         val selectors = fixtureSelectors()
         selectors.validate()

@@ -77,6 +77,8 @@ data class PlaywrightSlackConfig(
 class PlaywrightSlackMessageSource(
     private val config: PlaywrightSlackConfig,
     private val onScanError: (Throwable) -> Unit = {},
+    private val onScanStarted: () -> Unit = {},
+    private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
 ) : MessageSource, AutoCloseable {
     override val sourceName: String = "slack-playwright"
 
@@ -104,7 +106,7 @@ class PlaywrightSlackMessageSource(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                onScanError(error)
+                reportScanError(error)
             }
             delay(config.pollIntervalMillis)
         }
@@ -116,10 +118,19 @@ class PlaywrightSlackMessageSource(
      * the same lock and share the durable cursor.
      */
     suspend fun refreshNow(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
-        scanAndEmit(onMessage)
+        try {
+            scanAndEmit(onMessage)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            reportScanError(error)
+            throw error
+        }
     }
 
     private suspend fun scanAndEmit(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
+        reportScanStarted()
+        var cursorPersisted = false
         profileScanMutex.withLock {
             // Reload while holding the profile lock so another source instance
             // cannot make this instance work from a stale in-memory cursor.
@@ -146,6 +157,7 @@ class PlaywrightSlackMessageSource(
                     }
                     cursor[conversationId] = baselineIds
                     withContext(browserDispatcher) { persistCursor(cursor) }
+                    cursorPersisted = true
                 }
 
                 val seen = cursor.getValue(conversationId)
@@ -167,9 +179,23 @@ class PlaywrightSlackMessageSource(
                         seen.remove(seen.first())
                     }
                     withContext(browserDispatcher) { persistCursor(cursor) }
+                    cursorPersisted = true
                 }
             }
         }
+        reportScanSucceeded(cursorPersisted)
+    }
+
+    private fun reportScanStarted() {
+        runCatching { onScanStarted() }
+    }
+
+    private fun reportScanSucceeded(cursorPersisted: Boolean) {
+        runCatching { onScanSucceeded(cursorPersisted) }
+    }
+
+    private fun reportScanError(error: Throwable) {
+        onScanError(error)
     }
 
     override fun observeMessages(): Flow<IncomingMessage> = flow {
