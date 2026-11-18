@@ -20,6 +20,7 @@ import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
+import kotlinx.coroutines.CancellationException
 
 interface RecentMessageReader {
     suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage>
@@ -82,14 +83,35 @@ abstract class CapabilityAwareMessagingConnector(
 
     final override suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage> =
         execute(ConnectorCapability.SEND_MESSAGES) {
-            val decision = outboundPolicy.evaluate(command)
-            val record = OutboundAuditRecord.build(
+            var decision = outboundPolicy.evaluate(command)
+            var record = OutboundAuditRecord.build(
                 command = command,
                 decision = decision,
                 operationType = operationType,
             )
-            // Audit/notification failure must never change the authorization outcome.
             safeRecord(record)
+
+            if (decision is OutboundDecision.Allowed) {
+                // The preceding audit call is suspending. Re-evaluate after it
+                // and immediately before invoking provider code.
+                decision = outboundPolicy.evaluate(command)
+                record = OutboundAuditRecord.build(
+                    command = command,
+                    decision = decision,
+                    operationType = operationType,
+                )
+                if (decision is OutboundDecision.Denied) {
+                    safeRecord(record)
+                    safeNotify(record)
+                    return@execute ConnectorResult.Failure(
+                        ConnectorError.OutboundDenied(
+                            canonicalAddress = decision.canonicalAddress,
+                            reason = decision.reason.code,
+                            policyVersion = decision.policyVersion,
+                        ),
+                    )
+                }
+            }
 
             return@execute when (decision) {
                 is OutboundDecision.Allowed -> {
@@ -102,7 +124,7 @@ abstract class CapabilityAwareMessagingConnector(
                         )
                         is ConnectorResult.Failure -> record.copy(
                             outcome = OutboundOutcome.FAILURE,
-                            error = result.error.toString(),
+                            error = result.error.toSafeAuditCode(),
                         )
                     }
                     safeRecord(audit)
@@ -124,16 +146,20 @@ abstract class CapabilityAwareMessagingConnector(
     private suspend fun safeRecord(record: OutboundAuditRecord) {
         try {
             outboundAuditRecorder.record(record)
-        } catch (_: Throwable) {
-            // Recording failure must not abort the send decision.
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Recording failure never changes a denial into an allow.
         }
     }
 
     private suspend fun safeNotify(record: OutboundAuditRecord) {
         try {
             outboundDenialNotifier.notify(record)
-        } catch (_: Throwable) {
-            // Notification failure must not abort the denial.
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Notification failure never changes the denial outcome.
         }
     }
 
