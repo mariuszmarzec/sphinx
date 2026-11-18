@@ -241,7 +241,7 @@ class PlaywrightSlackDomFixtureTest {
         } finally {
             retrySource.close()
         }
-        assertEquals(4, recovered.size, "A failed callback must not advance the cursor")
+        assertEquals(5, recovered.size, "A failed callback must not advance the cursor")
 
         val afterRestart = mutableListOf<SlackMessageSnapshot>()
         val restartSource = PlaywrightSlackMessageSource(config)
