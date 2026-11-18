@@ -178,6 +178,7 @@ class GuardedMessageSenderTest {
             delegate,
             policy,
             auditRecorder = OutboundAuditRecorder { auditRecords.add(it) },
+            denialNotifier = testDenialNotifier,
         )
 
         val result = guard.sendMessage(sendCmd())

@@ -5,6 +5,7 @@ import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
 import java.nio.file.Files
+import java.sql.DriverManager
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
