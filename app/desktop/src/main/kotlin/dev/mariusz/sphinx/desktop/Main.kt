@@ -156,7 +156,14 @@ private fun InboxScreen(
                         when {
                             loading -> Text("Loading…", modifier = Modifier.padding(12.dp))
                             inboxItems.isEmpty() -> Text(
-                                "No messages yet. Connect a source to start collecting messages.",
+                                when (healthSnapshot.state) {
+                                    ConnectorHealthState.NOT_CONFIGURED -> "No messages yet. Configure the Slack collector to start collecting."
+                                    ConnectorHealthState.CONNECTING -> "Inbox is empty. Slack collector is starting."
+                                    ConnectorHealthState.SCANNING -> "Inbox is empty. Slack collector is checking for messages."
+                                    ConnectorHealthState.CONNECTED -> "No messages yet. Slack is connected and the Inbox is empty."
+                                    ConnectorHealthState.DEGRADED -> "Inbox is empty. The last Slack scan failed; check collector status above."
+                                    ConnectorHealthState.STOPPED -> "No messages yet. Slack collector is stopped."
+                                },
                                 modifier = Modifier.padding(12.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
