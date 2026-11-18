@@ -26,7 +26,7 @@ class ConnectorHealthTrackerTest {
         val healthy = tracker.snapshot()
         assertEquals(ConnectorHealthState.CONNECTED, healthy.state)
         assertEquals(now, healthy.lastSuccessfulScanAt)
-        assertNull(healthy.lastCursorAdvancedAt)
+        assertNull(healthy.lastCursorPersistedAt)
         assertNull(healthy.lastErrorCode)
     }
 
@@ -40,7 +40,7 @@ class ConnectorHealthTrackerTest {
         val snapshot = tracker.snapshot()
         assertEquals(ConnectorHealthState.DEGRADED, snapshot.state)
         assertEquals(now, snapshot.lastSuccessfulScanAt)
-        assertEquals(now, snapshot.lastCursorAdvancedAt)
+        assertEquals(now, snapshot.lastCursorPersistedAt)
         assertEquals("IllegalStateException", snapshot.lastErrorCode)
         assertEquals(now, snapshot.lastErrorAt)
         assertTrue(snapshot.lastErrorCode.orEmpty().none { it in "https:/?=" })
@@ -56,7 +56,7 @@ class ConnectorHealthTrackerTest {
         val snapshot = tracker.snapshot()
         assertEquals(ConnectorHealthState.CONNECTED, snapshot.state)
         assertEquals(now, snapshot.lastSuccessfulScanAt)
-        assertEquals(now, snapshot.lastCursorAdvancedAt)
+        assertEquals(now, snapshot.lastCursorPersistedAt)
         assertNull(snapshot.lastErrorCode)
         assertNull(snapshot.lastErrorAt)
     }
