@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 class PlaywrightSlackDomFixtureTest {
     @Test
-    fun `source reports scan lifecycle and cursor advancement`() = runBlocking {
+    fun `source reports scan lifecycle and cursor persistence`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
         )
