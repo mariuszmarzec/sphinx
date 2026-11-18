@@ -172,6 +172,35 @@ class SqliteOutboundAuditStoreTest {
                 setOf(OutboundOutcome.DENIED, OutboundOutcome.ALLOWED, OutboundOutcome.SENT),
                 audit.map { it.outcome }.toSet(),
             )
+            val failingConnector = TestSendConnector(
+                store = store,
+                policy = OutboundAuthorizationPolicy(
+                    OutboundAllowlistConfig(listOf("slack://T-AUDIT/user/.*")),
+                ),
+                onSend = { providerInvocations++ },
+                providerResult = ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "raw-private-provider-code",
+                        detail = "provider response contains a private token",
+                        retryable = true,
+                    ),
+                ),
+            )
+            val failed = failingConnector.sendMessage(command("U-FAIL", "request-failed"))
+            assertTrue(failed is ConnectorResult.Failure)
+            assertEquals(2, providerInvocations)
+
+            val finalAudit = store.listAuditRecords()
+            assertEquals(5, finalAudit.size)
+            assertEquals(
+                setOf(OutboundOutcome.DENIED, OutboundOutcome.ALLOWED, OutboundOutcome.SENT, OutboundOutcome.FAILURE),
+                finalAudit.map { it.outcome }.toSet(),
+            )
+            val failureRecord = finalAudit.single { it.outcome == OutboundOutcome.FAILURE }
+            assertEquals("PROVIDER_FAILED", failureRecord.error)
+            assertEquals(true, failureRecord.errorRetryable)
+            assertFalse(failureRecord.error.orEmpty().contains("raw-private-provider-code"))
+            assertFalse(failureRecord.error.orEmpty().contains("private token"))
             assertEquals(1, store.listNotifications(unreadOnly = true).size)
             assertEquals("MSG-SENT", audit.single { it.outcome == OutboundOutcome.SENT }.providerMessageId)
         } finally {
@@ -208,10 +237,11 @@ class SqliteOutboundAuditStoreTest {
         requestId = requestId,
     )
 
-    private class TestSendConnector(
+    private inner class TestSendConnector(
         store: SqliteOutboundAuditStore,
-        policy: dev.mariusz.sphinx.security.OutboundAuthorizationPolicy,
+        policy: OutboundAuthorizationPolicy,
         private val onSend: () -> Unit,
+        providerResult: ConnectorResult<SentMessage>? = null,
     ) : CapabilityAwareMessagingConnector(
         descriptor = ConnectorDescriptor(
             provider = ProviderReference(ProviderId("slack")),
@@ -221,22 +251,27 @@ class SqliteOutboundAuditStoreTest {
         outboundAuditRecorder = store,
         outboundDenialNotifier = store,
     ) {
+        private val providerResult = providerResult ?: ConnectorResult.Success(
+            SentMessage(
+                NormalizedMessage(
+                    reference = MessageReference(
+                        conversation = ScopedConversationReference(
+                            workspace = workspace,
+                            id = ConversationId("C-AUDIT"),
+                            kind = ConversationKind.PUBLIC_CHANNEL,
+                        ),
+                        id = MessageId("MSG-SENT"),
+                    ),
+                    author = UserReference(workspace, UserId("U-SPHINX"), "Sphinx"),
+                    sentAt = Instant.parse("2026-11-18T18:20:00Z"),
+                    body = "Sent",
+                ),
+            ),
+        )
+
         override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
             onSend()
-            val message = NormalizedMessage(
-                reference = MessageReference(
-                    conversation = ScopedConversationReference(
-                        workspace = command.destination.workspace,
-                        id = ConversationId("C-AUDIT"),
-                        kind = ConversationKind.PUBLIC_CHANNEL,
-                    ),
-                    id = MessageId("MSG-SENT"),
-                ),
-                author = UserReference(workspace, UserId("U-SPHINX"), "Sphinx"),
-                sentAt = Instant.parse("2026-11-18T18:20:00Z"),
-                body = "Sent",
-            )
-            return ConnectorResult.Success(SentMessage(message))
+            return providerResult
         }
     }
 
