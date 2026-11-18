@@ -22,7 +22,7 @@ class ConnectorHealthTrackerTest {
         tracker.scanStarted()
         assertEquals(ConnectorHealthState.SCANNING, tracker.snapshot().state)
 
-        tracker.scanSucceeded(cursorAdvanced = false)
+        tracker.scanSucceeded(cursorPersisted = false)
         val healthy = tracker.snapshot()
         assertEquals(ConnectorHealthState.CONNECTED, healthy.state)
         assertEquals(now, healthy.lastSuccessfulScanAt)
@@ -33,7 +33,7 @@ class ConnectorHealthTrackerTest {
     @Test
     fun `failed scan preserves last successful scan and exposes only safe error type`() {
         tracker.markConfigured()
-        tracker.scanSucceeded(cursorAdvanced = true)
+        tracker.scanSucceeded(cursorPersisted = true)
 
         tracker.scanFailed(IllegalStateException("https://private.example/path?token=secret"))
 
@@ -49,9 +49,9 @@ class ConnectorHealthTrackerTest {
     @Test
     fun `successful scan clears prior error and preserves cursor timestamp when unchanged`() {
         tracker.markConfigured()
-        tracker.scanSucceeded(cursorAdvanced = true)
+        tracker.scanSucceeded(cursorPersisted = true)
         tracker.scanFailed(IllegalArgumentException("sensitive detail"))
-        tracker.scanSucceeded(cursorAdvanced = false)
+        tracker.scanSucceeded(cursorPersisted = false)
 
         val snapshot = tracker.snapshot()
         assertEquals(ConnectorHealthState.CONNECTED, snapshot.state)
@@ -64,7 +64,7 @@ class ConnectorHealthTrackerTest {
     @Test
     fun `stopping collector retains its last useful health evidence`() {
         tracker.markConfigured()
-        tracker.scanSucceeded(cursorAdvanced = false)
+        tracker.scanSucceeded(cursorPersisted = false)
         tracker.markStopped()
 
         val snapshot = tracker.snapshot()
