@@ -78,7 +78,7 @@ class PlaywrightSlackMessageSource(
     private val config: PlaywrightSlackConfig,
     private val onScanError: (Throwable) -> Unit = {},
     private val onScanStarted: () -> Unit = {},
-    private val onScanSucceeded: (cursorAdvanced: Boolean) -> Unit = {},
+    private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
 ) : MessageSource, AutoCloseable {
     override val sourceName: String = "slack-playwright"
 
@@ -130,7 +130,7 @@ class PlaywrightSlackMessageSource(
 
     private suspend fun scanAndEmit(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
         reportScanStarted()
-        var cursorAdvanced = false
+        var cursorPersisted = false
         profileScanMutex.withLock {
             // Reload while holding the profile lock so another source instance
             // cannot make this instance work from a stale in-memory cursor.
@@ -157,7 +157,7 @@ class PlaywrightSlackMessageSource(
                     }
                     cursor[conversationId] = baselineIds
                     withContext(browserDispatcher) { persistCursor(cursor) }
-                    cursorAdvanced = true
+                    cursorPersisted = true
                 }
 
                 val seen = cursor.getValue(conversationId)
@@ -179,19 +179,19 @@ class PlaywrightSlackMessageSource(
                         seen.remove(seen.first())
                     }
                     withContext(browserDispatcher) { persistCursor(cursor) }
-                    cursorAdvanced = true
+                    cursorPersisted = true
                 }
             }
         }
-        reportScanSucceeded(cursorAdvanced)
+        reportScanSucceeded(cursorPersisted)
     }
 
     private fun reportScanStarted() {
         runCatching { onScanStarted() }
     }
 
-    private fun reportScanSucceeded(cursorAdvanced: Boolean) {
-        runCatching { onScanSucceeded(cursorAdvanced) }
+    private fun reportScanSucceeded(cursorPersisted: Boolean) {
+        runCatching { onScanSucceeded(cursorPersisted) }
     }
 
     private fun reportScanError(error: Throwable) {
