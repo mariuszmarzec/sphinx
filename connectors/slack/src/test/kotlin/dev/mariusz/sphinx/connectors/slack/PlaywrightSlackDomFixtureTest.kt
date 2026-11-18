@@ -63,7 +63,7 @@ class PlaywrightSlackDomFixtureTest {
                 assertEquals(7, conversations.count())
                 assertTrue(conversations.nth(0).getAttribute("href").orEmpty().endsWith("C-MOCK-CHANNEL"))
                 assertEquals("channel", conversations.nth(0).getAttribute(selectors.conversationKindAttribute))
-                assertTrue(conversations.nth(1).getAttribute("href").orEmpty().endsWith("D-MOCK-DM"))
+                assertTrue(conversations.nth(5).getAttribute("href").orEmpty().endsWith("D-MOCK-DM"))
 
                 val messages = page.locator(selectors.messageContainers)
                 assertEquals(7, messages.count())
@@ -267,15 +267,16 @@ class PlaywrightSlackDomFixtureTest {
                 page.setContent(fixture)
 
                 val conversations = page.locator("[data-sphinx='conversation']")
-                assertEquals(3, conversations.count())
-                conversations.nth(2).click()
+                assertEquals(7, conversations.count())
+                val groupConversation = page.locator("[data-sphinx='conversation'][data-channel-id='G-MOCK-GROUP']")
+                groupConversation.click()
                 assertEquals("Alex and Sam", page.locator("[data-sphinx='conversation-title']").innerText())
-                assertEquals("page", conversations.nth(2).getAttribute("aria-current"))
+                assertEquals("page", groupConversation.getAttribute("aria-current"))
                 val groupMessage = page.locator("[data-sphinx='message'][data-message-id='1794852300.000100']")
                 assertEquals(null, groupMessage.getAttribute("hidden"))
 
                 page.locator("[data-sphinx='mark-unread']").click()
-                assertEquals("true", conversations.nth(2).getAttribute("data-unread"))
+                assertEquals("true", groupConversation.getAttribute("data-unread"))
                 assertEquals("Unread", page.locator("[data-sphinx='unread-status']").innerText())
 
                 val channel = conversations.nth(0)
@@ -302,7 +303,7 @@ class PlaywrightSlackDomFixtureTest {
                 page.locator("[data-sphinx='thread-reply-form'] button[type='submit']").click()
                 assertEquals(3, threadPane.locator("[data-sphinx='thread-message']").count())
 
-                conversations.nth(2).click()
+                groupConversation.click()
                 val group = page.locator("[data-sphinx='message'][data-message-id='1794852300.000100']")
                 group.locator("[data-sphinx-action='delete']").click()
                 assertEquals("true", group.getAttribute("data-deleted"))
