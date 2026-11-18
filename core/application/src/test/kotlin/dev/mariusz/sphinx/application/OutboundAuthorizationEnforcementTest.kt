@@ -186,6 +186,7 @@ class OutboundAuthorizationEnforcementTest {
         assertEquals(OutboundOutcome.ALLOWED, auditRecords[0].outcome)
         assertEquals(OutboundOutcome.FAILURE, auditRecords[1].outcome)
         assertEquals("PROVIDER_UNAVAILABLE", auditRecords[1].error)
+        assertEquals(true, auditRecords[1].errorRetryable)
     }
 
     @Test

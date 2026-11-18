@@ -63,13 +63,15 @@ data class OutboundAllowlistConfig(
  * Result of a policy reload attempt.
  */
 sealed interface ReloadResult {
+    val version: Long
+
     data class Applied(
-        val version: Long,
+        override val version: Long,
         val ruleCount: Int,
     ) : ReloadResult
 
     data class Rejected(
-        val version: Long,
+        override val version: Long,
         val reason: String,
         val invalidRuleIndex: Int?,
     ) : ReloadResult
@@ -263,7 +265,10 @@ data class OutboundAuditRecord(
     val bodyLength: Int,
     val providerMessageId: String? = null,
     val providerPermalink: String? = null,
+    /** Stable safe category only; never a provider exception/detail string. */
     val error: String? = null,
+    /** Retryability is retained only when the domain error defines it. */
+    val errorRetryable: Boolean? = null,
 ) {
     companion object {
         fun build(

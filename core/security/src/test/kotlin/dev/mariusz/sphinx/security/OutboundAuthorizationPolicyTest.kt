@@ -27,7 +27,7 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.measureTimedValue
 
 /**
- * Comprehensive tests for the shared outbound authorization policy (REQ-SEC-001/002/003).
+ * Comprehensive tests for the shared outbound authorization policy (REQ-SEC-001/002).
  *
  * Covers: allow/deny, full match semantics, user/channel/workspace isolation,
  * empty/malformed/mixed rules, atomic reload, ReDoS/pathological input resistance,
@@ -214,6 +214,9 @@ class OutboundAuthorizationPolicyTest {
             start.countDown()
             val results = futures.map { it.get(5, TimeUnit.SECONDS) }
 
+            assertTrue(results.all { it.second is ReloadResult.Applied }) {
+                "Every valid concurrent reload should be applied"
+            }
             assertEquals((2L..(workers + 1L)).toSet(), results.map { it.second.version }.toSet())
             assertEquals(workers + 1L, policy.currentVersion())
 

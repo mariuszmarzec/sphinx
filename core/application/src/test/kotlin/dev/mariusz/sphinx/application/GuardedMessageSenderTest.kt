@@ -161,7 +161,11 @@ class GuardedMessageSenderTest {
         )
         val delegate = FakeMessageSender { _ ->
             ConnectorResult.Failure(
-                ConnectorError.ProviderUnavailable("network down", retryable = true),
+                ConnectorError.Failed(
+                    code = "private-provider-code",
+                    detail = "private provider response that must not be persisted",
+                    retryable = false,
+                ),
             )
         }
         val auditRecords = java.util.ArrayList<OutboundAuditRecord>()
@@ -177,8 +181,10 @@ class GuardedMessageSenderTest {
         assertEquals(2, auditRecords.size)
         assertEquals(OutboundOutcome.ALLOWED, auditRecords[0].outcome)
         assertEquals(OutboundOutcome.FAILURE, auditRecords[1].outcome)
-        assertEquals("PROVIDER_UNAVAILABLE", auditRecords[1].error)
-        assertTrue(!auditRecords[1].error.orEmpty().contains("network down"))
+        assertEquals("PROVIDER_FAILED", auditRecords[1].error)
+        assertEquals(false, auditRecords[1].errorRetryable)
+        assertTrue(!auditRecords[1].error.orEmpty().contains("private-provider-code"))
+        assertTrue(!auditRecords[1].error.orEmpty().contains("private provider response"))
     }
 
     @Test

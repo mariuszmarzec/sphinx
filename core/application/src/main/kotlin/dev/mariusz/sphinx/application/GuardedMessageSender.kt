@@ -65,6 +65,7 @@ class GuardedMessageSender(
                     is ConnectorResult.Failure -> record.copy(
                         outcome = OutboundOutcome.FAILURE,
                         error = result.error.toSafeAuditCode(),
+                        errorRetryable = result.error.toSafeAuditRetryable(),
                     )
                 }
                 safeRecord(audit)
@@ -118,4 +119,11 @@ internal fun ConnectorError.toSafeAuditCode(): String = when (this) {
     is ConnectorError.Failed -> "PROVIDER_FAILED"
     is ConnectorError.UnsupportedCapability -> "UNSUPPORTED_CAPABILITY"
     is ConnectorError.OutboundDenied -> "OUTBOUND_DENIED"
+}
+
+/** Retryability is safe structured metadata; provider details remain excluded. */
+internal fun ConnectorError.toSafeAuditRetryable(): Boolean? = when (this) {
+    is ConnectorError.ProviderUnavailable -> retryable
+    is ConnectorError.Failed -> retryable
+    else -> null
 }

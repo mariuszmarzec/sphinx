@@ -125,6 +125,7 @@ abstract class CapabilityAwareMessagingConnector(
                         is ConnectorResult.Failure -> record.copy(
                             outcome = OutboundOutcome.FAILURE,
                             error = result.error.toSafeAuditCode(),
+                        errorRetryable = result.error.toSafeAuditRetryable(),
                         )
                     }
                     safeRecord(audit)
