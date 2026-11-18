@@ -166,10 +166,11 @@ class OutboundAuthorizationPolicy(
      * @return ReloadResult.Applied(version, ruleCount) on success,
      *         ReloadResult.Rejected(version, reason, invalidRuleIndex) on failure.
      */
+    @Synchronized
     fun reload(config: OutboundAllowlistConfig): ReloadResult {
         val newVersion = versionCounter.incrementAndGet()
         val candidate = compileRules(config.rules, newVersion)
-        val oldState = state.getAndSet(candidate)
+        state.set(candidate)
         return when (candidate) {
             is PolicyState.Valid -> ReloadResult.Applied(candidate.version, candidate.rules.size)
             is PolicyState.Invalid -> {
