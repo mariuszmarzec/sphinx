@@ -11,6 +11,9 @@ import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.OptIn
 import kotlin.test.ExperimentalKotlinTestApi
 import kotlin.test.Test
@@ -66,7 +69,7 @@ class OutboundAuthorizationPolicyTest {
     fun validRuleAllowsExactCanonicalAddress() {
         // rule for exact user U123456 in workspace T123456
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
 
         assertAllowed(policy.evaluate(userDest()))
@@ -75,7 +78,7 @@ class OutboundAuthorizationPolicyTest {
     @Test
     fun channelRuleAllowsChannelDestination() {
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/channel/c123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/channel/C123456")),
         )
 
         assertAllowed(policy.evaluate(channelDest()))
@@ -85,7 +88,7 @@ class OutboundAuthorizationPolicyTest {
     fun matchIsFullAddressOnly_prefixDoesNotMatch() {
         // Rule covers exact ID; longer ID must NOT match
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
 
         assertDenied(policy.evaluate(userDest("u1234567")), DenialReason.NO_MATCH)
@@ -108,7 +111,7 @@ class OutboundAuthorizationPolicyTest {
     @Test
     fun workspaceIsolation_sameUserDifferentWorkspaceDenied() {
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
 
         val otherWorkspace = WorkspaceReference(providerRef, WorkspaceId("T999999"))
@@ -121,7 +124,7 @@ class OutboundAuthorizationPolicyTest {
     fun userAndChannelKindsAreIndependent() {
         // Allow user only
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
 
         assertAllowed(policy.evaluate(userDest()))
@@ -141,7 +144,7 @@ class OutboundAuthorizationPolicyTest {
         // Even if rule is a valid address pattern but destination has matching displayName,
         // the canonical address (stable IDs) must differ → denied
         val policy2 = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u999999")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U999999")),
         )
         assertDenied(
             policy2.evaluate(userDest(userId = "U123456", displayName = "Bob")),
@@ -170,7 +173,7 @@ class OutboundAuthorizationPolicyTest {
     fun mixedValidAndInvalidRulesNeverPermissive() {
         // Rule 0 valid, rule 1 invalid (backreference) → entire policy becomes Invalid deny-all
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456", "([a-z]+)\\1")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456", "([a-z]+)\\1")),
         )
 
         assertDenied(policy.evaluate(userDest()), DenialReason.POLICY_INVALID)
@@ -194,13 +197,44 @@ class OutboundAuthorizationPolicyTest {
     // ------------------------------------------------------------------------
 
     @Test
+    fun concurrentReloadsPublishPoliciesInVersionOrder() {
+        val policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing())
+        val workers = 12
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(workers)
+        try {
+            val futures = (1..workers).map { index ->
+                executor.submit<Pair<Int, ReloadResult>> {
+                    start.await()
+                    index to policy.reload(
+                        OutboundAllowlistConfig(listOf("slack://T123456/user/U$index")),
+                    )
+                }
+            }
+            start.countDown()
+            val results = futures.map { it.get(5, TimeUnit.SECONDS) }
+
+            assertEquals((2L..(workers + 1L)).toSet(), results.map { it.second.version }.toSet())
+            assertEquals(workers + 1L, policy.currentVersion())
+
+            val lastReload = results.maxBy { it.second.version }
+            assertAllowed(policy.evaluate(userDest("U${lastReload.first}")))
+            results.filter { it.first != lastReload.first }.forEach { (index, _) ->
+                assertDenied(policy.evaluate(userDest("U$index")), DenialReason.NO_MATCH)
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun reloadSwapsAtomically() {
         var policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
         assertAllowed(policy.evaluate(userDest()))
 
-        val reload = policy.reload(OutboundAllowlistConfig(listOf("slack://t123456/user/u999999")))
+        val reload = policy.reload(OutboundAllowlistConfig(listOf("slack://T123456/user/U999999")))
 
         assertTrue(reload is ReloadResult.Applied) { "Reload succeeded" }
         assertEquals(2, reload.version) { "Version increments" }
@@ -212,12 +246,12 @@ class OutboundAuthorizationPolicyTest {
     fun invalidReloadDeniesAllUntilCorrected() {
         // Start with valid policy allowing U123456
         var policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
         assertAllowed(policy.evaluate(userDest()))
 
         // Reload with mixed valid+invalid → Rejected, policy becomes Invalid deny-all
-        val reload1 = policy.reload(OutboundAllowlistConfig(listOf("slack://t123456/user/u999999", "([a-z]+)\\1")))
+        val reload1 = policy.reload(OutboundAllowlistConfig(listOf("slack://T123456/user/U999999", "([a-z]+)\\1")))
         assertTrue(reload1 is ReloadResult.Rejected) { "Reload rejected" }
         assertEquals(2, reload1.version) { "Version increments on rejection" }
         assertNotNull(reload1.invalidRuleIndex) { "Diagnostic identifies bad rule index" }
@@ -227,7 +261,7 @@ class OutboundAuthorizationPolicyTest {
         assertDenied(policy.evaluate(userDest()), DenialReason.POLICY_INVALID)
 
         // Corrected reload restores operation
-        val reload2 = policy.reload(OutboundAllowlistConfig(listOf("slack://t123456/user/u999999")))
+        val reload2 = policy.reload(OutboundAllowlistConfig(listOf("slack://T123456/user/U999999")))
         assertTrue(reload2 is ReloadResult.Applied)
         assertAllowed(policy.evaluate(userDest("u999999")))
         assertDenied(policy.evaluate(userDest()), DenialReason.NO_MATCH)
@@ -238,13 +272,13 @@ class OutboundAuthorizationPolicyTest {
         var policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing())
         var v = policy.currentVersion()
 
-        policy.reload(OutboundAllowlistConfig(listOf("slack://t123456/user/u1"))) // v+1 Applied
+        policy.reload(OutboundAllowlistConfig(listOf("slack://T123456/user/U1"))) // v+1 Applied
         assertEquals(v + 1, policy.currentVersion())
 
         policy.reload(OutboundAllowlistConfig(listOf("(a+)+$"))) // v+2 Applied (RE2 accepts it; linear-time)
         assertEquals(v + 2, policy.currentVersion())
 
-        policy.reload(OutboundAllowlistConfig(listOf("slack://t123456/user/u2"))) // v+3 Applied
+        policy.reload(OutboundAllowlistConfig(listOf("slack://T123456/user/U2"))) // v+3 Applied
         assertEquals(v + 3, policy.currentVersion())
     }
 
@@ -275,7 +309,7 @@ class OutboundAuthorizationPolicyTest {
     fun pathologicalInputMatchesInBoundedTime() {
         // Pattern (a|ab)*c is exponential for backtracking engines on "aaaa...ab"
         // RE2 matches it in linear time
-        val rule = "slack://t123456/user/(a|ab)*c"
+        val rule = "slack://T123456/user/(a|ab)*c"
         val policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig(listOf(rule)))
 
         // Destination with long "a" run ending in "b" (no 'c') → NO_MATCH but fast
@@ -300,7 +334,7 @@ class OutboundAuthorizationPolicyTest {
     @Test
     fun auditRecordRedactsBodyContent() {
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
         val cmd = sendCmd(userDest(), "secret-token-123")
         val decision = policy.evaluate(cmd)
@@ -325,16 +359,16 @@ class OutboundAuthorizationPolicyTest {
     @Test
     fun auditRecordCarriesIdentityAndPolicyVersion() {
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
         val decision = policy.evaluate(userDest())
         val record = OutboundAuditRecord.build(sendCmd(), decision)
 
         assertEquals("req-1", record.correlationId)
         assertEquals("slack", record.provider)
-        assertEquals("t123456", record.workspaceId)
+        assertEquals("T123456", record.workspaceId)
         assertEquals("user", record.destinationKind)
-        assertEquals("u123456", record.destinationId)
+        assertEquals("U123456", record.destinationId)
         assertEquals(policy.currentVersion(), record.policyVersion)
         assertEquals(OutboundOutcome.ALLOWED, record.outcome)
         assertNull(record.reason)
@@ -343,7 +377,7 @@ class OutboundAuthorizationPolicyTest {
     @Test
     fun allowedAuditRecordsProviderMessage() {
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
         val decision = policy.evaluate(userDest())
         val record = OutboundAuditRecord.build(
@@ -386,6 +420,20 @@ class OutboundAuthorizationPolicyTest {
     }
 
     @Test
+    fun outboundAddressPreservesCaseSensitiveProviderIdentifiers() {
+        val workspace = WorkspaceReference(providerRef, WorkspaceId("T-MixedCase"))
+        val address = OutboundAddress.of(
+            provider = "slack",
+            workspace = workspace,
+            kind = DestinationKind.USER,
+            destinationId = "U-CaseSensitive",
+        )
+
+        assertEquals("slack://T-MixedCase/user/U-CaseSensitive", address.value)
+        assertEquals(address, OutboundAddress.parse(address.value))
+    }
+
+    @Test
     fun toOutboundAddressIsStableIdOnly() {
         // Two destinations differing only in displayName → same canonical address
         val addr1 = userDest(displayName = "Alice").toOutboundAddress()
@@ -404,7 +452,7 @@ class OutboundAuthorizationPolicyTest {
     @Test
     fun evaluateCommandRejectsBlankBody() {
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/u123456")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
 
         try {
