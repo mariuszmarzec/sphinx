@@ -181,15 +181,17 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             statement.setLong(9, record.policyVersion)
             statement.setString(10, record.outcome.name)
             statement.setString(11, record.reason?.name)
-            if (record.matchedRuleIndex == null) statement.setNull(12, java.sql.Types.INTEGER)
-            else statement.setInt(12, record.matchedRuleIndex)
+            val matchedRuleIndex = record.matchedRuleIndex
+            if (matchedRuleIndex == null) statement.setNull(12, java.sql.Types.INTEGER)
+            else statement.setInt(12, matchedRuleIndex)
             statement.setString(13, record.bodyDigest)
             statement.setInt(14, record.bodyLength)
             statement.setString(15, record.providerMessageId)
             statement.setString(16, record.providerPermalink)
             statement.setString(17, record.error)
-            if (record.errorRetryable == null) statement.setNull(18, java.sql.Types.INTEGER)
-            else statement.setInt(18, if (record.errorRetryable) 1 else 0)
+            val errorRetryable = record.errorRetryable
+            if (errorRetryable == null) statement.setNull(18, java.sql.Types.INTEGER)
+            else statement.setInt(18, if (errorRetryable) 1 else 0)
             statement.executeUpdate()
         }
     }
