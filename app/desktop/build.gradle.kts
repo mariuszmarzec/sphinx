@@ -14,6 +14,12 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
+    testImplementation(kotlin("test-junit5"))
+    testRuntimeOnly(libs.junit.jupiter.engine)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 compose.desktop {
