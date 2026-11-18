@@ -11,20 +11,14 @@ import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
+import kotlinx.coroutines.CancellationException
 
 /**
  * Single shared outbound authorization gate that wraps a provider [MessageSender].
  *
- * This is the only authorized path for any connector send. A connector cannot
- * invoke its provider `send()` without first passing through this guard, which
- * re-evaluates the [OutboundAuthorizationPolicy] immediately before the
- * provider side effect runs.
- *
- * - On denial the delegate is never invoked; zero provider side effects occur.
- * - Every decision (allowed or denied) is recorded by the [OutboundAuditRecorder].
- * - Every denial additionally triggers the [OutboundDenialNotifier].
- * - Audit/notification failure never makes an unauthorized send proceed: the
- *   decision stands regardless of recorder/notifier success.
+ * Authorization is checked before the first audit write and checked again after
+ * that suspending write, immediately before invoking the provider sender. A
+ * policy reload during audit persistence therefore cannot reuse a stale ALLOW.
  */
 class GuardedMessageSender(
     private val delegate: MessageSender,
@@ -35,15 +29,29 @@ class GuardedMessageSender(
 ) : MessageSender {
 
     override suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage> {
-        val decision = policy.evaluate(command)
-        val record = OutboundAuditRecord.build(
+        var decision = policy.evaluate(command)
+        var record = OutboundAuditRecord.build(
             command = command,
             decision = decision,
             operationType = operationType,
         )
-        // Audit/notification failure must never change the authorization outcome.
-        // The decision stands regardless of recorder/notifier success.
         safeRecord(record)
+
+        if (decision is OutboundDecision.Allowed) {
+            // safeRecord() is suspending: a configuration reload may have
+            // changed the policy while audit persistence was in progress.
+            decision = policy.evaluate(command)
+            record = OutboundAuditRecord.build(
+                command = command,
+                decision = decision,
+                operationType = operationType,
+            )
+            if (decision is OutboundDecision.Denied) {
+                safeRecord(record)
+                safeNotify(record)
+                return deniedResult(decision)
+            }
+        }
 
         return when (decision) {
             is OutboundDecision.Allowed -> {
@@ -56,7 +64,7 @@ class GuardedMessageSender(
                     )
                     is ConnectorResult.Failure -> record.copy(
                         outcome = OutboundOutcome.FAILURE,
-                        error = result.error.toString(),
+                        error = result.error.toSafeAuditCode(),
                     )
                 }
                 safeRecord(audit)
@@ -64,13 +72,7 @@ class GuardedMessageSender(
             }
             is OutboundDecision.Denied -> {
                 safeNotify(record)
-                ConnectorResult.Failure(
-                    ConnectorError.OutboundDenied(
-                        canonicalAddress = decision.canonicalAddress,
-                        reason = decision.reason.code,
-                        policyVersion = decision.policyVersion,
-                    ),
-                )
+                deniedResult(decision)
             }
         }
     }
@@ -78,16 +80,42 @@ class GuardedMessageSender(
     private suspend fun safeRecord(record: OutboundAuditRecord) {
         try {
             auditRecorder.record(record)
-        } catch (_: Throwable) {
-            // Recording failure must not abort the send decision.
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Recording failure never changes a denial into an allow.
+            // Durable success-send audit wiring is tracked separately.
         }
     }
 
     private suspend fun safeNotify(record: OutboundAuditRecord) {
         try {
             denialNotifier.notify(record)
-        } catch (_: Throwable) {
-            // Notification failure must not abort the denial.
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Notification failure never changes the denial outcome.
         }
     }
+
+    private fun deniedResult(decision: OutboundDecision.Denied): ConnectorResult<SentMessage> =
+        ConnectorResult.Failure(
+            ConnectorError.OutboundDenied(
+                canonicalAddress = decision.canonicalAddress,
+                reason = decision.reason.code,
+                policyVersion = decision.policyVersion,
+            ),
+        )
+}
+
+/**
+ * Persist only a stable error category. Provider detail strings may contain
+ * response fragments, tokens, URLs or private diagnostic information.
+ */
+internal fun ConnectorError.toSafeAuditCode(): String = when (this) {
+    is ConnectorError.AuthenticationRequired -> "AUTHENTICATION_REQUIRED"
+    is ConnectorError.ProviderUnavailable -> "PROVIDER_UNAVAILABLE"
+    is ConnectorError.Failed -> "PROVIDER_FAILED"
+    is ConnectorError.UnsupportedCapability -> "UNSUPPORTED_CAPABILITY"
+    is ConnectorError.OutboundDenied -> "OUTBOUND_DENIED"
 }
