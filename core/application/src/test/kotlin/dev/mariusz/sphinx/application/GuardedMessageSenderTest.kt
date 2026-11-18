@@ -23,11 +23,14 @@ import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlin.OptIn
 import kotlin.test.ExperimentalKotlinTestApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -78,7 +81,7 @@ class GuardedMessageSenderTest {
         assertTrue(failure.error is ConnectorError.OutboundDenied) { "Error must be OutboundDenied" }
         val denied = failure.error as ConnectorError.OutboundDenied
         assertEquals("NO_RULES_CONFIGURED", denied.reason)
-        assertEquals("slack://t123456/user/u123456", denied.canonicalAddress)
+        assertEquals("slack://T123456/user/U123456", denied.canonicalAddress)
         assertEquals(0, providerInvocations) { "Provider send must never be invoked" }
     }
 
@@ -87,7 +90,7 @@ class GuardedMessageSenderTest {
         var providerInvocations = 0
 
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/.*")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/.*")),
         )
         val delegate = FakeMessageSender { _ ->
             providerInvocations++
@@ -154,7 +157,7 @@ class GuardedMessageSenderTest {
     @Test
     fun providerFailureAfterAllowIsAuditedAsFailure() = runBlocking {
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://t123456/user/.*")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/.*")),
         )
         val delegate = FakeMessageSender { _ ->
             ConnectorResult.Failure(
@@ -174,7 +177,63 @@ class GuardedMessageSenderTest {
         assertEquals(2, auditRecords.size)
         assertEquals(OutboundOutcome.ALLOWED, auditRecords[0].outcome)
         assertEquals(OutboundOutcome.FAILURE, auditRecords[1].outcome)
-        assertNotNull(auditRecords[1].error)
+        assertEquals("PROVIDER_UNAVAILABLE", auditRecords[1].error)
+        assertTrue(!auditRecords[1].error.orEmpty().contains("network down"))
+    }
+
+    @Test
+    fun policyReloadDuringSuspendingAuditIsRecheckedBeforeProviderSend() = runBlocking {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
+        )
+        var providerInvocations = 0
+        val auditRecords = java.util.ArrayList<OutboundAuditRecord>()
+        val notifications = java.util.ArrayList<OutboundAuditRecord>()
+        val guard = GuardedMessageSender(
+            delegate = FakeMessageSender {
+                providerInvocations++
+                ConnectorResult.Success(makeSentMessage("MSG-STALE"))
+            },
+            policy = policy,
+            auditRecorder = OutboundAuditRecorder { record ->
+                auditRecords.add(record)
+                if (record.outcome == OutboundOutcome.ALLOWED && auditRecords.size == 1) {
+                    delay(1)
+                    policy.reload(OutboundAllowlistConfig(listOf("slack://T123456/user/U999999")))
+                }
+            },
+            denialNotifier = OutboundDenialNotifier { notifications.add(it) },
+        )
+
+        val result = guard.sendMessage(sendCmd())
+
+        assertTrue(result is ConnectorResult.Failure)
+        assertTrue(result.error is ConnectorError.OutboundDenied)
+        assertEquals(0, providerInvocations, "Provider send must not run after an allowlist reload denies the destination")
+        assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.DENIED), auditRecords.map { it.outcome })
+        assertEquals(1, notifications.size)
+        assertEquals(2, notifications.single().policyVersion)
+    }
+
+    @Test
+    fun auditRecorderRethrowsCancellationAndFatalErrors() = runBlocking {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("slack://T123456/user/.*")),
+        )
+        val cancellation = CancellationException("cancel audit")
+        val cancelledGuard = GuardedMessageSender(
+            delegate = FakeMessageSender { fail("Must not reach provider after audit cancellation") },
+            policy = policy,
+            auditRecorder = OutboundAuditRecorder { throw cancellation },
+        )
+        assertFailsWith<CancellationException> { cancelledGuard.sendMessage(sendCmd()) }
+
+        val fatalGuard = GuardedMessageSender(
+            delegate = FakeMessageSender { fail("Must not reach provider after fatal audit error") },
+            policy = policy,
+            auditRecorder = OutboundAuditRecorder { throw AssertionError("fatal") },
+        )
+        assertFailsWith<AssertionError> { fatalGuard.sendMessage(sendCmd()) }
     }
 
     // ------------------------------------------------------------------------
