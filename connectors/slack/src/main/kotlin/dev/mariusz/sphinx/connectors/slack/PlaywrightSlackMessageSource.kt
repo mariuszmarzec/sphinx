@@ -431,7 +431,15 @@ class PlaywrightSlackMessageSource(
     }
 
     private fun ensureBrowser(): Page {
-        page?.let { return it }
+        val existingPage = page
+        if (existingPage != null && runCatching { !existingPage.isClosed }.getOrDefault(false)) {
+            return existingPage
+        }
+
+        // A persistent context can disappear when Chromium exits or the user
+        // closes the browser window. Do not keep returning its stale Page;
+        // release the dead Playwright connection and create a fresh session.
+        closeBrowserSession()
 
         Files.createDirectories(config.profileDirectory)
         val pw = Playwright.create()
@@ -447,6 +455,27 @@ class PlaywrightSlackMessageSource(
         context = browserContext
         page = activePage
         return activePage
+    }
+
+    /**
+     * Closes the current browser window without deleting the persistent profile
+     * or message cursor. The next scan detects the closed Page and reconnects.
+     * This is also the supported recovery action after an expired browser session.
+     */
+    suspend fun resetBrowserSession() {
+        profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                runCatching { context?.close() }
+            }
+        }
+    }
+
+    private fun closeBrowserSession() {
+        runCatching { context?.close() }
+        runCatching { playwright?.close() }
+        context = null
+        playwright = null
+        page = null
     }
 
     private fun parseConversationKind(value: String): ConversationKind = when (value.lowercase()) {
@@ -558,11 +587,7 @@ class PlaywrightSlackMessageSource(
         runBlocking {
             profileScanMutex.withLock {
                 withContext(browserDispatcher) {
-                    runCatching { context?.close() }
-                    runCatching { playwright?.close() }
-                    context = null
-                    playwright = null
-                    page = null
+                    closeBrowserSession()
                 }
             }
         }

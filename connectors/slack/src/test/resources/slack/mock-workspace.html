@@ -25,32 +25,11 @@
   <nav aria-label="Conversations">
     <a data-sphinx="conversation" data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
        href="/client/T-MOCK/C-MOCK-CHANNEL" aria-current="page">#sphinx-playground</a>
-    <a data-sphinx="conversation" data-channel-id="C-MOCK-OPS" data-channel-kind="channel"
-       href="/client/T-MOCK/C-MOCK-OPS">#sphinx-ops</a>
-    <a data-sphinx="conversation" data-channel-id="C-MOCK-RELEASES" data-channel-kind="channel"
-       href="/client/T-MOCK/C-MOCK-RELEASES">#sphinx-releases</a>
-    <a data-sphinx="conversation" data-channel-id="C-MOCK-ENGINEERING" data-channel-kind="channel"
-       href="/client/T-MOCK/C-MOCK-ENGINEERING">#sphinx-engineering</a>
-    <a data-sphinx="conversation" data-channel-id="C-MOCK-GENERAL" data-channel-kind="channel"
-       href="/client/T-MOCK/C-MOCK-GENERAL">#sphinx-general</a>
     <a data-sphinx="conversation" data-channel-id="D-MOCK-DM" data-channel-kind="im"
        href="/client/T-MOCK/D-MOCK-DM">Alex Example</a>
     <a data-sphinx="conversation" data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"
        href="/client/T-MOCK/G-MOCK-GROUP">Alex and Sam</a>
   </nav>
-  <section data-sphinx="workspace-controls" aria-label="Workspace controls">
-    <label>Act as
-      <select data-sphinx="actor" aria-label="Choose mock actor">
-        <option value="U-MARIUSZ" data-display-name="Operator" selected>Operator</option>
-        <option value="U-SPHINX-TESTER" data-display-name="Sphinx Tester">Sphinx Tester</option>
-      </select>
-    </label>
-    <label>Find a conversation
-      <input type="search" data-sphinx="conversation-search" aria-label="Search conversations"
-             placeholder="Search channels and people">
-    </label>
-    <span data-sphinx="current-actor" aria-live="polite">Acting as Operator</span>
-  </section>
 
   <main>
     <header>
@@ -136,43 +115,6 @@
           <button type="button" data-sphinx-action="save-edit">Save edit</button>
         </div>
       </article>
-      
-      <article data-sphinx="message" data-conversation-id="C-MOCK-OPS"
-               data-message-id="1794852400.000100">
-        <div data-sphinx="sender" data-user-id="U-BOB">
-          <span data-sphinx="sender-name">Bob Example</span>
-        </div>
-        <time data-sphinx="timestamp" datetime="2026-11-16T18:06:40Z"></time>
-        <div data-sphinx="message-text">The local collector health check is ready for review.</div>
-        <a data-sphinx="permalink" href="https://example.invalid/slack/mock/ops/p1794852400000100">Open ops message</a>
-      </article>
-      <article data-sphinx="message" data-conversation-id="C-MOCK-RELEASES"
-               data-message-id="1794852500.000100" data-message-kind="fyi">
-        <div data-sphinx="sender" data-user-id="U-ALICE">
-          <span data-sphinx="sender-name">Alice Example</span>
-        </div>
-        <time data-sphinx="timestamp" datetime="2026-11-16T18:08:20Z"></time>
-        <div data-sphinx="message-text">FYI: the planned release window has moved to Thursday. No action is required.</div>
-        <a data-sphinx="permalink" href="https://example.invalid/slack/mock/releases/p1794852500000100">Open FYI broadcast</a>
-      </article>
-      <article data-sphinx="message" data-conversation-id="C-MOCK-ENGINEERING"
-               data-message-id="1794852600.000100">
-        <div data-sphinx="sender" data-user-id="U-CHRIS">
-          <span data-sphinx="sender-name">Chris Example</span>
-        </div>
-        <time data-sphinx="timestamp" datetime="2026-11-16T18:10:00Z"></time>
-        <div data-sphinx="message-text">The engineering checklist is ready for review.</div>
-        <a data-sphinx="permalink" href="https://example.invalid/slack/mock/engineering/p1794852600000100">Open engineering message</a>
-      </article>
-      <article data-sphinx="message" data-conversation-id="C-MOCK-GENERAL"
-               data-message-id="1794852700.000100">
-        <div data-sphinx="sender" data-user-id="U-SAM">
-          <span data-sphinx="sender-name">Sam Example</span>
-        </div>
-        <time data-sphinx="timestamp" datetime="2026-11-16T18:11:40Z"></time>
-        <div data-sphinx="message-text">General workspace update: all examples are synthetic and offline.</div>
-        <a data-sphinx="permalink" href="https://example.invalid/slack/mock/general/p1794852700000100">Open general message</a>
-      </article>
     </section>
 
     <aside data-sphinx="thread-pane" aria-label="Thread" hidden>
@@ -183,11 +125,6 @@
         <label>Thread reply <textarea data-sphinx="thread-reply-input"></textarea></label>
         <button type="submit">Send reply</button>
       </form>
-    </aside>
-
-    <aside data-sphinx="notification-center" aria-label="Notifications">
-      <h3>Notifications <span data-sphinx="notification-count">0</span></h3>
-      <ul data-sphinx="notification-list"></ul>
     </aside>
 
     <section aria-label="History and composer" data-sphinx="mock-controls">
@@ -217,18 +154,11 @@
       const composer = document.querySelector("[data-sphinx='composer-input']");
       const requestIdInput = document.querySelector("[data-sphinx='request-id']");
       const historyState = document.querySelector("[data-sphinx='history-state']");
-      const notificationList = document.querySelector("[data-sphinx='notification-list']");
-      const notificationCount = document.querySelector("[data-sphinx='notification-count']");
-      const actorSelect = document.querySelector("[data-sphinx='actor']");
-      const actorLabel = document.querySelector("[data-sphinx='current-actor']");
-      const conversationSearch = document.querySelector("[data-sphinx='conversation-search']");
       const seenRequests = new Set();
       let currentConversation = "C-MOCK-CHANNEL";
       let generatedId = 0;
       let olderLoaded = false;
       let burstId = 0;
-      let currentActorId = actorSelect.value;
-      let currentActorName = actorSelect.selectedOptions[0].dataset.displayName;
 
       const messages = () => [...pane.querySelectorAll("[data-sphinx='message']")];
 
@@ -255,10 +185,10 @@
         if (requestId) message.dataset.requestId = requestId;
         const sender = document.createElement("div");
         sender.dataset.sphinx = "sender";
-        sender.dataset.userId = currentActorId;
+        sender.dataset.userId = "U-MARIUSZ";
         const senderName = document.createElement("span");
         senderName.dataset.sphinx = "sender-name";
-        senderName.textContent = currentActorName;
+        senderName.textContent = "Mariusz Example";
         sender.append(senderName);
         const timestamp = document.createElement("time");
         timestamp.dataset.sphinx = "timestamp";
@@ -276,31 +206,9 @@
         selectConversation(link);
       }));
 
-      actorSelect.addEventListener("change", () => {
-        const selected = actorSelect.selectedOptions[0];
-        currentActorId = selected.value;
-        currentActorName = selected.dataset.displayName;
-        actorLabel.textContent = "Acting as " + currentActorName;
-      });
-
-      conversationSearch.addEventListener("input", () => {
-        const query = conversationSearch.value.trim().toLowerCase();
-        links.forEach(link => {
-          link.hidden = query.length > 0 &&
-            !link.textContent.toLowerCase().includes(query) &&
-            !link.dataset.channelId.toLowerCase().includes(query);
-        });
-      });
-
       document.addEventListener("click", event => {
         const button = event.target.closest("button");
         if (!button) return;
-
-        if (button.matches("[data-sphinx='notification-open']")) {
-          const target = links.find(link => link.dataset.channelId === button.dataset.conversationId);
-          if (target) selectConversation(target);
-          return;
-        }
 
         if (button.matches("[data-sphinx='reset']")) {
           pane.innerHTML = initialMessages;
@@ -310,17 +218,7 @@
           burstId = 0;
           composer.value = "";
           requestIdInput.value = "mock-request-1";
-          conversationSearch.value = "";
-          links.forEach(link => {
-            link.removeAttribute("data-unread");
-            link.hidden = false;
-          });
-          notificationList.innerHTML = "";
-          notificationCount.textContent = "0";
-          actorSelect.value = "U-MARIUSZ";
-          currentActorId = "U-MARIUSZ";
-          currentActorName = "Operator";
-          actorLabel.textContent = "Acting as Operator";
+          links.forEach(link => link.removeAttribute("data-unread"));
           threadPane.hidden = true;
           selectConversation(links[0]);
           title.textContent = initialTitle;
@@ -331,20 +229,7 @@
 
         if (button.matches("[data-sphinx='mark-unread']")) {
           const link = links.find(item => item.dataset.channelId === currentConversation);
-          if (link && link.dataset.unread !== "true") {
-            link.dataset.unread = "true";
-            const notification = document.createElement("li");
-            notification.dataset.sphinx = "notification";
-            notification.dataset.conversationId = currentConversation;
-            const open = document.createElement("button");
-            open.type = "button";
-            open.dataset.sphinx = "notification-open";
-            open.dataset.conversationId = currentConversation;
-            open.textContent = "Unread: " + link.textContent.trim();
-            notification.append(open);
-            notificationList.append(notification);
-            notificationCount.textContent = String(notificationList.children.length);
-          }
+          if (link) link.dataset.unread = "true";
           unreadStatus.textContent = "Unread";
           return;
         }

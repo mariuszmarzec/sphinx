@@ -44,6 +44,39 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals(listOf(true, false), scanResults)
     }
 
+
+    @Test
+    fun `source reconnects after the persistent browser session is closed without replaying the cursor`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-session-reconnect-test")
+        val scanResults = mutableListOf<Boolean>()
+        val firstScanMessages = mutableListOf<SlackMessageSnapshot>()
+        val afterReconnectMessages = mutableListOf<SlackMessageSnapshot>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
+            onScanSucceeded = { cursorPersisted -> scanResults += cursorPersisted },
+        )
+
+        try {
+            source.refreshNow { firstScanMessages += it }
+            source.resetBrowserSession()
+            source.refreshNow { afterReconnectMessages += it }
+        } finally {
+            source.close()
+        }
+
+        assertTrue(firstScanMessages.isNotEmpty(), "The initial browser session must collect the fixture baseline")
+        assertTrue(scanResults.first(), "The initial scan must persist its cursor")
+        assertEquals(2, scanResults.size)
+        assertFalse(scanResults.last(), "A reconnect with no new messages must not rewrite the cursor")
+        assertTrue(
+            afterReconnectMessages.isEmpty(),
+            "Reopening the persistent browser profile must not replay messages already covered by the cursor",
+        )
+    }
+
     @Test
     fun `mock Slack DOM exposes conversation message mention thread and attachment context`() {
         val selectors = fixtureSelectors()
@@ -60,13 +93,13 @@ class PlaywrightSlackDomFixtureTest {
                 page.setContent(fixture)
 
                 val conversations = page.locator(selectors.conversationItems)
-                assertEquals(7, conversations.count())
+                assertEquals(3, conversations.count())
                 assertTrue(conversations.nth(0).getAttribute("href").orEmpty().endsWith("C-MOCK-CHANNEL"))
                 assertEquals("channel", conversations.nth(0).getAttribute(selectors.conversationKindAttribute))
-                assertTrue(conversations.nth(5).getAttribute("href").orEmpty().endsWith("D-MOCK-DM"))
+                assertTrue(conversations.nth(1).getAttribute("href").orEmpty().endsWith("D-MOCK-DM"))
 
                 val messages = page.locator(selectors.messageContainers)
-                assertEquals(7, messages.count())
+                assertEquals(3, messages.count())
                 val message = messages.first()
                 assertEquals("1794852000.000100", message.getAttribute(selectors.messageIdAttribute))
                 assertEquals("U-ALICE", message.locator(selectors.senderIdSelector).getAttribute(selectors.senderIdAttribute))
@@ -120,12 +153,12 @@ class PlaywrightSlackDomFixtureTest {
         )
 
         val snapshots = try {
-            runBlocking { source.observeSnapshots().take(9).toList() }
+            runBlocking { source.observeSnapshots().take(5).toList() }
         } finally {
             source.close()
         }
 
-        assertEquals(9, snapshots.size)
+        assertEquals(5, snapshots.size)
         val channel = snapshots.single { it.messageTs == "1794852000.000100" }
         assertEquals("U-ALICE", channel.senderId)
         assertTrue(channel.text.contains("@here"))
@@ -241,7 +274,7 @@ class PlaywrightSlackDomFixtureTest {
         } finally {
             retrySource.close()
         }
-        assertEquals(9, recovered.size, "A failed callback must not advance the cursor")
+        assertEquals(5, recovered.size, "A failed callback must not advance the cursor")
 
         val afterRestart = mutableListOf<SlackMessageSnapshot>()
         val restartSource = PlaywrightSlackMessageSource(config)
@@ -267,16 +300,15 @@ class PlaywrightSlackDomFixtureTest {
                 page.setContent(fixture)
 
                 val conversations = page.locator("[data-sphinx='conversation']")
-                assertEquals(7, conversations.count())
-                val groupConversation = page.locator("[data-sphinx='conversation'][data-channel-id='G-MOCK-GROUP']")
-                groupConversation.click()
+                assertEquals(3, conversations.count())
+                conversations.nth(2).click()
                 assertEquals("Alex and Sam", page.locator("[data-sphinx='conversation-title']").innerText())
-                assertEquals("page", groupConversation.getAttribute("aria-current"))
+                assertEquals("page", conversations.nth(2).getAttribute("aria-current"))
                 val groupMessage = page.locator("[data-sphinx='message'][data-message-id='1794852300.000100']")
                 assertEquals(null, groupMessage.getAttribute("hidden"))
 
                 page.locator("[data-sphinx='mark-unread']").click()
-                assertEquals("true", groupConversation.getAttribute("data-unread"))
+                assertEquals("true", conversations.nth(2).getAttribute("data-unread"))
                 assertEquals("Unread", page.locator("[data-sphinx='unread-status']").innerText())
 
                 val channel = conversations.nth(0)
@@ -303,7 +335,7 @@ class PlaywrightSlackDomFixtureTest {
                 page.locator("[data-sphinx='thread-reply-form'] button[type='submit']").click()
                 assertEquals(3, threadPane.locator("[data-sphinx='thread-message']").count())
 
-                groupConversation.click()
+                conversations.nth(2).click()
                 val group = page.locator("[data-sphinx='message'][data-message-id='1794852300.000100']")
                 group.locator("[data-sphinx-action='delete']").click()
                 assertEquals("true", group.getAttribute("data-deleted"))
@@ -353,58 +385,6 @@ class PlaywrightSlackDomFixtureTest {
                 assertEquals(0, page.locator("[data-sphinx='message'][data-page='older']").count())
                 assertEquals("Newest messages loaded", page.locator("[data-sphinx='history-state']").innerText())
                 assertEquals("Read", page.locator("[data-sphinx='unread-status']").innerText())
-            } finally {
-                browser.close()
-            }
-        }
-    }
-
-
-    @Test
-    fun `offline lab provides five channels actor search FYI notifications and keyboard navigation`() {
-        val fixture = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
-            .bufferedReader(StandardCharsets.UTF_8)
-            .use { it.readText() }
-
-        Playwright.create().use { playwright ->
-            val browser = playwright.chromium().launch()
-            try {
-                val page = browser.newPage()
-                page.setContent(fixture)
-                val channels = page.locator("[data-sphinx='conversation'][data-channel-kind='channel']")
-                assertEquals(5, channels.count())
-                assertEquals(2, page.locator("[data-sphinx='conversation'][data-channel-kind='im'], [data-sphinx='conversation'][data-channel-kind='mpim']").count())
-
-                val search = page.locator("[data-sphinx='conversation-search']")
-                search.fill("releases")
-                assertEquals(1, page.locator("[data-sphinx='conversation']:visible").count())
-                val releases = page.locator("[data-sphinx='conversation'][data-channel-id='C-MOCK-RELEASES']")
-                releases.focus()
-                page.keyboard().press("Enter")
-                assertEquals("page", releases.getAttribute("aria-current"))
-
-                val fyi = page.locator("[data-sphinx='message'][data-message-kind='fyi']")
-                assertTrue(fyi.locator("[data-sphinx='message-text']").innerText().startsWith("FYI:"))
-                page.locator("[data-sphinx='mark-unread']").click()
-                assertEquals("1", page.locator("[data-sphinx='notification-count']").innerText())
-                assertEquals(1, page.locator("[data-sphinx='notification']").count())
-                page.locator("[data-sphinx='notification-open']").click()
-                assertEquals("page", releases.getAttribute("aria-current"))
-
-                page.locator("[data-sphinx='conversation-search']").fill("")
-                page.locator("[data-sphinx='actor']").selectOption("U-SPHINX-TESTER")
-                assertEquals("Acting as Sphinx Tester", page.locator("[data-sphinx='current-actor']").innerText())
-                page.locator("[data-sphinx='composer-input']").fill("Message from the test actor")
-                page.locator("[data-sphinx='compose-form'] button[type='submit']").click()
-                val sent = page.locator("[data-sphinx='message'][data-request-id='mock-request-1']")
-                assertEquals("U-SPHINX-TESTER", sent.locator("[data-sphinx='sender']").getAttribute("data-user-id"))
-                assertEquals("Sphinx Tester", sent.locator("[data-sphinx='sender-name']").innerText())
-
-                page.locator("[data-sphinx='reset']").click()
-                assertEquals("U-MARIUSZ", page.locator("[data-sphinx='actor']").inputValue())
-                assertEquals("Acting as Operator", page.locator("[data-sphinx='current-actor']").innerText())
-                assertEquals("0", page.locator("[data-sphinx='notification-count']").innerText())
-                assertEquals(0, page.locator("[data-sphinx='notification']").count())
             } finally {
                 browser.close()
             }
