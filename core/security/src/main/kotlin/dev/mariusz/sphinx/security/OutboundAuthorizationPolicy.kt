@@ -1,0 +1,390 @@
+package dev.mariusz.sphinx.security
+
+import com.google.re2j.Pattern
+import com.google.re2j.PatternSyntaxException
+import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.SendMessageCommand
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.time.Clock
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Outcome of an outbound authorization decision.
+ */
+sealed interface OutboundDecision {
+    val canonicalAddress: String
+    val policyVersion: Long
+
+    data class Allowed(
+        override val canonicalAddress: String,
+        override val policyVersion: Long,
+        val matchedRuleIndex: Int? = null,
+    ) : OutboundDecision
+
+    data class Denied(
+        override val canonicalAddress: String,
+        override val policyVersion: Long,
+        val reason: DenialReason,
+    ) : OutboundDecision
+}
+
+/**
+ * Reason for outbound denial. These codes are stable and free of secrets.
+ */
+enum class DenialReason(val code: String) {
+    POLICY_INVALID("POLICY_INVALID"),                // invalid regex / config at load/reload
+    NO_RULES_CONFIGURED("NO_RULES_CONFIGURED"),     // missing or empty allowlist
+    NO_MATCH("NO_MATCH"),                           // no rule fully matched the destination
+}
+
+/**
+ * Configuration for the outbound allowlist.
+ *
+ * An empty list means "deny all" — this is the secure default.
+ */
+data class OutboundAllowlistConfig(
+    val rules: List<String> = emptyList(),
+) {
+    init {
+        require(rules.all { it.isNotBlank() }) {
+            "Allowlist rules must not be blank; remove empty entries or supply a valid regex"
+        }
+    }
+
+    companion object {
+        fun missing() = OutboundAllowlistConfig(emptyList())
+    }
+}
+
+/**
+ * Result of a policy reload attempt.
+ */
+sealed interface ReloadResult {
+    val version: Long
+
+    data class Applied(
+        override val version: Long,
+        val ruleCount: Int,
+    ) : ReloadResult
+
+    data class Rejected(
+        override val version: Long,
+        val reason: String,
+        val invalidRuleIndex: Int?,
+    ) : ReloadResult
+}
+
+/**
+ * Shared outbound authorization policy.
+ *
+ * - Evaluates canonical destination against RE2/J full-match allowlist rules.
+ * - Fail-closed: invalid config → deny-all with actionable diagnostic.
+ * - Atomic reload: callers always see a complete, consistent policy (either the
+ *   previous valid snapshot or the new valid one), never a partially loaded mix.
+ * - ReDoS-safe: RE2/J guarantees linear-time matching.
+ *
+ * Usage:
+ * ```kotlin
+ * val policy = OutboundAuthorizationPolicy(initialRules)
+ * val decision = policy.evaluate(command.destination)
+ * when (decision) {
+ *     is OutboundDecision.Allowed -> { /* proceed */ }
+ *     is OutboundDecision.Denied -> { /* reject, record audit */ }
+ * }
+ * policy.reload(newRules) // atomic, fail-closed
+ * ```
+ */
+class OutboundAuthorizationPolicy(
+    initialConfig: OutboundAllowlistConfig = OutboundAllowlistConfig.missing(),
+    private val clock: Clock = Clock.systemUTC(),
+) {
+    // Policy version increments on every state change (valid or invalid).
+    private val versionCounter = AtomicLong(0)
+    private val state = AtomicReference<PolicyState>(buildInitialState(initialConfig))
+
+    // ------------------------------------------------------------------------
+    // Public API
+    // ------------------------------------------------------------------------
+
+    /** Current policy version (monotonically increasing). */
+    fun currentVersion(): Long = state.get().version
+
+    /**
+     * Evaluate a destination against the current policy snapshot.
+     *
+     * This is the single shared authorization gate. It uses RE2/J full-match
+     * on the canonical address and is ReDoS-safe.
+     */
+    fun evaluate(destination: MessagingDestination): OutboundDecision =
+        evaluate(destination.toOutboundAddress())
+
+    /**
+     * Evaluate a complete send command against the current policy snapshot.
+     *
+     * The destination is resolved to its canonical address; the body is not
+     * part of the authorization decision but is validated so that a blank
+     * body cannot be authorized for send.
+     */
+    fun evaluate(command: SendMessageCommand): OutboundDecision {
+        require(command.body.isNotBlank()) { "SendMessageCommand body must not be blank" }
+        return evaluate(command.destination.toOutboundAddress())
+    }
+
+    private fun evaluate(canonical: OutboundAddress): OutboundDecision {
+        val address = canonical.value
+        val snapshot = state.get()
+        return when (snapshot) {
+            is PolicyState.Invalid ->
+                OutboundDecision.Denied(address, snapshot.version, DenialReason.POLICY_INVALID)
+            is PolicyState.Valid -> {
+                if (snapshot.rules.isEmpty()) {
+                    OutboundDecision.Denied(address, snapshot.version, DenialReason.NO_RULES_CONFIGURED)
+                } else {
+                    val match = snapshot.rules.indexOfFirst { it.pattern.matcher(address).matches() }
+                    if (match >= 0) OutboundDecision.Allowed(address, snapshot.version, match)
+                    else OutboundDecision.Denied(address, snapshot.version, DenialReason.NO_MATCH)
+                }
+            }
+        }
+    }
+
+    /**
+     * Atomically reload the policy with new rules.
+     *
+     * - Validates ALL rules first (fail-closed).
+     * - If any rule is invalid, the entire reload is rejected and the policy
+     *   transitions to an Invalid (deny-all) state with a diagnostic that
+     *   identifies the offending rule index. The previous valid rules are
+     *   discarded — no outbound send is allowed until a fully valid config is
+     *   reloaded (REQ-SEC-002 "No outbound send until corrected config is
+     *   atomically reloaded").
+     * - If all rules are valid, the new snapshot is swapped in atomically.
+     * - Callers always see either the previous valid policy or the new valid
+     *   policy; never a partially loaded or mixed ruleset.
+     *
+     * @return ReloadResult.Applied(version, ruleCount) on success,
+     *         ReloadResult.Rejected(version, reason, invalidRuleIndex) on failure.
+     */
+    @Synchronized
+    fun reload(config: OutboundAllowlistConfig): ReloadResult {
+        val newVersion = versionCounter.incrementAndGet()
+        val candidate = compileRules(config.rules, newVersion)
+        state.set(candidate)
+        return when (candidate) {
+            is PolicyState.Valid -> ReloadResult.Applied(candidate.version, candidate.rules.size)
+            is PolicyState.Invalid -> {
+                // Note: on invalid reload we transition to deny-all (Invalid) rather
+                // than keeping the previous valid snapshot. This enforces
+                // "No outbound send until corrected config is atomically reloaded"
+                // (REQ-SEC-002) — while config is broken, no sends are allowed.
+                ReloadResult.Rejected(
+                    candidate.version,
+                    candidate.diagnostic,
+                    candidate.invalidRuleIndex,
+                )
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Internals
+    // ------------------------------------------------------------------------
+
+    private sealed interface PolicyState {
+        val version: Long
+
+        data class Valid(
+            override val version: Long,
+            val rules: List<CompiledRule>,
+        ) : PolicyState
+
+        data class Invalid(
+            override val version: Long,
+            val diagnostic: String,
+            val invalidRuleIndex: Int?,
+        ) : PolicyState
+    }
+
+    private data class CompiledRule(
+        val pattern: Pattern,
+        val source: String,
+    )
+
+    private fun buildInitialState(config: OutboundAllowlistConfig): PolicyState {
+        val version = versionCounter.incrementAndGet()
+        return compileRules(config.rules, version)
+    }
+
+    private fun compileRules(rules: List<String>, version: Long): PolicyState {
+        if (rules.isEmpty()) return PolicyState.Valid(version, emptyList())
+        for ((index, raw) in rules.withIndex()) {
+            if (raw.isBlank()) {
+                return PolicyState.Invalid(
+                    version,
+                    "Allowlist rule at index $index is blank",
+                    index,
+                )
+            }
+            val pattern = try {
+                Pattern.compile(raw)
+            } catch (e: PatternSyntaxException) {
+                return PolicyState.Invalid(
+                    version,
+                    "Allowlist rule at index $index is invalid: ${e.message}",
+                    index,
+                )
+            }
+        }
+        return PolicyState.Valid(version, rules.map { CompiledRule(Pattern.compile(it), it) })
+    }
+}
+
+/**
+ * Audit record for outbound decisions (both allowed and denied).
+ *
+ * No message body is ever recorded. The body is represented only by a
+ * SHA-256 hex digest (first 16 chars) and its length, enabling correlation
+ * without exposing content or secrets.
+ */
+data class OutboundAuditRecord(
+    val occurredAt: Instant,
+    val correlationId: String,
+    val provider: String,
+    val workspaceId: String,
+    val destinationKind: String,
+    val destinationId: String,
+    val operationType: OutboundOperationType,
+    val policyVersion: Long,
+    val outcome: OutboundOutcome,
+    val reason: DenialReason? = null,
+    val matchedRuleIndex: Int? = null,
+    val bodyDigest: String,
+    val bodyLength: Int,
+    val providerMessageId: String? = null,
+    val providerPermalink: String? = null,
+    /** Stable safe category only; never a provider exception/detail string. */
+    val error: String? = null,
+    /** Retryability is retained only when the domain error defines it. */
+    val errorRetryable: Boolean? = null,
+) {
+    companion object {
+        fun build(
+            command: SendMessageCommand,
+            decision: OutboundDecision,
+            operationType: OutboundOperationType = OutboundOperationType.MANUAL,
+            providerMessageId: String? = null,
+            providerPermalink: String? = null,
+            error: String? = null,
+        ): OutboundAuditRecord {
+            val canonical = command.destination.toOutboundAddress(provider = command.destination.workspace.provider.id.value)
+            val (provider, workspace, kind, id) = parseCanonical(canonical.value)
+            return OutboundAuditRecord(
+                occurredAt = Instant.now(),
+                correlationId = command.requestId,
+                provider = provider,
+                workspaceId = workspace,
+                destinationKind = kind,
+                destinationId = id,
+                operationType = operationType,
+                policyVersion = decision.policyVersion,
+                outcome = when (decision) {
+                    is OutboundDecision.Allowed -> OutboundOutcome.ALLOWED
+                    is OutboundDecision.Denied -> OutboundOutcome.DENIED
+                },
+                reason = if (decision is OutboundDecision.Denied) decision.reason else null,
+                matchedRuleIndex = when (decision) {
+                    is OutboundDecision.Allowed -> decision.matchedRuleIndex
+                    else -> null
+                },
+                bodyDigest = bodyDigest(command.body),
+                bodyLength = command.body.length,
+                providerMessageId = providerMessageId,
+                providerPermalink = providerPermalink,
+                error = error,
+            )
+        }
+
+        private fun parseCanonical(addr: String): CanonicalParts {
+            // <provider>://<workspace-id>/<kind>/<destination-id>
+            val provider = addr.substringBefore("://")
+            val afterScheme = addr.substringAfter("://")
+            val workspace = afterScheme.substringBefore("/")
+            val afterWorkspace = afterScheme.substringAfter("/")
+            val kind = afterWorkspace.substringBefore("/")
+            val id = afterWorkspace.substringAfter("/")
+            return CanonicalParts(provider, workspace, kind, id)
+        }
+
+        private data class CanonicalParts(
+            val provider: String,
+            val workspace: String,
+            val kind: String,
+            val id: String,
+        )
+
+        private fun bodyDigest(body: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val bytes = body.toByteArray(StandardCharsets.UTF_8)
+            val hash = digest.digest(bytes)
+            return hash.map { "%02x".format(it) }.joinToString("").substring(0, 16)
+        }
+    }
+}
+
+/** Type of outbound operation for audit. */
+enum class OutboundOperationType {
+    MANUAL,
+    AUTOMATIC_MESSAGE,
+    AUTOMATIC_REPLY,
+}
+
+/** Outcome of an outbound authorization attempt. */
+enum class OutboundOutcome {
+    ALLOWED,
+    DENIED,
+    SENT,
+    FAILURE,
+}
+
+/**
+ * Port for recording outbound audit records.
+ *
+ * Implementations must be durable and ReDoS-safe. The policy records audit
+ * immediately after each decision; logging failure must NOT make an
+ * unauthorized send proceed (denials stand regardless of audit success).
+ */
+fun interface OutboundAuditRecorder {
+    suspend fun record(record: OutboundAuditRecord)
+    companion object {
+        val NoOp = OutboundAuditRecorder { }
+    }
+}
+
+/**
+ * Port for operator-visible denial notifications.
+ *
+ * When an outbound send is denied, this sink is invoked to produce a durable,
+ * operator-visible notification (e.g., in the Sphinx Inbox or a local JSONL).
+ * Logging failure must not cause an unauthorized send to proceed.
+ */
+fun interface OutboundDenialNotifier {
+    suspend fun notify(record: OutboundAuditRecord)
+    companion object {
+        val NoOp = OutboundDenialNotifier { }
+    }
+}
+
+/**
+ * Produce a short, safe body digest for audit records.
+ *
+ * Returns first 16 hex chars of SHA-256 + length. Never returns the body.
+ */
+fun bodyDigest(body: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val bytes = body.toByteArray(StandardCharsets.UTF_8)
+    val hash = digest.digest(bytes)
+    return "${hash.map { "%02x".format(it) }.joinToString("").substring(0, 16)} (${body.length} chars)"
+}

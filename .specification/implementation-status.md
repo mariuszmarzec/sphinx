@@ -4,7 +4,7 @@
 **Specification:** [messaging-platform.md](specs/messaging-platform.md)  
 **Tracker:** [Issue #3](https://github.com/mariuszmarzec/sphinx/issues/3)  
 **Registry owner:** SDD delivery; each implementation PR must update its rows.  
-**Last reviewed:** 2026-11-17
+**Last reviewed:** 2026-11-18  
 
 This registry is deliberately conservative. A requirement is not `implemented` merely because code exists, and is not `verified` without passing, linked evidence. The initial state of every requirement is `planned`.
 
@@ -46,6 +46,7 @@ This registry is deliberately conservative. A requirement is not `implemented` m
 - Live Slack E2E must run only in a dedicated isolated environment, never on the operator's machine where Manul is installed.
 - Slack remains Playwright-only. No Slack Web API, Events API, Socket Mode, OAuth app or bot token. Teams remains future work; only provider-neutral extension points are in scope.
 - Missing/empty outbound allowlist denies all. Automatic messages and automatic replies remain independently disabled by default.
+- REQ-SEC-003 (durable outbound audit storage and operator-visible denial notifications) is explicitly split into [issue #39](https://github.com/mariuszmarzec/sphinx/issues/39). The core ports in PR #33 are not durable runtime wiring; keep the requirement `planned` until #39 is implemented and restart/redaction evidence passes.
 - PR #21 merged the initial registry; PR #22 merged the verified setup/recovery/troubleshooting runbook. These documentation deliveries do not by themselves satisfy runtime health/recoverability acceptance criteria.
 - PR #24 merged the provider-neutral domain/connector contracts for #7 at `f4422140aa7963d0a9f93e247d9234b2b85967c2`. Build run [43982166844](https://github.com/mariuszmarzec/sphinx/actions/runs/43982166844) passed. REQ-PLAT-001/002 are `implemented`; full Slack adapter mapping and MCP consumer wiring remain pending later connector/MCP integration.
 - Each implementation PR must update the relevant rows with exact source paths/symbols, test names, CI run URL, merge commit and evidence. Only then may status advance.

@@ -44,5 +44,15 @@
   "manul": {
     "shellExecutable": "zsh",
     "shellCommand": "manul --prompt '' --todo-local --json"
+  },
+  "outbound": {
+    "allowlistRegex": [
+      "slack://t-mock/channel/C-MOCK-.*",
+      "slack://t-mock/user/U-.*"
+    ],
+    "automation": {
+      "automaticMessages": { "enabled": false },
+      "automaticReplies": { "enabled": false }
+    }
   }
 }
