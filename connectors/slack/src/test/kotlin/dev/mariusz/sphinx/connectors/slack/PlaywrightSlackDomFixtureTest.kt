@@ -44,6 +44,39 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals(listOf(true, false), scanResults)
     }
 
+
+    @Test
+    fun `source reconnects after the persistent browser session is closed without replaying the cursor`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-session-reconnect-test")
+        val scanResults = mutableListOf<Boolean>()
+        val firstScanMessages = mutableListOf<SlackMessageSnapshot>()
+        val afterReconnectMessages = mutableListOf<SlackMessageSnapshot>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
+            onScanSucceeded = { cursorPersisted -> scanResults += cursorPersisted },
+        )
+
+        try {
+            source.refreshNow { firstScanMessages += it }
+            source.resetBrowserSession()
+            source.refreshNow { afterReconnectMessages += it }
+        } finally {
+            source.close()
+        }
+
+        assertTrue(firstScanMessages.isNotEmpty(), "The initial browser session must collect the fixture baseline")
+        assertTrue(scanResults.first(), "The initial scan must persist its cursor")
+        assertEquals(2, scanResults.size)
+        assertFalse(scanResults.last(), "A reconnect with no new messages must not rewrite the cursor")
+        assertTrue(
+            afterReconnectMessages.isEmpty(),
+            "Reopening the persistent browser profile must not replay messages already covered by the cursor",
+        )
+    }
+
     @Test
     fun `mock Slack DOM exposes conversation message mention thread and attachment context`() {
         val selectors = fixtureSelectors()
