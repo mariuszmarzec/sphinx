@@ -308,7 +308,7 @@ private fun ConnectorHealthLine(
     val cursor = snapshot.lastCursorAdvancedAt?.toString() ?: "not advanced"
     val error = snapshot.lastErrorCode?.let { " · error: $it" }.orEmpty()
     Text(
-        "Slack collector: $stateLabel · last successful scan: $lastSuccess · cursor: $cursor$error",
+        "Slack collector: $stateLabel · last successful scan: $lastSuccess · cursor persisted: $cursor$error",
         style = MaterialTheme.typography.labelSmall,
         color = if (snapshot.state == ConnectorHealthState.DEGRADED) {
             MaterialTheme.colorScheme.error
