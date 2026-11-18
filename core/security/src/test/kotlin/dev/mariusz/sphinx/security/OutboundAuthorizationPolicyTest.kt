@@ -91,7 +91,7 @@ class OutboundAuthorizationPolicyTest {
             OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
         )
 
-        assertDenied(policy.evaluate(userDest("u1234567")), DenialReason.NO_MATCH)
+        assertDenied(policy.evaluate(userDest("U1234567")), DenialReason.NO_MATCH)
     }
 
     @Test
@@ -263,7 +263,7 @@ class OutboundAuthorizationPolicyTest {
         // Corrected reload restores operation
         val reload2 = policy.reload(OutboundAllowlistConfig(listOf("slack://T123456/user/U999999")))
         assertTrue(reload2 is ReloadResult.Applied)
-        assertAllowed(policy.evaluate(userDest("u999999")))
+        assertAllowed(policy.evaluate(userDest("U999999")))
         assertDenied(policy.evaluate(userDest()), DenialReason.NO_MATCH)
     }
 
