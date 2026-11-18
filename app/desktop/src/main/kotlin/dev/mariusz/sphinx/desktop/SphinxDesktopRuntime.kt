@@ -100,7 +100,8 @@ class SphinxDesktopRuntime private constructor(
                                 error = error.message,
                             ),
                         )
-                    },
+                    }
+                },
                     onScanStarted = { healthTracker.scanStarted() },
                     onScanSucceeded = { cursorAdvanced -> healthTracker.scanSucceeded(cursorAdvanced) },
                 )
