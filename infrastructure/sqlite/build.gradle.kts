@@ -5,6 +5,7 @@ plugins {
 dependencies {
     implementation(project(":core:domain"))
     implementation(project(":core:application"))
+    implementation(project(":core:security"))
     implementation(libs.coroutines.core)
     implementation(libs.sqlite.jdbc)
     testImplementation(kotlin("test-junit5"))
