@@ -1,5 +1,6 @@
 package dev.mariusz.sphinx.desktop
 
+import dev.mariusz.sphinx.application.ConnectorHealthTracker
 import dev.mariusz.sphinx.application.IntakeLogRecord
 import dev.mariusz.sphinx.application.InboxService
 import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource
@@ -29,6 +30,7 @@ class SphinxDesktopRuntime private constructor(
     private val scope: CoroutineScope,
     private val source: PlaywrightSlackMessageSource?,
     private val intakeService: SlackIntakeService?,
+    val healthTracker: ConnectorHealthTracker,
     val startupMessage: String?,
 ) : AutoCloseable {
     private var collectorJob: Job? = null
@@ -37,6 +39,7 @@ class SphinxDesktopRuntime private constructor(
         val activeSource = source ?: return
         val activeService = intakeService ?: return
         if (collectorJob?.isActive == true) return
+        healthTracker.markConfigured()
         collectorJob = scope.launch { activeService.collect(activeSource) }
     }
 
@@ -44,6 +47,7 @@ class SphinxDesktopRuntime private constructor(
         collectorJob?.cancel()
         scope.cancel()
         source?.close()
+        healthTracker.markStopped()
         repository.close()
     }
 
@@ -55,6 +59,7 @@ class SphinxDesktopRuntime private constructor(
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val configFile = appDirectory.resolve("sphinx.json")
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
+            val healthTracker = ConnectorHealthTracker()
 
             if (!Files.isRegularFile(configFile)) {
                 return SphinxDesktopRuntime(
@@ -62,6 +67,7 @@ class SphinxDesktopRuntime private constructor(
                     scope = scope,
                     source = null,
                     intakeService = null,
+                    healthTracker = healthTracker,
                     startupMessage = "Slack watcher is not configured. Create $configFile using config/sphinx.example.json; no Slack session is started.",
                 )
             }
@@ -76,7 +82,10 @@ class SphinxDesktopRuntime private constructor(
                 val shellExecutable = manul?.get("shellExecutable")?.jsonPrimitive?.contentOrNull ?: "zsh"
                 val shellCommand = manul?.get("shellCommand")?.jsonPrimitive?.contentOrNull
                     ?: "manul --prompt '' --todo-local --json"
-                val source = PlaywrightSlackMessageSource(loaded.browser) { error ->
+                val source = PlaywrightSlackMessageSource(
+                    config = loaded.browser,
+                    onScanError = { error ->
+                        healthTracker.scanFailed(error)
                     scope.launch {
                         val event = buildJsonObject {
                             put("kind", "PLAYWRIGHT_SCAN_ERROR")
@@ -91,8 +100,10 @@ class SphinxDesktopRuntime private constructor(
                                 error = error.message,
                             ),
                         )
-                    }
-                }
+                    },
+                    onScanStarted = { healthTracker.scanStarted() },
+                    onScanSucceeded = { cursorAdvanced -> healthTracker.scanSucceeded(cursorAdvanced) },
+                )
                 val service = SlackIntakeService(
                     settings = loaded.intake,
                     inboxRepository = repository,
@@ -102,8 +113,9 @@ class SphinxDesktopRuntime private constructor(
                     ),
                     eventLogger = log,
                 )
-                SphinxDesktopRuntime(repository, scope, source, service, "Slack Playwright watcher configured.")
+                SphinxDesktopRuntime(repository, scope, source, service, healthTracker, "Slack Playwright watcher configured.")
             } catch (error: Exception) {
+                healthTracker.scanFailed(error)
                 scope.cancel()
                 repository.close()
                 SphinxDesktopRuntime(
@@ -111,6 +123,7 @@ class SphinxDesktopRuntime private constructor(
                     scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
                     source = null,
                     intakeService = null,
+                    healthTracker = healthTracker,
                     startupMessage = "Slack watcher configuration failed: ${error.message ?: error::class.simpleName}. No Slack session was started.",
                 )
             }
