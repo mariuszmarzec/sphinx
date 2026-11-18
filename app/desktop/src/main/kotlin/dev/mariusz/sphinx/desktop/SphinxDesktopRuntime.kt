@@ -103,7 +103,7 @@ class SphinxDesktopRuntime private constructor(
                     }
                 },
                     onScanStarted = { healthTracker.scanStarted() },
-                    onScanSucceeded = { cursorAdvanced -> healthTracker.scanSucceeded(cursorAdvanced) },
+                    onScanSucceeded = { cursorPersisted -> healthTracker.scanSucceeded(cursorPersisted) },
                 )
                 val service = SlackIntakeService(
                     settings = loaded.intake,
