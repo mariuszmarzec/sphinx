@@ -7,4 +7,10 @@ dependencies {
     implementation(project(":core:application"))
     implementation(libs.coroutines.core)
     implementation(libs.sqlite.jdbc)
+    testImplementation(kotlin("test-junit5"))
+    testRuntimeOnly(libs.junit.jupiter.engine)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
