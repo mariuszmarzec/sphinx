@@ -33,11 +33,14 @@ import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlin.OptIn
 import kotlin.test.ExperimentalKotlinTestApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -65,7 +68,7 @@ class OutboundAuthorizationEnforcementTest {
 
         assertEquals(
             ConnectorResult.Failure(ConnectorError.OutboundDenied(
-                canonicalAddress = "fake-provider://tenant-1/user/u123",
+                canonicalAddress = "fake-provider://tenant-1/user/U123",
                 reason = "NO_RULES_CONFIGURED",
                 policyVersion = 1,
             )),
@@ -100,7 +103,7 @@ class OutboundAuthorizationEnforcementTest {
 
         assertEquals(
             ConnectorResult.Failure(ConnectorError.OutboundDenied(
-                canonicalAddress = "fake-provider://tenant-1/user/u123",
+                canonicalAddress = "fake-provider://tenant-1/user/U123",
                 reason = "NO_MATCH",
                 policyVersion = 1,
             )),
@@ -182,7 +185,57 @@ class OutboundAuthorizationEnforcementTest {
         assertEquals(2, auditRecords.size) { "ALLOWED then FAILURE" }
         assertEquals(OutboundOutcome.ALLOWED, auditRecords[0].outcome)
         assertEquals(OutboundOutcome.FAILURE, auditRecords[1].outcome)
-        assertNotNull(auditRecords[1].error)
+        assertEquals("PROVIDER_UNAVAILABLE", auditRecords[1].error)
+    }
+
+    @Test
+    fun capableConnectorRechecksPolicyAfterSuspendingAuditBeforeProviderSend() = runBlocking {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("fake-provider://tenant-1/user/U123")),
+        )
+        var providerInvocations = 0
+        val auditRecords = java.util.ArrayList<OutboundAuditRecord>()
+        val notifications = java.util.ArrayList<OutboundAuditRecord>()
+        val connector = SendCapableConnector(
+            outboundPolicy = policy,
+            outboundAuditRecorder = OutboundAuditRecorder { record ->
+                auditRecords.add(record)
+                if (record.outcome == OutboundOutcome.ALLOWED && auditRecords.size == 1) {
+                    delay(1)
+                    policy.reload(OutboundAllowlistConfig(listOf("fake-provider://tenant-1/channel/.*")))
+                }
+            },
+            outboundDenialNotifier = OutboundDenialNotifier { notifications.add(it) },
+            onProviderSend = { providerInvocations++ },
+        )
+
+        val result = connector.sendMessage(sendCommand())
+
+        assertTrue(result is ConnectorResult.Failure)
+        assertTrue(result.error is ConnectorError.OutboundDenied)
+        assertEquals(0, providerInvocations)
+        assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.DENIED), auditRecords.map { it.outcome })
+        assertEquals(1, notifications.size)
+        assertEquals(2, notifications.single().policyVersion)
+    }
+
+    @Test
+    fun connectorAuditRethrowsCancellationAndFatalErrors() = runBlocking {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("fake-provider://tenant-1/user/.*")),
+        )
+        assertFailsWith<CancellationException> {
+            SendCapableConnector(
+                outboundPolicy = policy,
+                outboundAuditRecorder = OutboundAuditRecorder { throw CancellationException("cancel audit") },
+            ).sendMessage(sendCommand())
+        }
+        assertFailsWith<AssertionError> {
+            SendCapableConnector(
+                outboundPolicy = policy,
+                outboundAuditRecorder = OutboundAuditRecorder { throw AssertionError("fatal") },
+            ).sendMessage(sendCommand())
+        }
     }
 
     private fun sendCommand(): SendMessageCommand = SendMessageCommand(
@@ -217,6 +270,7 @@ class OutboundAuthorizationEnforcementTest {
             ),
         ),
         private val shouldThrowOnProviderSend: Boolean = false,
+        private val onProviderSend: () -> Unit = {},
     ) : CapabilityAwareMessagingConnector(
         ConnectorDescriptor(
             provider = ProviderReference(ProviderId("fake-provider")),
@@ -228,6 +282,7 @@ class OutboundAuthorizationEnforcementTest {
     ) {
         override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
             if (shouldThrowOnProviderSend) fail("Provider send must not be invoked when policy denies")
+            onProviderSend()
             return providerResult
         }
     }
