@@ -60,13 +60,13 @@ class PlaywrightSlackDomFixtureTest {
                 page.setContent(fixture)
 
                 val conversations = page.locator(selectors.conversationItems)
-                assertEquals(2, conversations.count())
+                assertEquals(3, conversations.count())
                 assertTrue(conversations.nth(0).getAttribute("href").orEmpty().endsWith("C-MOCK-CHANNEL"))
                 assertEquals("channel", conversations.nth(0).getAttribute(selectors.conversationKindAttribute))
                 assertTrue(conversations.nth(1).getAttribute("href").orEmpty().endsWith("D-MOCK-DM"))
 
                 val messages = page.locator(selectors.messageContainers)
-                assertEquals(2, messages.count())
+                assertEquals(3, messages.count())
                 val message = messages.first()
                 assertEquals("1794852000.000100", message.getAttribute(selectors.messageIdAttribute))
                 assertEquals("U-ALICE", message.locator(selectors.senderIdSelector).getAttribute(selectors.senderIdAttribute))
@@ -120,12 +120,12 @@ class PlaywrightSlackDomFixtureTest {
         )
 
         val snapshots = try {
-            runBlocking { source.observeSnapshots().take(4).toList() }
+            runBlocking { source.observeSnapshots().take(5).toList() }
         } finally {
             source.close()
         }
 
-        assertEquals(4, snapshots.size)
+        assertEquals(5, snapshots.size)
         val channel = snapshots.single { it.messageTs == "1794852000.000100" }
         assertEquals("U-ALICE", channel.senderId)
         assertTrue(channel.text.contains("@here"))
@@ -144,6 +144,11 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals("DIRECT_MESSAGE", dm.conversationKind.name)
         assertEquals("U-ALEX", dm.senderId)
         assertTrue(dm.text.contains("API migration"))
+
+        val groupDm = snapshots.single { it.messageTs == "1794852300.000100" }
+        assertEquals("GROUP_DIRECT_MESSAGE", groupDm.conversationKind.name)
+        assertEquals("U-SAM", groupDm.senderId)
+        assertTrue(groupDm.text.contains("launch checklist"))
     }
 
     @Test
@@ -246,6 +251,111 @@ class PlaywrightSlackDomFixtureTest {
             restartSource.close()
         }
         assertTrue(afterRestart.isEmpty(), "A persisted cursor must prevent replay after restart")
+    }
+
+
+    @Test
+    fun `offline mock supports group DM navigation reactions threads edits and deletion`() {
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
+            .bufferedReader(StandardCharsets.UTF_8)
+            .use { it.readText() }
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(fixture)
+
+                val conversations = page.locator("[data-sphinx='conversation']")
+                assertEquals(3, conversations.count())
+                conversations.nth(2).click()
+                assertEquals("Alex and Sam", page.locator("[data-sphinx='conversation-title']").innerText())
+                assertEquals("page", conversations.nth(2).getAttribute("aria-current"))
+                val groupMessage = page.locator("[data-sphinx='message'][data-message-id='1794852300.000100']")
+                assertEquals(null, groupMessage.getAttribute("hidden"))
+
+                page.locator("[data-sphinx='mark-unread']").click()
+                assertEquals("true", conversations.nth(2).getAttribute("data-unread"))
+                assertEquals("Unread", page.locator("[data-sphinx='unread-status']").innerText())
+
+                val channel = conversations.nth(0)
+                channel.click()
+                val firstMessage = page.locator("[data-sphinx='message'][data-message-id='1794852000.000100']")
+                assertEquals("release-plan.pdf", firstMessage.locator("[data-sphinx='attachment-name']").innerText())
+
+                val reaction = firstMessage.locator("[data-sphinx-action='reaction']")
+                reaction.click()
+                assertEquals("true", reaction.getAttribute("aria-pressed"))
+                assertEquals("1", reaction.locator("[data-sphinx='reaction-count']").innerText())
+
+                firstMessage.locator("[data-sphinx-action='edit']").click()
+                firstMessage.locator("[data-sphinx='edit-input']").fill("Updated release plan")
+                firstMessage.locator("[data-sphinx-action='save-edit']").click()
+                assertTrue(firstMessage.locator("[data-sphinx='message-text']").innerText().contains("Updated release plan"))
+                assertEquals("true", firstMessage.getAttribute("data-edited"))
+
+                firstMessage.locator("[data-sphinx-action='reply']").click()
+                val threadPane = page.locator("[data-sphinx='thread-pane']")
+                assertEquals(null, threadPane.getAttribute("hidden"))
+                assertEquals(2, threadPane.locator("[data-sphinx='thread-message']").count())
+                page.locator("[data-sphinx='thread-reply-input']").fill("I will verify this in the mock thread.")
+                page.locator("[data-sphinx='thread-reply-form'] button[type='submit']").click()
+                assertEquals(3, threadPane.locator("[data-sphinx='thread-message']").count())
+
+                conversations.nth(2).click()
+                val group = page.locator("[data-sphinx='message'][data-message-id='1794852300.000100']")
+                group.locator("[data-sphinx-action='delete']").click()
+                assertEquals("true", group.getAttribute("data-deleted"))
+                assertTrue(group.locator("[data-sphinx='message-text']").innerText().contains("deleted"))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `offline mock supports history paging burst deduplication and reset`() {
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
+            .bufferedReader(StandardCharsets.UTF_8)
+            .use { it.readText() }
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(fixture)
+                val messageSelector = "[data-sphinx='message'][data-conversation-id='C-MOCK-CHANNEL']"
+                val initialCount = page.locator(messageSelector).count()
+                assertEquals(1, initialCount)
+
+                page.locator("[data-sphinx='load-older']").click()
+                assertEquals(initialCount + 1, page.locator(messageSelector).count())
+                assertTrue(page.locator("[data-sphinx='history-state']").innerText().contains("mock-cursor-1"))
+
+                val requestId = "same-request"
+                page.locator("[data-sphinx='request-id']").fill(requestId)
+                page.locator("[data-sphinx='composer-input']").fill("A deduplicated mock message")
+                page.locator("[data-sphinx='compose-form'] button[type='submit']").click()
+                page.locator("[data-sphinx='composer-input']").fill("A duplicate retry")
+                page.locator("[data-sphinx='compose-form'] button[type='submit']").click()
+                assertEquals(
+                    1,
+                    page.locator("[data-sphinx='message'][data-request-id='$requestId']").count(),
+                )
+
+                page.locator("[data-sphinx='burst']").click()
+                assertEquals(3, page.locator("[data-sphinx='message'][data-request-id^='burst-']").count())
+
+                page.locator("[data-sphinx='reset']").click()
+                assertEquals(initialCount, page.locator(messageSelector).count())
+                assertEquals(0, page.locator("[data-sphinx='message'][data-request-id]").count())
+                assertEquals(0, page.locator("[data-sphinx='message'][data-page='older']").count())
+                assertEquals("Newest messages loaded", page.locator("[data-sphinx='history-state']").innerText())
+                assertEquals("Read", page.locator("[data-sphinx='unread-status']").innerText())
+            } finally {
+                browser.close()
+            }
+        }
     }
 
     private fun fixtureConfig(
