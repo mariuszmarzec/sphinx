@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,6 +44,8 @@ import dev.mariusz.sphinx.application.InboxService
 import dev.mariusz.sphinx.domain.InboxItem
 import dev.mariusz.sphinx.domain.InboxItemId
 import dev.mariusz.sphinx.domain.InboxStatus
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
+import dev.mariusz.sphinx.security.OutboundDenialNotification
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.awt.Desktop
@@ -69,7 +72,7 @@ private fun SphinxRoot() {
         onDispose { runtime.close() }
     }
     val inboxService = remember(runtime) { InboxService(runtime.repository) }
-    InboxScreen(inboxService, runtime.startupMessage, runtime.healthTracker)
+    InboxScreen(inboxService, runtime.startupMessage, runtime.healthTracker, runtime.outboundAuditStore)
 }
 
 @Composable
@@ -77,6 +80,7 @@ private fun InboxScreen(
     inboxService: InboxService,
     runtimeStatus: String?,
     healthTracker: ConnectorHealthTracker,
+    outboundAuditStore: SqliteOutboundAuditStore,
 ) {
     val scope = rememberCoroutineScope()
     var inboxItems by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
@@ -85,6 +89,8 @@ private fun InboxScreen(
     var loading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var healthSnapshot by remember { mutableStateOf(healthTracker.snapshot()) }
+    var outboundNotifications by remember { mutableStateOf<List<OutboundDenialNotification>>(emptyList()) }
+    var notificationError by remember { mutableStateOf<String?>(null) }
 
     suspend fun refresh() {
         runCatching { inboxService.getInboxItems() }
@@ -97,11 +103,17 @@ private fun InboxScreen(
                 errorMessage = null
             }
             .onFailure { errorMessage = it.message ?: "Could not load inbox." }
+        runCatching { outboundAuditStore.listNotifications(unreadOnly = true) }
+            .onSuccess {
+                outboundNotifications = it
+                notificationError = null
+            }
+            .onFailure { notificationError = it.message ?: "Could not load outbound notifications." }
         healthSnapshot = healthTracker.snapshot()
         loading = false
     }
 
-    LaunchedEffect(inboxService) {
+    LaunchedEffect(inboxService, outboundAuditStore) {
         while (true) {
             refresh()
             delay(2_500)
@@ -134,6 +146,16 @@ private fun InboxScreen(
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             ConnectorHealthLine(snapshot = healthSnapshot, inboxItemCount = inboxItems.size)
+            OutboundDenialNotificationPanel(
+                notifications = outboundNotifications,
+                errorMessage = notificationError,
+                onMarkRead = { id ->
+                    scope.launch {
+                        outboundAuditStore.markNotificationRead(id)
+                        refresh()
+                    }
+                },
+            )
             if (errorMessage != null) {
                 Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
             }
@@ -282,6 +304,82 @@ private fun InboxScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+
+@Composable
+private fun OutboundDenialNotificationPanel(
+    notifications: List<OutboundDenialNotification>,
+    errorMessage: String?,
+    onMarkRead: (String) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.24f),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Outbound denials", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    notifications.size.toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            when {
+                errorMessage != null -> Text(
+                    errorMessage,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                notifications.isEmpty() -> Text(
+                    "No pending outbound denials.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 168.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(notifications, key = { it.id }) { notification ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    "${notification.record.provider} · ${notification.record.destinationKind} ${notification.record.destinationId}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    "${notification.record.reason?.code ?: "OUTBOUND_DENIED"} · ${notification.createdAt}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            OutlinedButton(onClick = { onMarkRead(notification.id) }) {
+                                Text("Mark read")
+                            }
                         }
                     }
                 }

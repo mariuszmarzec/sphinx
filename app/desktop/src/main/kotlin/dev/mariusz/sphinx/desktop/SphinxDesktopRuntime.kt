@@ -9,6 +9,7 @@ import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.manul.ManulPromptAdapter
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +28,7 @@ import java.time.Instant
 
 class SphinxDesktopRuntime private constructor(
     val repository: SqliteInboxRepository,
+    val outboundAuditStore: SqliteOutboundAuditStore,
     private val scope: CoroutineScope,
     private val source: PlaywrightSlackMessageSource?,
     private val intakeService: SlackIntakeService?,
@@ -49,6 +51,7 @@ class SphinxDesktopRuntime private constructor(
         source?.close()
         healthTracker.markStopped()
         repository.close()
+        outboundAuditStore.close()
     }
 
     companion object {
@@ -56,6 +59,7 @@ class SphinxDesktopRuntime private constructor(
             val appDirectory = defaultAppDataDirectory()
             Files.createDirectories(appDirectory)
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
+            val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val configFile = appDirectory.resolve("sphinx.json")
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
@@ -64,6 +68,7 @@ class SphinxDesktopRuntime private constructor(
             if (!Files.isRegularFile(configFile)) {
                 return SphinxDesktopRuntime(
                     repository = repository,
+                    outboundAuditStore = outboundAuditStore,
                     scope = scope,
                     source = null,
                     intakeService = null,
@@ -114,13 +119,22 @@ class SphinxDesktopRuntime private constructor(
                     ),
                     eventLogger = log,
                 )
-                SphinxDesktopRuntime(repository, scope, source, service, healthTracker, "Slack Playwright watcher configured.")
+                SphinxDesktopRuntime(
+                    repository = repository,
+                    outboundAuditStore = outboundAuditStore,
+                    scope = scope,
+                    source = source,
+                    intakeService = service,
+                    healthTracker = healthTracker,
+                    startupMessage = "Slack Playwright watcher configured.",
+                )
             } catch (error: Exception) {
                 healthTracker.scanFailed(error)
                 scope.cancel()
                 repository.close()
                 SphinxDesktopRuntime(
                     repository = SqliteInboxRepository(appDirectory.resolve("inbox.db")),
+                    outboundAuditStore = outboundAuditStore,
                     scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
                     source = null,
                     intakeService = null,
