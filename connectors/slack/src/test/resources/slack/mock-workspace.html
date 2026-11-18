@@ -1,24 +1,45 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Sphinx Slack DOM fixture</title></head>
+<head>
+  <meta charset="utf-8">
+  <title>Sphinx offline Slack fixture</title>
+  <style>
+    [hidden] { display: none !important; }
+    body { font-family: sans-serif; margin: 1.5rem; }
+    nav, [data-sphinx="message-actions"], [data-sphinx="mock-controls"] {
+      display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0;
+    }
+    [data-sphinx="conversation"][aria-current="page"] { font-weight: 700; }
+    [data-sphinx="message"] { border: 1px solid #bbb; margin: .75rem 0; padding: .75rem; }
+    [data-sphinx="thread-pane"] { border-left: 3px solid #888; margin: 1rem; padding: .75rem; }
+    textarea, input { display: block; margin: .35rem 0; }
+  </style>
+</head>
 <body>
+  <header>
+    <h1>Sphinx offline Slack fixture</h1>
+    <p>All content and selectors in this page are synthetic and mock-only.</p>
+    <button type="button" data-sphinx="reset">Reset fixture</button>
+  </header>
+
   <nav aria-label="Conversations">
-    <a data-sphinx="conversation"
-       data-channel-id="C-MOCK-CHANNEL"
-       data-channel-kind="channel"
-       href="/client/T-MOCK/C-MOCK-CHANNEL">#sphinx-playground</a>
-    <a data-sphinx="conversation"
-       data-channel-id="D-MOCK-DM"
-       data-channel-kind="im"
+    <a data-sphinx="conversation" data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
+       href="/client/T-MOCK/C-MOCK-CHANNEL" aria-current="page">#sphinx-playground</a>
+    <a data-sphinx="conversation" data-channel-id="D-MOCK-DM" data-channel-kind="im"
        href="/client/T-MOCK/D-MOCK-DM">Alex Example</a>
+    <a data-sphinx="conversation" data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"
+       href="/client/T-MOCK/G-MOCK-GROUP">Alex and Sam</a>
   </nav>
+
   <main>
-    <header><h1 data-sphinx="conversation-title">#sphinx-playground</h1></header>
-    <section aria-label="Messages">
-      <article data-sphinx="message"
-               data-conversation-id="C-MOCK-CHANNEL"
-               data-message-id="1794852000.000100"
-               data-thread-root="1794851900.000100">
+    <header>
+      <h2 data-sphinx="conversation-title">#sphinx-playground</h2>
+      <p data-sphinx="unread-status" aria-live="polite">Read</p>
+    </header>
+
+    <section aria-label="Messages" data-sphinx="message-pane">
+      <article data-sphinx="message" data-conversation-id="C-MOCK-CHANNEL"
+               data-message-id="1794852000.000100" data-thread-root="1794851900.000100">
         <div data-sphinx="sender" data-user-id="U-ALICE">
           <span data-sphinx="sender-name">Alice Example</span>
         </div>
@@ -53,10 +74,22 @@
             <span data-sphinx="attachment-name">release-plan.pdf</span>
           </a>
         </div>
+        <div data-sphinx="message-actions" aria-label="Mock message actions">
+          <button type="button" data-sphinx-action="reply">Reply in thread</button>
+          <button type="button" data-sphinx-action="reaction" aria-pressed="false">
+            👍 <span data-sphinx="reaction-count">0</span>
+          </button>
+          <button type="button" data-sphinx-action="edit">Edit</button>
+          <button type="button" data-sphinx-action="delete">Delete</button>
+        </div>
+        <div data-sphinx="edit-form" hidden>
+          <label>Edited message <input data-sphinx="edit-input" value="Release plan feedback"></label>
+          <button type="button" data-sphinx-action="save-edit">Save edit</button>
+        </div>
       </article>
-      <article data-sphinx="message"
-               data-conversation-id="D-MOCK-DM"
-               data-message-id="1794852200.000100">
+
+      <article data-sphinx="message" data-conversation-id="D-MOCK-DM"
+               data-message-id="1794852200.000100" hidden>
         <div data-sphinx="sender" data-user-id="U-ALEX">
           <span data-sphinx="sender-name">Alex Example</span>
         </div>
@@ -64,7 +97,230 @@
         <div data-sphinx="message-text">Could you take a look at the API migration plan?</div>
         <a data-sphinx="permalink" href="https://example.invalid/slack/mock/dm/p1794852200000100">Open DM</a>
       </article>
+
+      <article data-sphinx="message" data-conversation-id="G-MOCK-GROUP"
+               data-message-id="1794852300.000100" hidden>
+        <div data-sphinx="sender" data-user-id="U-SAM">
+          <span data-sphinx="sender-name">Sam Example</span>
+        </div>
+        <time data-sphinx="timestamp" datetime="2026-11-16T18:05:00Z"></time>
+        <div data-sphinx="message-text">Group DM: can we review the launch checklist together?</div>
+        <a data-sphinx="permalink" href="https://example.invalid/slack/mock/group/p1794852300000100">Open group message</a>
+        <div data-sphinx="message-actions" aria-label="Mock group message actions">
+          <button type="button" data-sphinx-action="edit">Edit</button>
+          <button type="button" data-sphinx-action="delete">Delete</button>
+        </div>
+        <div data-sphinx="edit-form" hidden>
+          <label>Edited message <input data-sphinx="edit-input" value="Group launch checklist"></label>
+          <button type="button" data-sphinx-action="save-edit">Save edit</button>
+        </div>
+      </article>
+    </section>
+
+    <aside data-sphinx="thread-pane" aria-label="Thread" hidden>
+      <h3>Thread</h3>
+      <p data-sphinx="thread-root-preview"></p>
+      <section data-sphinx="thread-replies" aria-label="Thread replies"></section>
+      <form data-sphinx="thread-reply-form">
+        <label>Thread reply <textarea data-sphinx="thread-reply-input"></textarea></label>
+        <button type="submit">Send reply</button>
+      </form>
+    </aside>
+
+    <section aria-label="History and composer" data-sphinx="mock-controls">
+      <button type="button" data-sphinx="mark-unread">Mark conversation unread</button>
+      <button type="button" data-sphinx="load-older">Load older messages</button>
+      <form data-sphinx="compose-form">
+        <label>Message <textarea data-sphinx="composer-input"></textarea></label>
+        <label>Request ID <input data-sphinx="request-id" value="mock-request-1"></label>
+        <button type="submit">Send message</button>
+        <button type="button" data-sphinx="burst">Send burst (3)</button>
+      </form>
+      <p data-sphinx="history-state" aria-live="polite">Newest messages loaded</p>
     </section>
   </main>
+
+  <script>
+    (() => {
+      const pane = document.querySelector("[data-sphinx='message-pane']");
+      const initialMessages = pane.innerHTML;
+      const initialTitle = document.querySelector("[data-sphinx='conversation-title']").textContent;
+      const links = [...document.querySelectorAll("[data-sphinx='conversation']")];
+      const title = document.querySelector("[data-sphinx='conversation-title']");
+      const unreadStatus = document.querySelector("[data-sphinx='unread-status']");
+      const threadPane = document.querySelector("[data-sphinx='thread-pane']");
+      const threadReplies = document.querySelector("[data-sphinx='thread-replies']");
+      const threadRootPreview = document.querySelector("[data-sphinx='thread-root-preview']");
+      const composer = document.querySelector("[data-sphinx='composer-input']");
+      const requestIdInput = document.querySelector("[data-sphinx='request-id']");
+      const historyState = document.querySelector("[data-sphinx='history-state']");
+      const seenRequests = new Set();
+      let currentConversation = "C-MOCK-CHANNEL";
+      let generatedId = 0;
+      let olderLoaded = false;
+      let burstId = 0;
+
+      const messages = () => [...pane.querySelectorAll("[data-sphinx='message']")];
+
+      function selectConversation(link) {
+        currentConversation = link.dataset.channelId;
+        links.forEach(item => {
+          if (item === link) item.setAttribute("aria-current", "page");
+          else item.removeAttribute("aria-current");
+        });
+        title.textContent = link.textContent.trim();
+        messages().forEach(message => {
+          message.hidden = message.dataset.conversationId !== currentConversation;
+        });
+        threadPane.hidden = true;
+        historyState.textContent = "Newest messages loaded";
+        unreadStatus.textContent = link.dataset.unread === "true" ? "Unread" : "Read";
+      }
+
+      function addMessage(text, requestId, id) {
+        const message = document.createElement("article");
+        message.dataset.sphinx = "message";
+        message.dataset.conversationId = currentConversation;
+        message.dataset.messageId = id || "1794852400." + String(++generatedId).padStart(6, "0");
+        if (requestId) message.dataset.requestId = requestId;
+        const sender = document.createElement("div");
+        sender.dataset.sphinx = "sender";
+        sender.dataset.userId = "U-MARIUSZ";
+        const senderName = document.createElement("span");
+        senderName.dataset.sphinx = "sender-name";
+        senderName.textContent = "Mariusz Example";
+        sender.append(senderName);
+        const timestamp = document.createElement("time");
+        timestamp.dataset.sphinx = "timestamp";
+        timestamp.dateTime = "2026-11-18T12:00:00Z";
+        const content = document.createElement("div");
+        content.dataset.sphinx = "message-text";
+        content.textContent = text;
+        message.append(sender, timestamp, content);
+        pane.append(message);
+        return message;
+      }
+
+      links.forEach(link => link.addEventListener("click", event => {
+        event.preventDefault();
+        selectConversation(link);
+      }));
+
+      document.addEventListener("click", event => {
+        const button = event.target.closest("button");
+        if (!button) return;
+
+        if (button.matches("[data-sphinx='reset']")) {
+          pane.innerHTML = initialMessages;
+          seenRequests.clear();
+          generatedId = 0;
+          olderLoaded = false;
+          burstId = 0;
+          composer.value = "";
+          requestIdInput.value = "mock-request-1";
+          links.forEach(link => link.removeAttribute("data-unread"));
+          threadPane.hidden = true;
+          selectConversation(links[0]);
+          title.textContent = initialTitle;
+          unreadStatus.textContent = "Read";
+          historyState.textContent = "Newest messages loaded";
+          return;
+        }
+
+        if (button.matches("[data-sphinx='mark-unread']")) {
+          const link = links.find(item => item.dataset.channelId === currentConversation);
+          if (link) link.dataset.unread = "true";
+          unreadStatus.textContent = "Unread";
+          return;
+        }
+
+        if (button.matches("[data-sphinx='load-older']")) {
+          if (!olderLoaded) {
+            const older = addMessage("Older history item from the offline fixture.", null, "1794851800.000100");
+            older.dataset.page = "older";
+            historyState.textContent = "Older page loaded (cursor: mock-cursor-1)";
+            olderLoaded = true;
+          } else {
+            historyState.textContent = "No older mock messages";
+          }
+          return;
+        }
+
+        if (button.matches("[data-sphinx='burst']")) {
+          for (let index = 0; index < 3; index++) {
+            const id = "burst-" + (++burstId);
+            addMessage("Burst message " + burstId, id);
+          }
+          historyState.textContent = "Three burst messages added";
+          return;
+        }
+
+        const message = button.closest("[data-sphinx='message']");
+        if (!message) return;
+        const action = button.dataset.sphinxAction;
+        if (action === "reply") {
+          threadPane.dataset.rootMessageId = message.dataset.messageId;
+          threadRootPreview.textContent = message.querySelector("[data-sphinx='message-text']").textContent.trim();
+          const sourceThread = message.querySelector("[data-sphinx='thread']");
+          threadReplies.innerHTML = sourceThread ? sourceThread.innerHTML : "";
+          threadPane.hidden = false;
+        } else if (action === "reaction") {
+          const pressed = button.getAttribute("aria-pressed") !== "true";
+          button.setAttribute("aria-pressed", String(pressed));
+          button.querySelector("[data-sphinx='reaction-count']").textContent = pressed ? "1" : "0";
+        } else if (action === "edit") {
+          const form = message.querySelector("[data-sphinx='edit-form']");
+          if (form) {
+            form.querySelector("[data-sphinx='edit-input']").value =
+              message.querySelector("[data-sphinx='message-text']").textContent.trim();
+            form.hidden = false;
+          }
+        } else if (action === "save-edit") {
+          const form = message.querySelector("[data-sphinx='edit-form']");
+          const content = message.querySelector("[data-sphinx='message-text']");
+          content.textContent = form.querySelector("[data-sphinx='edit-input']").value;
+          form.hidden = true;
+          message.dataset.edited = "true";
+        } else if (action === "delete") {
+          message.dataset.deleted = "true";
+          message.querySelector("[data-sphinx='message-text']").textContent = "This message was deleted.";
+        }
+      });
+
+      document.querySelector("[data-sphinx='thread-reply-form']").addEventListener("submit", event => {
+        event.preventDefault();
+        const input = document.querySelector("[data-sphinx='thread-reply-input']");
+        const value = input.value.trim();
+        if (!value) return;
+        const reply = document.createElement("article");
+        reply.dataset.sphinx = "thread-message";
+        reply.dataset.threadMessageId = "mock-thread-" + (threadReplies.children.length + 1);
+        const sender = document.createElement("div");
+        sender.dataset.sphinx = "thread-sender";
+        sender.dataset.userId = "U-MARIUSZ";
+        const name = document.createElement("span");
+        name.dataset.sphinx = "thread-sender-name";
+        name.textContent = "Mariusz Example";
+        const content = document.createElement("div");
+        content.dataset.sphinx = "thread-text";
+        content.textContent = value;
+        reply.append(sender, name, content);
+        threadReplies.append(reply);
+        input.value = "";
+      });
+
+      document.querySelector("[data-sphinx='compose-form']").addEventListener("submit", event => {
+        event.preventDefault();
+        const requestId = requestIdInput.value.trim();
+        const value = composer.value.trim();
+        if (requestId && seenRequests.has(requestId)) return;
+        if (!value) return;
+        if (requestId) seenRequests.add(requestId);
+        addMessage(value, requestId || null);
+        composer.value = "";
+      });
+      selectConversation(links[0]);
+    })();
+  </script>
 </body>
 </html>
