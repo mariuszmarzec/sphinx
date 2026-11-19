@@ -192,7 +192,27 @@ class ProviderNeutralMcpServerFactory(
     }
 
     /** Called by LocalMcpHost once per newly initialized transport session. */
-    fun create(): Server = Server(
+    fun create(): Server = newServer().also { server ->
+        val readyProviderIds = diagnostics()
+            .filter { it.state == McpProviderState.READY }
+            .mapTo(hashSetOf()) { it.providerId }
+        providers.filter { it.providerId in readyProviderIds }.forEach { provider ->
+            // Register against a temporary server so a provider throwing halfway through
+            // registration cannot leave a partially populated tool set in this session.
+            try {
+                val providerServer = newServer()
+                provider.registerTools(providerServer)
+                if (providerServer.tools.isNotEmpty()) {
+                    server.addTools(providerServer.tools.values.toList())
+                }
+            } catch (cause: Exception) {
+                lifecycleStates[provider.providerId] =
+                    McpProviderDiagnostics(provider.providerId, McpProviderState.DEGRADED, safeFailureCode(cause))
+            }
+        }
+    }
+
+    private fun newServer(): Server = Server(
         serverInfo = Implementation(
             name = implementationName,
             version = implementationVersion,
@@ -202,13 +222,7 @@ class ProviderNeutralMcpServerFactory(
                 tools = ServerCapabilities.Tools(),
             ),
         ),
-    ).also { server ->
-        val readyProviderIds = diagnostics()
-            .filter { it.state == McpProviderState.READY }
-            .mapTo(hashSetOf()) { it.providerId }
-        providers.filter { it.providerId in readyProviderIds }
-            .forEach { provider -> provider.registerTools(server) }
-    }
+    )
 
     private suspend fun stopPartiallyStartedProvider(provider: McpProviderModule) {
         withContext(NonCancellable) {
