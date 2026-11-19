@@ -417,7 +417,7 @@ class SlackMessagingConnectorTest {
     fun `resolver returns empty candidates for no match and typed unavailable on provider failure`() = runBlocking {
         val source = FakeReader(listOf(message(id = "400", sender = "U-ALEX", senderName = "Alex")))
         val connector = connector(source)
-        val empty = assertSuccess(
+        val empty = assertDestinationSuccess(
             connector.resolveDestination(
                 DestinationQuery(connector.workspaceReference, DestinationKind.USER, "Nobody"),
             ),
