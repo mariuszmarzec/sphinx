@@ -13,6 +13,8 @@ import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
 import dev.mariusz.sphinx.mcp.LocalMcpHost
 import dev.mariusz.sphinx.mcp.McpHostConfig
 import dev.mariusz.sphinx.mcp.ProviderNeutralMcpServerFactory
+import dev.mariusz.sphinx.mcp.McpProviderModule
+import io.modelcontextprotocol.kotlin.sdk.server.Server
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +33,7 @@ import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.util.ServiceLoader
 
 class SphinxDesktopRuntime private constructor(
     val repository: SqliteInboxRepository,
@@ -200,7 +203,7 @@ class SphinxDesktopRuntime private constructor(
                 maxRequestBodySize = settings["maxRequestBodySize"]?.jsonPrimitive?.longOrNull ?: 1_048_576L,
             )
             val providerRegistry = ProviderNeutralMcpServerFactory(
-                providerModules = configuredMcpProviders(),
+                providerModules = configuredMcpProviders(settings),
             )
             return LocalMcpHost(
                 config = config,
@@ -210,11 +213,41 @@ class SphinxDesktopRuntime private constructor(
         }
 
         /**
-         * Add configured connector modules here as they become available. The registry handles
-         * their lifecycle and health without provider-specific branching in the MCP host.
-         * Message read/history/send modules remain outside REQ-MCP-001.
+         * Provider modules are discovered through Java ServiceLoader. The config contains only
+         * stable provider IDs; the MCP host does not import or branch on Slack/other connectors.
          */
-        private fun configuredMcpProviders(): List<dev.mariusz.sphinx.mcp.McpProviderModule> = emptyList()
+        private fun configuredMcpProviders(
+            settings: kotlinx.serialization.json.JsonObject,
+        ): List<McpProviderModule> {
+            val configuredIds = settings["providers"]?.let { value ->
+                value as? kotlinx.serialization.json.JsonArray
+                    ?: throw IllegalArgumentException("MCP providers must be an array of provider IDs")
+            }?.map { element ->
+                element.jsonPrimitive.contentOrNull
+                    ?: throw IllegalArgumentException("MCP provider ID must be a string")
+            }.orEmpty()
+
+            require(configuredIds.distinct().size == configuredIds.size) {
+                "MCP provider IDs must be unique"
+            }
+            if (configuredIds.isEmpty()) return emptyList()
+
+            val discovered = ServiceLoader.load(McpProviderModule::class.java)
+                .associateBy { it.providerId }
+            return configuredIds.map { providerId ->
+                discovered[providerId] ?: UnavailableMcpProviderModule(providerId)
+            }
+        }
+
+        private class UnavailableMcpProviderModule(
+            override val providerId: String,
+        ) : McpProviderModule {
+            override suspend fun start() {
+                throw IllegalStateException("Configured MCP provider module is not installed")
+            }
+
+            override fun registerTools(server: Server) = Unit
+        }
 
         private fun defaultAppDataDirectory(): Path {
             val localAppData = System.getenv("LOCALAPPDATA")
