@@ -1,0 +1,550 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import dev.mariusz.sphinx.application.CapabilityAwareMessagingConnector
+import dev.mariusz.sphinx.application.ConnectorHealthTracker
+import dev.mariusz.sphinx.domain.AttachmentMetadata
+import dev.mariusz.sphinx.domain.ConnectorCapabilities
+import dev.mariusz.sphinx.domain.ConnectorCapability
+import dev.mariusz.sphinx.domain.ConnectorDescriptor
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationHistoryQuery
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.DestinationKind
+import dev.mariusz.sphinx.domain.DestinationQuery
+import dev.mariusz.sphinx.domain.DestinationResolution
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessagePage
+import dev.mariusz.sphinx.domain.MessageReadFreshness
+import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.MessageReadState
+import dev.mariusz.sphinx.domain.MentionKind
+import dev.mariusz.sphinx.domain.MentionTarget
+import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.NormalizedMessage
+import dev.mariusz.sphinx.domain.PageDirection
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.RecentMessagesQuery
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.ThreadReference
+import dev.mariusz.sphinx.domain.ThreadContext
+import dev.mariusz.sphinx.domain.ThreadMessageContext
+import dev.mariusz.sphinx.domain.UserId
+import dev.mariusz.sphinx.domain.UserReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.net.URI
+import java.nio.charset.StandardCharsets
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.Base64
+
+/**
+ * Provider-neutral, read-only adapter over the Slack Playwright snapshot source.
+ *
+ * It deliberately does not call SlackIntakeService and therefore never creates Manul/Todo tasks.
+ * Every refresh uses the same profile lock as the background watcher, but does not advance the
+ * watcher's cursor. Read capabilities are declared individually; unread state is not advertised
+ * until the real Slack DOM exposes a validated per-message read-state selector.
+ */
+class SlackMessagingConnector(
+    private val source: SlackSnapshotReader,
+    workspaceName: String,
+    workspaceUrl: String,
+    private val currentUserId: String,
+    private val includeDirectMessages: Boolean = true,
+    private val includeGroupDirectMessages: Boolean = true,
+    private val includeHereMentions: Boolean = true,
+    private val threadContextSupported: Boolean = false,
+    private val healthTracker: ConnectorHealthTracker? = null,
+    private val maxFreshnessAgeMillis: Long = 120_000,
+    private val clock: Clock = Clock.systemUTC(),
+) : CapabilityAwareMessagingConnector(
+    descriptor = createDescriptor(workspaceName, workspaceUrl, threadContextSupported),
+) {
+    private val provider = descriptor.provider
+    private val workspace = providerWorkspace(descriptor, workspaceName, workspaceUrl)
+    private val operator = UserReference(workspace, UserId(currentUserId))
+
+    val providerReference: ProviderReference get() = provider
+    val workspaceReference: WorkspaceReference get() = workspace
+    val operatorReference: UserReference get() = operator
+    private val intakePolicy = SlackIntakePolicy(
+        SlackIntakeSettings(
+            currentUserId = currentUserId,
+            includeDirectMessages = includeDirectMessages,
+            includeGroupDirectMessages = includeGroupDirectMessages,
+            includeHereMentions = includeHereMentions,
+        ),
+    )
+    private val cacheMutex = Mutex()
+    private var cachedSnapshots: List<SlackMessageSnapshot>? = null
+    private var cacheRefreshedAt: Instant? = null
+
+    init {
+        require(currentUserId.isNotBlank()) { "currentUserId must be configured" }
+        require(maxFreshnessAgeMillis > 0) { "maxFreshnessAgeMillis must be positive" }
+    }
+
+    override suspend fun readRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> {
+        if (query.unreadOnly) {
+            return ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.READ_UNREAD_STATE),
+            )
+        }
+        if (query.workspace != workspace) return invalidQuery("WORKSPACE_MISMATCH")
+        val requestedOperator = query.operatorUser
+        if (requestedOperator != null &&
+            (requestedOperator.workspace != workspace || requestedOperator.id != operator.id)
+        ) {
+            return invalidQuery("OPERATOR_MISMATCH")
+        }
+        if (query.providerFilter != null && query.providerFilter != provider.id) {
+            return ConnectorResult.Success(MessagePage(messages = emptyList()))
+        }
+
+        val loaded = loadSnapshots(query.refresh)
+            ?: return unavailableReadResult()
+        val relevant = loaded.snapshots.mapNotNull { snapshot ->
+            val reason = intakePolicy.classifyForPersonalRead(snapshot) ?: return@mapNotNull null
+            if (query.since != null && snapshot.sentAt.isBefore(query.since)) return@mapNotNull null
+            val conversationIdFilter = query.conversationIdFilter
+            if (conversationIdFilter != null &&
+                snapshot.conversationId != conversationIdFilter.value
+            ) return@mapNotNull null
+            if (query.conversationKindFilter != null &&
+                snapshot.conversationKind != query.conversationKindFilter
+            ) return@mapNotNull null
+            toNormalizedMessage(snapshot, reason.name)
+        }.distinctBy { it.reference }
+        return page(
+            messages = relevant,
+            limit = query.page.limit,
+            cursor = query.page.cursor,
+            direction = PageDirection.OLDER,
+            scope = recentCursorScope(query),
+            freshness = loaded.freshness,
+        )
+    }
+
+    override suspend fun readConversationHistory(query: ConversationHistoryQuery): ConnectorResult<MessagePage> {
+        if (query.conversation.workspace != workspace) return invalidQuery("WORKSPACE_MISMATCH")
+        if (query.includeThreadContext && !threadContextSupported) {
+            return ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.READ_THREADS),
+            )
+        }
+        if (query.conversation.workspace.provider.id != provider.id) return invalidQuery("PROVIDER_MISMATCH")
+
+        val loaded = loadSnapshots(query.refresh)
+            ?: return unavailableReadResult()
+        val history = loaded.snapshots.asSequence()
+            .filter { it.conversationId == query.conversation.id.value }
+            .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name, query.includeThreadContext) }
+            .distinctBy { it.reference }
+            .toList()
+
+        return page(
+            messages = history,
+            limit = query.page.limit,
+            cursor = query.page.cursor,
+            direction = query.direction,
+            scope = "history|${query.conversation.id.value}|threads=${query.includeThreadContext}",
+            freshness = loaded.freshness,
+        )
+    }
+
+    override suspend fun resolve(query: DestinationQuery): ConnectorResult<DestinationResolution> {
+        if (query.workspace != workspace) return invalidQuery("WORKSPACE_MISMATCH")
+        val term = query.searchTerm.trim()
+        if (term.isEmpty()) return invalidQuery("EMPTY_SEARCH_TERM")
+        val loaded = loadSnapshots(query.refresh)
+            ?: return unavailableReadResult()
+
+        val candidates = when (query.kind) {
+            DestinationKind.USER -> resolveUsers(loaded.snapshots, term)
+            DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
+        }
+        return ConnectorResult.Success(DestinationResolution(candidates.take(query.limit)))
+    }
+
+    private fun unavailableReadResult(): ConnectorResult.Failure {
+        return if (healthTracker?.snapshot()?.state?.name == "DEGRADED") {
+            ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "SLACK_DISCONNECTED",
+                    detail = "The Slack browser session is unavailable",
+                    retryable = true,
+                ),
+            )
+        } else {
+            ConnectorResult.Failure(ConnectorError.ProviderUnavailable("SLACK_READ_UNAVAILABLE"))
+        }
+    }
+
+    private suspend fun loadSnapshots(refresh: Boolean): SnapshotRead? {
+        return try {
+            cacheMutex.withLock {
+                if (refresh) {
+                    val scanned = source.readSnapshotsNow()
+                    cachedSnapshots = scanned.distinctBy {
+                        "${it.conversationId}\u0000${it.messageTs}"
+                    }
+                    cacheRefreshedAt = clock.instant()
+                }
+                val snapshots = cachedSnapshots ?: return@withLock null
+                val health = healthTracker?.snapshot()
+                val lastSuccess = health?.lastSuccessfulScanAt ?: cacheRefreshedAt
+                val refreshedAt = cacheRefreshedAt
+                val age = refreshedAt?.let { Duration.between(it, clock.instant()).toMillis() }
+                val stale = age == null || age > maxFreshnessAgeMillis ||
+                    health?.state?.name in setOf("DEGRADED", "STOPPED", "NOT_CONFIGURED")
+                SnapshotRead(
+                    snapshots = snapshots,
+                    freshness = MessageReadFreshness(
+                        sourceState = health?.state?.name ?: "CONNECTED",
+                        lastSuccessfulScanAt = lastSuccess,
+                        refreshedAt = refreshedAt,
+                        stale = stale,
+                    ),
+                )
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun resolveUsers(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
+        val users = buildList {
+            add(operator)
+            snapshots.forEach { snapshot ->
+                add(
+                    UserReference(
+                        workspace = workspace,
+                        id = UserId(snapshot.senderId),
+                        displayName = snapshot.senderDisplayName,
+                        username = snapshot.senderUsername,
+                    ),
+                )
+                snapshot.mentionedUserIds.forEach { id ->
+                    add(UserReference(workspace, UserId(id)))
+                }
+            }
+        }.groupBy { it.id }.values.map { references ->
+            references.firstOrNull { !it.displayName.isNullOrBlank() || !it.username.isNullOrBlank() }
+                ?: references.first()
+        }
+        val exactId = users.filter { it.id.value == term }
+        val matched = if (exactId.isNotEmpty()) exactId else {
+            val exactName = users.filter {
+                it.displayName?.equals(term, ignoreCase = true) == true ||
+                    it.username?.equals(term, ignoreCase = true) == true
+            }
+            if (exactName.isNotEmpty()) exactName else users.filter {
+                it.displayName?.contains(term, ignoreCase = true) == true ||
+                    it.username?.contains(term, ignoreCase = true) == true
+            }
+        }
+        return matched.sortedWith(compareBy<UserReference> { it.displayName.orEmpty().lowercase() }.thenBy { it.id.value })
+            .map { MessagingDestination.User(workspace, it.id, it.displayName) }
+    }
+
+    private fun resolveChannels(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
+        val channels = snapshots.asSequence()
+            .filter {
+                it.conversationKind == ConversationKind.PUBLIC_CHANNEL ||
+                    it.conversationKind == ConversationKind.PRIVATE_CHANNEL
+            }
+            .distinctBy { it.conversationId }
+            .toList()
+        val exactId = channels.filter { it.conversationId == term }
+        val matched = if (exactId.isNotEmpty()) exactId else {
+            val exactName = channels.filter { it.conversationName.equals(term, ignoreCase = true) }
+            if (exactName.isNotEmpty()) exactName else channels.filter {
+                it.conversationName.contains(term, ignoreCase = true)
+            }
+        }
+        return matched.sortedWith(compareBy<SlackMessageSnapshot> { it.conversationName.lowercase() }.thenBy { it.conversationId })
+            .map {
+                MessagingDestination.Channel(
+                    workspace = workspace,
+                    conversationId = ConversationId(it.conversationId),
+                    displayName = it.conversationName,
+                )
+            }
+    }
+
+    private fun toNormalizedMessage(
+        snapshot: SlackMessageSnapshot,
+        relevance: String?,
+        includeThreadContext: Boolean = threadContextSupported,
+    ): NormalizedMessage {
+        val conversation = ScopedConversationReference(
+            workspace = workspace,
+            id = ConversationId(snapshot.conversationId),
+            kind = snapshot.conversationKind,
+            displayName = snapshot.conversationName,
+            permalink = safeHttpsUrl(snapshot.permalink),
+        )
+        val author = UserReference(
+            workspace = workspace,
+            id = UserId(snapshot.senderId),
+            displayName = snapshot.senderDisplayName,
+            username = snapshot.senderUsername,
+        )
+        val mentions = buildList {
+            snapshot.mentionedUserIds.sorted().forEach { id ->
+                add(MentionTarget(MentionKind.USER, user = UserReference(workspace, UserId(id))))
+            }
+            if (snapshot.hasHereMention) add(MentionTarget(MentionKind.HERE, rawToken = "@here"))
+        }
+        val attachments = snapshot.attachments.map { attachment ->
+            AttachmentMetadata(
+                fileName = attachment.name,
+                permalink = safeHttpsUrl(attachment.url),
+            )
+        }
+        val rootId = snapshot.threadRootTs
+            ?: snapshot.messageTs.takeIf { snapshot.threadMessages.isNotEmpty() || snapshot.threadContextText != null }
+        val threadInspectionUnavailable = snapshot.threadRootTs != null &&
+            snapshot.threadMessages.isEmpty() && snapshot.threadContextText.isNullOrBlank()
+        val threadContext = if (threadContextSupported && includeThreadContext && !threadInspectionUnavailable) {
+            ThreadContext(
+                replies = snapshot.threadMessages
+                    .filterNot { it.messageId == snapshot.messageTs && it.senderId != null }
+                    .map { reply ->
+                        ThreadMessageContext(
+                            messageId = reply.messageId?.let(::MessageId),
+                            author = reply.senderId?.let { id ->
+                                UserReference(
+                                    workspace = workspace,
+                                    id = UserId(id),
+                                    displayName = reply.senderName,
+                                )
+                            },
+                            sentAt = parseSlackInstant(reply.sentAt),
+                            body = reply.text,
+                            permalink = safeHttpsUrl(reply.permalink),
+                            mentions = buildList {
+                                reply.mentionedUserIds.sorted().forEach { id ->
+                                    add(MentionTarget(MentionKind.USER, user = UserReference(workspace, UserId(id))))
+                                }
+                                if (reply.hasHereMention) add(MentionTarget(MentionKind.HERE, rawToken = "@here"))
+                            },
+                        )
+                    },
+            )
+        } else {
+            null
+        }
+        return NormalizedMessage(
+            reference = MessageReference(conversation, MessageId(snapshot.messageTs)),
+            author = author,
+            sentAt = snapshot.sentAt,
+            body = snapshot.text,
+            thread = rootId?.let {
+                ThreadReference(MessageReference(conversation, MessageId(it)))
+            },
+            permalink = safeHttpsUrl(snapshot.permalink),
+            mentions = mentions,
+            attachments = attachments,
+            readState = MessageReadState.UNKNOWN,
+            collectedAt = snapshot.collectedAt,
+            operatorRelevance = relevance,
+            threadContext = threadContext,
+            mutationStateAvailable = null,
+        )
+    }
+
+    private fun page(
+        messages: List<NormalizedMessage>,
+        limit: Int,
+        cursor: String?,
+        direction: PageDirection,
+        scope: String,
+        freshness: MessageReadFreshness,
+    ): ConnectorResult<MessagePage> {
+        val anchor = cursor?.let {
+            runCatching { decodeCursor(it) }.getOrNull()
+                ?: return invalidQuery("INVALID_CURSOR")
+        }
+        if (anchor != null && (anchor.scope != scope || anchor.direction != direction.name)) {
+            return invalidQuery("CURSOR_SCOPE_MISMATCH")
+        }
+        val ordering = if (direction == PageDirection.OLDER) newestFirst else oldestFirst
+        val sorted = messages.sortedWith(ordering)
+        val afterCursor = if (anchor == null) sorted else {
+            sorted.filter { ordering.compare(it, anchor.toMessage()) > 0 }
+        }
+        val page = afterCursor.take(limit)
+        val next = if (afterCursor.size > limit && page.isNotEmpty()) {
+            encodeCursor(page.last(), direction, scope)
+        } else {
+            null
+        }
+        return ConnectorResult.Success(
+            MessagePage(
+                messages = page,
+                nextCursor = next,
+                freshness = freshness,
+            ),
+        )
+    }
+
+    private fun encodeCursor(message: NormalizedMessage, direction: PageDirection, scope: String): String {
+        val payload = buildJsonObject {
+            put("version", 1)
+            put("sentAt", message.sentAt.toString())
+            put("messageId", message.reference.id.value)
+            put("conversationId", message.reference.conversation.id.value)
+            put("direction", direction.name)
+            put("scope", scope)
+        }.toString()
+        return "v1." + Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(payload.toByteArray(StandardCharsets.UTF_8))
+    }
+
+    private fun decodeCursor(value: String): Cursor {
+        require(value.startsWith("v1.")) { "Unsupported cursor version" }
+        val decoded = Base64.getUrlDecoder().decode(value.removePrefix("v1."))
+            .toString(StandardCharsets.UTF_8)
+        val json = Json.parseToJsonElement(decoded).jsonObject
+        require(json["version"]?.jsonPrimitive?.content == "1") { "Unsupported cursor version" }
+        return Cursor(
+            sentAt = Instant.parse(json.getValue("sentAt").jsonPrimitive.content),
+            messageId = json.getValue("messageId").jsonPrimitive.content,
+            conversationId = json.getValue("conversationId").jsonPrimitive.content,
+            direction = json.getValue("direction").jsonPrimitive.content,
+            scope = json.getValue("scope").jsonPrimitive.content,
+        )
+    }
+
+    private fun recentCursorScope(query: RecentMessagesQuery): String = listOf(
+        "recent",
+        query.workspace.id.value,
+        query.providerFilter?.value.orEmpty(),
+        query.since?.toString().orEmpty(),
+        query.conversationIdFilter?.value.orEmpty(),
+        query.conversationKindFilter?.name.orEmpty(),
+        operator.id.value,
+    ).joinToString("|")
+
+    private fun parseSlackInstant(value: String?): Instant? {
+        if (value.isNullOrBlank()) return null
+        return runCatching { Instant.parse(value) }.getOrNull()
+            ?: runCatching {
+                val seconds = value.toBigDecimal()
+                val wholeSeconds = seconds.toLong()
+                val nanos = seconds.subtract(wholeSeconds.toBigDecimal())
+                    .movePointRight(9)
+                    .toLong()
+                Instant.ofEpochSecond(wholeSeconds, nanos)
+            }.getOrNull()
+    }
+
+    private fun invalidQuery(code: String): ConnectorResult.Failure =
+        ConnectorResult.Failure(ConnectorError.Failed(code, code, retryable = false))
+
+    private data class SnapshotRead(
+        val snapshots: List<SlackMessageSnapshot>,
+        val freshness: MessageReadFreshness,
+    )
+
+    private data class Cursor(
+        val sentAt: Instant,
+        val messageId: String,
+        val conversationId: String,
+        val direction: String,
+        val scope: String,
+    ) {
+        fun toMessage(): NormalizedMessage {
+            val cursorWorkspace = WorkspaceReference(
+                ProviderReference(ProviderId("slack"), "Slack"),
+                WorkspaceId("cursor"),
+            )
+            val conversation = ScopedConversationReference(
+                workspace = cursorWorkspace,
+                id = ConversationId(conversationId),
+                kind = ConversationKind.PUBLIC_CHANNEL,
+            )
+            return NormalizedMessage(
+                reference = MessageReference(conversation, MessageId(messageId)),
+                author = UserReference(cursorWorkspace, UserId("cursor")),
+                sentAt = sentAt,
+                body = "",
+            )
+        }
+    }
+
+    private companion object {
+        val newestFirst = compareByDescending<NormalizedMessage> { it.sentAt }
+            .thenByDescending { it.reference.id.value }
+            .thenByDescending { it.reference.conversation.id.value }
+        val oldestFirst = compareBy<NormalizedMessage> { it.sentAt }
+            .thenBy { it.reference.id.value }
+            .thenBy { it.reference.conversation.id.value }
+
+        fun createDescriptor(
+            workspaceName: String,
+            workspaceUrl: String,
+            threadContextSupported: Boolean,
+        ): ConnectorDescriptor {
+            val provider = ProviderReference(ProviderId("slack"), "Slack")
+            val capabilities = buildSet {
+                add(ConnectorCapability.READ_RECENT_MESSAGES)
+                add(ConnectorCapability.READ_CONVERSATION_HISTORY)
+                add(ConnectorCapability.RESOLVE_USERS)
+                add(ConnectorCapability.RESOLVE_CHANNELS)
+                if (threadContextSupported) add(ConnectorCapability.READ_THREADS)
+            }
+            return ConnectorDescriptor(provider, ConnectorCapabilities(capabilities))
+        }
+
+        fun providerWorkspace(
+            descriptor: ConnectorDescriptor,
+            workspaceName: String,
+            workspaceUrl: String,
+        ): WorkspaceReference {
+            val uri = URI(workspaceUrl)
+            require(uri.scheme.equals("https", ignoreCase = true)) { "Slack workspace URL must use HTTPS" }
+            val segments = uri.path.split('/').filter(String::isNotBlank)
+            val clientIndex = segments.indexOf("client")
+            val workspaceId = if (clientIndex >= 0) {
+                segments.getOrNull(clientIndex + 1)
+            } else {
+                segments.firstOrNull()
+            }?.takeIf(String::isNotBlank)
+                ?: throw IllegalArgumentException("Slack workspace URL must contain a workspace ID")
+            return WorkspaceReference(
+                provider = descriptor.provider,
+                id = WorkspaceId(workspaceId),
+                displayName = workspaceName,
+            )
+        }
+
+        fun safeHttpsUrl(value: String?): String? {
+            if (value.isNullOrBlank()) return null
+            return runCatching {
+                val uri = URI(value)
+                if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank() || uri.userInfo != null) {
+                    null
+                } else {
+                    URI("https", null, uri.host, uri.port, uri.path, null, null).toASCIIString()
+                }
+            }.getOrNull()
+        }
+    }
+}

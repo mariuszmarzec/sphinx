@@ -29,11 +29,31 @@ class SlackIntakePolicyTest {
     }
 
     @Test
-    fun `here mention is forwarded as candidate for Manul decision`() {
+    fun `here mention remains a candidate for downstream Manul decision`() {
         assertEquals(
             SlackTriggerType.HERE_MENTION,
             policy.classify(message(hasHereMention = true)),
         )
+    }
+
+    @Test
+    fun `actionable here mention is included in personal reads`() {
+        assertEquals(
+            SlackTriggerType.HERE_MENTION,
+            policy.classifyForPersonalRead(
+                message(hasHereMention = true, text = "@here please review the release plan."),
+            ),
+        )
+    }
+
+    @Test
+    fun `FYI and no action @here broadcasts are excluded from personal actions`() {
+        val broadcast = message(
+            hasHereMention = true,
+            text = "@here FYI, for visibility only. No action required.",
+        )
+        assertEquals(SlackTriggerType.HERE_MENTION, policy.classify(broadcast))
+        assertNull(policy.classifyForPersonalRead(broadcast))
     }
 
     @Test
@@ -51,6 +71,7 @@ class SlackIntakePolicyTest {
         senderId: String = "U-OTHER",
         mentionedUserIds: Set<String> = emptySet(),
         hasHereMention: Boolean = false,
+        text: String = "Hello",
     ) = SlackMessageSnapshot(
         workspaceName = "Sphinx Lab",
         workspaceUrl = "https://app.slack.com/client/T-TEST",
@@ -61,7 +82,7 @@ class SlackIntakePolicyTest {
         senderId = senderId,
         senderDisplayName = "Tester",
         senderUsername = "tester",
-        text = "Hello",
+        text = text,
         sentAt = Instant.parse("2026-01-01T00:00:00Z"),
         collectedAt = Instant.parse("2026-01-01T00:00:01Z"),
         permalink = "https://app.slack.com/client/T-TEST/C-TEST/p100200",

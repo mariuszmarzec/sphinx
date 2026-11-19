@@ -54,7 +54,7 @@
     "maxSessions": 128,
     "sessionIdleTimeoutMillis": 1800000,
     "maxRequestBodySize": 1048576,
-    "providers": []
+    "providers": ["slack"]
   },
   "outbound": {
     "allowlistRegex": [],

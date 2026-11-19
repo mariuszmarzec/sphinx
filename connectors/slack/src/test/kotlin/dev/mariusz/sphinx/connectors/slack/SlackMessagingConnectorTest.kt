@@ -1,0 +1,541 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationHistoryQuery
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.DestinationKind
+import dev.mariusz.sphinx.domain.DestinationQuery
+import dev.mariusz.sphinx.domain.MessagePageRequest
+import dev.mariusz.sphinx.domain.MessagingDestination
+import kotlinx.coroutines.runBlocking
+import dev.mariusz.sphinx.domain.PageDirection
+import dev.mariusz.sphinx.domain.RecentMessagesQuery
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SlackMessagingConnectorTest {
+    @Test
+    fun `recent messages include direct group mention and here candidates but exclude own and ordinary messages`() = runBlocking {
+        val source = FakeReader(
+            listOf(
+                message(id = "100.1", kind = ConversationKind.DIRECT_MESSAGE),
+                message(id = "100.2", kind = ConversationKind.GROUP_DIRECT_MESSAGE),
+                message(id = "100.3", mentions = setOf("U-OPERATOR")),
+                message(id = "100.4", here = true, text = "@here please review the release plan."),
+                message(id = "100.5", sender = "U-OPERATOR", kind = ConversationKind.DIRECT_MESSAGE),
+                message(id = "100.6"),
+            ),
+        )
+        val connector = connector(source)
+
+        val page = assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(
+                    workspace = connector.workspaceReference,
+                    operatorUser = connector.operatorReference,
+                ),
+            ),
+        )
+
+        assertEquals(listOf("100.4", "100.3", "100.2", "100.1"), page.messages.map { it.reference.id.value })
+        assertEquals(
+            mapOf(
+                "100.1" to "DIRECT_MESSAGE",
+                "100.2" to "DIRECT_MESSAGE",
+                "100.3" to "USER_MENTION",
+                "100.4" to "HERE_MENTION",
+            ),
+            page.messages.associate { it.reference.id.value to it.operatorRelevance },
+        )
+        assertEquals(1, source.readCount)
+    }
+
+    @Test
+    fun `stable cursor excludes newer arrivals and orders equal timestamps by message ID`() = runBlocking {
+        val source = FakeReader(
+            listOf(
+                message(id = "m-a", mentions = setOf("U-OPERATOR"), sentAt = "2026-11-19T10:00:00Z"),
+                message(id = "m-c", mentions = setOf("U-OPERATOR"), sentAt = "2026-11-19T10:00:00Z"),
+                message(id = "m-b", mentions = setOf("U-OPERATOR"), sentAt = "2026-11-19T10:00:00Z"),
+            ),
+        )
+        val connector = connector(source)
+        val first = assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(
+                    workspace = connector.workspaceReference,
+                    page = MessagePageRequest(limit = 2),
+                ),
+            ),
+        )
+        assertEquals(listOf("m-c", "m-b"), first.messages.map { it.reference.id.value })
+        val cursor = assertNotNull(first.nextCursor)
+
+        source.snapshots = source.snapshots + message(
+            id = "m-z",
+            mentions = setOf("U-OPERATOR"),
+            sentAt = "2026-11-19T10:01:00Z",
+        )
+        val second = assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(
+                    workspace = connector.workspaceReference,
+                    page = MessagePageRequest(limit = 2, cursor = cursor),
+                ),
+            ),
+        )
+        assertEquals(listOf("m-a"), second.messages.map { it.reference.id.value })
+        assertNull(second.nextCursor)
+    }
+
+    @Test
+    fun `recent filters apply since conversation kind and conversation ID`() = runBlocking {
+        val source = FakeReader(
+            listOf(
+                message(id = "101", conversation = "C-A", kind = ConversationKind.PUBLIC_CHANNEL, mentions = setOf("U-OPERATOR"), sentAt = "2026-11-19T10:00:00Z"),
+                message(id = "102", conversation = "C-B", kind = ConversationKind.PUBLIC_CHANNEL, mentions = setOf("U-OPERATOR"), sentAt = "2026-11-19T11:00:00Z"),
+                message(id = "103", conversation = "D-A", kind = ConversationKind.DIRECT_MESSAGE, sentAt = "2026-11-19T12:00:00Z"),
+            ),
+        )
+        val connector = connector(source)
+        val page = assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(
+                    workspace = connector.workspaceReference,
+                    since = Instant.parse("2026-11-19T10:30:00Z"),
+                    conversationIdFilter = ConversationId("C-B"),
+                    conversationKindFilter = ConversationKind.PUBLIC_CHANNEL,
+                ),
+            ),
+        )
+
+        assertEquals(listOf("102"), page.messages.map { it.reference.id.value })
+    }
+
+    @Test
+    fun `large result pages are bounded and duplicate source messages are removed`() = runBlocking {
+        val messages = (0 until 125).map { index ->
+            message(
+                id = "message-${index.toString().padStart(3, '0')}",
+                mentions = setOf("U-OPERATOR"),
+                sentAt = Instant.parse("2026-11-19T10:00:00Z").plusSeconds(index.toLong()).toString(),
+            )
+        }
+        val connector = connector(FakeReader(messages + messages.first()))
+
+        val first = assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(
+                    workspace = connector.workspaceReference,
+                    page = MessagePageRequest(limit = 100),
+                ),
+            ),
+        )
+        assertEquals(100, first.messages.size)
+        assertEquals(100, first.messages.distinctBy { it.reference }.size)
+        val cursor = assertNotNull(first.nextCursor)
+
+        val second = assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(
+                    workspace = connector.workspaceReference,
+                    page = MessagePageRequest(limit = 100, cursor = cursor),
+                ),
+            ),
+        )
+        assertEquals(25, second.messages.size)
+        assertNull(second.nextCursor)
+        assertEquals(
+            125,
+            (first.messages + second.messages).distinctBy { it.reference }.size,
+        )
+    }
+
+    @Test
+    fun `unread only returns typed unsupported because validated message unread state is unavailable`() = runBlocking {
+        val connector = connector(FakeReader(listOf(message(id = "100"))))
+        val result = connector.getRecentMessages(
+            RecentMessagesQuery(
+                workspace = connector.workspaceReference,
+                unreadOnly = true,
+            ),
+        )
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertEquals(
+            ConnectorError.UnsupportedCapability(dev.mariusz.sphinx.domain.ConnectorCapability.READ_UNREAD_STATE),
+            failure.error,
+        )
+    }
+
+    @Test
+    fun `conversation history returns empty success and paginates roots and replies separately`() = runBlocking {
+        val root = message(
+            id = "200",
+            conversation = "C-THREAD",
+            sentAt = "2026-11-19T10:00:00Z",
+        ).copy(
+            threadMessages = listOf(
+                SlackThreadMessageSnapshot(
+                    messageId = "201",
+                    senderId = "U-BOB",
+                    senderName = "Bob",
+                    sentAt = "2026-11-19T10:01:00Z",
+                    text = "Reply mentioning operator",
+                    permalink = "https://app.slack.com/client/T-TEST/C-THREAD/p201",
+                    mentionedUserIds = setOf("U-OPERATOR"),
+                ),
+            ),
+        )
+        val reply = root.copy(
+            messageTs = "201",
+            senderId = "U-BOB",
+            senderDisplayName = "Bob",
+            text = "Reply mentioning operator",
+            sentAt = Instant.parse("2026-11-19T10:01:00Z"),
+            threadRootTs = "200",
+            mentionedUserIds = setOf("U-OPERATOR"),
+        )
+        val connector = connector(FakeReader(listOf(root, reply)), threadContextSupported = true)
+        val conversation = dev.mariusz.sphinx.domain.ScopedConversationReference(
+            workspace = connector.workspaceReference,
+            id = ConversationId("C-THREAD"),
+            kind = ConversationKind.PUBLIC_CHANNEL,
+        )
+        val first = assertSuccess(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 1)),
+            ),
+        )
+        assertEquals(listOf("201"), first.messages.map { it.reference.id.value })
+        val cursor = assertNotNull(first.nextCursor)
+        val second = assertSuccess(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 1, cursor = cursor)),
+            ),
+        )
+        assertEquals(listOf("200"), second.messages.map { it.reference.id.value })
+        val context = assertNotNull(second.messages.single().threadContext)
+        assertEquals(1, context.replies.size)
+        assertEquals("201", context.replies.single().messageId?.value)
+        assertEquals("Reply mentioning operator", context.replies.single().body)
+
+        val empty = assertSuccess(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(
+                    conversation.copy(id = ConversationId("C-EMPTY")),
+                ),
+            ),
+        )
+        assertTrue(empty.messages.isEmpty())
+        assertNull(empty.nextCursor)
+    }
+
+    @Test
+    fun `thread context distinguishes a known empty thread from unavailable context`() = runBlocking {
+        val plainSource = FakeReader(listOf(message(id = "300", conversation = "C-PLAIN")))
+        val unavailable = connector(plainSource, threadContextSupported = false)
+        val unsupported = unavailable.getConversationHistory(
+            ConversationHistoryQuery(
+                dev.mariusz.sphinx.domain.ScopedConversationReference(
+                    unavailable.workspaceReference,
+                    ConversationId("C-PLAIN"),
+                    ConversationKind.PUBLIC_CHANNEL,
+                ),
+            ),
+        )
+        val unsupportedError = assertIs<ConnectorResult.Failure>(unsupported)
+        assertEquals(
+            ConnectorError.UnsupportedCapability(dev.mariusz.sphinx.domain.ConnectorCapability.READ_THREADS),
+            unsupportedError.error,
+        )
+        val historyOnly = assertSuccess(
+            unavailable.getConversationHistory(
+                ConversationHistoryQuery(
+                    dev.mariusz.sphinx.domain.ScopedConversationReference(
+                        unavailable.workspaceReference,
+                        ConversationId("C-PLAIN"),
+                        ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                    includeThreadContext = false,
+                ),
+            ),
+        )
+        assertNull(historyOnly.messages.single().threadContext)
+
+        val configuredButNotRendered = connector(
+            FakeReader(
+                listOf(
+                    message(id = "300.5", conversation = "C-UNRENDERED-THREAD")
+                        .copy(threadRootTs = "300"),
+                ),
+            ),
+            threadContextSupported = true,
+        )
+        val unavailableContext = assertSuccess(
+            configuredButNotRendered.getConversationHistory(
+                ConversationHistoryQuery(
+                    dev.mariusz.sphinx.domain.ScopedConversationReference(
+                        configuredButNotRendered.workspaceReference,
+                        ConversationId("C-UNRENDERED-THREAD"),
+                        ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                ),
+            ),
+        )
+        assertNull(unavailableContext.messages.single().threadContext)
+
+        val inspected = connector(
+            FakeReader(listOf(message(id = "301", conversation = "C-EMPTY-THREAD"))),
+            threadContextSupported = true,
+        )
+        val inspectedPage = assertSuccess(
+            inspected.getConversationHistory(
+                ConversationHistoryQuery(
+                    dev.mariusz.sphinx.domain.ScopedConversationReference(
+                        inspected.workspaceReference,
+                        ConversationId("C-EMPTY-THREAD"),
+                        ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                ),
+            ),
+        )
+        assertEquals(emptyList(), inspectedPage.messages.single().threadContext?.replies)
+    }
+
+    @Test
+    fun `newer history direction returns oldest page and stable newer cursor`() = runBlocking {
+        val connector = connector(
+            FakeReader(
+                listOf(
+                    message(id = "1", conversation = "C-H", sentAt = "2026-11-19T10:00:00Z"),
+                    message(id = "2", conversation = "C-H", sentAt = "2026-11-19T10:01:00Z"),
+                    message(id = "3", conversation = "C-H", sentAt = "2026-11-19T10:02:00Z"),
+                ),
+            ),
+        )
+        val conversation = dev.mariusz.sphinx.domain.ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId("C-H"),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        val page = assertSuccess(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(
+                    conversation = conversation,
+                    page = MessagePageRequest(limit = 2),
+                    direction = PageDirection.NEWER,
+                    includeThreadContext = false,
+                ),
+            ),
+        )
+        assertEquals(listOf("1", "2"), page.messages.map { it.reference.id.value })
+        assertNotNull(page.nextCursor)
+    }
+
+    @Test
+    fun `recipient resolver prefers exact stable IDs and preserves ambiguous display-name candidates`() = runBlocking {
+        val source = FakeReader(
+            listOf(
+                message(id = "1", sender = "U-ALEX-1", senderName = "Alex"),
+                message(id = "2", sender = "U-ALEX-2", senderName = "Alex"),
+                message(id = "3", conversation = "C-OPS", conversationName = "ops"),
+                message(id = "4", conversation = "C-OPERATIONS", conversationName = "ops"),
+            ),
+        )
+        val connector = connector(source)
+        val ambiguous = assertDestinationSuccess(
+            connector.resolveDestination(
+                DestinationQuery(connector.workspaceReference, DestinationKind.USER, "Alex"),
+            ),
+        )
+        assertEquals(2, ambiguous.candidates.size)
+
+        val exact = assertDestinationSuccess(
+            connector.resolveDestination(
+                DestinationQuery(connector.workspaceReference, DestinationKind.USER, "U-ALEX-2"),
+            ),
+        )
+        assertEquals(1, exact.candidates.size)
+        assertEquals("U-ALEX-2", (exact.candidates.single() as MessagingDestination.User).userId.value)
+
+        val channels = assertDestinationSuccess(
+            connector.resolveDestination(
+                DestinationQuery(connector.workspaceReference, DestinationKind.CHANNEL, "ops"),
+            ),
+        )
+        assertEquals(2, channels.candidates.size)
+    }
+
+    @Test
+    fun `provider read failure is surfaced instead of returning a stale cache as current`() = runBlocking {
+        val source = FakeReader(listOf(message(id = "100")))
+        val connector = connector(source)
+        assertSuccess(
+            connector.getRecentMessages(RecentMessagesQuery(workspace = connector.workspaceReference)),
+        )
+        source.failure = IllegalStateException("signed out")
+        val result = connector.getRecentMessages(
+            RecentMessagesQuery(workspace = connector.workspaceReference),
+        )
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertIs<ConnectorError.ProviderUnavailable>(failure.error)
+    }
+
+    @Test
+    fun `refresh false reports cached data as stale instead of current`() = runBlocking {
+        val clock = MutableClock(Instant.parse("2026-11-19T10:00:00Z"))
+        val connector = SlackMessagingConnector(
+            source = FakeReader(listOf(message(id = "stale", mentions = setOf("U-OPERATOR")))),
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            maxFreshnessAgeMillis = 1_000,
+            clock = clock,
+        )
+        val fresh = assertSuccess(
+            connector.getRecentMessages(RecentMessagesQuery(workspace = connector.workspaceReference)),
+        )
+        assertEquals(false, fresh.freshness?.stale)
+
+        clock.now = clock.now.plusSeconds(2)
+        val cached = assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(workspace = connector.workspaceReference, refresh = false),
+            ),
+        )
+        assertEquals(true, cached.freshness?.stale)
+    }
+
+    @Test
+    fun `resolver returns empty candidates for no match and typed unavailable on provider failure`() = runBlocking {
+        val source = FakeReader(listOf(message(id = "400", sender = "U-ALEX", senderName = "Alex")))
+        val connector = connector(source)
+        val empty = assertDestinationSuccess(
+            connector.resolveDestination(
+                DestinationQuery(connector.workspaceReference, DestinationKind.USER, "Nobody"),
+            ),
+        )
+        assertTrue(empty.candidates.isEmpty())
+
+        source.failure = IllegalStateException("browser session expired")
+        val failed = connector.resolveDestination(
+            DestinationQuery(connector.workspaceReference, DestinationKind.USER, "Alex"),
+        )
+        val error = assertIs<ConnectorResult.Failure>(failed)
+        assertIs<ConnectorError.ProviderUnavailable>(error.error)
+    }
+
+    @Test
+    fun `degraded Slack session returns a stable disconnected error code`() = runBlocking {
+        val source = FakeReader(emptyList(), failure = IllegalStateException("sensitive browser detail"))
+        val health = dev.mariusz.sphinx.application.ConnectorHealthTracker().apply {
+            scanFailed(IllegalStateException("private session URL must not leak"))
+        }
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            healthTracker = health,
+        )
+
+        val result = connector.getRecentMessages(RecentMessagesQuery(workspace = connector.workspaceReference))
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        val error = assertIs<ConnectorError.Failed>(failure.error)
+        assertEquals("SLACK_DISCONNECTED", error.code)
+        assertTrue(!error.detail.contains("private session URL"))
+        assertTrue(!error.detail.contains("sensitive browser detail"))
+    }
+
+    @Test
+    fun `empty recent result remains a successful empty page with freshness metadata`() = runBlocking {
+        val connector = connector(FakeReader(emptyList()))
+        val page = assertSuccess(
+            connector.getRecentMessages(RecentMessagesQuery(workspace = connector.workspaceReference)),
+        )
+        assertTrue(page.messages.isEmpty())
+        assertNotNull(page.freshness)
+        assertEquals(false, page.freshness?.stale)
+    }
+
+    private class MutableClock(
+        var now: Instant,
+    ) : java.time.Clock() {
+        override fun getZone(): java.time.ZoneId = java.time.ZoneOffset.UTC
+        override fun withZone(zone: java.time.ZoneId): java.time.Clock = this
+        override fun instant(): Instant = now
+    }
+
+    private fun connector(
+        source: FakeReader,
+        threadContextSupported: Boolean = false,
+    ) = SlackMessagingConnector(
+        source = source,
+        workspaceName = "Sphinx Test",
+        workspaceUrl = "https://app.slack.com/client/T-TEST",
+        currentUserId = "U-OPERATOR",
+        threadContextSupported = threadContextSupported,
+        maxFreshnessAgeMillis = 60_000,
+    )
+
+    private class FakeReader(
+        var snapshots: List<SlackMessageSnapshot>,
+        var failure: Exception? = null,
+    ) : SlackSnapshotReader {
+        var readCount: Int = 0
+            private set
+
+        override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> {
+            readCount += 1
+            failure?.let { throw it }
+            return snapshots
+        }
+    }
+
+    private fun message(
+        id: String,
+        conversation: String = "C-TEST",
+        kind: ConversationKind = ConversationKind.PUBLIC_CHANNEL,
+        sender: String = "U-SENDER",
+        senderName: String = "Sender",
+        mentions: Set<String> = emptySet(),
+        here: Boolean = false,
+        sentAt: String = "2026-11-19T10:00:00Z",
+        conversationName: String = "general",
+        text: String = "Message $id",
+    ) = SlackMessageSnapshot(
+        workspaceName = "Sphinx Test",
+        workspaceUrl = "https://app.slack.com/client/T-TEST",
+        conversationId = conversation,
+        conversationName = conversationName,
+        conversationKind = kind,
+        messageTs = id,
+        senderId = sender,
+        senderDisplayName = senderName,
+        senderUsername = null,
+        text = text,
+        sentAt = Instant.parse(sentAt),
+        collectedAt = Instant.parse("2026-11-19T10:05:00Z"),
+        permalink = "https://app.slack.com/client/T-TEST/$conversation/p$id",
+        threadRootTs = null,
+        threadContextText = null,
+        threadMessages = emptyList(),
+        mentionedUserIds = mentions,
+        hasHereMention = here,
+        attachments = listOf(SlackAttachmentSnapshot("brief.pdf", "https://files.slack.com/files-pri/T-TEST/brief.pdf?token=secret")),
+    )
+
+    private fun assertSuccess(result: ConnectorResult<dev.mariusz.sphinx.domain.MessagePage>) =
+        (assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.MessagePage>>(result)).value
+
+    private fun assertDestinationSuccess(
+        result: ConnectorResult<dev.mariusz.sphinx.domain.DestinationResolution>,
+    ) = (assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.DestinationResolution>>(result)).value
+}

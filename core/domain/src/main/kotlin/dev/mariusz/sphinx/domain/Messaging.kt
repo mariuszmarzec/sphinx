@@ -108,6 +108,24 @@ data class MessageMutationState(
     val isDeleted: Boolean get() = deletedAt != null
 }
 
+/** One provider-neutral reply item captured as part of a conversation's thread context. */
+data class ThreadMessageContext(
+    val messageId: MessageId?,
+    val author: UserReference?,
+    val sentAt: Instant?,
+    val body: String,
+    val permalink: String? = null,
+    val mentions: List<MentionTarget> = emptyList(),
+)
+
+/**
+ * A non-null context means the provider inspected the thread. An empty reply list is an
+ * inspected thread with no replies; null context means the provider could not inspect it.
+ */
+data class ThreadContext(
+    val replies: List<ThreadMessageContext>,
+)
+
 /** Canonical provider-neutral message shape consumed by application use cases. */
 data class NormalizedMessage(
     val reference: MessageReference,
@@ -121,6 +139,12 @@ data class NormalizedMessage(
     val readState: MessageReadState = MessageReadState.UNKNOWN,
     val mutation: MessageMutationState = MessageMutationState(),
     val collectedAt: Instant? = null,
+    /** Stable reason the configured operator is included in a recent-message result. */
+    val operatorRelevance: String? = null,
+    /** Null means unavailable/uninspected; a present empty context means no replies were found. */
+    val threadContext: ThreadContext? = null,
+    /** Null means mutation state was not inspected by the provider. */
+    val mutationStateAvailable: Boolean? = null,
 )
 
 enum class ConnectorCapability {
@@ -159,10 +183,18 @@ enum class PageDirection {
     NEWER,
 }
 
+data class MessageReadFreshness(
+    val sourceState: String,
+    val lastSuccessfulScanAt: Instant? = null,
+    val refreshedAt: Instant? = null,
+    val stale: Boolean = false,
+)
+
 data class MessagePage(
     val messages: List<NormalizedMessage>,
     /** Null means there is no next page in the requested direction. */
     val nextCursor: String? = null,
+    val freshness: MessageReadFreshness? = null,
 )
 
 data class RecentMessagesQuery(
@@ -170,12 +202,19 @@ data class RecentMessagesQuery(
     val operatorUser: UserReference? = null,
     val since: Instant? = null,
     val page: MessagePageRequest = MessagePageRequest(),
+    val unreadOnly: Boolean = false,
+    val providerFilter: ProviderId? = null,
+    val conversationIdFilter: ConversationId? = null,
+    val conversationKindFilter: ConversationKind? = null,
+    val refresh: Boolean = true,
 )
 
 data class ConversationHistoryQuery(
     val conversation: ScopedConversationReference,
     val page: MessagePageRequest = MessagePageRequest(limit = 50),
     val direction: PageDirection = PageDirection.OLDER,
+    val refresh: Boolean = true,
+    val includeThreadContext: Boolean = true,
 )
 
 enum class DestinationKind {
@@ -188,6 +227,7 @@ data class DestinationQuery(
     val kind: DestinationKind,
     val searchTerm: String,
     val limit: Int = 20,
+    val refresh: Boolean = true,
 ) {
     init { require(limit in 1..100) { "Destination limit must be between 1 and 100" } }
 }

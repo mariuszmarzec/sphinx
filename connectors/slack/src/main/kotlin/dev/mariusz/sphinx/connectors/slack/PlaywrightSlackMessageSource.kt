@@ -79,7 +79,7 @@ class PlaywrightSlackMessageSource(
     private val onScanError: (Throwable) -> Unit = {},
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
-) : MessageSource, AutoCloseable {
+) : MessageSource, SlackSnapshotReader, AutoCloseable {
     override val sourceName: String = "slack-playwright"
 
     private val browserDispatcher: ExecutorCoroutineDispatcher =
@@ -120,6 +120,28 @@ class PlaywrightSlackMessageSource(
     suspend fun refreshNow(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
         try {
             scanAndEmit(onMessage)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            reportScanError(error)
+            throw error
+        }
+    }
+
+    /**
+     * Runs an on-demand read without passing messages into the intake pipeline.
+     *
+     * This path deliberately does not modify the durable watcher cursor and does not call
+     * SlackIntakeService/Manul. The same profile mutex prevents concurrent Playwright navigation.
+     */
+    override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> {
+        reportScanStarted()
+        return try {
+            val scan = profileScanMutex.withLock {
+                withContext(browserDispatcher) { scanOnce() }
+            }
+            reportScanSucceeded(cursorPersisted = false)
+            scan.messages
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {

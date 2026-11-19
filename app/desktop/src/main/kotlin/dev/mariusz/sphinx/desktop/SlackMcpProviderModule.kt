@@ -1,0 +1,495 @@
+package dev.mariusz.sphinx.desktop
+
+import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationHistoryQuery
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.DestinationKind
+import dev.mariusz.sphinx.domain.DestinationQuery
+import dev.mariusz.sphinx.domain.MessagePage
+import dev.mariusz.sphinx.domain.MessagePageRequest
+import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.PageDirection
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.RecentMessagesQuery
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.mcp.McpProviderDiagnostics
+import dev.mariusz.sphinx.mcp.McpProviderModule
+import dev.mariusz.sphinx.mcp.McpProviderState
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
+import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.time.Instant
+
+/**
+ * Registers the Slack read-only MCP surface. The connector is supplied by the desktop runtime so
+ * MCP reads share the exact same Playwright source/profile lock as the background watcher.
+ */
+class SlackMcpProviderModule(
+    private val connectorProvider: () -> SlackMessagingConnector?,
+) : McpProviderModule {
+    override val providerId: String = "slack"
+
+    @Volatile
+    private var started = false
+
+    override suspend fun start() {
+        checkNotNull(connectorProvider()) { "Slack connector is not configured" }
+        started = true
+    }
+
+    override suspend fun stop() {
+        started = false
+    }
+
+    override fun diagnostics(): McpProviderDiagnostics = McpProviderDiagnostics(
+        providerId = providerId,
+        state = if (started && connectorProvider() != null) McpProviderState.READY else McpProviderState.STOPPED,
+    )
+
+    override fun registerTools(server: Server) {
+        check(started) { "Slack MCP provider is not started" }
+        val connector = checkNotNull(connectorProvider()) { "Slack connector is not configured" }
+
+        server.addTool(
+            name = RECENT_MESSAGES_TOOL,
+            title = "Recent messages addressed to the operator",
+            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. This tool never creates tasks or sends messages.",
+            inputSchema = recentMessagesSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callRecentMessages(connector, request) }
+
+        server.addTool(
+            name = CONVERSATION_HISTORY_TOOL,
+            title = "Conversation history",
+            description = "Read a bounded page of provider-neutral messages and available thread context for one Slack conversation. This tool never sends or modifies messages.",
+            inputSchema = conversationHistorySchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callConversationHistory(connector, request) }
+
+        server.addTool(
+            name = RESOLVE_DESTINATION_TOOL,
+            title = "Resolve a Slack recipient or channel",
+            description = "Resolve a workspace-scoped name or exact provider ID to zero, one or multiple candidate destinations. Ambiguous matches are returned as candidates and are never selected automatically.",
+            inputSchema = resolveDestinationSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callResolveDestination(connector, request) }
+    }
+
+    private suspend fun callRecentMessages(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val kind = args.string("conversationKind")?.let {
+            enumValueOrNull<ConversationKind>(it) ?: return toolError("INVALID_CONVERSATION_KIND")
+        }
+        val since = args.string("since")?.let {
+            runCatching { Instant.parse(it) }.getOrNull() ?: return toolError("INVALID_SINCE")
+        }
+        val limit = args.int("limit") ?: 20
+        if (limit !in 1..100) return toolError("INVALID_LIMIT")
+        val query = RecentMessagesQuery(
+            workspace = connector.workspaceReference,
+            operatorUser = connector.operatorReference,
+            since = since,
+            page = MessagePageRequest(
+                limit = limit,
+                cursor = args.string("cursor"),
+            ),
+            unreadOnly = args.bool("unreadOnly") ?: false,
+            providerFilter = args.string("providerId")?.let(::ProviderId),
+            conversationIdFilter = args.string("conversationId")?.let(::ConversationId),
+            conversationKindFilter = kind,
+            refresh = args.bool("refresh") ?: true,
+        )
+        return when (val result = connector.getRecentMessages(query)) {
+            is ConnectorResult.Success -> pageResult(result.value)
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
+    private suspend fun callConversationHistory(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val conversationId = args.string("conversationId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_CONVERSATION_ID")
+        val conversationKind = args.string("conversationKind")?.let {
+            enumValueOrNull<ConversationKind>(it) ?: return toolError("INVALID_CONVERSATION_KIND")
+        } ?: return toolError("MISSING_CONVERSATION_KIND")
+        val limit = args.int("limit") ?: 50
+        if (limit !in 1..100) return toolError("INVALID_LIMIT")
+        val direction = args.string("direction")?.let {
+            enumValueOrNull<PageDirection>(it) ?: return toolError("INVALID_DIRECTION")
+        } ?: PageDirection.OLDER
+        val conversation = ScopedConversationReference(
+            workspace = connector.workspaceReference,
+            id = ConversationId(conversationId),
+            kind = conversationKind,
+            displayName = args.string("conversationName"),
+        )
+        val query = ConversationHistoryQuery(
+            conversation = conversation,
+            page = MessagePageRequest(limit, args.string("cursor")),
+            direction = direction,
+            refresh = args.bool("refresh") ?: true,
+            includeThreadContext = args.bool("includeThreadContext") ?: true,
+        )
+        return when (val result = connector.getConversationHistory(query)) {
+            is ConnectorResult.Success -> pageResult(result.value)
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
+    private suspend fun callResolveDestination(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val kind = args.string("destinationKind")?.let {
+            enumValueOrNull<DestinationKind>(it) ?: return toolError("INVALID_DESTINATION_KIND")
+        } ?: return toolError("MISSING_DESTINATION_KIND")
+        val term = args.string("query")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_QUERY")
+        val limit = args.int("limit") ?: 20
+        if (limit !in 1..100) return toolError("INVALID_LIMIT")
+        val providerId = args.string("providerId")
+        if (providerId != null && providerId != connector.providerReference.id.value) {
+            return success(buildJsonObject { put("candidates", JsonArray(emptyList())) })
+        }
+        return when (
+            val result = connector.resolveDestination(
+                DestinationQuery(
+                    workspace = connector.workspaceReference,
+                    kind = kind,
+                    searchTerm = term,
+                    limit = limit,
+                    refresh = args.bool("refresh") ?: true,
+                ),
+            )
+        ) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("candidates", JsonArray(result.value.candidates.map(::destinationJson)))
+                },
+            )
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
+    private fun checkWorkspace(connector: SlackMessagingConnector, args: JsonObject?): CallToolResult? {
+        val workspaceId = args.string("workspaceId")
+        if (workspaceId != null && workspaceId != connector.workspaceReference.id.value) {
+            return toolError("WORKSPACE_MISMATCH")
+        }
+        val providerId = args.string("providerId")
+        if (providerId != null && providerId != connector.providerReference.id.value) {
+            return toolError("PROVIDER_MISMATCH")
+        }
+        return null
+    }
+
+    private fun pageResult(page: MessagePage): CallToolResult = success(
+        buildJsonObject {
+            put("messages", JsonArray(page.messages.map(::messageJson)))
+            put("nextCursor", page.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
+            page.freshness?.let { freshness ->
+                put(
+                    "freshness",
+                    buildJsonObject {
+                        put("sourceState", freshness.sourceState)
+                        put("lastSuccessfulScanAt", freshness.lastSuccessfulScanAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                        put("refreshedAt", freshness.refreshedAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                        put("stale", freshness.stale)
+                    },
+                )
+            }
+        },
+    )
+
+    private fun messageJson(message: dev.mariusz.sphinx.domain.NormalizedMessage) = buildJsonObject {
+        put(
+            "provider",
+            buildJsonObject {
+                put("id", message.reference.conversation.workspace.provider.id.value)
+                put("displayName", message.reference.conversation.workspace.provider.displayName ?: "Slack")
+            },
+        )
+        put("workspaceId", message.reference.conversation.workspace.id.value)
+        put(
+            "conversation",
+            buildJsonObject {
+                put("id", message.reference.conversation.id.value)
+                put("kind", message.reference.conversation.kind.name)
+                put("name", message.reference.conversation.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                put("permalink", message.reference.conversation.permalink?.let(::JsonPrimitive) ?: JsonNull)
+            },
+        )
+        put("messageId", message.reference.id.value)
+        put(
+            "author",
+            buildJsonObject {
+                put("id", message.author.id.value)
+                put("displayName", message.author.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                put("username", message.author.username?.let(::JsonPrimitive) ?: JsonNull)
+            },
+        )
+        put("sentAt", message.sentAt.toString())
+        put("body", message.body)
+        put("permalink", message.permalink?.let(::JsonPrimitive) ?: JsonNull)
+        put(
+            "thread",
+            message.thread?.let {
+                buildJsonObject {
+                    put("rootMessageId", it.rootMessage.id.value)
+                    put("conversationId", it.rootMessage.conversation.id.value)
+                }
+            } ?: JsonNull,
+        )
+        put(
+            "mentions",
+            JsonArray(
+                message.mentions.map { mention ->
+                    buildJsonObject {
+                        put("kind", mention.kind.name)
+                        put("userId", mention.user?.id?.value?.let(::JsonPrimitive) ?: JsonNull)
+                        put("token", mention.rawToken?.let(::JsonPrimitive) ?: JsonNull)
+                    }
+                },
+            ),
+        )
+        put(
+            "attachments",
+            JsonArray(
+                message.attachments.map { attachment ->
+                    buildJsonObject {
+                        put("id", attachment.id?.value?.let(::JsonPrimitive) ?: JsonNull)
+                        put("fileName", attachment.fileName?.let(::JsonPrimitive) ?: JsonNull)
+                        put("mediaType", attachment.mediaType?.let(::JsonPrimitive) ?: JsonNull)
+                        put("sizeBytes", attachment.sizeBytes?.let(::JsonPrimitive) ?: JsonNull)
+                        put("permalink", attachment.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                    }
+                },
+            ),
+        )
+        put("readState", message.readState.name)
+        put("operatorRelevance", message.operatorRelevance?.let(::JsonPrimitive) ?: JsonNull)
+        put(
+            "threadContext",
+            message.threadContext?.let { context ->
+                buildJsonObject {
+                    put(
+                        "replies",
+                        JsonArray(
+                            context.replies.map { reply ->
+                                buildJsonObject {
+                                    put("messageId", reply.messageId?.value?.let(::JsonPrimitive) ?: JsonNull)
+                                    put(
+                                        "author",
+                                        reply.author?.let { author ->
+                                            buildJsonObject {
+                                                put("id", author.id.value)
+                                                put("displayName", author.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                                            }
+                                        } ?: JsonNull,
+                                    )
+                                    put("sentAt", reply.sentAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                                    put("body", reply.body)
+                                    put("permalink", reply.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                                    put(
+                                        "mentions",
+                                        JsonArray(
+                                            reply.mentions.map { mention ->
+                                                buildJsonObject {
+                                                    put("kind", mention.kind.name)
+                                                    put("userId", mention.user?.id?.value?.let(::JsonPrimitive) ?: JsonNull)
+                                                    put("token", mention.rawToken?.let(::JsonPrimitive) ?: JsonNull)
+                                                }
+                                            },
+                                        ),
+                                    )
+                                }
+                            },
+                        ),
+                    )
+                }
+            } ?: JsonNull,
+        )
+        put("mutationStateAvailable", message.mutationStateAvailable?.let(::JsonPrimitive) ?: JsonNull)
+        put(
+            "mutation",
+            buildJsonObject {
+                put("editedAt", message.mutation.editedAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                put("deletedAt", message.mutation.deletedAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+            },
+        )
+        put("collectedAt", message.collectedAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+    }
+
+    private fun destinationJson(destination: MessagingDestination) = buildJsonObject {
+        put("providerId", destination.workspace.provider.id.value)
+        put("workspaceId", destination.workspace.id.value)
+        when (destination) {
+            is MessagingDestination.User -> {
+                put("kind", "USER")
+                put("id", destination.userId.value)
+            }
+            is MessagingDestination.Channel -> {
+                put("kind", "CHANNEL")
+                put("id", destination.conversationId.value)
+            }
+        }
+        put("displayName", destination.displayName?.let(::JsonPrimitive) ?: JsonNull)
+        val kind = when (destination) {
+            is MessagingDestination.User -> "user"
+            is MessagingDestination.Channel -> "channel"
+        }
+        val id = when (destination) {
+            is MessagingDestination.User -> destination.userId.value
+            is MessagingDestination.Channel -> destination.conversationId.value
+        }
+        put("canonicalDestination", "${destination.workspace.provider.id.value}://${destination.workspace.id.value}/$kind/$id")
+    }
+
+    private fun connectorError(error: ConnectorError): CallToolResult = when (error) {
+        is ConnectorError.UnsupportedCapability -> toolError("UNSUPPORTED_CAPABILITY", error.capability.name)
+        is ConnectorError.ProviderUnavailable -> toolError(error.detail ?: "PROVIDER_UNAVAILABLE")
+        is ConnectorError.AuthenticationRequired -> toolError("AUTHENTICATION_REQUIRED")
+        is ConnectorError.Failed -> toolError(error.code)
+        is ConnectorError.OutboundDenied -> toolError("UNEXPECTED_OUTBOUND_DENIAL")
+    }
+
+    private fun success(json: JsonObject): CallToolResult = CallToolResult(
+        content = listOf(TextContent(json.toString())),
+        isError = false,
+        structuredContent = json,
+    )
+
+    private fun toolError(code: String, detail: String? = null): CallToolResult {
+        val json = buildJsonObject {
+            put("error", code)
+            detail?.let { put("detail", it) }
+        }
+        return CallToolResult(
+            content = listOf(TextContent(json.toString())),
+            isError = true,
+            structuredContent = json,
+        )
+    }
+
+    private fun recentMessagesSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Optional provider ID filter"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("since", stringSchema("Only messages at or after this ISO-8601 instant", "date-time"))
+            put("limit", integerSchema("Page size from 1 to 100", 1, 100, 20))
+            put("cursor", stringSchema("Opaque cursor returned by the previous page"))
+            put("unreadOnly", booleanSchema("Require unread messages; only works when provider exposes validated unread state", false))
+            put("conversationId", stringSchema("Optional exact conversation ID filter"))
+            put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Optional conversation kind filter"))
+            put("refresh", booleanSchema("Refresh the Slack UI before reading; defaults to true", true))
+        },
+    )
+
+    private fun conversationHistorySchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("conversationId", stringSchema("Exact provider conversation ID"))
+            put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Conversation kind"))
+            put("conversationName", stringSchema("Optional display name for context"))
+            put("limit", integerSchema("Page size from 1 to 100", 1, 100, 50))
+            put("cursor", stringSchema("Opaque cursor returned by the previous page"))
+            put("direction", enumSchema(PageDirection.entries.map { it.name }, "OLDER or NEWER"))
+            put("refresh", booleanSchema("Refresh the Slack UI before reading; defaults to true"))
+            put("includeThreadContext", booleanSchema("Include normalized thread replies; defaults to true", true))
+        },
+        required = listOf("conversationId", "conversationKind"),
+    )
+
+    private fun resolveDestinationSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER or CHANNEL"))
+            put("query", stringSchema("Exact provider ID or display-name search"))
+            put("limit", integerSchema("Maximum candidates to return from 1 to 100", 1, 100, 20))
+            put("refresh", booleanSchema("Refresh the Slack UI before resolving; defaults to true"))
+        },
+        required = listOf("destinationKind", "query"),
+    )
+
+    private fun stringSchema(description: String, format: String? = null) = buildJsonObject {
+        put("type", "string")
+        put("description", description)
+        format?.let { put("format", it) }
+    }
+
+    private fun integerSchema(description: String, minimum: Int, maximum: Int, default: Int) = buildJsonObject {
+        put("type", "integer")
+        put("description", description)
+        put("minimum", minimum)
+        put("maximum", maximum)
+        put("default", default)
+    }
+
+    private fun booleanSchema(description: String, default: Boolean? = null) = buildJsonObject {
+        put("type", "boolean")
+        put("description", description)
+        default?.let { put("default", it) }
+    }
+
+    private fun enumSchema(values: List<String>, description: String) = buildJsonObject {
+        put("type", "string")
+        put("enum", JsonArray(values.map(::JsonPrimitive)))
+        put("description", description)
+    }
+
+    private fun JsonObject?.string(name: String): String? =
+        this?.get(name)?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }
+
+    private fun JsonObject?.int(name: String): Int? =
+        this?.get(name)?.let { runCatching { it.jsonPrimitive.intOrNull }.getOrNull() }
+
+    private fun JsonObject?.bool(name: String): Boolean? =
+        this?.get(name)?.let { runCatching { it.jsonPrimitive.booleanOrNull }.getOrNull() }
+
+    private inline fun <reified T : Enum<T>> enumValueOrNull(value: String): T? =
+        enumValues<T>().firstOrNull { it.name == value }
+
+    private companion object {
+        const val RECENT_MESSAGES_TOOL = "sphinx_recent_messages"
+        const val CONVERSATION_HISTORY_TOOL = "sphinx_conversation_history"
+        const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
+
+        val READ_ONLY_ANNOTATIONS = ToolAnnotations(
+            readOnlyHint = true,
+            destructiveHint = false,
+            idempotentHint = true,
+            openWorldHint = true,
+        )
+    }
+}

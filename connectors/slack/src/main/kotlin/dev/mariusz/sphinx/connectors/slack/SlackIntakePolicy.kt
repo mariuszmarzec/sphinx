@@ -38,11 +38,40 @@ class SlackIntakePolicy(
             return SlackTriggerType.USER_MENTION
         }
 
-        // @here is only a candidate. Manul decides whether every notified person
-        // is expected to contribute after reviewing the message and thread context.
+        // The intake path preserves @here as a candidate for downstream Manul assessment.
         if (settings.includeHereMentions && message.hasHereMention) {
             return SlackTriggerType.HERE_MENTION
         }
         return null
+    }
+
+    /**
+     * Conservative read-only qualification. The background intake keeps forwarding @here
+     * candidates to Manul; the personal "addressed to me" read omits obvious FYI broadcasts.
+     */
+    fun classifyForPersonalRead(message: SlackMessageSnapshot): SlackTriggerType? {
+        val trigger = classify(message) ?: return null
+        if (trigger == SlackTriggerType.HERE_MENTION && !isActionableHereMention(message)) return null
+        return trigger
+    }
+
+    private fun isActionableHereMention(message: SlackMessageSnapshot): Boolean {
+        if (!message.hasHereMention) return false
+        val context = sequenceOf(message.text, message.threadContextText.orEmpty())
+            .joinToString(" ")
+            .lowercase()
+        if (NON_ACTIONABLE_BROADCAST.containsMatchIn(context)) return false
+        return ACTION_REQUEST.containsMatchIn(context)
+    }
+
+    private companion object {
+        val NON_ACTIONABLE_BROADCAST = Regex(
+            """\b(?:fyi|for your information|for visibility|no action (?:is )?(?:required|needed)|nothing to do|announcement|broadcast|just sharing|informational)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        val ACTION_REQUEST = Regex(
+            """\b(?:please|can you|could you|would you|need(?:s)?|review|check|confirm|test|help|fix|update|share|respond|reply|handle|take(?: ownership)?|look at|investigate|verify|add feedback|follow up)\b""",
+            RegexOption.IGNORE_CASE,
+        )
     }
 }
