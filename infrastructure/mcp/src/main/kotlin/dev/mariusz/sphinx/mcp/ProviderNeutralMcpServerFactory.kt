@@ -279,6 +279,7 @@ class ProviderNeutralMcpServerFactory(
         error::class.simpleName?.takeIf { it.matches(FAILURE_CODE_PATTERN) } ?: "PROVIDER_ERROR"
 
     private companion object {
+        const val PROVIDERS_HEALTH_TOOL = "sphinx_providers_health"
         val PROVIDER_ID_PATTERN = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
         val FAILURE_CODE_PATTERN = Regex("[A-Za-z][A-Za-z0-9_]{0,63}")
     }
