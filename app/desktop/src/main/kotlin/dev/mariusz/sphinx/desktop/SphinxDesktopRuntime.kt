@@ -157,7 +157,7 @@ class SphinxDesktopRuntime private constructor(
                         includeDirectMessages = loaded.intake.includeDirectMessages,
                         includeGroupDirectMessages = loaded.intake.includeGroupDirectMessages,
                         includeHereMentions = loaded.intake.includeHereMentions,
-                        threadContextSupported = loaded.browser.selectors.threadMessageContainers != null,
+                        threadContextSupported = loaded.browser.selectors.threadMessageContainers != null || loaded.browser.selectors.threadContextSelector != null,
                         healthTracker = healthTracker,
                         maxFreshnessAgeMillis = loaded.browser.pollIntervalMillis * 2,
                     ),
