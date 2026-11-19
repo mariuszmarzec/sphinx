@@ -47,6 +47,14 @@
     "shellExecutable": "zsh",
     "shellCommand": "manul --prompt '' --todo-local --json"
   },
+  "mcp": {
+    "enabled": false,
+    "port": 38765,
+    "endpointPath": "/mcp",
+    "maxSessions": 128,
+    "sessionIdleTimeoutMillis": 1800000,
+    "maxRequestBodySize": 1048576
+  },
   "outbound": {
     "allowlistRegex": [],
     "automation": {
