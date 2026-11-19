@@ -56,6 +56,7 @@ class SlackMcpProviderModuleTest {
             workspaceName = "Sphinx Test",
             workspaceUrl = "https://app.slack.com/client/T-TEST",
             currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
         )
         val module = SlackMcpProviderModule { connector }
         val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
@@ -110,6 +111,12 @@ class SlackMcpProviderModuleTest {
                 assertFalse(history.isError == true)
                 val historyJson = Json.parseToJsonElement(assertIs<TextContent>(history.content.single()).text).jsonObject
                 assertEquals(1, historyJson.getValue("messages").jsonArray.size)
+                val historyMessage = historyJson.getValue("messages").jsonArray.single().jsonObject
+                assertEquals(
+                    0,
+                    historyMessage.getValue("threadContext").jsonObject.getValue("replies").jsonArray.size,
+                )
+                assertEquals(JsonNull, historyMessage.getValue("mutationStateAvailable"))
 
                 val resolution = client.callTool(
                     name = "sphinx_resolve_destination",
