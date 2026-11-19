@@ -173,7 +173,7 @@ class ProviderNeutralMcpServerFactoryTest {
         }
 
         override fun diagnostics(): McpProviderDiagnostics =
-            health?.invoke() ?: super.diagnostics()
+            health?.invoke() ?: super<McpProviderModule>.diagnostics()
 
         override fun registerTools(server: Server) {
             server.addTool(
