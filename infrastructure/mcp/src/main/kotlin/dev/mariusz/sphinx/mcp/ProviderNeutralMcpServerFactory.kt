@@ -9,6 +9,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 enum class McpProviderState {
     STOPPED,
@@ -93,7 +94,7 @@ class ProviderNeutralMcpServerFactory(
     private val providers = providerModules.toList()
     private val lifecycleMutex = Mutex()
     private val startedProviders = mutableListOf<McpProviderModule>()
-    private val lifecycleStates = linkedMapOf<String, McpProviderDiagnostics>()
+    private val lifecycleStates = ConcurrentHashMap<String, McpProviderDiagnostics>()
     private var started = false
 
     init {
