@@ -29,6 +29,8 @@ import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.ThreadReference
+import dev.mariusz.sphinx.domain.ThreadContext
+import dev.mariusz.sphinx.domain.ThreadMessageContext
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.UserReference
 import dev.mariusz.sphinx.domain.WorkspaceId
@@ -291,6 +293,35 @@ class SlackMessagingConnector(
         }
         val rootId = snapshot.threadRootTs
             ?: snapshot.messageTs.takeIf { snapshot.threadMessages.isNotEmpty() || snapshot.threadContextText != null }
+        val threadContext = if (threadContextSupported) {
+            ThreadContext(
+                replies = snapshot.threadMessages
+                    .filterNot { it.messageId == snapshot.messageTs && it.senderId != null }
+                    .map { reply ->
+                        ThreadMessageContext(
+                            messageId = reply.messageId?.let(::MessageId),
+                            author = reply.senderId?.let { id ->
+                                UserReference(
+                                    workspace = workspace,
+                                    id = UserId(id),
+                                    displayName = reply.senderName,
+                                )
+                            },
+                            sentAt = parseSlackInstant(reply.sentAt),
+                            body = reply.text,
+                            permalink = safeHttpsUrl(reply.permalink),
+                            mentions = buildList {
+                                reply.mentionedUserIds.sorted().forEach { id ->
+                                    add(MentionTarget(MentionKind.USER, user = UserReference(workspace, UserId(id))))
+                                }
+                                if (reply.hasHereMention) add(MentionTarget(MentionKind.HERE, rawToken = "@here"))
+                            },
+                        )
+                    },
+            )
+        } else {
+            null
+        }
         return NormalizedMessage(
             reference = MessageReference(conversation, MessageId(snapshot.messageTs)),
             author = author,
@@ -305,7 +336,8 @@ class SlackMessagingConnector(
             readState = MessageReadState.UNKNOWN,
             collectedAt = snapshot.collectedAt,
             operatorRelevance = relevance,
-            threadContextAvailable = if (threadContextSupported) true else null,
+            threadContext = threadContext,
+            mutationStateAvailable = null,
         )
     }
 
@@ -381,6 +413,19 @@ class SlackMessagingConnector(
         query.conversationKindFilter?.name.orEmpty(),
         operator.id.value,
     ).joinToString("|")
+
+    private fun parseSlackInstant(value: String?): Instant? {
+        if (value.isNullOrBlank()) return null
+        return runCatching { Instant.parse(value) }.getOrNull()
+            ?: runCatching {
+                val seconds = value.toBigDecimal()
+                val wholeSeconds = seconds.toLong()
+                val nanos = seconds.subtract(wholeSeconds.toBigDecimal())
+                    .movePointRight(9)
+                    .toLong()
+                Instant.ofEpochSecond(wholeSeconds, nanos)
+            }.getOrNull()
+    }
 
     private fun invalidQuery(code: String): ConnectorResult.Failure =
         ConnectorResult.Failure(ConnectorError.Failed(code, code, retryable = false))
