@@ -31,18 +31,17 @@ This document records only structural/accessibility observations. It intentional
 
 ## Not yet established
 
-The current evidence is not sufficient to configure the production watcher completely. Exact selectors/attributes and live behavior for the following still need safe, value-level DOM evidence and isolated tests:
+The current evidence is not sufficient to configure the production watcher completely. Schema v2 has already confirmed message IDs, conversation IDs, timestamp-shaped values and same-workspace permalink paths. The remaining gaps are:
 
-- stable message ID and conversation ID on each message;
-- sender/member ID and display-name element;
-- machine-readable message timestamp and permalink;
-- mention target IDs, including direct mentions and `@here` semantics;
-- attachment identifier/type/name metadata;
-- reaction controls/state;
-- unread/read state and reliable history pagination across route changes;
-- edit/delete behavior and complete thread-pane traversal.
+- the actual value of `data-message-sender` and a stable sender-name element selector;
+- complete mention classification (IDs are present, but v2 did not capture `data-stringify-type`);
+- attachment type/name metadata and a validated runtime selector;
+- reaction identity/count extraction;
+- reliable unread/read-state detection and history pagination across route changes;
+- complete thread-pane reply-to-root mapping and sender/timestamp fields;
+- edit/delete state detection.
 
-The original snapshot schema deliberately omitted arbitrary attribute names and values, so absence of these details from the JSON does **not** prove Slack lacks them. The follow-up inventory schema adds attribute-name discovery and emits only values matching strict Slack ID/timestamp/permalink patterns; it still excludes arbitrary text, form values, credentials and storage. A fresh capture using that schema is required before finalizing the remaining selectors.
+The original snapshot schema deliberately omitted arbitrary attribute names and values, so absence of these details from the JSON does **not** prove Slack lacks them. The follow-up inventory schema adds attribute-name discovery and emits only values matching strict Slack ID/timestamp/permalink patterns; it still excludes arbitrary text, form values, credentials and storage. A fresh schema-v3 capture is required before finalizing the remaining selectors.
 
 ## Verification boundary
 
