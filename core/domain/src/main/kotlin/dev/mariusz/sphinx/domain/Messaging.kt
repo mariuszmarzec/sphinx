@@ -108,6 +108,24 @@ data class MessageMutationState(
     val isDeleted: Boolean get() = deletedAt != null
 }
 
+/** One provider-neutral reply item captured as part of a conversation's thread context. */
+data class ThreadMessageContext(
+    val messageId: MessageId?,
+    val author: UserReference?,
+    val sentAt: Instant?,
+    val body: String,
+    val permalink: String? = null,
+    val mentions: List<MentionTarget> = emptyList(),
+)
+
+/**
+ * A non-null context means the provider inspected the thread. An empty reply list is an
+ * inspected thread with no replies; null context means the provider could not inspect it.
+ */
+data class ThreadContext(
+    val replies: List<ThreadMessageContext>,
+)
+
 /** Canonical provider-neutral message shape consumed by application use cases. */
 data class NormalizedMessage(
     val reference: MessageReference,
@@ -123,8 +141,10 @@ data class NormalizedMessage(
     val collectedAt: Instant? = null,
     /** Stable reason the configured operator is included in a recent-message result. */
     val operatorRelevance: String? = null,
-    /** Null means thread capability/context was not inspected; true means it was available. */
-    val threadContextAvailable: Boolean? = null,
+    /** Null means unavailable/uninspected; a present empty context means no replies were found. */
+    val threadContext: ThreadContext? = null,
+    /** Null means mutation state was not inspected by the provider. */
+    val mutationStateAvailable: Boolean? = null,
 )
 
 enum class ConnectorCapability {
