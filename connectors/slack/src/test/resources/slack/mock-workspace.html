@@ -12,6 +12,7 @@
     [data-sphinx="conversation"][aria-current="page"] { font-weight: 700; }
     [data-sphinx="message"] { border: 1px solid #bbb; margin: .75rem 0; padding: .75rem; }
     [data-sphinx="thread-pane"] { border-left: 3px solid #888; margin: 1rem; padding: .75rem; }
+    [data-sphinx="fyi-badge"] { background: #ffcc00; color: #222; padding: .1rem .35rem; border-radius: .25rem; font-size: .75rem; font-weight: 700; }
     textarea, input { display: block; margin: .35rem 0; }
   </style>
 </head>
@@ -29,6 +30,8 @@
        href="/client/T-MOCK/D-MOCK-DM">Alex Example</a>
     <a data-sphinx="conversation" data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"
        href="/client/T-MOCK/G-MOCK-GROUP">Alex and Sam</a>
+    <a data-sphinx="conversation" data-channel-id="C-MOCK-FYI" data-channel-kind="channel"
+       href="/client/T-MOCK/C-MOCK-FYI">#sphinx-fyi</a>
   </nav>
 
   <main>
@@ -84,6 +87,31 @@
         </div>
         <div data-sphinx="edit-form" hidden>
           <label>Edited message <input data-sphinx="edit-input" value="Release plan feedback"></label>
+          <button type="button" data-sphinx-action="save-edit">Save edit</button>
+        </div>
+      </article>
+
+      <article data-sphinx="message" data-conversation-id="C-MOCK-FYI"
+               data-message-id="1794852350.000100" hidden>
+        <div data-sphinx="sender" data-user-id="U-MARIUSZ">
+          <span data-sphinx="sender-name">Mariusz Example</span>
+        </div>
+        <time data-sphinx="timestamp" datetime="2026-11-16T18:07:00Z"></time>
+        <div data-sphinx="message-text">
+          <span data-sphinx="fyi-badge">FYI</span>
+          Broadcast notice: the production deploy window moves to 20:00 UTC. No action required from this channel.
+        </div>
+        <a data-sphinx="permalink" href="https://example.invalid/slack/mock/fyi/p1794852350000100">Open FYI</a>
+        <div data-sphinx="message-actions" aria-label="Mock FYI message actions">
+          <button type="button" data-sphinx-action="reply">Reply in thread</button>
+          <button type="button" data-sphinx-action="reaction" aria-pressed="false">
+            👍 <span data-sphinx="reaction-count">0</span>
+          </button>
+          <button type="button" data-sphinx-action="edit">Edit</button>
+          <button type="button" data-sphinx-action="delete">Delete</button>
+        </div>
+        <div data-sphinx="edit-form" hidden>
+          <label>Edited message <input data-sphinx="edit-input" value="Broadcast notice"></label>
           <button type="button" data-sphinx-action="save-edit">Save edit</button>
         </div>
       </article>

@@ -93,13 +93,13 @@ class PlaywrightSlackDomFixtureTest {
                 page.setContent(fixture)
 
                 val conversations = page.locator(selectors.conversationItems)
-                assertEquals(3, conversations.count())
+                assertEquals(4, conversations.count())
                 assertTrue(conversations.nth(0).getAttribute("href").orEmpty().endsWith("C-MOCK-CHANNEL"))
                 assertEquals("channel", conversations.nth(0).getAttribute(selectors.conversationKindAttribute))
                 assertTrue(conversations.nth(1).getAttribute("href").orEmpty().endsWith("D-MOCK-DM"))
 
                 val messages = page.locator(selectors.messageContainers)
-                assertEquals(3, messages.count())
+                assertEquals(4, messages.count())
                 val message = messages.first()
                 assertEquals("1794852000.000100", message.getAttribute(selectors.messageIdAttribute))
                 assertEquals("U-ALICE", message.locator(selectors.senderIdSelector).getAttribute(selectors.senderIdAttribute))
@@ -153,12 +153,12 @@ class PlaywrightSlackDomFixtureTest {
         )
 
         val snapshots = try {
-            runBlocking { source.observeSnapshots().take(5).toList() }
+            runBlocking { source.observeSnapshots().take(6).toList() }
         } finally {
             source.close()
         }
 
-        assertEquals(5, snapshots.size)
+        assertEquals(6, snapshots.size)
         val channel = snapshots.single { it.messageTs == "1794852000.000100" }
         assertEquals("U-ALICE", channel.senderId)
         assertTrue(channel.text.contains("@here"))
@@ -182,6 +182,15 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals("GROUP_DIRECT_MESSAGE", groupDm.conversationKind.name)
         assertEquals("U-SAM", groupDm.senderId)
         assertTrue(groupDm.text.contains("launch checklist"))
+
+        val fyi = snapshots.single { it.messageTs == "1794852350.000100" }
+        assertEquals("PUBLIC_CHANNEL", fyi.conversationKind.name)
+        assertEquals("C-MOCK-FYI", fyi.conversationId)
+        assertEquals("#sphinx-fyi", fyi.conversationName)
+        assertEquals("U-MARIUSZ", fyi.senderId)
+        assertTrue(fyi.text.contains("FYI"))
+        assertTrue(fyi.text.contains("Broadcast notice"))
+        assertTrue(fyi.text.contains("No action required"))
     }
 
     @Test
@@ -274,7 +283,7 @@ class PlaywrightSlackDomFixtureTest {
         } finally {
             retrySource.close()
         }
-        assertEquals(5, recovered.size, "A failed callback must not advance the cursor")
+        assertEquals(6, recovered.size, "A failed callback must not advance the cursor")
 
         val afterRestart = mutableListOf<SlackMessageSnapshot>()
         val restartSource = PlaywrightSlackMessageSource(config)
@@ -300,7 +309,7 @@ class PlaywrightSlackDomFixtureTest {
                 page.setContent(fixture)
 
                 val conversations = page.locator("[data-sphinx='conversation']")
-                assertEquals(3, conversations.count())
+                assertEquals(4, conversations.count())
                 conversations.nth(2).click()
                 assertEquals("Alex and Sam", page.locator("[data-sphinx='conversation-title']").innerText())
                 assertEquals("page", conversations.nth(2).getAttribute("aria-current"))
@@ -340,6 +349,90 @@ class PlaywrightSlackDomFixtureTest {
                 group.locator("[data-sphinx-action='delete']").click()
                 assertEquals("true", group.getAttribute("data-deleted"))
                 assertTrue(group.locator("[data-sphinx='message-text']").innerText().contains("deleted"))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `offline mock supports FYI broadcast scenario distinguishing it from channel DM and group DM`() {
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
+            .bufferedReader(StandardCharsets.UTF_8)
+            .use { it.readText() }
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(fixture)
+
+                val conversations = page.locator("[data-sphinx='conversation']")
+                assertEquals(4, conversations.count())
+
+                // FYI conversation is the 4th nav item and is a channel, not a DM.
+                val fyiConversation = conversations.nth(3)
+                assertEquals("#sphinx-fyi", fyiConversation.innerText())
+                assertEquals("channel", fyiConversation.getAttribute("data-channel-kind"))
+                assertEquals("C-MOCK-FYI", fyiConversation.getAttribute("data-channel-id"))
+
+                fyiConversation.click()
+                assertEquals("#sphinx-fyi", page.locator("[data-sphinx='conversation-title']").innerText())
+
+                val fyiMessage = page.locator("[data-sphinx='message'][data-message-id='1794852350.000100']")
+                assertEquals(null, fyiMessage.getAttribute("hidden"))
+                assertTrue(fyiMessage.locator("[data-sphinx='message-text']").innerText().contains("FYI"))
+                assertTrue(fyiMessage.locator("[data-sphinx='message-text']").innerText().contains("No action required"))
+
+                // The FYI badge is a mock-only selector distinct from message text.
+                assertEquals(1, fyiMessage.locator("[data-sphinx='fyi-badge']").count())
+                assertEquals("FYI", fyiMessage.locator("[data-sphinx='fyi-badge']").innerText())
+
+                // FYI is distinguishable from the channel, DM and group-DM messages.
+                val channelMessage = page.locator("[data-sphinx='message'][data-message-id='1794852000.000100']")
+                assertEquals(0, channelMessage.locator("[data-sphinx='fyi-badge']").count())
+                val dmMessage = page.locator("[data-sphinx='message'][data-message-id='1794852200.000100']")
+                assertEquals(0, dmMessage.locator("[data-sphinx='fyi-badge']").count())
+                val groupMessage = page.locator("[data-sphinx='message'][data-message-id='1794852300.000100']")
+                assertEquals(0, groupMessage.locator("[data-sphinx='fyi-badge']").count())
+
+                // FYI messages support the same mock actions and reset cleanly.
+                fyiMessage.locator("[data-sphinx-action='reaction']").click()
+                assertEquals("true", fyiMessage.locator("[data-sphinx-action='reaction']").getAttribute("aria-pressed"))
+                assertEquals("1", fyiMessage.locator("[data-sphinx='reaction-count']").innerText())
+
+                fyiMessage.locator("[data-sphinx-action='edit']").click()
+                fyiMessage.locator("[data-sphinx='edit-input']").fill("Updated broadcast notice")
+                fyiMessage.locator("[data-sphinx-action='save-edit']").click()
+                assertTrue(fyiMessage.locator("[data-sphinx='message-text']").innerText().contains("Updated broadcast notice"))
+                assertEquals("true", fyiMessage.getAttribute("data-edited"))
+
+                page.locator("[data-sphinx='reset']").click()
+                assertEquals(
+                    4,
+                    page.locator("[data-sphinx='conversation']").count(),
+                    "Reset must restore all conversations including the FYI channel",
+                )
+                assertEquals(
+                    0,
+                    page.locator("[data-sphinx='message'][data-edited='true']").count(),
+                    "Reset must clear all edits including FYI edits",
+                )
+                fyiConversation.click()
+                val resetFyiMessage = page.locator("[data-sphinx='message'][data-message-id='1794852350.000100']")
+                assertEquals(
+                    1,
+                    resetFyiMessage.count(),
+                )
+                assertEquals(
+                    1,
+                    resetFyiMessage.locator("[data-sphinx='fyi-badge']").count(),
+                    "Reset must restore the FYI badge on the FYI message",
+                )
+                assertTrue(
+                    resetFyiMessage.locator("[data-sphinx='message-text']").innerText().contains("Broadcast notice"),
+                    "Reset must restore the original FYI broadcast text",
+                )
             } finally {
                 browser.close()
             }
