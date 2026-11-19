@@ -2,8 +2,11 @@ package dev.mariusz.sphinx.mcp
 
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -36,6 +39,7 @@ data class McpProviderDiagnostics(
     }
 
     private companion object {
+        const val PROVIDERS_HEALTH_TOOL = "sphinx_providers_health"
         val PROVIDER_ID_PATTERN = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
         val FAILURE_CODE_PATTERN = Regex("[A-Za-z][A-Za-z0-9_]{0,63}")
     }
@@ -228,7 +232,19 @@ class ProviderNeutralMcpServerFactory(
                 tools = ServerCapabilities.Tools(),
             ),
         ),
-    )
+    ).also { server ->
+        server.addTool(
+            name = PROVIDERS_HEALTH_TOOL,
+            description = "Returns safe lifecycle health for configured MCP provider modules",
+            inputSchema = ToolSchema(),
+        ) {
+            val snapshot = diagnostics()
+            val report = snapshot.joinToString(separator = "\\n") { provider ->
+                "${provider.providerId}\\t${provider.state.name}\\t${provider.lastFailureCode ?: "NONE"}"
+            }.ifEmpty { "No MCP providers configured." }
+            CallToolResult(content = listOf(TextContent(report)))
+        }
+    }
 
     private suspend fun stopPartiallyStartedProvider(provider: McpProviderModule) {
         withContext(NonCancellable) {
