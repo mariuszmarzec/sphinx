@@ -184,7 +184,7 @@ data class RecentMessagesQuery(
     val page: MessagePageRequest = MessagePageRequest(),
     val unreadOnly: Boolean = false,
     val providerFilter: ProviderId? = null,
-    val conversationFilter: ScopedConversationReference? = null,
+    val conversationIdFilter: ConversationId? = null,
     val conversationKindFilter: ConversationKind? = null,
     val refresh: Boolean = true,
 )
