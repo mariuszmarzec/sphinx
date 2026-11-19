@@ -221,7 +221,10 @@ class SlackMessagingConnectorTest {
             ),
         )
         assertEquals(listOf("200"), second.messages.map { it.reference.id.value })
-        assertEquals(true, second.messages.single().threadContextAvailable)
+        val context = assertNotNull(second.messages.single().threadContext)
+        assertEquals(1, context.replies.size)
+        assertEquals("201", context.replies.single().messageId?.value)
+        assertEquals("Reply mentioning operator", context.replies.single().body)
 
         val empty = assertSuccess(
             connector.getConversationHistory(
@@ -232,6 +235,41 @@ class SlackMessagingConnectorTest {
         )
         assertTrue(empty.messages.isEmpty())
         assertNull(empty.nextCursor)
+    }
+
+    @Test
+    fun `thread context distinguishes a known empty thread from unavailable context`() = runBlocking {
+        val plainSource = FakeReader(listOf(message(id = "300", conversation = "C-PLAIN")))
+        val unavailable = connector(plainSource, threadContextSupported = false)
+        val unsupportedPage = assertSuccess(
+            unavailable.getConversationHistory(
+                ConversationHistoryQuery(
+                    dev.mariusz.sphinx.domain.ScopedConversationReference(
+                        unavailable.workspaceReference,
+                        ConversationId("C-PLAIN"),
+                        ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                ),
+            ),
+        )
+        assertNull(unsupportedPage.messages.single().threadContext)
+
+        val inspected = connector(
+            FakeReader(listOf(message(id = "301", conversation = "C-EMPTY-THREAD"))),
+            threadContextSupported = true,
+        )
+        val inspectedPage = assertSuccess(
+            inspected.getConversationHistory(
+                ConversationHistoryQuery(
+                    dev.mariusz.sphinx.domain.ScopedConversationReference(
+                        inspected.workspaceReference,
+                        ConversationId("C-EMPTY-THREAD"),
+                        ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                ),
+            ),
+        )
+        assertEquals(emptyList(), inspectedPage.messages.single().threadContext?.replies)
     }
 
     @Test
