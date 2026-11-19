@@ -412,7 +412,7 @@ private fun LocalMcpHostStatusLine(
             if (diagnostics.providers.isNotEmpty()) {
                 append(" · providers: ")
                 append(
-                    diagnostics.providers.joinToString { provider ->
+                    diagnostics.providers.take(4).joinToString { provider ->
                         buildString {
                             append(provider.providerId)
                             append("=")
@@ -421,6 +421,9 @@ private fun LocalMcpHostStatusLine(
                         }
                     },
                 )
+                if (diagnostics.providers.size > 4) {
+                    append(" +${diagnostics.providers.size - 4} more")
+                }
             }
         }
     }
