@@ -51,14 +51,22 @@ Default example settings:
     "maxSessions": 128,
     "sessionIdleTimeoutMillis": 1800000,
     "maxRequestBodySize": 1048576,
-    "providers": []
+    "providers": ["slack"]
   }
 }
 ```
 
-The `mcp.providers` array selects zero or more provider module IDs. Modules are discovered through Java `ServiceLoader` using the service file `META-INF/services/dev.mariusz.sphinx.mcp.McpProviderModule`; add one implementation class per configured provider. Provider-specific dependencies and tool registration stay inside that module, not in the MCP host. Providers start once per host, stop in reverse order, and publish only a safe status (`STOPPED`, `STARTING`, `READY`, `DEGRADED`, `FAILED`) plus a stable failure category. A failed/missing provider is isolated: its tools are omitted, but other ready providers and the local host remain available. The Inbox displays each configured provider's ID/state without session data or arbitrary error messages.
+The `mcp.providers` array selects zero or more provider module IDs. The desktop runtime supplies the built-in `slack` provider; additional modules can be discovered through Java `ServiceLoader` using `META-INF/services/dev.mariusz.sphinx.mcp.McpProviderModule`. Provider-specific dependencies and tool registration stay inside each module, not in the MCP host. Providers start once per host, stop in reverse order, and publish only a safe status (`STOPPED`, `STARTING`, `READY`, `DEGRADED`, `FAILED`) plus a stable failure category. A failed/missing provider is isolated: its tools are omitted, but other ready providers and the local host remain available. The Inbox displays each configured provider's ID/state without session data or arbitrary error messages.
 
-MCP clients can call `sphinx_providers_health` to retrieve the same safe provider status report. The output contains provider ID, lifecycle state and failure category only. The current REQ-MCP-001 transport layer intentionally registers no Slack messaging tools by default. Reading messages, conversation history and recipient resolution remain separate requirements; manual sending still requires the explicit Sphinx UI confirmation flow. See [the operations runbook](docs/operations-runbook.md#local-mcp-host-configuration) for token setup and operational safeguards.
+The Slack provider currently exposes three read-only tools:
+
+- `sphinx_recent_messages` — incoming 1:1/group DMs, direct mentions and @here candidates for the configured operator, with `since`, page size, opaque cursor, provider/conversation filters and optional refresh.
+- `sphinx_conversation_history` — bounded history pages with stable older/newer cursors and normalized root/reply references.
+- `sphinx_resolve_destination` — workspace-scoped user/channel lookup returning all matching candidates; ambiguous names are never selected automatically.
+
+All three tools are read-only. An MCP refresh shares the watcher's Playwright profile lock but bypasses `SlackIntakeService`: it does not call Manul, create Todo tasks, or advance the watcher's durable cursor. Freshness and last successful scan time accompany message pages. The current DOM integration does not yet expose validated per-message unread state, so `unreadOnly=true` returns a typed `UNSUPPORTED_CAPABILITY` result rather than pretending the data is read. History is bounded to the messages currently exposed by the configured Slack DOM; this is not yet a guarantee of exhaustive older virtualized history. Recipient candidates are drawn from observed messages/conversations, not a full Slack directory scan.
+
+There is deliberately no MCP send tool in this release. Manual sending remains a separate requirement and still requires the explicit Sphinx UI confirmation flow. See [the operations runbook](docs/operations-runbook.md#local-mcp-host-configuration) for token setup and operational safeguards.
 
 ## Module layout
 
@@ -66,7 +74,7 @@ MCP clients can call `sphinx_providers_health` to retrieve the same safe provide
 | --- | --- |
 | core:domain | Normalized messages, conversations, Inbox state |
 | core:application | Inbox and intake ports/use cases |
-| connectors:slack | Playwright browser collector, DOM selector profile, message mapping and trigger policy |
+| connectors:slack | Playwright browser collector, DOM selector profile, normalized read connector, pagination and recipient resolution |
 | infrastructure:sqlite | Inbox persistence and source-message deduplication |
 | infrastructure:logging | Append-only local intake and fallback log |
 | infrastructure:mcp | Authenticated loopback-only MCP Streamable HTTP host |
