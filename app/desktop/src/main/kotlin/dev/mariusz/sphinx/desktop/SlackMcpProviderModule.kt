@@ -154,6 +154,7 @@ class SlackMcpProviderModule(
             page = MessagePageRequest(limit, args.string("cursor")),
             direction = direction,
             refresh = args.bool("refresh") ?: true,
+            includeThreadContext = args.bool("includeThreadContext") ?: true,
         )
         return when (val result = connector.getConversationHistory(query)) {
             is ConnectorResult.Success -> pageResult(result.value)
@@ -424,6 +425,7 @@ class SlackMcpProviderModule(
             put("cursor", stringSchema("Opaque cursor returned by the previous page"))
             put("direction", enumSchema(PageDirection.entries.map { it.name }, "OLDER or NEWER"))
             put("refresh", booleanSchema("Refresh the Slack UI before reading; defaults to true"))
+            put("includeThreadContext", booleanSchema("Include normalized thread replies; defaults to true"))
         },
         required = listOf("conversationId", "conversationKind"),
     )
