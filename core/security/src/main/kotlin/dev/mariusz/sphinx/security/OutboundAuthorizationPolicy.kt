@@ -377,6 +377,23 @@ fun interface OutboundDenialNotifier {
     }
 }
 
+/** A durable, operator-visible notification created for an outbound denial. */
+data class OutboundDenialNotification(
+    val id: String,
+    val record: OutboundAuditRecord,
+    val createdAt: Instant,
+    val readAt: Instant? = null,
+)
+
+/**
+ * Durable denial notification store. Implementations also act as the sender's
+ * notifier and expose persisted notifications to the operator Inbox UI.
+ */
+interface OutboundDenialNotificationStore : OutboundDenialNotifier {
+    suspend fun listNotifications(unreadOnly: Boolean = true, limit: Int = 50): List<OutboundDenialNotification>
+    suspend fun markNotificationRead(id: String): Boolean
+}
+
 /**
  * Produce a short, safe body digest for audit records.
  *

@@ -23,10 +23,18 @@ import kotlinx.coroutines.CancellationException
 class GuardedMessageSender(
     private val delegate: MessageSender,
     private val policy: OutboundAuthorizationPolicy,
-    private val auditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
-    private val denialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
+    private val auditRecorder: OutboundAuditRecorder,
+    private val denialNotifier: OutboundDenialNotifier,
     private val operationType: OutboundOperationType = OutboundOperationType.MANUAL,
 ) : MessageSender {
+    init {
+        require(auditRecorder !== OutboundAuditRecorder.NoOp) {
+            "GuardedMessageSender requires an explicit outbound audit recorder"
+        }
+        require(denialNotifier !== OutboundDenialNotifier.NoOp) {
+            "GuardedMessageSender requires an explicit outbound denial notifier"
+        }
+    }
 
     override suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage> {
         var decision = policy.evaluate(command)

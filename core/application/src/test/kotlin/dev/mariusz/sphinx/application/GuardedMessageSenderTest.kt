@@ -50,6 +50,9 @@ class GuardedMessageSenderTest {
         id = WorkspaceId("T123456"),
     )
 
+    private val testAuditRecorder = OutboundAuditRecorder { }
+    private val testDenialNotifier = OutboundDenialNotifier { }
+
     private fun sendCmd(dest: dev.mariusz.sphinx.domain.MessagingDestination = userDest(), body: String = "hi") =
         SendMessageCommand(dest, body, null, "req-1")
 
@@ -72,7 +75,7 @@ class GuardedMessageSenderTest {
             providerInvocations++
             ConnectorResult.Success(makeSentMessage("MSG-1"))
         }
-        val guard = GuardedMessageSender(delegate, policy)
+        val guard = GuardedMessageSender(delegate, policy, auditRecorder = testAuditRecorder, denialNotifier = testDenialNotifier)
 
         val result = guard.sendMessage(sendCmd())
 
@@ -101,6 +104,7 @@ class GuardedMessageSenderTest {
             delegate,
             policy,
             auditRecorder = OutboundAuditRecorder { auditRecords.add(it) },
+            denialNotifier = testDenialNotifier,
         )
 
         val result = guard.sendMessage(sendCmd())
@@ -126,7 +130,7 @@ class GuardedMessageSenderTest {
         val recorder = OutboundAuditRecorder { _ ->
             throw RuntimeException("audit storage down")
         }
-        val guard = GuardedMessageSender(delegate, policy, auditRecorder = recorder)
+        val guard = GuardedMessageSender(delegate, policy, auditRecorder = recorder, denialNotifier = testDenialNotifier)
 
         val result = guard.sendMessage(sendCmd())
 
@@ -146,6 +150,7 @@ class GuardedMessageSenderTest {
         val guard = GuardedMessageSender(
             delegate,
             policy,
+            auditRecorder = testAuditRecorder,
             denialNotifier = notifier,
         )
 
@@ -173,6 +178,7 @@ class GuardedMessageSenderTest {
             delegate,
             policy,
             auditRecorder = OutboundAuditRecorder { auditRecords.add(it) },
+            denialNotifier = testDenialNotifier,
         )
 
         val result = guard.sendMessage(sendCmd())
@@ -231,6 +237,7 @@ class GuardedMessageSenderTest {
             delegate = FakeMessageSender { fail("Must not reach provider after audit cancellation") },
             policy = policy,
             auditRecorder = OutboundAuditRecorder { throw cancellation },
+            denialNotifier = testDenialNotifier,
         )
         assertFailsWith<CancellationException> { cancelledGuard.sendMessage(sendCmd()) }
 
@@ -238,8 +245,33 @@ class GuardedMessageSenderTest {
             delegate = FakeMessageSender { fail("Must not reach provider after fatal audit error") },
             policy = policy,
             auditRecorder = OutboundAuditRecorder { throw AssertionError("fatal") },
+            denialNotifier = testDenialNotifier,
         )
         assertFailsWith<AssertionError> { fatalGuard.sendMessage(sendCmd()) }
+    }
+
+
+    @Test
+    fun explicitNoOpAuditOrNotifierIsRejected() {
+        val policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing())
+        val delegate = FakeMessageSender { fail("Provider must never be invoked") }
+
+        assertFailsWith<IllegalArgumentException> {
+            GuardedMessageSender(
+                delegate,
+                policy,
+                auditRecorder = OutboundAuditRecorder.NoOp,
+                denialNotifier = testDenialNotifier,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GuardedMessageSender(
+                delegate,
+                policy,
+                auditRecorder = testAuditRecorder,
+                denialNotifier = OutboundDenialNotifier.NoOp,
+            )
+        }
     }
 
     // ------------------------------------------------------------------------

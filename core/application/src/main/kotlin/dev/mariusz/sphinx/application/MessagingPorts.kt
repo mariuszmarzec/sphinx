@@ -67,6 +67,17 @@ abstract class CapabilityAwareMessagingConnector(
     private val outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
     private val operationType: OutboundOperationType = OutboundOperationType.MANUAL,
 ) : MessagingConnector {
+    init {
+        if (descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES)) {
+            require(outboundAuditRecorder !== OutboundAuditRecorder.NoOp) {
+                "SEND_MESSAGES connectors must inject an explicit outbound audit recorder"
+            }
+            require(outboundDenialNotifier !== OutboundDenialNotifier.NoOp) {
+                "SEND_MESSAGES connectors must inject an explicit outbound denial notifier"
+            }
+        }
+    }
+
     final override suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
         execute(ConnectorCapability.READ_RECENT_MESSAGES) { readRecentMessages(query) }
 

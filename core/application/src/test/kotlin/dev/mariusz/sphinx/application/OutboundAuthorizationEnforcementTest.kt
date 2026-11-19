@@ -239,6 +239,17 @@ class OutboundAuthorizationEnforcementTest {
         }
     }
 
+
+    @Test
+    fun sendCapableConnectorCannotUseImplicitNoOpAuditOrNotificationSinks() {
+        assertFailsWith<IllegalArgumentException> {
+            SendCapableConnector(outboundAuditRecorder = OutboundAuditRecorder.NoOp)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SendCapableConnector(outboundDenialNotifier = OutboundDenialNotifier.NoOp)
+        }
+    }
+
     private fun sendCommand(): SendMessageCommand = SendMessageCommand(
         destination = MessagingDestination.User(
             workspace = workspace,
@@ -251,8 +262,8 @@ class OutboundAuthorizationEnforcementTest {
 
     private inner class SendCapableConnector(
         outboundPolicy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
-        outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
-        outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
+        outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder { },
+        outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier { },
         private val providerResult: ConnectorResult<SentMessage> = ConnectorResult.Success(
             SentMessage(
                 NormalizedMessage(
