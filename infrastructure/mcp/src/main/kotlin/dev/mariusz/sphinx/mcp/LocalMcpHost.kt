@@ -34,6 +34,7 @@ import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.StreamableHttpServerTransport
 import io.modelcontextprotocol.kotlin.sdk.types.McpJson
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +46,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -106,6 +108,7 @@ data class McpHostDiagnostics(
     val startedAtEpochMillis: Long?,
     /** Stable exception category only. Exception messages and HTTP headers are never exposed. */
     val lastFailureCode: String?,
+    val providers: List<McpProviderDiagnostics> = emptyList(),
 ) {
     val endpointUrl: String?
         get() = port?.let { "http://$bindAddress:$it$endpointPath" }
@@ -121,6 +124,7 @@ data class McpHostDiagnostics(
 class LocalMcpHost(
     private val config: McpHostConfig = McpHostConfig(),
     private val tokenProvider: () -> String? = { System.getenv("SPHINX_MCP_AUTH_TOKEN") },
+    private val providerLifecycle: McpProviderLifecycle = EmptyMcpProviderLifecycle,
     private val serverFactory: () -> Server,
 ) : AutoCloseable {
     private val lifecycleMutex = Mutex()
@@ -147,6 +151,7 @@ class LocalMcpHost(
                 "MCP authentication is not configured with a valid local secret"
             }
             tokenBytes = requireNotNull(secret).toByteArray(StandardCharsets.UTF_8)
+            providerLifecycle.start()
 
             val newEngine = embeddedServer(
                 factory = Netty,
@@ -163,38 +168,14 @@ class LocalMcpHost(
             startSessionCleanup()
             diagnostics()
         } catch (error: CancellationException) {
-            engine?.let {
-                try {
-                    it.stop(
-                        gracePeriodMillis = config.shutdownGracePeriodMillis,
-                        timeoutMillis = config.shutdownTimeoutMillis,
-                    )
-                } catch (_: Exception) {
-                    // Preserve the original cancellation.
-                }
-            }
-            engine = null
-            boundPort = null
-            clearTokenBytes()
+            cleanupFailedStartup()
             state.set(McpHostState.FAILED)
             lastFailureCode.set("STARTUP_CANCELLED")
             throw error
         } catch (error: Exception) {
-            engine?.let {
-                try {
-                    it.stop(
-                        gracePeriodMillis = config.shutdownGracePeriodMillis,
-                        timeoutMillis = config.shutdownTimeoutMillis,
-                    )
-                } catch (_: Exception) {
-                    // Keep startup failure diagnostics stable and secret-free.
-                }
-            }
-            engine = null
-            boundPort = null
+            cleanupFailedStartup()
             state.set(McpHostState.FAILED)
             lastFailureCode.set(safeFailureCode(error))
-            clearTokenBytes()
             throw IllegalStateException("Sphinx local MCP host failed to start (" + safeFailureCode(error) + ")")
         }
     }
@@ -208,20 +189,36 @@ class LocalMcpHost(
         maxSessions = config.maxSessions,
         startedAtEpochMillis = startedAtEpochMillis.get().takeIf { it > 0L },
         lastFailureCode = lastFailureCode.get(),
+        providers = providerLifecycle.diagnostics(),
     )
 
     suspend fun stop() = lifecycleMutex.withLock {
-        cleanupJob?.cancelAndJoin()
-        cleanupJob = null
-        allEntries.toList().forEach { entry -> closeEntry(entry) }
-        engine?.stop(
-            gracePeriodMillis = config.shutdownGracePeriodMillis,
-            timeoutMillis = config.shutdownTimeoutMillis,
-        )
-        engine = null
-        boundPort = null
-        clearTokenBytes()
-        state.set(McpHostState.STOPPED)
+        try {
+            cleanupJob?.cancelAndJoin()
+            cleanupJob = null
+            allEntries.toList().forEach { entry -> closeEntry(entry) }
+        } finally {
+            withContext(NonCancellable) {
+                try {
+                    engine?.stop(
+                        gracePeriodMillis = config.shutdownGracePeriodMillis,
+                        timeoutMillis = config.shutdownTimeoutMillis,
+                    )
+                } catch (error: Exception) {
+                    recordFailure(error)
+                } finally {
+                    engine = null
+                    boundPort = null
+                    clearTokenBytes()
+                    try {
+                        providerLifecycle.stop()
+                    } catch (error: Exception) {
+                        recordFailure(error)
+                    }
+                    state.set(McpHostState.STOPPED)
+                }
+            }
+        }
     }
 
     override fun close() {
@@ -482,6 +479,35 @@ class LocalMcpHost(
             }
         } finally {
             entry.releaseSlot()
+        }
+    }
+
+    private suspend fun cleanupFailedStartup() {
+        withContext(NonCancellable) {
+            try {
+                cleanupJob?.cancelAndJoin()
+            } catch (_: Exception) {
+                // Preserve the original startup error.
+            } finally {
+                cleanupJob = null
+            }
+            try {
+                engine?.stop(
+                    gracePeriodMillis = config.shutdownGracePeriodMillis,
+                    timeoutMillis = config.shutdownTimeoutMillis,
+                )
+            } catch (_: Exception) {
+                // Preserve the original startup error and never expose server details.
+            } finally {
+                engine = null
+                boundPort = null
+                try {
+                    providerLifecycle.stop()
+                } catch (_: Exception) {
+                    // Provider cleanup failures are visible through provider diagnostics.
+                }
+                clearTokenBytes()
+            }
         }
     }
 

@@ -38,7 +38,7 @@ Inspect manifest.json and all snapshots before sharing. Upload only the sanitize
 
 ## Local MCP host
 
-A local MCP Streamable HTTP host is being delivered in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48). When merged and verified, it can be enabled independently of Slack collection by adding `mcp.enabled=true` to `sphinx.json`. It binds only to `127.0.0.1` and requires `SPHINX_MCP_AUTH_TOKEN` (minimum 32 printable ASCII characters) in the process environment. The bearer token is not stored in configuration.
+The local MCP Streamable HTTP host was introduced in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48). It can be enabled independently of Slack collection by adding `mcp.enabled=true` to `sphinx.json`. It binds only to `127.0.0.1` and requires `SPHINX_MCP_AUTH_TOKEN` (minimum 32 printable ASCII characters) in the process environment. The bearer token is not stored in configuration.
 
 Default example settings:
 
@@ -50,12 +50,15 @@ Default example settings:
     "endpointPath": "/mcp",
     "maxSessions": 128,
     "sessionIdleTimeoutMillis": 1800000,
-    "maxRequestBodySize": 1048576
+    "maxRequestBodySize": 1048576,
+    "providers": []
   }
 }
 ```
 
-The endpoint is `http://127.0.0.1:38765/mcp` unless the port/path are changed. MCP clients must support **Streamable HTTP** and send `Authorization: Bearer <token>`. The current host PR provides the protocol/runtime boundary with no messaging tools registered yet. Reading messages, conversation history and recipient resolution remain separate requirements; manual sending still requires the explicit Sphinx UI confirmation flow. See [the operations runbook](docs/operations-runbook.md#local-mcp-host-configuration) for token setup and operational safeguards.
+The `mcp.providers` array selects zero or more provider module IDs. Modules are discovered through Java `ServiceLoader` using the service file `META-INF/services/dev.mariusz.sphinx.mcp.McpProviderModule`; add one implementation class per configured provider. Provider-specific dependencies and tool registration stay inside that module, not in the MCP host. Providers start once per host, stop in reverse order, and publish only a safe status (`STOPPED`, `STARTING`, `READY`, `DEGRADED`, `FAILED`) plus a stable failure category. A failed/missing provider is isolated: its tools are omitted, but other ready providers and the local host remain available. The Inbox displays each configured provider's ID/state without session data or arbitrary error messages.
+
+MCP clients can call `sphinx_providers_health` to retrieve the same safe provider status report. The output contains provider ID, lifecycle state and failure category only. The current REQ-MCP-001 transport layer intentionally registers no Slack messaging tools by default. Reading messages, conversation history and recipient resolution remain separate requirements; manual sending still requires the explicit Sphinx UI confirmation flow. See [the operations runbook](docs/operations-runbook.md#local-mcp-host-configuration) for token setup and operational safeguards.
 
 ## Module layout
 

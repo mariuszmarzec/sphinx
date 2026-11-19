@@ -123,14 +123,26 @@ Add this object to `sphinx.json` when enabling the host. The same structure is i
     "endpointPath": "/mcp",
     "maxSessions": 128,
     "sessionIdleTimeoutMillis": 1800000,
-    "maxRequestBodySize": 1048576
+    "maxRequestBodySize": 1048576,
+    "providers": []
   }
 }
 ```
 
-The listener is hard-coded to `127.0.0.1`; there is no option for `0.0.0.0`, LAN or public binding. Port `0` is reserved for tests/ephemeral binding and should not be used for a manually registered client. The Inbox status line shows the resolved URL, server state, active/max sessions and a safe last-failure category. It never shows the bearer token or request headers.
+The listener is hard-coded to `127.0.0.1`; there is no option for `0.0.0.0`, LAN or public binding. Port `0` is reserved for tests/ephemeral binding and should not be used for a manually registered client. The Inbox status line shows the resolved URL, server state, active/max sessions, host failure category and the state of each configured provider. It never shows the bearer token, request headers, session IDs or provider error messages.
 
-MCP client configuration is client-specific. Use the resolved URL and configure the HTTP `Authorization` header as `Bearer <SPHINX_MCP_AUTH_TOKEN>`. Do not paste the literal token into a tracked file. The host supports the Streamable HTTP transport lifecycle; provider messaging tools are intentionally not registered in this host PR.
+### Configuring provider modules
+
+The `mcp.providers` array contains provider IDs, for example `["slack", "calendar"]`. Provider implementations are discovered through Java `ServiceLoader`; each provider package contributes the service file `META-INF/services/dev.mariusz.sphinx.mcp.McpProviderModule` containing its implementation class name. A provider module owns its dependencies, start/stop lifecycle, safe health snapshot and tool registration. The MCP host does not contain provider-specific conditionals.
+
+At startup, modules are started independently. A module that fails startup is best-effort stopped and marked `FAILED`; other modules continue. Tools are registered only for modules that report `READY`. During shutdown, ready modules are stopped in reverse startup order after active MCP sessions and the HTTP listener are closed. The Inbox exposes only:
+- provider ID;
+- state: `STOPPED`, `STARTING`, `READY`, `DEGRADED` or `FAILED`;
+- stable failure category, such as `IllegalStateException` or `PROVIDER_ERROR`.
+
+A configured provider ID with no installed ServiceLoader implementation appears as `FAILED` with a safe category; it does not stop the local MCP host or other providers. Arbitrary exception messages, tokens, cookies, conversation identifiers, headers and payloads are not accepted into provider diagnostics.
+
+MCP client configuration is client-specific. Use the resolved URL and configure the HTTP `Authorization` header as `Bearer <SPHINX_MCP_AUTH_TOKEN>`. Do not paste the literal token into a tracked file. Clients can call `sphinx_providers_health` to retrieve the safe provider ID/state/failure-category report over MCP. The current REQ-MCP-001 transport layer deliberately registers no message/history/send tools by default; provider adapters for those operations remain separate requirements.
 
 ## 6. Security and outbound behavior
 

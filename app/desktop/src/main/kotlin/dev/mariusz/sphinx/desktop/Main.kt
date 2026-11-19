@@ -408,7 +408,23 @@ private fun LocalMcpHostStatusLine(
             append("Local MCP: ${diagnostics.state.name}")
             append(" · ${diagnostics.endpointUrl ?: "not listening"}")
             append(" · sessions ${diagnostics.activeSessions}/${diagnostics.maxSessions}")
-            diagnostics.lastFailureCode?.let { append(" · last failure: $it") }
+            diagnostics.lastFailureCode?.let { append(" · host error: $it") }
+            if (diagnostics.providers.isNotEmpty()) {
+                append(" · providers: ")
+                append(
+                    diagnostics.providers.take(4).joinToString { provider ->
+                        buildString {
+                            append(provider.providerId)
+                            append("=")
+                            append(provider.state.name)
+                            provider.lastFailureCode?.let { append("($it)") }
+                        }
+                    },
+                )
+                if (diagnostics.providers.size > 4) {
+                    append(" +${diagnostics.providers.size - 4} more")
+                }
+            }
         }
     }
     Text(
