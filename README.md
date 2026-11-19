@@ -58,7 +58,7 @@ Default example settings:
 
 The `mcp.providers` array selects zero or more provider module IDs. Modules are discovered through Java `ServiceLoader` using the service file `META-INF/services/dev.mariusz.sphinx.mcp.McpProviderModule`; add one implementation class per configured provider. Provider-specific dependencies and tool registration stay inside that module, not in the MCP host. Providers start once per host, stop in reverse order, and publish only a safe status (`STOPPED`, `STARTING`, `READY`, `DEGRADED`, `FAILED`) plus a stable failure category. A failed/missing provider is isolated: its tools are omitted, but other ready providers and the local host remain available. The Inbox displays each configured provider's ID/state without session data or arbitrary error messages.
 
-The current REQ-MCP-001 transport layer intentionally registers no Slack messaging tools by default. Reading messages, conversation history and recipient resolution remain separate requirements; manual sending still requires the explicit Sphinx UI confirmation flow. See [the operations runbook](docs/operations-runbook.md#local-mcp-host-configuration) for token setup and operational safeguards.
+MCP clients can call `sphinx_providers_health` to retrieve the same safe provider status report. The output contains provider ID, lifecycle state and failure category only. The current REQ-MCP-001 transport layer intentionally registers no Slack messaging tools by default. Reading messages, conversation history and recipient resolution remain separate requirements; manual sending still requires the explicit Sphinx UI confirmation flow. See [the operations runbook](docs/operations-runbook.md#local-mcp-host-configuration) for token setup and operational safeguards.
 
 ## Module layout
 
