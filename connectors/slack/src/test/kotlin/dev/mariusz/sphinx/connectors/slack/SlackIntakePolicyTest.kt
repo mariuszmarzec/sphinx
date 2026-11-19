@@ -37,6 +37,18 @@ class SlackIntakePolicyTest {
     }
 
     @Test
+    fun `FYI and no action @here broadcasts are excluded from personal actions`() {
+        assertNull(
+            policy.classify(
+                message(
+                    hasHereMention = true,
+                    text = "@here FYI, for visibility only. No action required.",
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `ordinary channel messages are ignored`() {
         assertNull(policy.classify(message()))
     }
@@ -51,6 +63,7 @@ class SlackIntakePolicyTest {
         senderId: String = "U-OTHER",
         mentionedUserIds: Set<String> = emptySet(),
         hasHereMention: Boolean = false,
+        text: String = "Hello",
     ) = SlackMessageSnapshot(
         workspaceName = "Sphinx Lab",
         workspaceUrl = "https://app.slack.com/client/T-TEST",
@@ -61,7 +74,7 @@ class SlackIntakePolicyTest {
         senderId = senderId,
         senderDisplayName = "Tester",
         senderUsername = "tester",
-        text = "Hello",
+        text = text,
         sentAt = Instant.parse("2026-01-01T00:00:00Z"),
         collectedAt = Instant.parse("2026-01-01T00:00:01Z"),
         permalink = "https://app.slack.com/client/T-TEST/C-TEST/p100200",
