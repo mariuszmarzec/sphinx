@@ -149,7 +149,7 @@ class SlackMessagingConnector(
             ?: return ConnectorResult.Failure(ConnectorError.ProviderUnavailable("SLACK_READ_UNAVAILABLE"))
         val history = loaded.snapshots.asSequence()
             .filter { it.conversationId == query.conversation.id.value }
-            .map { toNormalizedMessage(it, intakePolicy.classify(it)?.name, query.includeThreadContext) }
+            .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name, query.includeThreadContext) }
             .distinctBy { it.reference }
             .toList()
 
