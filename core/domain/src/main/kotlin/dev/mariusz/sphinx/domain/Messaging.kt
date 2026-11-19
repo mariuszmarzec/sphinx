@@ -121,6 +121,10 @@ data class NormalizedMessage(
     val readState: MessageReadState = MessageReadState.UNKNOWN,
     val mutation: MessageMutationState = MessageMutationState(),
     val collectedAt: Instant? = null,
+    /** Stable reason the configured operator is included in a recent-message result. */
+    val operatorRelevance: String? = null,
+    /** Null means thread capability/context was not inspected; true means it was available. */
+    val threadContextAvailable: Boolean? = null,
 )
 
 enum class ConnectorCapability {
@@ -159,10 +163,18 @@ enum class PageDirection {
     NEWER,
 }
 
+data class MessageReadFreshness(
+    val sourceState: String,
+    val lastSuccessfulScanAt: Instant? = null,
+    val refreshedAt: Instant? = null,
+    val stale: Boolean = false,
+)
+
 data class MessagePage(
     val messages: List<NormalizedMessage>,
     /** Null means there is no next page in the requested direction. */
     val nextCursor: String? = null,
+    val freshness: MessageReadFreshness? = null,
 )
 
 data class RecentMessagesQuery(
@@ -170,12 +182,18 @@ data class RecentMessagesQuery(
     val operatorUser: UserReference? = null,
     val since: Instant? = null,
     val page: MessagePageRequest = MessagePageRequest(),
+    val unreadOnly: Boolean = false,
+    val providerFilter: ProviderId? = null,
+    val conversationFilter: ScopedConversationReference? = null,
+    val conversationKindFilter: ConversationKind? = null,
+    val refresh: Boolean = true,
 )
 
 data class ConversationHistoryQuery(
     val conversation: ScopedConversationReference,
     val page: MessagePageRequest = MessagePageRequest(limit = 50),
     val direction: PageDirection = PageDirection.OLDER,
+    val refresh: Boolean = true,
 )
 
 enum class DestinationKind {
@@ -188,6 +206,7 @@ data class DestinationQuery(
     val kind: DestinationKind,
     val searchTerm: String,
     val limit: Int = 20,
+    val refresh: Boolean = true,
 ) {
     init { require(limit in 1..100) { "Destination limit must be between 1 and 100" } }
 }
