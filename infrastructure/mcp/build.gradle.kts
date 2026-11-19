@@ -14,7 +14,6 @@ dependencies {
 
     testImplementation(libs.mcp.kotlin.client)
     testImplementation(libs.ktor.client.cio)
-    testImplementation(libs.ktor.client.sse)
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
