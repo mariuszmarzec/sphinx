@@ -99,13 +99,13 @@ class SlackMcpProviderModule(
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
         val kind = args.string("conversationKind")?.let {
-            enumValueOrNull<ConversationKind>(it) ?: return error("INVALID_CONVERSATION_KIND")
+            enumValueOrNull<ConversationKind>(it) ?: return toolError("INVALID_CONVERSATION_KIND")
         }
         val since = args.string("since")?.let {
-            runCatching { Instant.parse(it) }.getOrNull() ?: return error("INVALID_SINCE")
+            runCatching { Instant.parse(it) }.getOrNull() ?: return toolError("INVALID_SINCE")
         }
         val limit = args.int("limit") ?: 20
-        if (limit !in 1..100) return error("INVALID_LIMIT")
+        if (limit !in 1..100) return toolError("INVALID_LIMIT")
         val query = RecentMessagesQuery(
             workspace = connector.workspaceReference,
             operatorUser = connector.operatorReference,
@@ -134,14 +134,14 @@ class SlackMcpProviderModule(
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
         val conversationId = args.string("conversationId")?.takeIf(String::isNotBlank)
-            ?: return error("MISSING_CONVERSATION_ID")
+            ?: return toolError("MISSING_CONVERSATION_ID")
         val conversationKind = args.string("conversationKind")?.let {
-            enumValueOrNull<ConversationKind>(it) ?: return error("INVALID_CONVERSATION_KIND")
-        } ?: return error("MISSING_CONVERSATION_KIND")
+            enumValueOrNull<ConversationKind>(it) ?: return toolError("INVALID_CONVERSATION_KIND")
+        } ?: return toolError("MISSING_CONVERSATION_KIND")
         val limit = args.int("limit") ?: 50
-        if (limit !in 1..100) return error("INVALID_LIMIT")
+        if (limit !in 1..100) return toolError("INVALID_LIMIT")
         val direction = args.string("direction")?.let {
-            enumValueOrNull<PageDirection>(it) ?: return error("INVALID_DIRECTION")
+            enumValueOrNull<PageDirection>(it) ?: return toolError("INVALID_DIRECTION")
         } ?: PageDirection.OLDER
         val conversation = ScopedConversationReference(
             workspace = connector.workspaceReference,
@@ -169,12 +169,12 @@ class SlackMcpProviderModule(
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
         val kind = args.string("destinationKind")?.let {
-            enumValueOrNull<DestinationKind>(it) ?: return error("INVALID_DESTINATION_KIND")
-        } ?: return error("MISSING_DESTINATION_KIND")
+            enumValueOrNull<DestinationKind>(it) ?: return toolError("INVALID_DESTINATION_KIND")
+        } ?: return toolError("MISSING_DESTINATION_KIND")
         val term = args.string("query")?.takeIf(String::isNotBlank)
-            ?: return error("MISSING_QUERY")
+            ?: return toolError("MISSING_QUERY")
         val limit = args.int("limit") ?: 20
-        if (limit !in 1..100) return error("INVALID_LIMIT")
+        if (limit !in 1..100) return toolError("INVALID_LIMIT")
         val providerId = args.string("providerId")
         if (providerId != null && providerId != connector.providerReference.id.value) {
             return success(buildJsonObject { put("candidates", JsonArray(emptyList())) })
@@ -202,11 +202,11 @@ class SlackMcpProviderModule(
     private fun checkWorkspace(connector: SlackMessagingConnector, args: JsonObject?): CallToolResult? {
         val workspaceId = args.string("workspaceId")
         if (workspaceId != null && workspaceId != connector.workspaceReference.id.value) {
-            return error("WORKSPACE_MISMATCH")
+            return toolError("WORKSPACE_MISMATCH")
         }
         val providerId = args.string("providerId")
         if (providerId != null && providerId != connector.providerReference.id.value) {
-            return error("PROVIDER_MISMATCH")
+            return toolError("PROVIDER_MISMATCH")
         }
         return null
     }
@@ -333,11 +333,11 @@ class SlackMcpProviderModule(
     }
 
     private fun connectorError(error: ConnectorError): CallToolResult = when (error) {
-        is ConnectorError.UnsupportedCapability -> error("UNSUPPORTED_CAPABILITY", error.capability.name)
-        is ConnectorError.ProviderUnavailable -> error(error.detail ?: "PROVIDER_UNAVAILABLE")
-        is ConnectorError.AuthenticationRequired -> error("AUTHENTICATION_REQUIRED")
-        is ConnectorError.Failed -> error(error.code)
-        is ConnectorError.OutboundDenied -> error("UNEXPECTED_OUTBOUND_DENIAL")
+        is ConnectorError.UnsupportedCapability -> toolError("UNSUPPORTED_CAPABILITY", error.capability.name)
+        is ConnectorError.ProviderUnavailable -> toolError(error.detail ?: "PROVIDER_UNAVAILABLE")
+        is ConnectorError.AuthenticationRequired -> toolError("AUTHENTICATION_REQUIRED")
+        is ConnectorError.Failed -> toolError(error.code)
+        is ConnectorError.OutboundDenied -> toolError("UNEXPECTED_OUTBOUND_DENIAL")
     }
 
     private fun success(json: JsonObject): CallToolResult = CallToolResult(
@@ -346,7 +346,7 @@ class SlackMcpProviderModule(
         structuredContent = json,
     )
 
-    private fun error(code: String, detail: String? = null): CallToolResult {
+    private fun toolError(code: String, detail: String? = null): CallToolResult {
         val json = buildJsonObject {
             put("error", code)
             detail?.let { put("detail", it) }
