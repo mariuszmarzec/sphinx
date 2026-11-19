@@ -6,6 +6,7 @@ import dev.mariusz.sphinx.application.InboxService
 import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource
 import dev.mariusz.sphinx.connectors.slack.SlackBrowserConfigLoader
 import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
+import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.manul.ManulPromptAdapter
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
@@ -34,6 +35,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.ServiceLoader
+import java.util.concurrent.atomic.AtomicReference
 
 class SphinxDesktopRuntime private constructor(
     val repository: SqliteInboxRepository,
@@ -107,8 +109,10 @@ class SphinxDesktopRuntime private constructor(
             var mcpConfigFailure: String? = null
             return try {
                 val root = Json.parseToJsonElement(configFile.toFile().readText()).jsonObject
+                val slackConnectorRef = AtomicReference<SlackMessagingConnector?>(null)
+                val slackMcpProvider = SlackMcpProviderModule { slackConnectorRef.get() }
                 mcpHost = try {
-                    createMcpHost(root)
+                    createMcpHost(root, listOf(slackMcpProvider))
                 } catch (error: Exception) {
                     mcpConfigFailure = error::class.simpleName ?: "INVALID_MCP_CONFIG"
                     null
@@ -143,6 +147,20 @@ class SphinxDesktopRuntime private constructor(
                     },
                     onScanStarted = { healthTracker.scanStarted() },
                     onScanSucceeded = { cursorPersisted -> healthTracker.scanSucceeded(cursorPersisted) },
+                )
+                slackConnectorRef.set(
+                    SlackMessagingConnector(
+                        source = source,
+                        workspaceName = loaded.browser.workspaceName,
+                        workspaceUrl = loaded.browser.workspaceUrl,
+                        currentUserId = loaded.browser.currentUserId,
+                        includeDirectMessages = loaded.intake.includeDirectMessages,
+                        includeGroupDirectMessages = loaded.intake.includeGroupDirectMessages,
+                        includeHereMentions = loaded.intake.includeHereMentions,
+                        threadContextSupported = loaded.browser.selectors.threadMessageContainers != null,
+                        healthTracker = healthTracker,
+                        maxFreshnessAgeMillis = loaded.browser.pollIntervalMillis * 2,
+                    ),
                 )
                 val service = SlackIntakeService(
                     settings = loaded.intake,
@@ -189,7 +207,10 @@ class SphinxDesktopRuntime private constructor(
         }
 
 
-        private fun createMcpHost(root: kotlinx.serialization.json.JsonObject): LocalMcpHost? {
+        private fun createMcpHost(
+            root: kotlinx.serialization.json.JsonObject,
+            builtInProviders: List<McpProviderModule> = emptyList(),
+        ): LocalMcpHost? {
             val settings = root["mcp"]?.jsonObject ?: return null
             val enabled = settings["enabled"]?.jsonPrimitive?.booleanOrNull ?: false
             if (!enabled) return null
@@ -203,7 +224,7 @@ class SphinxDesktopRuntime private constructor(
                 maxRequestBodySize = settings["maxRequestBodySize"]?.jsonPrimitive?.longOrNull ?: 1_048_576L,
             )
             val providerRegistry = ProviderNeutralMcpServerFactory(
-                providerModules = configuredMcpProviders(settings),
+                providerModules = configuredMcpProviders(settings, builtInProviders),
             )
             return LocalMcpHost(
                 config = config,
@@ -218,6 +239,7 @@ class SphinxDesktopRuntime private constructor(
          */
         private fun configuredMcpProviders(
             settings: kotlinx.serialization.json.JsonObject,
+            builtInProviders: List<McpProviderModule>,
         ): List<McpProviderModule> {
             val configuredIds = settings["providers"]?.let { value ->
                 value as? kotlinx.serialization.json.JsonArray
@@ -236,12 +258,13 @@ class SphinxDesktopRuntime private constructor(
             val discoveredModules = try {
                 ServiceLoader.load(McpProviderModule::class.java).toList()
             } catch (_: java.util.ServiceConfigurationError) {
-                return configuredIds.map { providerId -> UnavailableMcpProviderModule(providerId) }
+                emptyList()
             }
-            require(discoveredModules.map { it.providerId }.distinct().size == discoveredModules.size) {
+            val availableModules = discoveredModules + builtInProviders
+            require(availableModules.map { it.providerId }.distinct().size == availableModules.size) {
                 "Installed MCP provider module IDs must be unique"
             }
-            val discovered = discoveredModules.associateBy { it.providerId }
+            val discovered = availableModules.associateBy { it.providerId }
             return configuredIds.map { providerId ->
                 discovered[providerId] ?: UnavailableMcpProviderModule(providerId)
             }
