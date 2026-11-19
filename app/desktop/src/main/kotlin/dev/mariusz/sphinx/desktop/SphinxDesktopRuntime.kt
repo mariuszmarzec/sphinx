@@ -223,8 +223,9 @@ class SphinxDesktopRuntime private constructor(
                 value as? kotlinx.serialization.json.JsonArray
                     ?: throw IllegalArgumentException("MCP providers must be an array of provider IDs")
             }?.map { element ->
-                element.jsonPrimitive.contentOrNull
-                    ?: throw IllegalArgumentException("MCP provider ID must be a string")
+                val primitive = element.jsonPrimitive
+                require(primitive.isString) { "MCP provider ID must be a string" }
+                primitive.content
             }.orEmpty()
 
             require(configuredIds.distinct().size == configuredIds.size) {
