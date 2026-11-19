@@ -142,7 +142,7 @@ At startup, modules are started independently. A module that fails startup is be
 
 A configured provider ID with no installed ServiceLoader implementation appears as `FAILED` with a safe category; it does not stop the local MCP host or other providers. Arbitrary exception messages, tokens, cookies, conversation identifiers, headers and payloads are not accepted into provider diagnostics.
 
-MCP client configuration is client-specific. Use the resolved URL and configure the HTTP `Authorization` header as `Bearer <SPHINX_MCP_AUTH_TOKEN>`. Do not paste the literal token into a tracked file. The current REQ-MCP-001 transport layer deliberately registers no message/history/send tools by default; provider adapters for those operations remain separate requirements.
+MCP client configuration is client-specific. Use the resolved URL and configure the HTTP `Authorization` header as `Bearer <SPHINX_MCP_AUTH_TOKEN>`. Do not paste the literal token into a tracked file. Clients can call `sphinx_providers_health` to retrieve the safe provider ID/state/failure-category report over MCP. The current REQ-MCP-001 transport layer deliberately registers no message/history/send tools by default; provider adapters for those operations remain separate requirements.
 
 ## 6. Security and outbound behavior
 
