@@ -2,6 +2,7 @@ package dev.mariusz.sphinx.mcp
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -111,6 +112,24 @@ class LocalMcpHostTest {
                 setBody("{}")
             }
             assertEquals(HttpStatusCode.Unauthorized, missingAuth.status)
+
+            val wrongAuth = httpClient.post(url) {
+                header(HttpHeaders.Authorization, "Bearer wrong-token")
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.Unauthorized, wrongAuth.status)
+
+            val missingSession = httpClient.get(url) {
+                header(HttpHeaders.Authorization, "Bearer $secret")
+            }
+            assertEquals(HttpStatusCode.BadRequest, missingSession.status)
+
+            val unknownSession = httpClient.get(url) {
+                header(HttpHeaders.Authorization, "Bearer $secret")
+                header("Mcp-Session-Id", "not-a-real-session")
+            }
+            assertEquals(HttpStatusCode.NotFound, unknownSession.status)
 
             val hostileOrigin = httpClient.post(url) {
                 header(HttpHeaders.Authorization, "Bearer $secret")
