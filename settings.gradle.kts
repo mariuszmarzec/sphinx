@@ -24,5 +24,6 @@ include(
     ":infrastructure:sqlite",
     ":infrastructure:manul",
     ":infrastructure:logging",
+    ":infrastructure:mcp",
     ":app:desktop",
 )
