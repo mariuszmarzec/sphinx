@@ -17,6 +17,31 @@ data class SlackIntakeSettings(
     init {
         require(currentUserId.isNotBlank()) { "currentUserId must be configured" }
     }
+
+    /**
+     * @here is a broadcast, not automatically a personal request. The existing intake path
+     * forwards likely action requests for downstream review; obvious FYI/announcement messages
+     * are excluded here so a read tool does not turn them into personal actions.
+     */
+    private fun isActionableHereMention(message: SlackMessageSnapshot): Boolean {
+        if (!message.hasHereMention) return false
+        val context = sequenceOf(message.text, message.threadContextText.orEmpty())
+            .joinToString(" ")
+            .lowercase()
+        if (NON_ACTIONABLE_BROADCAST.containsMatchIn(context)) return false
+        return ACTION_REQUEST.containsMatchIn(context)
+    }
+
+    private companion object {
+        val NON_ACTIONABLE_BROADCAST = Regex(
+            """\\b(?:fyi|for your information|for visibility|no action (?:is )?(?:required|needed)|nothing to do|announcement|broadcast|just sharing|informational)\\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        val ACTION_REQUEST = Regex(
+            """\\b(?:please|can you|could you|would you|need(?:s)?|review|check|confirm|test|help|fix|update|share|respond|reply|handle|take(?: ownership)?|look at|investigate|verify|add feedback|follow up)\\b""",
+            RegexOption.IGNORE_CASE,
+        )
+    }
 }
 
 class SlackIntakePolicy(
@@ -40,7 +65,7 @@ class SlackIntakePolicy(
 
         // @here is only a candidate. Manul decides whether every notified person
         // is expected to contribute after reviewing the message and thread context.
-        if (settings.includeHereMentions && message.hasHereMention) {
+        if (settings.includeHereMentions && isActionableHereMention(message)) {
             return SlackTriggerType.HERE_MENTION
         }
         return null
