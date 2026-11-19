@@ -1,0 +1,243 @@
+package dev.mariusz.sphinx.mcp
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.server.application.Application
+import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
+import io.modelcontextprotocol.kotlin.sdk.client.mcpStreamableHttp
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.buildJsonObject
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.assertFailsWith
+
+class LocalMcpHostTest {
+    @Test
+    fun `binds loopback and completes initialize tools list and call over Streamable HTTP`() = runBlocking {
+        val secret = "sphinx-test-token-" + "x".repeat(40)
+        val host = newHost(secret)
+        val httpClient = HttpClient(CIO)
+
+        try {
+            val diagnostics = host.start()
+            assertEquals(McpHostState.RUNNING, diagnostics.state)
+            assertEquals("127.0.0.1", diagnostics.bindAddress)
+            assertNotNull(diagnostics.port)
+            assertTrue(diagnostics.port in 1..65_535)
+            assertEquals("/mcp", diagnostics.endpointPath)
+            assertTrue(diagnostics.endpointUrl.orEmpty().startsWith("http://127.0.0.1:"))
+            assertFalse(diagnostics.toString().contains(secret))
+
+            val client = httpClient.mcpStreamableHttp(
+                url = requireNotNull(diagnostics.endpointUrl),
+                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
+            )
+            try {
+                val tools = client.listTools()
+                assertEquals(listOf("health"), tools.tools.map { it.name })
+                val result = client.callTool(name = "health", arguments = emptyMap())
+                val content = assertIs<TextContent>(result.content.single())
+                assertEquals("healthy", content.text)
+                assertEquals(1, host.diagnostics().activeSessions)
+            } finally {
+                (client.transport as StreamableHttpClientTransport).terminateSession()
+                client.close()
+            }
+
+            withTimeout(3_000) {
+                while (host.diagnostics().activeSessions != 0) delay(25)
+            }
+        } finally {
+            httpClient.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `missing or weak bearer secret fails closed before binding`() = runBlocking {
+        val missing = LocalMcpHost(
+            config = McpHostConfig(port = 0),
+            tokenProvider = { null },
+            serverFactory = ::newTestServer,
+        )
+        val missingError = assertFailsWith<IllegalStateException> { missing.start() }
+        assertEquals(McpHostState.FAILED, missing.diagnostics().state)
+        assertNull(missing.diagnostics().port)
+        assertFalse(missingError.message.orEmpty().contains("null"))
+        missing.close()
+
+        val weakSecret = "too-short-secret"
+        val weak = LocalMcpHost(
+            config = McpHostConfig(port = 0),
+            tokenProvider = { weakSecret },
+            serverFactory = ::newTestServer,
+        )
+        val weakError = assertFailsWith<IllegalStateException> { weak.start() }
+        assertEquals(McpHostState.FAILED, weak.diagnostics().state)
+        assertNull(weak.diagnostics().port)
+        assertFalse(weakError.message.orEmpty().contains(weakSecret))
+        weak.close()
+    }
+
+    @Test
+    fun `rejects missing bearer token and hostile host or origin`() = runBlocking {
+        val secret = "sphinx-auth-check-" + "z".repeat(40)
+        val host = newHost(secret)
+        val httpClient = HttpClient(CIO)
+        try {
+            val diagnostics = host.start()
+            val url = requireNotNull(diagnostics.endpointUrl)
+
+            val missingAuth = httpClient.post(url) {
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.Unauthorized, missingAuth.status)
+
+            val wrongAuth = httpClient.post(url) {
+                header(HttpHeaders.Authorization, "Bearer wrong-token")
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.Unauthorized, wrongAuth.status)
+
+            val missingSession = httpClient.get(url) {
+                header(HttpHeaders.Authorization, "Bearer $secret")
+            }
+            assertEquals(HttpStatusCode.BadRequest, missingSession.status)
+
+            val unknownSession = httpClient.get(url) {
+                header(HttpHeaders.Authorization, "Bearer $secret")
+                header("Mcp-Session-Id", "not-a-real-session")
+            }
+            assertEquals(HttpStatusCode.NotFound, unknownSession.status)
+
+            val hostileOrigin = httpClient.post(url) {
+                header(HttpHeaders.Authorization, "Bearer $secret")
+                header(HttpHeaders.Origin, "http://evil.example")
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.Forbidden, hostileOrigin.status)
+
+            val hostileHost = httpClient.post(url) {
+                header(HttpHeaders.Authorization, "Bearer $secret")
+                header(HttpHeaders.Host, "evil.example")
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+            assertEquals(HttpStatusCode.Forbidden, hostileHost.status)
+        } finally {
+            httpClient.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `rejects request bodies larger than configured limit`() = runBlocking {
+        val secret = "sphinx-size-limit-" + "q".repeat(40)
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0, maxRequestBodySize = 1_024),
+            tokenProvider = { secret },
+            serverFactory = ::newTestServer,
+        )
+        val client = HttpClient(CIO)
+        try {
+            val endpoint = requireNotNull(host.start().endpointUrl)
+            val response = client.post(endpoint) {
+                header(HttpHeaders.Authorization, "Bearer $secret")
+                contentType(ContentType.Application.Json)
+                setBody("""{"padding":"${"x".repeat(2_048)}"}""")
+            }
+            assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+            assertFalse(response.bodyAsText().contains(secret))
+        } finally {
+            client.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `close is idempotent and clears runtime diagnostics`() = runBlocking {
+        val host = newHost("sphinx-close-test-" + "c".repeat(40))
+        val initial = host.start()
+        assertEquals(McpHostState.RUNNING, initial.state)
+        host.stop()
+        host.stop()
+        val stopped = host.diagnostics()
+        assertEquals(McpHostState.STOPPED, stopped.state)
+        assertNull(stopped.port)
+        assertEquals(0, stopped.activeSessions)
+        host.close()
+    }
+
+    @Test
+    fun `host can restart after a graceful stop`() = runBlocking {
+        val host = newHost("sphinx-restart-test-" + "r".repeat(40))
+        try {
+            val firstStart = host.start()
+            assertEquals(McpHostState.RUNNING, firstStart.state)
+            host.stop()
+
+            val secondStart = host.start()
+            assertEquals(McpHostState.RUNNING, secondStart.state)
+            assertNotNull(secondStart.port)
+            assertEquals("127.0.0.1", secondStart.bindAddress)
+            host.stop()
+            assertEquals(McpHostState.STOPPED, host.diagnostics().state)
+        } finally {
+            host.close()
+        }
+    }
+
+    private fun newHost(secret: String) = LocalMcpHost(
+        config = McpHostConfig(port = 0),
+        tokenProvider = { secret },
+        serverFactory = ::newTestServer,
+    )
+
+    private fun newTestServer(): Server {
+        val server = Server(
+            Implementation(name = "sphinx-mcp-test", version = "1.0.0"),
+            ServerOptions(
+                capabilities = ServerCapabilities(
+                    tools = ServerCapabilities.Tools(),
+                ),
+            ),
+        )
+        server.addTool(
+            name = "health",
+            description = "Returns a static host health response",
+            inputSchema = ToolSchema(
+                properties = buildJsonObject { },
+                required = emptyList(),
+            ),
+        ) {
+            CallToolResult(content = listOf(TextContent("healthy")))
+        }
+        return server
+    }
+}

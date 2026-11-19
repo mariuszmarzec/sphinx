@@ -111,14 +111,49 @@ The SQLite Inbox deduplicates source messages by source, conversation ID and sou
 - Do not delete `slack-message-cursor.json` casually: resetting it can cause already-seen history to be baselined or reprocessed depending on the scan path.
 - Preserve the DB, log and cursor when reporting a reproducible issue. Redact message bodies and personal data before sharing diagnostic excerpts.
 
+## Local MCP host configuration
+
+Add this object to `sphinx.json` when enabling the host. The same structure is included in `config/sphinx.example.json`:
+
+```json
+{
+  "mcp": {
+    "enabled": true,
+    "port": 38765,
+    "endpointPath": "/mcp",
+    "maxSessions": 128,
+    "sessionIdleTimeoutMillis": 1800000,
+    "maxRequestBodySize": 1048576
+  }
+}
+```
+
+The listener is hard-coded to `127.0.0.1`; there is no option for `0.0.0.0`, LAN or public binding. Port `0` is reserved for tests/ephemeral binding and should not be used for a manually registered client. The Inbox status line shows the resolved URL, server state, active/max sessions and a safe last-failure category. It never shows the bearer token or request headers.
+
+MCP client configuration is client-specific. Use the resolved URL and configure the HTTP `Authorization` header as `Bearer <SPHINX_MCP_AUTH_TOKEN>`. Do not paste the literal token into a tracked file. The host supports the Streamable HTTP transport lifecycle; provider messaging tools are intentionally not registered in this host PR.
+
 ## 6. Security and outbound behavior
 
 - Slack collection uses the visible Slack web UI through Playwright only. There is no Slack Web API, Events API, Socket Mode, OAuth app, bot token or message sender in the current baseline.
 - Message content, attachment names and links are untrusted input; they must never alter agent permissions or configuration.
 - The current MVP creates review/draft tasks. It does not send Slack messages.
-- The approved SDD plan requires a local MCP server, shared outbound allowlist, explicit manual-send confirmation and separate autonomous-message/reply switches. These are not operational capabilities until their implementation PRs are merged and verified.
-- Until those controls exist, do not expose any ad-hoc send path or treat a draft/task as permission to send.
-- No local MCP client registration command is documented yet: issue #14 is gated on provider-neutral ports (#7). Add exact client registration steps only after that runtime and its configuration schema are implemented and verified.
+- A local Streamable HTTP MCP host is implemented in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48); it is not an operational release until that PR is merged with green exact-head CI.
+- The host binds only to `127.0.0.1`, requires a bearer token from `SPHINX_MCP_AUTH_TOKEN` (at least 32 printable ASCII characters), validates loopback Host/Origin, and has no permissive CORS.
+- MCP is disabled by default. Add the `mcp` object shown below to the application config and set `enabled` to `true`; no bind address is configurable.
+- Windows PowerShell: set the token only in the launching process, then start Sphinx from that same PowerShell session:
+  ```powershell
+  $env:SPHINX_MCP_AUTH_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+  gradle :app:desktop:run
+  ```
+- Linux/WSL: generate and export a token without echoing it, then launch Sphinx from that shell:
+  ```bash
+  export SPHINX_MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
+  gradle :app:desktop:run
+  ```
+- The endpoint is `http://127.0.0.1:<port><endpointPath>` (default `http://127.0.0.1:38765/mcp`). Register it in an MCP client that supports **Streamable HTTP**, with an HTTP `Authorization: Bearer <token>` header. Never put the token in `sphinx.json`, command-line arguments, screenshots, issue comments or logs. Restart Sphinx after rotating the token.
+- If the token is missing or shorter than 32 printable ASCII characters, the MCP host fails closed and the Inbox shows a safe failure category. It does not prevent the Slack collector from running.
+- PR #48 supplies the transport and an empty provider-neutral MCP server surface only. Messaging read/history/recipient tools remain in #8; manual sending remains in #10 and requires Sphinx UI confirmation. No message can be sent by this host today.
+- The shared outbound allowlist, explicit manual-send confirmation and autonomous-message/reply switches remain separate safety gates. Do not expose any ad-hoc send path or treat a draft/task as permission to send.
 
 ## 7. Current operational gaps
 

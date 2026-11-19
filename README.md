@@ -36,6 +36,27 @@ Snapshots contain structural metadata only: element tags, roles, safe structural
 
 Inspect manifest.json and all snapshots before sharing. Upload only the sanitized JSON files; never upload the browser profile directory. Mock snapshots are not live E2E verification and do not substitute for real DOM evidence.
 
+## Local MCP host
+
+A local MCP Streamable HTTP host is being delivered in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48). When merged and verified, it can be enabled independently of Slack collection by adding `mcp.enabled=true` to `sphinx.json`. It binds only to `127.0.0.1` and requires `SPHINX_MCP_AUTH_TOKEN` (minimum 32 printable ASCII characters) in the process environment. The bearer token is not stored in configuration.
+
+Default example settings:
+
+```json
+{
+  "mcp": {
+    "enabled": false,
+    "port": 38765,
+    "endpointPath": "/mcp",
+    "maxSessions": 128,
+    "sessionIdleTimeoutMillis": 1800000,
+    "maxRequestBodySize": 1048576
+  }
+}
+```
+
+The endpoint is `http://127.0.0.1:38765/mcp` unless the port/path are changed. MCP clients must support **Streamable HTTP** and send `Authorization: Bearer <token>`. The current host PR provides the protocol/runtime boundary with no messaging tools registered yet. Reading messages, conversation history and recipient resolution remain separate requirements; manual sending still requires the explicit Sphinx UI confirmation flow. See [the operations runbook](docs/operations-runbook.md#local-mcp-host-configuration) for token setup and operational safeguards.
+
 ## Module layout
 
 | Module | Responsibility |
@@ -45,6 +66,7 @@ Inspect manifest.json and all snapshots before sharing. Upload only the sanitize
 | connectors:slack | Playwright browser collector, DOM selector profile, message mapping and trigger policy |
 | infrastructure:sqlite | Inbox persistence and source-message deduplication |
 | infrastructure:logging | Append-only local intake and fallback log |
+| infrastructure:mcp | Authenticated loopback-only MCP Streamable HTTP host |
 | infrastructure:manul | Restricted Manul Todo Local process adapter |
 | app:desktop | Compose Desktop UI and runtime assembly |
 
