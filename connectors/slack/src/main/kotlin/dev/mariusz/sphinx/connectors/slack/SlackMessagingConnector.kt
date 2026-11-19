@@ -138,13 +138,18 @@ class SlackMessagingConnector(
 
     override suspend fun readConversationHistory(query: ConversationHistoryQuery): ConnectorResult<MessagePage> {
         if (query.conversation.workspace != workspace) return invalidQuery("WORKSPACE_MISMATCH")
+        if (query.includeThreadContext && !threadContextSupported) {
+            return ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.READ_THREADS),
+            )
+        }
         if (query.conversation.workspace.provider.id != provider.id) return invalidQuery("PROVIDER_MISMATCH")
 
         val loaded = loadSnapshots(query.refresh)
             ?: return ConnectorResult.Failure(ConnectorError.ProviderUnavailable("SLACK_READ_UNAVAILABLE"))
         val history = loaded.snapshots.asSequence()
             .filter { it.conversationId == query.conversation.id.value }
-            .map { toNormalizedMessage(it, intakePolicy.classify(it)?.name) }
+            .map { toNormalizedMessage(it, intakePolicy.classify(it)?.name, query.includeThreadContext) }
             .distinctBy { it.reference }
             .toList()
 
@@ -153,7 +158,7 @@ class SlackMessagingConnector(
             limit = query.page.limit,
             cursor = query.page.cursor,
             direction = query.direction,
-            scope = "history|${query.conversation.id.value}",
+            scope = "history|${query.conversation.id.value}|threads=${query.includeThreadContext}",
             freshness = loaded.freshness,
         )
     }
@@ -266,7 +271,11 @@ class SlackMessagingConnector(
             }
     }
 
-    private fun toNormalizedMessage(snapshot: SlackMessageSnapshot, relevance: String?): NormalizedMessage {
+    private fun toNormalizedMessage(
+        snapshot: SlackMessageSnapshot,
+        relevance: String?,
+        includeThreadContext: Boolean = threadContextSupported,
+    ): NormalizedMessage {
         val conversation = ScopedConversationReference(
             workspace = workspace,
             id = ConversationId(snapshot.conversationId),
@@ -294,7 +303,7 @@ class SlackMessagingConnector(
         }
         val rootId = snapshot.threadRootTs
             ?: snapshot.messageTs.takeIf { snapshot.threadMessages.isNotEmpty() || snapshot.threadContextText != null }
-        val threadContext = if (threadContextSupported) {
+        val threadContext = if (threadContextSupported && includeThreadContext) {
             ThreadContext(
                 replies = snapshot.threadMessages
                     .filterNot { it.messageId == snapshot.messageTs && it.senderId != null }
