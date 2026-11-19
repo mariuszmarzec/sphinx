@@ -296,7 +296,48 @@ class SlackMcpProviderModule(
         )
         put("readState", message.readState.name)
         put("operatorRelevance", message.operatorRelevance?.let(::JsonPrimitive) ?: JsonNull)
-        put("threadContextAvailable", message.threadContextAvailable?.let(::JsonPrimitive) ?: JsonNull)
+        put(
+            "threadContext",
+            message.threadContext?.let { context ->
+                buildJsonObject {
+                    put(
+                        "replies",
+                        JsonArray(
+                            context.replies.map { reply ->
+                                buildJsonObject {
+                                    put("messageId", reply.messageId?.value?.let(::JsonPrimitive) ?: JsonNull)
+                                    put(
+                                        "author",
+                                        reply.author?.let { author ->
+                                            buildJsonObject {
+                                                put("id", author.id.value)
+                                                put("displayName", author.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                                            }
+                                        } ?: JsonNull,
+                                    )
+                                    put("sentAt", reply.sentAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                                    put("body", reply.body)
+                                    put("permalink", reply.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                                    put(
+                                        "mentions",
+                                        JsonArray(
+                                            reply.mentions.map { mention ->
+                                                buildJsonObject {
+                                                    put("kind", mention.kind.name)
+                                                    put("userId", mention.user?.id?.value?.let(::JsonPrimitive) ?: JsonNull)
+                                                    put("token", mention.rawToken?.let(::JsonPrimitive) ?: JsonNull)
+                                                }
+                                            },
+                                        ),
+                                    )
+                                }
+                            },
+                        ),
+                    )
+                }
+            } ?: JsonNull,
+        )
+        put("mutationStateAvailable", message.mutationStateAvailable?.let(::JsonPrimitive) ?: JsonNull)
         put(
             "mutation",
             buildJsonObject {
