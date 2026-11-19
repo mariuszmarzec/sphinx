@@ -241,7 +241,21 @@ class SlackMessagingConnectorTest {
     fun `thread context distinguishes a known empty thread from unavailable context`() = runBlocking {
         val plainSource = FakeReader(listOf(message(id = "300", conversation = "C-PLAIN")))
         val unavailable = connector(plainSource, threadContextSupported = false)
-        val unsupportedPage = assertSuccess(
+        val unsupported = unavailable.getConversationHistory(
+            ConversationHistoryQuery(
+                dev.mariusz.sphinx.domain.ScopedConversationReference(
+                    unavailable.workspaceReference,
+                    ConversationId("C-PLAIN"),
+                    ConversationKind.PUBLIC_CHANNEL,
+                ),
+            ),
+        )
+        val unsupportedError = assertIs<ConnectorResult.Failure>(unsupported)
+        assertEquals(
+            ConnectorError.UnsupportedCapability(dev.mariusz.sphinx.domain.ConnectorCapability.READ_THREADS),
+            unsupportedError.error,
+        )
+        val historyOnly = assertSuccess(
             unavailable.getConversationHistory(
                 ConversationHistoryQuery(
                     dev.mariusz.sphinx.domain.ScopedConversationReference(
@@ -249,10 +263,11 @@ class SlackMessagingConnectorTest {
                         ConversationId("C-PLAIN"),
                         ConversationKind.PUBLIC_CHANNEL,
                     ),
+                    includeThreadContext = false,
                 ),
             ),
         )
-        assertNull(unsupportedPage.messages.single().threadContext)
+        assertNull(historyOnly.messages.single().threadContext)
 
         val inspected = connector(
             FakeReader(listOf(message(id = "301", conversation = "C-EMPTY-THREAD"))),
@@ -294,6 +309,7 @@ class SlackMessagingConnectorTest {
                     conversation = conversation,
                     page = MessagePageRequest(limit = 2),
                     direction = PageDirection.NEWER,
+                    includeThreadContext = false,
                 ),
             ),
         )
