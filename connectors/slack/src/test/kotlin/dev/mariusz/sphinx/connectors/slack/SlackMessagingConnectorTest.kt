@@ -120,6 +120,45 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `large result pages are bounded and duplicate source messages are removed`() = runBlocking {
+        val messages = (0 until 125).map { index ->
+            message(
+                id = "message-${index.toString().padStart(3, '0')}",
+                mentions = setOf("U-OPERATOR"),
+                sentAt = Instant.parse("2026-11-19T10:00:00Z").plusSeconds(index.toLong()).toString(),
+            )
+        }
+        val connector = connector(FakeReader(messages + messages.first()))
+
+        val first = assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(
+                    workspace = connector.workspaceReference,
+                    page = MessagePageRequest(limit = 100),
+                ),
+            ),
+        )
+        assertEquals(100, first.messages.size)
+        assertEquals(100, first.messages.distinctBy { it.reference }.size)
+        val cursor = assertNotNull(first.nextCursor)
+
+        val second = assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(
+                    workspace = connector.workspaceReference,
+                    page = MessagePageRequest(limit = 100, cursor = cursor),
+                ),
+            ),
+        )
+        assertEquals(25, second.messages.size)
+        assertNull(second.nextCursor)
+        assertEquals(
+            125,
+            (first.messages + second.messages).distinctBy { it.reference }.size,
+        )
+    }
+
+    @Test
     fun `unread only returns typed unsupported because validated message unread state is unavailable`() = runBlocking {
         val connector = connector(FakeReader(listOf(message(id = "100"))))
         val result = connector.getRecentMessages(
