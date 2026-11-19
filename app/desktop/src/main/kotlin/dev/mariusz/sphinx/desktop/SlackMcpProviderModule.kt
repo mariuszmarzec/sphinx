@@ -407,10 +407,10 @@ class SlackMcpProviderModule(
             put("since", stringSchema("Only messages at or after this ISO-8601 instant", "date-time"))
             put("limit", integerSchema("Page size from 1 to 100", 1, 100, 20))
             put("cursor", stringSchema("Opaque cursor returned by the previous page"))
-            put("unreadOnly", booleanSchema("Require unread messages; only works when provider exposes validated unread state"))
+            put("unreadOnly", booleanSchema("Require unread messages; only works when provider exposes validated unread state", false))
             put("conversationId", stringSchema("Optional exact conversation ID filter"))
             put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Optional conversation kind filter"))
-            put("refresh", booleanSchema("Refresh the Slack UI before reading; defaults to true"))
+            put("refresh", booleanSchema("Refresh the Slack UI before reading; defaults to true", true))
         },
     )
 
@@ -425,7 +425,7 @@ class SlackMcpProviderModule(
             put("cursor", stringSchema("Opaque cursor returned by the previous page"))
             put("direction", enumSchema(PageDirection.entries.map { it.name }, "OLDER or NEWER"))
             put("refresh", booleanSchema("Refresh the Slack UI before reading; defaults to true"))
-            put("includeThreadContext", booleanSchema("Include normalized thread replies; defaults to true"))
+            put("includeThreadContext", booleanSchema("Include normalized thread replies; defaults to true", true))
         },
         required = listOf("conversationId", "conversationKind"),
     )
@@ -456,9 +456,10 @@ class SlackMcpProviderModule(
         put("default", default)
     }
 
-    private fun booleanSchema(description: String) = buildJsonObject {
+    private fun booleanSchema(description: String, default: Boolean? = null) = buildJsonObject {
         put("type", "boolean")
         put("description", description)
+        default?.let { put("default", it) }
     }
 
     private fun enumSchema(values: List<String>, description: String) = buildJsonObject {
