@@ -241,7 +241,7 @@ class ProviderNeutralMcpServerFactory(
             ) {
                 val snapshot = diagnostics()
                 val report = snapshot.joinToString(separator = "\n") { provider ->
-                    "${provider.providerId}\\t${provider.state.name}\\t${provider.lastFailureCode ?: "NONE"}"
+                    "${provider.providerId}\t${provider.state.name}\t${provider.lastFailureCode ?: "NONE"}"
                 }.ifEmpty { "No MCP providers configured." }
                 CallToolResult(content = listOf(TextContent(report)))
             }
