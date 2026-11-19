@@ -12,10 +12,7 @@ import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
 import dev.mariusz.sphinx.mcp.LocalMcpHost
 import dev.mariusz.sphinx.mcp.McpHostConfig
-import io.modelcontextprotocol.kotlin.sdk.server.Server
-import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
-import io.modelcontextprotocol.kotlin.sdk.types.Implementation
-import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import dev.mariusz.sphinx.mcp.ProviderNeutralMcpServerFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -212,14 +209,7 @@ class SphinxDesktopRuntime private constructor(
          * Provider-neutral server composition point. Read/list/call tools are registered by
          * provider adapters in their own implementation issues; the host itself stays generic.
          */
-        private fun createMcpServer(): Server = Server(
-            serverInfo = Implementation(name = "sphinx", version = "0.1.0"),
-            options = ServerOptions(
-                capabilities = ServerCapabilities(
-                    tools = ServerCapabilities.Tools(),
-                ),
-            ),
-        )
+        private fun createMcpServer() = ProviderNeutralMcpServerFactory().create()
 
         private fun defaultAppDataDirectory(): Path {
             val localAppData = System.getenv("LOCALAPPDATA")
