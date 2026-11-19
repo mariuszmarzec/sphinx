@@ -86,7 +86,7 @@ class ProviderNeutralMcpServerFactoryTest {
         factory.start()
         val server = factory.create()
 
-        assertEquals(setOf("healthy-health"), server.tools.keys)
+        assertEquals(setOf("sphinx_providers_health", "healthy-health"), server.tools.keys)
         val statuses = factory.diagnostics().associateBy { it.providerId }
         assertEquals(McpProviderState.DEGRADED, statuses.getValue("broken").state)
         assertEquals("IllegalStateException", statuses.getValue("broken").lastFailureCode)
