@@ -12,6 +12,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.application.Application
+import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
 import io.modelcontextprotocol.kotlin.sdk.client.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
@@ -62,6 +63,7 @@ class LocalMcpHostTest {
                 assertEquals("healthy", content.text)
                 assertEquals(1, host.diagnostics().activeSessions)
             } finally {
+                (client.transport as StreamableHttpClientTransport).terminateSession()
                 client.close()
             }
 
