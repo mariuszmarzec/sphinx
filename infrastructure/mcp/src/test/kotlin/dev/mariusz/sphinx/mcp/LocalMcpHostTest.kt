@@ -77,6 +77,55 @@ class LocalMcpHostTest {
     }
 
     @Test
+    fun `provider health is available through Streamable HTTP without provider secrets`() = runBlocking {
+        val bearer = "sphinx-health-tool-" + "t".repeat(40)
+        val providerSecret = "cookie-value-must-not-leak"
+        val registry = ProviderNeutralMcpServerFactory(
+            providerModules = listOf(
+                object : McpProviderModule {
+                    override val providerId = "slack"
+
+                    override fun diagnostics(): McpProviderDiagnostics {
+                        throw IllegalStateException("cookie=$providerSecret")
+                    }
+
+                    override fun registerTools(server: Server) = Unit
+                },
+            ),
+        )
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0),
+            tokenProvider = { bearer },
+            providerLifecycle = registry,
+            serverFactory = registry::create,
+        )
+        val httpClient = HttpClient(CIO)
+
+        try {
+            val diagnostics = host.start()
+            assertEquals(McpProviderState.DEGRADED, diagnostics.providers.single().state)
+            val client = httpClient.mcpStreamableHttp(
+                url = requireNotNull(diagnostics.endpointUrl),
+                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $bearer") },
+            )
+            try {
+                val tools = client.listTools()
+                assertEquals(listOf("sphinx_providers_health"), tools.tools.map { it.name })
+                val response = client.callTool(name = "sphinx_providers_health", arguments = emptyMap())
+                val report = assertIs<TextContent>(response.content.single()).text
+                assertEquals("slack\\tDEGRADED\\tIllegalStateException", report)
+                assertFalse(report.contains(providerSecret))
+            } finally {
+                (client.transport as StreamableHttpClientTransport).terminateSession()
+                client.close()
+            }
+        } finally {
+            httpClient.close()
+            host.close()
+        }
+    }
+
+    @Test
     fun `missing or weak bearer secret fails closed before binding`() = runBlocking {
         val missing = LocalMcpHost(
             config = McpHostConfig(port = 0),
