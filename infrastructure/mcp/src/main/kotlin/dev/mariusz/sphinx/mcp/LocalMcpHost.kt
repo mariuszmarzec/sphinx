@@ -155,18 +155,43 @@ class LocalMcpHost(
             ) {
                 configureMcpRoutes()
             }
-            newEngine.start(wait = false)
             engine = newEngine
+            newEngine.start(wait = false)
             boundPort = newEngine.engine.resolvedConnectors().single().port
             startedAtEpochMillis.set(System.currentTimeMillis())
             state.set(McpHostState.RUNNING)
             startSessionCleanup()
             diagnostics()
         } catch (error: CancellationException) {
+            engine?.let {
+                try {
+                    it.stop(
+                        gracePeriodMillis = config.shutdownGracePeriodMillis,
+                        timeoutMillis = config.shutdownTimeoutMillis,
+                    )
+                } catch (_: Exception) {
+                    // Preserve the original cancellation.
+                }
+            }
+            engine = null
+            boundPort = null
+            clearTokenBytes()
             state.set(McpHostState.FAILED)
             lastFailureCode.set("STARTUP_CANCELLED")
             throw error
         } catch (error: Exception) {
+            engine?.let {
+                try {
+                    it.stop(
+                        gracePeriodMillis = config.shutdownGracePeriodMillis,
+                        timeoutMillis = config.shutdownTimeoutMillis,
+                    )
+                } catch (_: Exception) {
+                    // Keep startup failure diagnostics stable and secret-free.
+                }
+            }
+            engine = null
+            boundPort = null
             state.set(McpHostState.FAILED)
             lastFailureCode.set(safeFailureCode(error))
             clearTokenBytes()
