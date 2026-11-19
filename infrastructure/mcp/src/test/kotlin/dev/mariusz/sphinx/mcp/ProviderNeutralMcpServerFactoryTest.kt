@@ -73,6 +73,29 @@ class ProviderNeutralMcpServerFactoryTest {
     }
 
     @Test
+    fun `tool registration failure is isolated and does not leak partial tools`() = runBlocking {
+        val events = mutableListOf<String>()
+        val broken = TestProviderModule(
+            providerId = "broken",
+            events = events,
+            registerFailure = IllegalStateException("token=registration-secret"),
+        )
+        val healthy = TestProviderModule("healthy", events)
+        val factory = ProviderNeutralMcpServerFactory(providerModules = listOf(broken, healthy))
+
+        factory.start()
+        val server = factory.create()
+
+        assertEquals(setOf("healthy-health"), server.tools.keys)
+        val statuses = factory.diagnostics().associateBy { it.providerId }
+        assertEquals(McpProviderState.DEGRADED, statuses.getValue("broken").state)
+        assertEquals("IllegalStateException", statuses.getValue("broken").lastFailureCode)
+        assertEquals(McpProviderState.READY, statuses.getValue("healthy").state)
+        assertFalse(statuses.toString().contains("registration-secret"))
+        factory.stop()
+    }
+
+    @Test
     fun `provider health can report degraded without leaking arbitrary messages`() = runBlocking {
         val events = mutableListOf<String>()
         val secret = "session-cookie-should-never-appear"
@@ -160,6 +183,7 @@ class ProviderNeutralMcpServerFactoryTest {
         private val events: MutableList<String>,
         private val startFailure: Exception? = null,
         private val stopFailure: Exception? = null,
+        private val registerFailure: Exception? = null,
         private val health: (() -> McpProviderDiagnostics)? = null,
     ) : McpProviderModule {
         override suspend fun start() {
@@ -183,6 +207,7 @@ class ProviderNeutralMcpServerFactoryTest {
             ) {
                 CallToolResult(content = listOf(TextContent("ok")))
             }
+            registerFailure?.let { throw it }
         }
     }
 }
