@@ -85,6 +85,7 @@ class LocalMcpHostTest {
         assertEquals(McpHostState.FAILED, missing.diagnostics().state)
         assertNull(missing.diagnostics().port)
         assertFalse(missingError.message.orEmpty().contains("null"))
+        missing.close()
 
         val weakSecret = "too-short-secret"
         val weak = LocalMcpHost(
@@ -96,6 +97,7 @@ class LocalMcpHostTest {
         assertEquals(McpHostState.FAILED, weak.diagnostics().state)
         assertNull(weak.diagnostics().port)
         assertFalse(weakError.message.orEmpty().contains(weakSecret))
+        weak.close()
     }
 
     @Test
@@ -148,7 +150,7 @@ class LocalMcpHostTest {
             assertEquals(HttpStatusCode.Forbidden, hostileHost.status)
         } finally {
             httpClient.close()
-            host.stop()
+            host.close()
         }
     }
 
@@ -172,7 +174,7 @@ class LocalMcpHostTest {
             assertFalse(response.bodyAsText().contains(secret))
         } finally {
             client.close()
-            host.stop()
+            host.close()
         }
     }
 
