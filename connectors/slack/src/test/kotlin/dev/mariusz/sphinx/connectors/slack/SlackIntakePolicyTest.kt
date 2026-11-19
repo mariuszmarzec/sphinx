@@ -48,14 +48,12 @@ class SlackIntakePolicyTest {
 
     @Test
     fun `FYI and no action @here broadcasts are excluded from personal actions`() {
-        assertNull(
-            policy.classifyForPersonalRead(
-                message(
-                    hasHereMention = true,
-                    text = "@here FYI, for visibility only. No action required.",
-                ),
-            ),
+        val broadcast = message(
+            hasHereMention = true,
+            text = "@here FYI, for visibility only. No action required.",
         )
+        assertEquals(SlackTriggerType.HERE_MENTION, policy.classify(broadcast))
+        assertNull(policy.classifyForPersonalRead(broadcast))
     }
 
     @Test
