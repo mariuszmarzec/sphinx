@@ -1,10 +1,11 @@
 plugins {
+    id("java-library")
     alias(libs.plugins.kotlin.jvm)
 }
 
 dependencies {
     implementation(platform(libs.ktor.bom))
-    implementation(libs.mcp.kotlin.server)
+    api(libs.mcp.kotlin.server)
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.auth)
     implementation(libs.ktor.server.sse)
