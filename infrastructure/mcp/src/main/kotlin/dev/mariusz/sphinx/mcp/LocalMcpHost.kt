@@ -287,6 +287,7 @@ class LocalMcpHost(
                             }
                         } finally {
                             entry.endRequest()
+                            closeEntry(entry)
                         }
                     }
                 }
@@ -393,8 +394,9 @@ class LocalMcpHost(
             entriesById[id] = entry
         }
         transport.setOnSessionClosed { id ->
+            // The DELETE route closes the owning SDK Server after the transport finishes
+            // handling the request; do not race a concurrent close against handleDeleteRequest.
             entriesById.remove(id, entry)
-            scope.launch { closeEntry(entry) }
         }
         server.onClose {
             entry.sessionId?.let { id -> entriesById.remove(id, entry) }
