@@ -269,6 +269,28 @@ class SlackMessagingConnectorTest {
         )
         assertNull(historyOnly.messages.single().threadContext)
 
+        val configuredButNotRendered = connector(
+            FakeReader(
+                listOf(
+                    message(id = "300.5", conversation = "C-UNRENDERED-THREAD")
+                        .copy(threadRootTs = "300"),
+                ),
+            ),
+            threadContextSupported = true,
+        )
+        val unavailableContext = assertSuccess(
+            configuredButNotRendered.getConversationHistory(
+                ConversationHistoryQuery(
+                    dev.mariusz.sphinx.domain.ScopedConversationReference(
+                        configuredButNotRendered.workspaceReference,
+                        ConversationId("C-UNRENDERED-THREAD"),
+                        ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                ),
+            ),
+        )
+        assertNull(unavailableContext.messages.single().threadContext)
+
         val inspected = connector(
             FakeReader(listOf(message(id = "301", conversation = "C-EMPTY-THREAD"))),
             threadContextSupported = true,
