@@ -74,6 +74,10 @@ class SlackMessagingConnector(
     private val provider = descriptor.provider
     private val workspace = providerWorkspace(descriptor, workspaceName, workspaceUrl)
     private val operator = UserReference(workspace, UserId(currentUserId))
+
+    val providerReference: ProviderReference get() = provider
+    val workspaceReference: WorkspaceReference get() = workspace
+    val operatorReference: UserReference get() = operator
     private val intakePolicy = SlackIntakePolicy(
         SlackIntakeSettings(
             currentUserId = currentUserId,
@@ -104,17 +108,14 @@ class SlackMessagingConnector(
         if (query.providerFilter != null && query.providerFilter != provider.id) {
             return ConnectorResult.Success(MessagePage(messages = emptyList()))
         }
-        if (query.conversationFilter != null && query.conversationFilter.workspace != workspace) {
-            return invalidQuery("CONVERSATION_WORKSPACE_MISMATCH")
-        }
 
         val loaded = loadSnapshots(query.refresh)
             ?: return ConnectorResult.Failure(ConnectorError.ProviderUnavailable("SLACK_READ_UNAVAILABLE"))
         val relevant = loaded.snapshots.mapNotNull { snapshot ->
             val reason = intakePolicy.classify(snapshot) ?: return@mapNotNull null
             if (query.since != null && snapshot.sentAt.isBefore(query.since)) return@mapNotNull null
-            if (query.conversationFilter != null &&
-                snapshot.conversationId != query.conversationFilter.id.value
+            if (query.conversationIdFilter != null &&
+                snapshot.conversationId != query.conversationIdFilter.value
             ) return@mapNotNull null
             if (query.conversationKindFilter != null &&
                 snapshot.conversationKind != query.conversationKindFilter
@@ -370,7 +371,7 @@ class SlackMessagingConnector(
         query.workspace.id.value,
         query.providerFilter?.value.orEmpty(),
         query.since?.toString().orEmpty(),
-        query.conversationFilter?.id?.value.orEmpty(),
+        query.conversationIdFilter?.value.orEmpty(),
         query.conversationKindFilter?.name.orEmpty(),
         operator.id.value,
     ).joinToString("|")
