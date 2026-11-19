@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slack real-sidebar navigation fixture</title>
+</head>
+<body>
+  <nav aria-label="Conversations">
+    <div data-qa="channel-sidebar-channel"
+         data-qa-channel-sidebar-channel-id="CMOCK123"
+         data-qa-channel-sidebar-channel-type="channel"
+         data-route="#/client/TMOCK123/CMOCK123">#general</div>
+    <div data-qa="channel-sidebar-channel"
+         data-qa-channel-sidebar-channel-id="DMOCK123"
+         data-qa-channel-sidebar-channel-type="im"
+         data-route="#/client/TMOCK123/DMOCK123">Alex</div>
+    <div data-qa="channel-sidebar-channel"
+         data-qa-channel-sidebar-channel-id="GUNREAD1"
+         data-qa-channel-sidebar-channel-type="mpim"
+         data-route="#/client/TMOCK123/GUNREAD1"
+         aria-label="Unread conversation">
+      unread group <span data-qa="badge">1</span>
+    </div>
+    <div data-qa="channel-sidebar-channel"
+         data-qa-channel-sidebar-channel-id="DOTHER99"
+         data-qa-channel-sidebar-channel-type="im"
+         data-route="#/client/TOTHER999/DOTHER99">wrong workspace</div>
+  </nav>
+
+  <h1 data-sphinx="conversation-title">Conversation</h1>
+  <section>
+    <article data-sphinx="message" data-conversation-id="CMOCK123"
+             data-message-id="1794852000.000100">
+      <div data-sphinx="sender" data-user-id="U-ALICE">
+        <span data-sphinx="sender-name">Alice</span>
+      </div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:00:00Z"></time>
+      <div data-sphinx="message-text">Channel message</div>
+    </article>
+    <article data-sphinx="message" data-conversation-id="DMOCK123"
+             data-message-id="1794852200.000100">
+      <div data-sphinx="sender" data-user-id="U-ALEX">
+        <span data-sphinx="sender-name">Alex</span>
+      </div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:03:20Z"></time>
+      <div data-sphinx="message-text">Direct message</div>
+    </article>
+    <article data-sphinx="message" data-conversation-id="GUNREAD1"
+             data-message-id="1794852300.000100">
+      <div data-sphinx="sender" data-user-id="U-SAM">
+        <span data-sphinx="sender-name">Sam</span>
+      </div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:05:00Z"></time>
+      <div data-sphinx="message-text">Unread group message</div>
+    </article>
+    <article data-sphinx="message" data-conversation-id="DOTHER99"
+             data-message-id="1794852400.000100">
+      <div data-sphinx="sender" data-user-id="U-OTHER">
+        <span data-sphinx="sender-name">Other</span>
+      </div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:06:00Z"></time>
+      <div data-sphinx="message-text">Wrong workspace message</div>
+    </article>
+  </section>
+
+  <script>
+    document.querySelectorAll('[data-qa="channel-sidebar-channel"]').forEach(row => {
+      row.addEventListener("click", () => {
+        window.location.hash = row.getAttribute("data-route");
+        document.querySelector('[data-sphinx="conversation-title"]').textContent = row.textContent.trim();
+      });
+    });
+  </script>
+</body>
+</html>

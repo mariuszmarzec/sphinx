@@ -508,6 +508,45 @@ class PlaywrightSlackDomFixtureTest {
         }
     }
 
+    @Test
+    fun `source clicks real Slack sidebar divs and only reads verified same-workspace routes`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-real-sidebar.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-real-sidebar-navigation-test")
+        val selectors = fixtureSelectors().copy(
+            conversationItems = "[data-qa='channel-sidebar-channel']",
+            conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
+            conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+        )
+        val config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+            workspaceUrl = "https://mock.invalid/client/TMOCK123",
+            selectors = selectors,
+            navigationTimeoutMillis = 500.0,
+        )
+        val source = PlaywrightSlackMessageSource(config)
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertEquals(2, snapshots.size)
+        assertEquals(setOf("CMOCK123", "DMOCK123"), snapshots.map { it.conversationId }.toSet())
+        assertEquals("Channel message", snapshots.single { it.conversationId == "CMOCK123" }.text)
+        assertEquals("Direct message", snapshots.single { it.conversationId == "DMOCK123" }.text)
+        assertFalse(
+            snapshots.any { it.conversationId == "GUNREAD1" },
+            "A sidebar item with an unread/badge marker must not be opened",
+        )
+        assertFalse(
+            snapshots.any { it.conversationId == "DOTHER99" },
+            "A click that lands in a different workspace must not be read",
+        )
+        assertFalse(Files.exists(config.cursorFile), "Read-only navigation must not advance the watcher cursor")
+    }
+
     private fun fixtureConfig(
         fixture: Path,
         pollIntervalMillis: Long,

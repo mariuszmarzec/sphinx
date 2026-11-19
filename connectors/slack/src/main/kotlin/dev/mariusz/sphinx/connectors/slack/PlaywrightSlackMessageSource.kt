@@ -241,39 +241,61 @@ class PlaywrightSlackMessageSource(
             )
         }
 
-        data class ConversationTarget(
-            val id: String,
-            val name: String,
-            val kind: ConversationKind,
-            val url: String,
-        )
-
         val targets = buildList {
             val limit = minOf(navigationCount, config.maxConversationsPerCycle)
             for (index in 0 until limit) {
                 val item = navigation.nth(index)
-                val href = item.getAttribute("href")?.takeIf(String::isNotBlank) ?: continue
-                val resolvedUrl = URI(config.workspaceUrl).resolve(href)
+                val href = item.getAttribute("href")?.takeIf(String::isNotBlank)
                 val id = item.getAttribute(selectors.conversationIdAttribute)
                     ?.takeIf(String::isNotBlank)
-                    ?: resolvedUrl.path.substringAfterLast('/').takeIf(String::isNotBlank)
+                    ?: href?.let { value ->
+                        runCatching {
+                            URI(config.workspaceUrl).resolve(value).path.substringAfterLast('/')
+                                .takeIf(String::isNotBlank)
+                        }.getOrNull()
+                    }
                     ?: continue
-                val kindText = item.getAttribute(selectors.conversationKindAttribute)?.takeIf(String::isNotBlank) ?: continue
+                val kindText = item.getAttribute(selectors.conversationKindAttribute)
+                    ?.takeIf(String::isNotBlank) ?: continue
                 val name = runCatching { item.innerText().trim() }.getOrDefault(id)
                 add(
-                    ConversationTarget(
+                    SlackConversationTarget(
+                        navigationIndex = index,
                         id = id,
                         name = name,
                         kind = parseConversationKind(kindText),
-                        url = resolvedUrl.toString(),
+                        hasHref = href != null,
                     ),
                 )
             }
         }
 
         val collected = ArrayList<SlackMessageSnapshot>()
+        val visitedConversationIds = linkedSetOf<String>()
+        val expectedWorkspaceId = if (config.mockFixturePath == null) {
+            extractSlackWorkspaceId(config.workspaceUrl) ?: extractSlackWorkspaceId(activePage.url())
+        } else {
+            null
+        }
+        val expectedMockWorkspaceId = if (config.mockFixturePath != null) {
+            extractMockWorkspaceId(config.workspaceUrl)
+        } else {
+            null
+        }
+
         for (target in targets.distinctBy { it.id }) {
-            if (config.mockFixturePath == null) activePage.navigate(target.url)
+            val item = findConversationItem(activePage, target, selectors)
+            val navigationSucceeded = when {
+                item == null -> false
+                config.mockFixturePath != null && target.hasHref -> true
+                config.mockFixturePath != null -> expectedMockWorkspaceId?.let {
+                    activateMockFixtureConversation(activePage, item, target, it)
+                } ?: false
+                expectedWorkspaceId == null -> false
+                else -> activateLiveConversation(activePage, item, target, expectedWorkspaceId)
+            }
+            if (!navigationSucceeded) continue
+            visitedConversationIds += target.id
             activePage.setDefaultTimeout(config.navigationTimeoutMillis)
             val allContainers = activePage.locator(selectors.messageContainers)
             val containers = buildList {
@@ -405,7 +427,7 @@ class PlaywrightSlackMessageSource(
         // starts from the same navigation surface.
         if (config.mockFixturePath == null) activePage.navigate(config.workspaceUrl)
         return SlackScanResult(
-            conversationIds = targets.mapTo(linkedSetOf()) { it.id },
+            conversationIds = visitedConversationIds,
             messages = collected,
         )
     }
@@ -498,6 +520,158 @@ class PlaywrightSlackMessageSource(
         context = null
         playwright = null
         page = null
+    }
+
+    private data class SlackConversationTarget(
+        val navigationIndex: Int,
+        val id: String,
+        val name: String,
+        val kind: ConversationKind,
+        val hasHref: Boolean,
+    )
+
+    private fun findConversationItem(
+        page: Page,
+        target: SlackConversationTarget,
+        selectors: SlackDomSelectors,
+    ): Locator? {
+        // Re-select by the stable conversation ID where possible, because Slack
+        // may recycle virtual-list nodes after a route change.
+        val navigation = page.locator(selectors.conversationItems)
+        val id = target.id
+        val index = target.navigationIndex
+        if (id.matches(Regex("^[A-Za-z0-9_-]{1,64}$"))) {
+            val byId = page.locator(
+                selectors.conversationItems + "[" + selectors.conversationIdAttribute + "='" + id + "']",
+            )
+            if (byId.count() > 0) return byId.first()
+        }
+        return if (index < navigation.count()) navigation.nth(index) else null
+    }
+
+    private fun activateMockFixtureConversation(
+        page: Page,
+        item: Locator,
+        target: SlackConversationTarget,
+        expectedWorkspaceId: String,
+    ): Boolean {
+        if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return true
+        if (hasUnreadOrBadgeMarker(item)) return false
+        return runCatching {
+            item.scrollIntoViewIfNeeded()
+            item.click(Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis))
+            val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000).toLong()
+            while (System.nanoTime() < deadline) {
+                if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return@runCatching true
+                page.waitForTimeout(50.0)
+            }
+            false
+        }.getOrDefault(false)
+    }
+
+    private fun activateLiveConversation(
+        page: Page,
+        item: Locator,
+        target: SlackConversationTarget,
+        expectedWorkspaceId: String,
+    ): Boolean {
+        if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) return true
+        if (!target.id.matches(SLACK_CONVERSATION_ID)) return false
+        if (!isSlackPage(page.url())) return false
+        if (hasUnreadOrBadgeMarker(item)) return false
+
+        return runCatching {
+            item.scrollIntoViewIfNeeded()
+            item.click(Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis))
+            val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000).toLong()
+            while (System.nanoTime() < deadline) {
+                if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) {
+                    return@runCatching true
+                }
+                page.waitForTimeout(50.0)
+            }
+            false
+        }.getOrDefault(false)
+    }
+
+    private fun hasUnreadOrBadgeMarker(item: Locator): Boolean = runCatching {
+        item.evaluate(
+            """
+            element => {
+              let current = element;
+              for (let depth = 0; current && depth < 5; depth += 1, current = current.parentElement) {
+                const marker = [
+                  current.getAttribute('aria-label') || '',
+                  current.getAttribute('data-qa') || '',
+                  current.getAttribute('data-testid') || '',
+                  typeof current.className === 'string' ? current.className : ''
+                ].join(' ').toLowerCase();
+                if (/(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/.test(marker)) {
+                  return true;
+                }
+              }
+              return Boolean(element.querySelector(
+                '[data-qa="badge"], [data-testid*="badge" i], [aria-label*="unread" i]'
+              ));
+            }
+            """.trimIndent(),
+        ) as? Boolean ?: true
+    }.getOrDefault(true)
+
+    private fun isMockFixtureRoute(
+        url: String,
+        expectedWorkspaceId: String,
+        expectedConversationId: String,
+    ): Boolean = runCatching {
+        val fragment = URI(url).fragment ?: return false
+        Regex(
+            "^/client/" + Regex.escape(expectedWorkspaceId) + "/" +
+                Regex.escape(expectedConversationId) + "$",
+        ).matches(fragment)
+    }.getOrDefault(false)
+
+    private fun extractMockWorkspaceId(url: String): String? = runCatching {
+        val uri = URI(url)
+        if (uri.scheme != "https" || uri.userInfo != null ||
+            (uri.port != -1 && uri.port != 443)
+        ) return null
+        Regex("^/client/(T[A-Z0-9]{6,30})(?:/.*)?$")
+            .matchEntire(uri.path.orEmpty())
+            ?.groupValues
+            ?.get(1)
+    }.getOrNull()
+
+    private fun extractSlackWorkspaceId(url: String): String? = runCatching {
+        val uri = URI(url)
+        if (uri.scheme != "https" || !isSlackHost(uri.host.orEmpty()) ||
+            uri.userInfo != null || (uri.port != -1 && uri.port != 443)
+        ) return null
+        Regex("^/client/(T[A-Z0-9]{6,30})(?:/.*)?$")
+            .matchEntire(uri.path.orEmpty())
+            ?.groupValues
+            ?.get(1)
+    }.getOrNull()
+
+    private fun currentSlackConversationId(url: String, workspaceId: String): String? = runCatching {
+        val uri = URI(url)
+        if (uri.scheme != "https" || !isSlackHost(uri.host.orEmpty()) ||
+            uri.userInfo != null || (uri.port != -1 && uri.port != 443)
+        ) return null
+        Regex("^/client/" + Regex.escape(workspaceId) + "/([CDG][A-Z0-9]{4,30})(?:/.*)?$")
+            .matchEntire(uri.path.orEmpty())
+            ?.groupValues
+            ?.get(1)
+    }.getOrNull()
+
+    private fun isSlackPage(url: String): Boolean = runCatching {
+        val uri = URI(url)
+        uri.scheme == "https" && isSlackHost(uri.host.orEmpty()) &&
+            uri.userInfo == null && (uri.port == -1 || uri.port == 443)
+    }.getOrDefault(false)
+
+    private fun isSlackHost(host: String): Boolean {
+        val normalized = host.lowercase()
+        return normalized == "slack.com" || normalized.endsWith(".slack.com")
     }
 
     private fun parseConversationKind(value: String): ConversationKind = when (value.lowercase()) {
@@ -618,6 +792,7 @@ class PlaywrightSlackMessageSource(
 
     private companion object {
         val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
+        val SLACK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9]{4,30}$")
         val PROFILE_SCAN_LOCKS = ConcurrentHashMap<Path, Mutex>()
 
         fun sharedScanMutex(profileDirectory: Path): Mutex =

@@ -31,18 +31,17 @@ This document records only structural/accessibility observations. It intentional
 
 ## Not yet established
 
-The current evidence is not sufficient to configure the production watcher completely. Exact selectors/attributes and live behavior for the following still need safe, value-level DOM evidence and isolated tests:
+The current evidence is not sufficient to configure the production watcher completely. Schema v2 has already confirmed message IDs, conversation IDs, timestamp-shaped values and same-workspace permalink paths. The remaining gaps are:
 
-- stable message ID and conversation ID on each message;
-- sender/member ID and display-name element;
-- machine-readable message timestamp and permalink;
-- mention target IDs, including direct mentions and `@here` semantics;
-- attachment identifier/type/name metadata;
-- reaction controls/state;
-- unread/read state and reliable history pagination across route changes;
-- edit/delete behavior and complete thread-pane traversal.
+- the actual value of `data-message-sender` and a stable sender-name element selector;
+- complete mention classification (IDs are present, but v2 did not capture `data-stringify-type`);
+- attachment type/name metadata and a validated runtime selector;
+- reaction identity/count extraction;
+- reliable unread/read-state detection and history pagination across route changes;
+- complete thread-pane reply-to-root mapping and sender/timestamp fields;
+- edit/delete state detection.
 
-The original snapshot schema deliberately omitted arbitrary attribute names and values, so absence of these details from the JSON does **not** prove Slack lacks them. The follow-up inventory schema adds attribute-name discovery and emits only values matching strict Slack ID/timestamp/permalink patterns; it still excludes arbitrary text, form values, credentials and storage. A fresh capture using that schema is required before finalizing the remaining selectors.
+The original snapshot schema deliberately omitted arbitrary attribute names and values, so absence of these details from the JSON does **not** prove Slack lacks them. The follow-up inventory schema adds attribute-name discovery and emits only values matching strict Slack ID/timestamp/permalink patterns; it still excludes arbitrary text, form values, credentials and storage. A fresh schema-v3 capture is required before finalizing the remaining selectors.
 
 ## Verification boundary
 
@@ -74,9 +73,11 @@ These are real Sphinx Lab DOM observations, not a complete live E2E result. Mock
 
 ### Important runtime incompatibilities discovered
 
-The current production reader still expects every navigation item to provide an `href` plus a conversation-kind attribute. The real Slack sidebar items in this archive are non-anchor clickable rows and expose the conversation ID on `data-qa-channel-sidebar-channel-id`. As written, the existing live reader would skip these rows. Navigation needs a click-and-verify-route flow, not URL construction from a missing `href`.
+The original production reader required every navigation item to provide an `href`, so it skipped the observed non-anchor rows. The implementation for issue [#12](https://github.com/mariuszmarzec/sphinx/issues/12) now reads the conversation ID from `data-qa-channel-sidebar-channel-id`, clicks the row, and accepts its contents only after the browser reaches a Slack conversation route with both the expected workspace ID and conversation ID. It does not synthesize a route from an absent `href`.
 
-The current message reader can use the observed message container, timestamp, conversation ID and message-content selectors. It cannot yet be configured safely for sender ID because schema v2 hid the value of `data-message-sender`. Schema v3 adds only this attribute when its value matches the strict `U[A-Z0-9]+` Slack member-ID shape, plus a small allowlist of conversation-kind and stringify-type enum values.
+The reader checks the row and nearby ancestors for unread markers and badge elements before clicking; detection failures are treated as unsafe and skipped. This is conservative protection, not proof that every Slack read-state indicator has been identified. Current conversations can be read without clicking. The live path accepts only HTTPS Slack hosts and Slack-shaped workspace/conversation IDs.
+
+The example config now uses the observed sidebar selectors, `data-msg-ts`, `data-msg-channel-id`, `[data-qa="message_container"]` and `[data-qa="message_content"]`. Other selectors remain placeholders until their exact values are captured and validated.
 
 ### Coverage limitations
 
@@ -102,4 +103,18 @@ Schema v3 extends the **capture utility**, not the uploaded schema-v2 archive:
 - Reaction accessible labels are categorized generically; their original text is still not exported.
 
 **Next evidence step:** run one fresh schema-v3 capture and inspect the actual allowed sender IDs, conversation-kind enum values and newly visible structural tokens. The existing uploaded archive remains historical schema v2 and does not contain sender-ID values.
+
+## Runtime non-anchor sidebar navigation — PR implementation
+
+The Playwright reader now supports the observed sidebar row shape directly:
+
+- `[data-qa="channel-sidebar-channel"]` is the configured navigation selector.
+- `data-qa-channel-sidebar-channel-id` supplies the conversation ID; no `href` is required.
+- `data-qa-channel-sidebar-channel-type` supplies the allowlisted conversation-kind value.
+- The reader clicks a row and waits for a route matching `/client/{expectedWorkspaceId}/{expectedConversationId}` on an HTTPS Slack host before reading message containers.
+- Rows with unread/badge markers are skipped before interaction. If marker inspection fails, the row is skipped.
+- Rows that lead to a different workspace, a different conversation, or no conversation route are not read.
+- A mock-only fixture exercises channel and DM clicks, unread/badge skipping, cross-workspace rejection, and the read-only cursor boundary.
+
+This is selector-backed runtime implementation plus deterministic mock coverage. It does **not** claim a successful live Sphinx Lab navigation/E2E run. The exact sender selector/value and remaining message metadata still require a fresh schema-v3 capture before the complete reader can be considered live-validated.
 
