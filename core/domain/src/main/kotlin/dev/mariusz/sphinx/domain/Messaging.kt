@@ -214,6 +214,7 @@ data class ConversationHistoryQuery(
     val page: MessagePageRequest = MessagePageRequest(limit = 50),
     val direction: PageDirection = PageDirection.OLDER,
     val refresh: Boolean = true,
+    val includeThreadContext: Boolean = true,
 )
 
 enum class DestinationKind {
