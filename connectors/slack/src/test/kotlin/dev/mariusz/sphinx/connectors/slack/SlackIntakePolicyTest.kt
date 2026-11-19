@@ -32,7 +32,7 @@ class SlackIntakePolicyTest {
     fun `here mention is forwarded as candidate for Manul decision`() {
         assertEquals(
             SlackTriggerType.HERE_MENTION,
-            policy.classify(message(hasHereMention = true)),
+            policy.classify(message(hasHereMention = true, text = "@here please review the release plan.")),
         )
     }
 
