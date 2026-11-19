@@ -350,14 +350,14 @@ class SlackMessagingConnectorTest {
             ),
         )
         val connector = connector(source)
-        val ambiguous = assertSuccess(
+        val ambiguous = assertDestinationSuccess(
             connector.resolveDestination(
                 DestinationQuery(connector.workspaceReference, DestinationKind.USER, "Alex"),
             ),
         )
         assertEquals(2, ambiguous.candidates.size)
 
-        val exact = assertSuccess(
+        val exact = assertDestinationSuccess(
             connector.resolveDestination(
                 DestinationQuery(connector.workspaceReference, DestinationKind.USER, "U-ALEX-2"),
             ),
@@ -365,7 +365,7 @@ class SlackMessagingConnectorTest {
         assertEquals(1, exact.candidates.size)
         assertEquals("U-ALEX-2", (exact.candidates.single() as MessagingDestination.User).userId.value)
 
-        val channels = assertSuccess(
+        val channels = assertDestinationSuccess(
             connector.resolveDestination(
                 DestinationQuery(connector.workspaceReference, DestinationKind.CHANNEL, "ops"),
             ),
@@ -534,4 +534,8 @@ class SlackMessagingConnectorTest {
 
     private fun assertSuccess(result: ConnectorResult<dev.mariusz.sphinx.domain.MessagePage>) =
         (assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.MessagePage>>(result)).value
+
+    private fun assertDestinationSuccess(
+        result: ConnectorResult<dev.mariusz.sphinx.domain.DestinationResolution>,
+    ) = (assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.DestinationResolution>>(result)).value
 }
