@@ -26,7 +26,7 @@ class ProviderNeutralMcpServerFactoryTest {
         factory.start()
         val server = factory.create()
 
-        assertEquals(setOf("slack-health", "calendar-health"), server.tools.keys)
+        assertEquals(setOf("sphinx_providers_health", "slack-health", "calendar-health"), server.tools.keys)
         assertEquals(
             listOf(
                 McpProviderDiagnostics("slack", McpProviderState.READY),
@@ -62,7 +62,7 @@ class ProviderNeutralMcpServerFactoryTest {
         assertFalse(factory.diagnostics().toString().contains(secret))
 
         val server = factory.create()
-        assertEquals(setOf("healthy-health"), server.tools.keys)
+        assertEquals(setOf("sphinx_providers_health", "healthy-health"), server.tools.keys)
         factory.stop()
 
         // The failing provider is stopped to clean partial initialization before continuing.
@@ -114,7 +114,7 @@ class ProviderNeutralMcpServerFactoryTest {
         assertEquals(McpProviderState.DEGRADED, status.state)
         assertEquals("IllegalStateException", status.lastFailureCode)
         assertFalse(status.toString().contains(secret))
-        assertTrue(factory.create().tools.isEmpty())
+        assertEquals(setOf("sphinx_providers_health"), factory.create().tools.keys)
         factory.stop()
     }
 
@@ -146,7 +146,7 @@ class ProviderNeutralMcpServerFactoryTest {
         factory.start()
         val server = factory.create()
 
-        assertEquals(setOf("shared-health", "third-health"), server.tools.keys)
+        assertEquals(setOf("sphinx_providers_health", "shared-health", "third-health"), server.tools.keys)
         val statuses = factory.diagnostics().associateBy { it.providerId }
         assertEquals(McpProviderState.READY, statuses.getValue("first").state)
         assertEquals(McpProviderState.DEGRADED, statuses.getValue("second").state)
