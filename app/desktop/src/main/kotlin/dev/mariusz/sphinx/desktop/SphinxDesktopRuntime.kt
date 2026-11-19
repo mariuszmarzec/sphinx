@@ -233,8 +233,15 @@ class SphinxDesktopRuntime private constructor(
             }
             if (configuredIds.isEmpty()) return emptyList()
 
-            val discovered = ServiceLoader.load(McpProviderModule::class.java)
-                .associateBy { it.providerId }
+            val discoveredModules = try {
+                ServiceLoader.load(McpProviderModule::class.java).toList()
+            } catch (_: java.util.ServiceConfigurationError) {
+                return configuredIds.map { providerId -> UnavailableMcpProviderModule(providerId) }
+            }
+            require(discoveredModules.map { it.providerId }.distinct().size == discoveredModules.size) {
+                "Installed MCP provider module IDs must be unique"
+            }
+            val discovered = discoveredModules.associateBy { it.providerId }
             return configuredIds.map { providerId ->
                 discovered[providerId] ?: UnavailableMcpProviderModule(providerId)
             }
