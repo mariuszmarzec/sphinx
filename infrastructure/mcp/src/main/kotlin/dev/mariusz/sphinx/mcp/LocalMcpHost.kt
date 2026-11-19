@@ -169,7 +169,7 @@ class LocalMcpHost(
         } catch (error: Exception) {
             state.set(McpHostState.FAILED)
             lastFailureCode.set(safeFailureCode(error))
-            tokenBytes = null
+            clearTokenBytes()
             throw IllegalStateException("Sphinx local MCP host failed to start (" + safeFailureCode(error) + ")")
         }
     }
@@ -195,7 +195,7 @@ class LocalMcpHost(
         )
         engine = null
         boundPort = null
-        tokenBytes = null
+        clearTokenBytes()
         state.set(McpHostState.STOPPED)
     }
 
@@ -238,8 +238,9 @@ class LocalMcpHost(
 
                     installGetSessionGuard()
                     sse {
-                        val entry = findSession(call) ?: return@sse
-                        entry.touch()
+                        val sessionId = call.request.header(MCP_SESSION_ID_HEADER) ?: return@sse
+                        val entry = entriesById[sessionId] ?: return@sse
+                        if (!entry.touch()) return@sse
                         handleSafely(call) {
                             entry.transport.handleRequest(this, call)
                         }
@@ -251,9 +252,16 @@ class LocalMcpHost(
 
                     delete {
                         val entry = findSession(call) ?: return@delete
-                        entry.touch()
-                        handleSafely(call) {
-                            entry.transport.handleRequest(null, call)
+                        if (!entry.beginRequest()) {
+                            call.respond(HttpStatusCode.NotFound, "MCP session not found")
+                            return@delete
+                        }
+                        try {
+                            handleSafely(call) {
+                                entry.transport.handleRequest(null, call)
+                            }
+                        } finally {
+                            entry.endRequest()
                         }
                     }
                 }
@@ -294,15 +302,28 @@ class LocalMcpHost(
                 call.respond(HttpStatusCode.NotFound, "MCP session not found")
                 return
             }
-            entry.touch()
-            handleSafely(call) { entry.transport.handleRequest(null, call) }
+            if (!entry.beginRequest()) {
+                call.respond(HttpStatusCode.NotFound, "MCP session not found")
+                return
+            }
+            try {
+                handleSafely(call) { entry.transport.handleRequest(null, call) }
+            } finally {
+                entry.endRequest()
+            }
             return
         }
 
         val entry = createSessionEntry(call) ?: return
+        if (!entry.beginRequest()) {
+            closeEntry(entry)
+            call.respond(HttpStatusCode.NotFound, "MCP session initialization was interrupted")
+            return
+        }
         try {
             handleSafely(call) { entry.transport.handleRequest(null, call) }
         } finally {
+            entry.endRequest()
             // A first POST which never initializes an MCP session must not consume a slot.
             if (entry.transport.sessionId == null) closeEntry(entry)
         }
@@ -408,7 +429,7 @@ class LocalMcpHost(
                 delay((config.sessionIdleTimeoutMillis / 4).coerceIn(1_000L, 60_000L))
                 val cutoff = System.nanoTime() - config.sessionIdleTimeoutMillis * 1_000_000L
                 allEntries.toList()
-                    .filter { it.lastTouchedNanos.get() < cutoff }
+                    .filter { it.isIdleBefore(cutoff) }
                     .forEach { closeEntry(it) }
             }
         }
@@ -437,6 +458,11 @@ class LocalMcpHost(
         }
     }
 
+    private fun clearTokenBytes() {
+        tokenBytes?.fill(0)
+        tokenBytes = null
+    }
+
     private fun recordFailure(error: Throwable) {
         lastFailureCode.set(safeFailureCode(error))
     }
@@ -455,6 +481,7 @@ class LocalMcpHost(
     ) {
         private val closed = AtomicBoolean(false)
         private val slotReleased = AtomicBoolean(false)
+        private val activeRequests = AtomicInteger(0)
         val lastTouchedNanos = AtomicLong(System.nanoTime())
         @Volatile var sessionId: String? = null
         @Volatile var session: io.modelcontextprotocol.kotlin.sdk.server.ServerSession? = null
@@ -465,6 +492,24 @@ class LocalMcpHost(
             lastTouchedNanos.set(System.nanoTime())
             return !closed.get()
         }
+
+        fun beginRequest(): Boolean {
+            if (closed.get()) return false
+            activeRequests.incrementAndGet()
+            if (closed.get()) {
+                activeRequests.decrementAndGet()
+                return false
+            }
+            touch()
+            return true
+        }
+
+        fun endRequest() {
+            activeRequests.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+        }
+
+        fun isIdleBefore(cutoffNanos: Long): Boolean =
+            !closed.get() && activeRequests.get() == 0 && lastTouchedNanos.get() < cutoffNanos
 
         fun beginClose(): Boolean = closed.compareAndSet(false, true)
 
