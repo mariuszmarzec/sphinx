@@ -103,7 +103,7 @@ class ProviderNeutralMcpServerFactoryTest {
             providerId = "slack",
             events = events,
             health = {
-                McpProviderDiagnostics("slack", McpProviderState.DEGRADED, "SESSION_EXPIRED")
+                throw IllegalStateException("cookie=$secret")
             },
         )
         val factory = ProviderNeutralMcpServerFactory(providerModules = listOf(provider))
@@ -112,7 +112,7 @@ class ProviderNeutralMcpServerFactoryTest {
         val status = factory.diagnostics().single()
 
         assertEquals(McpProviderState.DEGRADED, status.state)
-        assertEquals("SESSION_EXPIRED", status.lastFailureCode)
+        assertEquals("IllegalStateException", status.lastFailureCode)
         assertFalse(status.toString().contains(secret))
         assertTrue(factory.create().tools.isEmpty())
         factory.stop()
