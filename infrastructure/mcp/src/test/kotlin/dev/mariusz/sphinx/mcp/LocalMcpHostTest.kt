@@ -70,7 +70,7 @@ class LocalMcpHostTest {
             }
         } finally {
             httpClient.close()
-            host.stop()
+            host.close()
         }
     }
 
@@ -187,6 +187,26 @@ class LocalMcpHostTest {
         assertEquals(McpHostState.STOPPED, stopped.state)
         assertNull(stopped.port)
         assertEquals(0, stopped.activeSessions)
+        host.close()
+    }
+
+    @Test
+    fun `host can restart after a graceful stop`() = runBlocking {
+        val host = newHost("sphinx-restart-test-" + "r".repeat(40))
+        try {
+            val firstStart = host.start()
+            assertEquals(McpHostState.RUNNING, firstStart.state)
+            host.stop()
+
+            val secondStart = host.start()
+            assertEquals(McpHostState.RUNNING, secondStart.state)
+            assertNotNull(secondStart.port)
+            assertEquals("127.0.0.1", secondStart.bindAddress)
+            host.stop()
+            assertEquals(McpHostState.STOPPED, host.diagnostics().state)
+        } finally {
+            host.close()
+        }
     }
 
     private fun newHost(secret: String) = LocalMcpHost(
