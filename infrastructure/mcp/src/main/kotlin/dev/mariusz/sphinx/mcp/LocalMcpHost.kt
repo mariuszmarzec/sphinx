@@ -1,0 +1,446 @@
+package dev.mariusz.sphinx.mcp
+
+import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.Application
+import io.ktor.server.application.call
+import io.ktor.server.auth.Authentication
+import io.ktor.server.auth.UserIdPrincipal
+import io.ktor.server.auth.authenticate
+import io.ktor.server.auth.bearer
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.request.header
+import io.ktor.server.response.respond
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.post
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import io.ktor.server.sse.SSE
+import io.ktor.server.sse.sse
+import io.ktor.server.netty.Netty
+import io.ktor.server.netty.NettyApplicationEngine
+import io.modelcontextprotocol.kotlin.sdk.server.DnsRebindingProtection
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.server.StreamableHttpServerTransport
+import io.modelcontextprotocol.kotlin.sdk.types.McpJson
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.runBlocking
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+
+private const val LOOPBACK_BIND_ADDRESS = "127.0.0.1"
+private const val MCP_SESSION_ID_HEADER = "mcp-session-id"
+private const val AUTH_REALM = "Sphinx local MCP"
+
+/** Runtime configuration. The bind address is deliberately not configurable. */
+data class McpHostConfig(
+    val port: Int = 38_765,
+    val endpointPath: String = "/mcp",
+    val maxSessions: Int = 128,
+    val sessionIdleTimeoutMillis: Long = 30 * 60 * 1_000L,
+    val maxRequestBodySize: Long = 1_048_576L,
+    val shutdownGracePeriodMillis: Long = 1_000L,
+    val shutdownTimeoutMillis: Long = 5_000L,
+) {
+    init {
+        require(port in 0..65_535) { "MCP port must be between 0 and 65535" }
+        require(endpointPath.matches(Regex("^/[A-Za-z0-9._/-]*$"))) {
+            "MCP endpoint path must be an absolute, plain path"
+        }
+        require(!endpointPath.contains("..") && !endpointPath.contains("//")) {
+            "MCP endpoint path contains an unsafe segment"
+        }
+        require(maxSessions in 1..2_048) { "MCP maxSessions must be between 1 and 2048" }
+        require(sessionIdleTimeoutMillis in 1_000L..86_400_000L) {
+            "MCP session idle timeout must be between 1 second and 24 hours"
+        }
+        require(maxRequestBodySize in 1_024L..4_194_304L) {
+            "MCP request body limit must be between 1 KiB and 4 MiB"
+        }
+        require(shutdownGracePeriodMillis >= 0 && shutdownTimeoutMillis > 0) {
+            "Invalid MCP shutdown timeouts"
+        }
+    }
+}
+
+enum class McpHostState {
+    STOPPED,
+    STARTING,
+    RUNNING,
+    FAILED,
+}
+
+data class McpHostDiagnostics(
+    val state: McpHostState,
+    val bindAddress: String,
+    val port: Int?,
+    val endpointPath: String,
+    val activeSessions: Int,
+    val maxSessions: Int,
+    val startedAtEpochMillis: Long?,
+    /** Stable exception category only. Exception messages and HTTP headers are never exposed. */
+    val lastFailureCode: String?,
+) {
+    val endpointUrl: String?
+        get() = port?.let { "http://$bindAddress:$it$endpointPath" }
+}
+
+/**
+ * Stateful, loopback-only MCP Streamable HTTP host.
+ *
+ * The bearer secret is requested at start time and never appears in configuration,
+ * diagnostics, exception messages or log output. A new SDK Server instance is created
+ * per MCP session so handlers and notification subscriptions cannot leak between clients.
+ */
+class LocalMcpHost(
+    private val config: McpHostConfig = McpHostConfig(),
+    private val tokenProvider: () -> String? = { System.getenv("SPHINX_MCP_AUTH_TOKEN") },
+    private val serverFactory: () -> Server,
+) : AutoCloseable {
+    private val lifecycleMutex = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val entriesById = ConcurrentHashMap<String, SessionEntry>()
+    private val allEntries = ConcurrentHashMap.newKeySet<SessionEntry>()
+    private val reservedSessionCount = AtomicInteger(0)
+    private val state = AtomicReference(McpHostState.STOPPED)
+    private val lastFailureCode = AtomicReference<String?>(null)
+    private val startedAtEpochMillis = AtomicLong(0L)
+
+    private var engine: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
+    private var boundPort: Int? = null
+    private var cleanupJob: Job? = null
+    @Volatile private var tokenBytes: ByteArray? = null
+
+    suspend fun start(): McpHostDiagnostics = lifecycleMutex.withLock {
+        if (state.get() == McpHostState.RUNNING) return@withLock diagnostics()
+        state.set(McpHostState.STARTING)
+        lastFailureCode.set(null)
+        try {
+            val secret = tokenProvider()
+            require(isStrongLocalSecret(secret)) {
+                "MCP authentication is not configured with a valid local secret"
+            }
+            tokenBytes = requireNotNull(secret).toByteArray(StandardCharsets.UTF_8)
+
+            val newEngine = embeddedServer(
+                factory = Netty,
+                host = LOOPBACK_BIND_ADDRESS,
+                port = config.port,
+            ) {
+                configureMcpRoutes()
+            }
+            newEngine.start(wait = false)
+            engine = newEngine
+            boundPort = newEngine.engine.resolvedConnectors().single().port
+            startedAtEpochMillis.set(System.currentTimeMillis())
+            state.set(McpHostState.RUNNING)
+            startSessionCleanup()
+            diagnostics()
+        } catch (error: CancellationException) {
+            state.set(McpHostState.FAILED)
+            lastFailureCode.set("STARTUP_CANCELLED")
+            throw error
+        } catch (error: Exception) {
+            state.set(McpHostState.FAILED)
+            lastFailureCode.set(safeFailureCode(error))
+            tokenBytes = null
+            throw IllegalStateException("Sphinx local MCP host failed to start (" + safeFailureCode(error) + ")")
+        }
+    }
+
+    fun diagnostics(): McpHostDiagnostics = McpHostDiagnostics(
+        state = state.get(),
+        bindAddress = LOOPBACK_BIND_ADDRESS,
+        port = boundPort,
+        endpointPath = config.endpointPath,
+        activeSessions = reservedSessionCount.get().coerceAtLeast(0),
+        maxSessions = config.maxSessions,
+        startedAtEpochMillis = startedAtEpochMillis.get().takeIf { it > 0L },
+        lastFailureCode = lastFailureCode.get(),
+    )
+
+    suspend fun stop() = lifecycleMutex.withLock {
+        cleanupJob?.cancelAndJoin()
+        cleanupJob = null
+        allEntries.toList().forEach { entry -> closeEntry(entry) }
+        engine?.stop(
+            gracePeriodMillis = config.shutdownGracePeriodMillis,
+            timeoutMillis = config.shutdownTimeoutMillis,
+        )
+        engine = null
+        boundPort = null
+        tokenBytes = null
+        state.set(McpHostState.STOPPED)
+    }
+
+    override fun close() {
+        runBlocking { stop() }
+        scope.cancel()
+    }
+
+    private fun Application.configureMcpRoutes() {
+        install(SSE)
+        install(ContentNegotiation) {
+            json(McpJson)
+        }
+        install(Authentication) {
+            bearer("mcp-local-bearer") {
+                realm = AUTH_REALM
+                authenticate { credential ->
+                    val expected = tokenBytes
+                    val presented = credential.token.toByteArray(StandardCharsets.UTF_8)
+                    if (expected != null && MessageDigest.isEqual(expected, presented)) {
+                        UserIdPrincipal("sphinx-local-client")
+                    } else {
+                        null
+                    }
+                }
+            }
+        }
+
+        routing {
+            authenticate("mcp-local-bearer") {
+                route(config.endpointPath) {
+                    install(DnsRebindingProtection) {
+                        allowedHosts = listOf("127.0.0.1", "localhost", "[::1]")
+                        allowedOrigins = listOf(
+                            "http://127.0.0.1",
+                            "http://localhost",
+                            "http://[::1]",
+                        )
+                    }
+
+                    sse {
+                        val entry = findSession(call) ?: return@sse
+                        entry.touch()
+                        handleSafely(call) {
+                            entry.transport.handleRequest(this, call)
+                        }
+                    }
+
+                    post {
+                        handlePost(call)
+                    }
+
+                    delete {
+                        val entry = findSession(call) ?: return@delete
+                        entry.touch()
+                        handleSafely(call) {
+                            entry.transport.handleRequest(null, call)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun handlePost(call: io.ktor.server.application.ApplicationCall) {
+        val sessionId = call.request.header(MCP_SESSION_ID_HEADER)
+        if (!sessionId.isNullOrBlank()) {
+            val entry = entriesById[sessionId]
+            if (entry == null) {
+                call.respond(HttpStatusCode.NotFound, "MCP session not found")
+                return
+            }
+            entry.touch()
+            handleSafely(call) { entry.transport.handleRequest(null, call) }
+            return
+        }
+
+        val entry = createSessionEntry(call) ?: return
+        try {
+            handleSafely(call) { entry.transport.handleRequest(null, call) }
+        } finally {
+            // A first POST which never initializes an MCP session must not consume a slot.
+            if (entry.transport.sessionId == null) closeEntry(entry)
+        }
+    }
+
+    private suspend fun createSessionEntry(
+        call: io.ktor.server.application.ApplicationCall,
+    ): SessionEntry? {
+        val reserved = reservedSessionCount.incrementAndGet()
+        if (reserved > config.maxSessions) {
+            reservedSessionCount.decrementAndGet()
+            call.respond(HttpStatusCode.ServiceUnavailable, "MCP session capacity reached")
+            return null
+        }
+
+        val transport = StreamableHttpServerTransport(
+            StreamableHttpServerTransport.Configuration(
+                enableJsonResponse = true,
+                maxRequestBodySize = config.maxRequestBodySize,
+            ),
+        )
+        val server = try {
+            serverFactory()
+        } catch (error: CancellationException) {
+            reservedSessionCount.decrementAndGet()
+            throw error
+        } catch (error: Exception) {
+            reservedSessionCount.decrementAndGet()
+            recordFailure(error)
+            call.respond(HttpStatusCode.InternalServerError, "MCP server initialization failed")
+            return null
+        }
+        val entry = SessionEntry(transport, server)
+        entry.onReleased = {
+            entry.sessionId?.let { id -> entriesById.remove(id, entry) }
+            allEntries.remove(entry)
+        }
+        // Install callbacks before creating the SDK session so early close/initialization is observed.
+        transport.setOnSessionInitialized { id ->
+            entry.sessionId = id
+            entry.touch()
+            entriesById[id] = entry
+        }
+        transport.setOnSessionClosed { id ->
+            entriesById.remove(id, entry)
+            scope.launch { closeEntry(entry) }
+        }
+        server.onClose {
+            entry.sessionId?.let { id -> entriesById.remove(id, entry) }
+            entry.releaseSlot()
+        }
+        allEntries.add(entry)
+
+        try {
+            entry.session = server.createSession(transport)
+            return entry
+        } catch (error: CancellationException) {
+            closeEntry(entry)
+            throw error
+        } catch (error: Exception) {
+            recordFailure(error)
+            closeEntry(entry)
+            call.respond(HttpStatusCode.InternalServerError, "MCP session initialization failed")
+            return null
+        }
+    }
+
+    private suspend fun findSession(
+        call: io.ktor.server.application.ApplicationCall,
+    ): SessionEntry? {
+        val sessionId = call.request.header(MCP_SESSION_ID_HEADER)
+        if (sessionId.isNullOrBlank()) {
+            call.respond(HttpStatusCode.BadRequest, "MCP session ID is required")
+            return null
+        }
+        val entry = entriesById[sessionId]
+        if (entry == null) {
+            call.respond(HttpStatusCode.NotFound, "MCP session not found")
+            return null
+        }
+        return entry
+    }
+
+    private suspend fun handleSafely(
+        call: io.ktor.server.application.ApplicationCall,
+        operation: suspend () -> Unit,
+    ) {
+        try {
+            operation()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            recordFailure(error)
+            if (!call.response.isCommitted) {
+                call.respond(HttpStatusCode.InternalServerError, "MCP transport error")
+            }
+        }
+    }
+
+    private fun startSessionCleanup() {
+        cleanupJob = scope.launch {
+            while (isActive) {
+                delay((config.sessionIdleTimeoutMillis / 4).coerceIn(1_000L, 60_000L))
+                val cutoff = System.nanoTime() - config.sessionIdleTimeoutMillis * 1_000_000L
+                allEntries.toList()
+                    .filter { it.lastTouchedNanos.get() < cutoff }
+                    .forEach { closeEntry(it) }
+            }
+        }
+    }
+
+    private suspend fun closeEntry(entry: SessionEntry) {
+        if (!entry.beginClose()) return
+        try {
+            try {
+                entry.server.close()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                recordFailure(error)
+            } finally {
+                try {
+                    entry.transport.close()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    recordFailure(error)
+                }
+            }
+        } finally {
+            entry.releaseSlot()
+        }
+    }
+
+    private fun recordFailure(error: Throwable) {
+        lastFailureCode.set(safeFailureCode(error))
+    }
+
+    private fun isStrongLocalSecret(value: String?): Boolean =
+        value != null &&
+            value.length >= MIN_SECRET_LENGTH &&
+            value.all { it.code in 33..126 }
+
+    private fun safeFailureCode(error: Throwable): String =
+        error::class.simpleName?.takeIf { it.isNotBlank() }?.take(64) ?: "UNKNOWN_ERROR"
+
+    private inner class SessionEntry(
+        val transport: StreamableHttpServerTransport,
+        val server: Server,
+    ) {
+        private val closed = AtomicBoolean(false)
+        private val slotReleased = AtomicBoolean(false)
+        val lastTouchedNanos = AtomicLong(System.nanoTime())
+        @Volatile var sessionId: String? = null
+        @Volatile var session: io.modelcontextprotocol.kotlin.sdk.server.ServerSession? = null
+        @Volatile var onReleased: (() -> Unit)? = null
+
+        fun touch() {
+            lastTouchedNanos.set(System.nanoTime())
+        }
+
+        fun beginClose(): Boolean = closed.compareAndSet(false, true)
+
+        fun releaseSlot() {
+            if (slotReleased.compareAndSet(false, true)) {
+                onReleased?.invoke()
+                reservedSessionCount.decrementAndGet()
+            }
+        }
+    }
+
+    private companion object {
+        const val MIN_SECRET_LENGTH = 32
+    }
+}
