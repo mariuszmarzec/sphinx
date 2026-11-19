@@ -217,7 +217,10 @@ class SlackMessagingConnector(
                     add(UserReference(workspace, UserId(id)))
                 }
             }
-        }.distinctBy { it.id }
+        }.groupBy { it.id }.values.map { references ->
+            references.firstOrNull { !it.displayName.isNullOrBlank() || !it.username.isNullOrBlank() }
+                ?: references.first()
+        }
         val exactId = users.filter { it.id.value == term }
         val matched = if (exactId.isNotEmpty()) exactId else {
             val exactName = users.filter {
@@ -285,6 +288,7 @@ class SlackMessagingConnector(
             )
         }
         val rootId = snapshot.threadRootTs
+            ?: snapshot.messageTs.takeIf { snapshot.threadMessages.isNotEmpty() || snapshot.threadContextText != null }
         return NormalizedMessage(
             reference = MessageReference(conversation, MessageId(snapshot.messageTs)),
             author = author,
@@ -299,7 +303,7 @@ class SlackMessagingConnector(
             readState = MessageReadState.UNKNOWN,
             collectedAt = snapshot.collectedAt,
             operatorRelevance = relevance,
-            threadContextAvailable = threadContextSupported,
+            threadContextAvailable = if (threadContextSupported) true else null,
         )
     }
 
