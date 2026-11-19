@@ -113,7 +113,7 @@ class LocalMcpHostTest {
                 assertEquals(listOf("sphinx_providers_health"), tools.tools.map { it.name })
                 val response = client.callTool(name = "sphinx_providers_health", arguments = emptyMap())
                 val report = assertIs<TextContent>(response.content.single()).text
-                assertEquals("slack\\tDEGRADED\\tIllegalStateException", report)
+                assertEquals("slack\tDEGRADED\tIllegalStateException", report)
                 assertFalse(report.contains(providerSecret))
             } finally {
                 (client.transport as StreamableHttpClientTransport).terminateSession()
