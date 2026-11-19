@@ -351,6 +351,50 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `refresh false reports cached data as stale instead of current`() = runBlocking {
+        val clock = MutableClock(Instant.parse("2026-11-19T10:00:00Z"))
+        val connector = SlackMessagingConnector(
+            source = FakeReader(listOf(message(id = "stale", mentions = setOf("U-OPERATOR")))),
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            maxFreshnessAgeMillis = 1_000,
+            clock = clock,
+        )
+        val fresh = assertSuccess(
+            connector.getRecentMessages(RecentMessagesQuery(workspace = connector.workspaceReference)),
+        )
+        assertEquals(false, fresh.freshness?.stale)
+
+        clock.now = clock.now.plusSeconds(2)
+        val cached = assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(workspace = connector.workspaceReference, refresh = false),
+            ),
+        )
+        assertEquals(true, cached.freshness?.stale)
+    }
+
+    @Test
+    fun `resolver returns empty candidates for no match and typed unavailable on provider failure`() = runBlocking {
+        val source = FakeReader(listOf(message(id = "400", sender = "U-ALEX", senderName = "Alex")))
+        val connector = connector(source)
+        val empty = assertSuccess(
+            connector.resolveDestination(
+                DestinationQuery(connector.workspaceReference, DestinationKind.USER, "Nobody"),
+            ),
+        )
+        assertTrue(empty.candidates.isEmpty())
+
+        source.failure = IllegalStateException("browser session expired")
+        val failed = connector.resolveDestination(
+            DestinationQuery(connector.workspaceReference, DestinationKind.USER, "Alex"),
+        )
+        val error = assertIs<ConnectorResult.Failure>(failed)
+        assertIs<ConnectorError.ProviderUnavailable>(error.error)
+    }
+
+    @Test
     fun `empty recent result remains a successful empty page with freshness metadata`() = runBlocking {
         val connector = connector(FakeReader(emptyList()))
         val page = assertSuccess(
@@ -359,6 +403,14 @@ class SlackMessagingConnectorTest {
         assertTrue(page.messages.isEmpty())
         assertNotNull(page.freshness)
         assertEquals(false, page.freshness?.stale)
+    }
+
+    private class MutableClock(
+        var now: Instant,
+    ) : java.time.Clock() {
+        override fun getZone(): java.time.ZoneId = java.time.ZoneOffset.UTC
+        override fun withZone(zone: java.time.ZoneId): java.time.Clock = this
+        override fun instant(): Instant = now
     }
 
     private fun connector(
