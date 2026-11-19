@@ -208,6 +208,7 @@ class SlackMessagingConnector(
 
     private fun resolveUsers(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
         val users = buildList {
+            add(operator)
             snapshots.forEach { snapshot ->
                 add(
                     UserReference(
