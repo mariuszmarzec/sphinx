@@ -433,6 +433,28 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `degraded Slack session returns a stable disconnected error code`() = runBlocking {
+        val source = FakeReader(emptyList(), failure = IllegalStateException("sensitive browser detail"))
+        val health = dev.mariusz.sphinx.application.ConnectorHealthTracker().apply {
+            scanFailed(IllegalStateException("private session URL must not leak"))
+        }
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            healthTracker = health,
+        )
+
+        val result = connector.getRecentMessages(RecentMessagesQuery(workspace = connector.workspaceReference))
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        val error = assertIs<ConnectorError.Failed>(failure.error)
+        assertEquals("SLACK_DISCONNECTED", error.code)
+        assertTrue(!error.detail.contains("private session URL"))
+        assertTrue(!error.detail.contains("sensitive browser detail"))
+    }
+
+    @Test
     fun `empty recent result remains a successful empty page with freshness metadata`() = runBlocking {
         val connector = connector(FakeReader(emptyList()))
         val page = assertSuccess(
