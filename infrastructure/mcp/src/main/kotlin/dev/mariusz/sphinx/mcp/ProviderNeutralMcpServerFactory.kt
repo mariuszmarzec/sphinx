@@ -204,7 +204,7 @@ class ProviderNeutralMcpServerFactory(
             // Register against a temporary server so a provider throwing halfway through
             // registration cannot leave a partially populated tool set in this session.
             try {
-                val providerServer = newServer()
+                val providerServer = newServer(includeProvidersHealthTool = false)
                 provider.registerTools(providerServer)
                 val conflictingToolNames = providerServer.tools.keys.intersect(server.tools.keys)
                 require(conflictingToolNames.isEmpty()) {
@@ -222,7 +222,7 @@ class ProviderNeutralMcpServerFactory(
         }
     }
 
-    private fun newServer(): Server = Server(
+    private fun newServer(includeProvidersHealthTool: Boolean = true): Server = Server(
         serverInfo = Implementation(
             name = implementationName,
             version = implementationVersion,
@@ -233,16 +233,18 @@ class ProviderNeutralMcpServerFactory(
             ),
         ),
     ).also { server ->
-        server.addTool(
-            name = PROVIDERS_HEALTH_TOOL,
-            description = "Returns safe lifecycle health for configured MCP provider modules",
-            inputSchema = ToolSchema(),
-        ) {
-            val snapshot = diagnostics()
-            val report = snapshot.joinToString(separator = "\\n") { provider ->
-                "${provider.providerId}\\t${provider.state.name}\\t${provider.lastFailureCode ?: "NONE"}"
-            }.ifEmpty { "No MCP providers configured." }
-            CallToolResult(content = listOf(TextContent(report)))
+        if (includeProvidersHealthTool) {
+            server.addTool(
+                name = PROVIDERS_HEALTH_TOOL,
+                description = "Returns safe lifecycle health for configured MCP provider modules",
+                inputSchema = ToolSchema(),
+            ) {
+                val snapshot = diagnostics()
+                val report = snapshot.joinToString(separator = "\\n") { provider ->
+                    "${provider.providerId}\\t${provider.state.name}\\t${provider.lastFailureCode ?: "NONE"}"
+                }.ifEmpty { "No MCP providers configured." }
+                CallToolResult(content = listOf(TextContent(report)))
+            }
         }
     }
 
