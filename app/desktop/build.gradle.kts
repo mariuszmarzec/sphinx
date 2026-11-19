@@ -17,6 +17,8 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     testImplementation(kotlin("test-junit5"))
+    testImplementation(libs.mcp.kotlin.client)
+    testImplementation(libs.ktor.client.cio)
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
 
