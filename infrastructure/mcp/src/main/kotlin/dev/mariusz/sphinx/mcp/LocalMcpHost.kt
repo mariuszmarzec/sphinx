@@ -455,13 +455,13 @@ class LocalMcpHost(
                 val cutoff = System.nanoTime() - config.sessionIdleTimeoutMillis * 1_000_000L
                 allEntries.toList()
                     .filter { it.isIdleBefore(cutoff) }
-                    .forEach { closeEntry(it) }
+                    .forEach { closeEntry(it, onlyIfIdle = true) }
             }
         }
     }
 
-    private suspend fun closeEntry(entry: SessionEntry) {
-        if (!entry.beginClose()) return
+    private suspend fun closeEntry(entry: SessionEntry, onlyIfIdle: Boolean = false) {
+        if (!entry.beginClose(onlyIfIdle)) return
         try {
             try {
                 entry.server.close()
@@ -504,39 +504,41 @@ class LocalMcpHost(
         val transport: StreamableHttpServerTransport,
         val server: Server,
     ) {
-        private val closed = AtomicBoolean(false)
+        private val lifecycleLock = Any()
+        private var closed = false
+        private var activeRequests = 0
         private val slotReleased = AtomicBoolean(false)
-        private val activeRequests = AtomicInteger(0)
         val lastTouchedNanos = AtomicLong(System.nanoTime())
         @Volatile var sessionId: String? = null
         @Volatile var session: io.modelcontextprotocol.kotlin.sdk.server.ServerSession? = null
         @Volatile var onReleased: (() -> Unit)? = null
 
-        fun touch(): Boolean {
-            if (closed.get()) return false
+        fun touch(): Boolean = synchronized(lifecycleLock) {
+            if (closed) return@synchronized false
             lastTouchedNanos.set(System.nanoTime())
-            return !closed.get()
+            true
         }
 
-        fun beginRequest(): Boolean {
-            if (closed.get()) return false
-            activeRequests.incrementAndGet()
-            if (closed.get()) {
-                activeRequests.decrementAndGet()
-                return false
-            }
-            touch()
-            return true
+        fun beginRequest(): Boolean = synchronized(lifecycleLock) {
+            if (closed) return@synchronized false
+            activeRequests += 1
+            lastTouchedNanos.set(System.nanoTime())
+            true
         }
 
-        fun endRequest() {
-            activeRequests.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+        fun endRequest() = synchronized(lifecycleLock) {
+            activeRequests = (activeRequests - 1).coerceAtLeast(0)
         }
 
-        fun isIdleBefore(cutoffNanos: Long): Boolean =
-            !closed.get() && activeRequests.get() == 0 && lastTouchedNanos.get() < cutoffNanos
+        fun isIdleBefore(cutoffNanos: Long): Boolean = synchronized(lifecycleLock) {
+            !closed && activeRequests == 0 && lastTouchedNanos.get() < cutoffNanos
+        }
 
-        fun beginClose(): Boolean = closed.compareAndSet(false, true)
+        fun beginClose(onlyIfIdle: Boolean): Boolean = synchronized(lifecycleLock) {
+            if (closed || (onlyIfIdle && activeRequests > 0)) return@synchronized false
+            closed = true
+            true
+        }
 
         fun releaseSlot() {
             if (slotReleased.compareAndSet(false, true)) {
