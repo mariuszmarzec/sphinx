@@ -8,6 +8,8 @@ import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.MessagePageRequest
+import dev.mariusz.sphinx.domain.MessagingDestination
+import kotlinx.coroutines.runBlocking
 import dev.mariusz.sphinx.domain.PageDirection
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import java.time.Instant
@@ -20,7 +22,7 @@ import kotlin.test.assertTrue
 
 class SlackMessagingConnectorTest {
     @Test
-    fun `recent messages include direct group mention and here candidates but exclude own and ordinary messages`() = runBlockingTest {
+    fun `recent messages include direct group mention and here candidates but exclude own and ordinary messages`() = runBlocking {
         val source = FakeReader(
             listOf(
                 message(id = "100.1", kind = ConversationKind.DIRECT_MESSAGE),
@@ -33,7 +35,7 @@ class SlackMessagingConnectorTest {
         )
         val connector = connector(source)
 
-        val result = assertIs<ConnectorResult.Success<*>>(
+        val page = assertSuccess(
             connector.getRecentMessages(
                 RecentMessagesQuery(
                     workspace = connector.workspaceReference,
@@ -41,7 +43,6 @@ class SlackMessagingConnectorTest {
                 ),
             ),
         )
-        val page = result.value as dev.mariusz.sphinx.domain.MessagePage
 
         assertEquals(listOf("100.4", "100.3", "100.2", "100.1"), page.messages.map { it.reference.id.value })
         assertEquals(
@@ -57,12 +58,12 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `stable cursor excludes newer arrivals and orders equal timestamps by message ID`() = runBlockingTest {
+    fun `stable cursor excludes newer arrivals and orders equal timestamps by message ID`() = runBlocking {
         val source = FakeReader(
             listOf(
-                message(id = "m-a", sentAt = "2026-11-19T10:00:00Z"),
-                message(id = "m-c", sentAt = "2026-11-19T10:00:00Z"),
-                message(id = "m-b", sentAt = "2026-11-19T10:00:00Z"),
+                message(id = "m-a", mentions = setOf("U-OPERATOR"), sentAt = "2026-11-19T10:00:00Z"),
+                message(id = "m-c", mentions = setOf("U-OPERATOR"), sentAt = "2026-11-19T10:00:00Z"),
+                message(id = "m-b", mentions = setOf("U-OPERATOR"), sentAt = "2026-11-19T10:00:00Z"),
             ),
         )
         val connector = connector(source)
@@ -79,6 +80,7 @@ class SlackMessagingConnectorTest {
 
         source.snapshots = source.snapshots + message(
             id = "m-z",
+            mentions = setOf("U-OPERATOR"),
             sentAt = "2026-11-19T10:01:00Z",
         )
         val second = assertSuccess(
@@ -94,7 +96,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `recent filters apply since conversation kind and conversation ID`() = runBlockingTest {
+    fun `recent filters apply since conversation kind and conversation ID`() = runBlocking {
         val source = FakeReader(
             listOf(
                 message(id = "101", conversation = "C-A", kind = ConversationKind.PUBLIC_CHANNEL, mentions = setOf("U-OPERATOR"), sentAt = "2026-11-19T10:00:00Z"),
@@ -118,7 +120,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `unread only returns typed unsupported because validated message unread state is unavailable`() = runBlockingTest {
+    fun `unread only returns typed unsupported because validated message unread state is unavailable`() = runBlocking {
         val connector = connector(FakeReader(listOf(message(id = "100"))))
         val result = connector.getRecentMessages(
             RecentMessagesQuery(
@@ -134,7 +136,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `conversation history returns empty success and paginates roots and replies separately`() = runBlockingTest {
+    fun `conversation history returns empty success and paginates roots and replies separately`() = runBlocking {
         val root = message(
             id = "200",
             conversation = "C-THREAD",
@@ -194,7 +196,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `newer history direction returns oldest page and stable newer cursor`() = runBlockingTest {
+    fun `newer history direction returns oldest page and stable newer cursor`() = runBlocking {
         val connector = connector(
             FakeReader(
                 listOf(
@@ -223,7 +225,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `recipient resolver prefers exact stable IDs and preserves ambiguous display-name candidates`() = runBlockingTest {
+    fun `recipient resolver prefers exact stable IDs and preserves ambiguous display-name candidates`() = runBlocking {
         val source = FakeReader(
             listOf(
                 message(id = "1", sender = "U-ALEX-1", senderName = "Alex"),
@@ -257,7 +259,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `provider read failure is surfaced instead of returning a stale cache as current`() = runBlockingTest {
+    fun `provider read failure is surfaced instead of returning a stale cache as current`() = runBlocking {
         val source = FakeReader(listOf(message(id = "100")))
         val connector = connector(source)
         assertSuccess(
@@ -272,7 +274,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `empty recent result remains a successful empty page with freshness metadata`() = runBlockingTest {
+    fun `empty recent result remains a successful empty page with freshness metadata`() = runBlocking {
         val connector = connector(FakeReader(emptyList()))
         val page = assertSuccess(
             connector.getRecentMessages(RecentMessagesQuery(workspace = connector.workspaceReference)),
