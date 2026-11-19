@@ -10,6 +10,12 @@ import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.manul.ManulPromptAdapter
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
+import dev.mariusz.sphinx.mcp.LocalMcpHost
+import dev.mariusz.sphinx.mcp.McpHostConfig
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +27,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
@@ -33,11 +42,25 @@ class SphinxDesktopRuntime private constructor(
     private val source: PlaywrightSlackMessageSource?,
     private val intakeService: SlackIntakeService?,
     val healthTracker: ConnectorHealthTracker,
+    val mcpHost: LocalMcpHost?,
     val startupMessage: String?,
 ) : AutoCloseable {
     private var collectorJob: Job? = null
+    private var mcpStartJob: Job? = null
 
     fun start() {
+        mcpHost?.let { host ->
+            if (mcpStartJob?.isActive != true && host.diagnostics().state != dev.mariusz.sphinx.mcp.McpHostState.RUNNING) {
+                mcpStartJob = scope.launch {
+                    try {
+                        host.start()
+                    } catch (_: Exception) {
+                        // Failure details are exposed only as the safe MCP host diagnostic category.
+                    }
+                }
+            }
+        }
+
         val activeSource = source ?: return
         val activeService = intakeService ?: return
         if (collectorJob?.isActive == true) return
@@ -47,6 +70,8 @@ class SphinxDesktopRuntime private constructor(
 
     override fun close() {
         collectorJob?.cancel()
+        mcpStartJob?.cancel()
+        mcpHost?.close()
         scope.cancel()
         source?.close()
         healthTracker.markStopped()
@@ -73,6 +98,7 @@ class SphinxDesktopRuntime private constructor(
                     source = null,
                     intakeService = null,
                     healthTracker = healthTracker,
+                    mcpHost = null,
                     startupMessage = "Slack watcher is not configured. Create $configFile using config/sphinx.example.json; no Slack session is started.",
                 )
             }
@@ -83,6 +109,7 @@ class SphinxDesktopRuntime private constructor(
                     defaultProfileDirectory = appDirectory.resolve("slack-browser-profile"),
                 )
                 val root = Json.parseToJsonElement(configFile.toFile().readText()).jsonObject
+                val mcpHost = createMcpHost(root)
                 val manul = root["manul"]?.jsonObject
                 val shellExecutable = manul?.get("shellExecutable")?.jsonPrimitive?.contentOrNull ?: "zsh"
                 val shellCommand = manul?.get("shellCommand")?.jsonPrimitive?.contentOrNull
@@ -126,7 +153,11 @@ class SphinxDesktopRuntime private constructor(
                     source = source,
                     intakeService = service,
                     healthTracker = healthTracker,
-                    startupMessage = "Slack Playwright watcher configured.",
+                    mcpHost = mcpHost,
+                    startupMessage = buildString {
+                        append("Slack Playwright watcher configured.")
+                        if (mcpHost != null) append(" Local MCP host is enabled and will bind to 127.0.0.1 when started.")
+                    },
                 )
             } catch (error: Exception) {
                 healthTracker.scanFailed(error)
@@ -139,10 +170,44 @@ class SphinxDesktopRuntime private constructor(
                     source = null,
                     intakeService = null,
                     healthTracker = healthTracker,
+                    mcpHost = null,
                     startupMessage = "Slack watcher configuration failed: ${error.message ?: error::class.simpleName}. No Slack session was started.",
                 )
             }
         }
+
+
+        private fun createMcpHost(root: kotlinx.serialization.json.JsonObject): LocalMcpHost? {
+            val settings = root["mcp"]?.jsonObject ?: return null
+            val enabled = settings["enabled"]?.jsonPrimitive?.booleanOrNull ?: false
+            if (!enabled) return null
+
+            val config = McpHostConfig(
+                port = settings["port"]?.jsonPrimitive?.intOrNull ?: 38_765,
+                endpointPath = settings["endpointPath"]?.jsonPrimitive?.contentOrNull ?: "/mcp",
+                maxSessions = settings["maxSessions"]?.jsonPrimitive?.intOrNull ?: 128,
+                sessionIdleTimeoutMillis = settings["sessionIdleTimeoutMillis"]?.jsonPrimitive?.longOrNull
+                    ?: 30 * 60 * 1_000L,
+                maxRequestBodySize = settings["maxRequestBodySize"]?.jsonPrimitive?.longOrNull ?: 1_048_576L,
+            )
+            return LocalMcpHost(
+                config = config,
+                serverFactory = ::createMcpServer,
+            )
+        }
+
+        /**
+         * Provider-neutral server composition point. Read/list/call tools are registered by
+         * provider adapters in their own implementation issues; the host itself stays generic.
+         */
+        private fun createMcpServer(): Server = Server(
+            serverInfo = Implementation(name = "sphinx", version = "0.1.0"),
+            options = ServerOptions(
+                capabilities = ServerCapabilities(
+                    tools = ServerCapabilities.Tools(),
+                ),
+            ),
+        )
 
         private fun defaultAppDataDirectory(): Path {
             val localAppData = System.getenv("LOCALAPPDATA")
