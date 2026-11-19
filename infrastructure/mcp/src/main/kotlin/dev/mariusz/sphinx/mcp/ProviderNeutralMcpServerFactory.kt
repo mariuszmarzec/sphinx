@@ -9,7 +9,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
 enum class McpProviderState {
     STOPPED,
@@ -19,10 +18,13 @@ enum class McpProviderState {
     FAILED,
 }
 
+/**
+ * Safe, operator-facing provider health. Deliberately has no free-form message, URL,
+ * credentials, session identifiers, payload fragments or request headers.
+ */
 data class McpProviderDiagnostics(
     val providerId: String,
     val state: McpProviderState,
-    /** Exception category only; arbitrary provider messages are not accepted. */
     val lastFailureCode: String? = null,
 ) {
     init {
@@ -51,7 +53,7 @@ interface McpProviderModule {
 
     suspend fun stop() = Unit
 
-    /** Override to expose a safe health state; never include payloads, tokens or exception messages. */
+    /** Override to expose safe operational health. Never include payloads, tokens or exception messages. */
     fun diagnostics(): McpProviderDiagnostics = McpProviderDiagnostics(providerId, McpProviderState.READY)
 
     fun registerTools(server: Server)
@@ -66,10 +68,22 @@ interface McpProviderLifecycle {
     fun diagnostics(): List<McpProviderDiagnostics>
 }
 
+/** Default lifecycle for hosts that do not configure any provider modules. */
+object EmptyMcpProviderLifecycle : McpProviderLifecycle {
+    override suspend fun start() = Unit
+
+    override suspend fun stop() = Unit
+
+    override fun diagnostics(): List<McpProviderDiagnostics> = emptyList()
+}
+
 /**
  * Creates one independent MCP SDK Server per transport session and composes all configured
- * provider modules. Provider resources themselves are started once and shared across sessions.
- * An empty list still exposes tools/list with no messaging operations registered.
+ * provider modules. Provider resources are started once and shared across sessions.
+ *
+ * A provider failure is isolated: the host remains available, other providers may start, and
+ * tools are registered only for modules that are currently READY. This lets diagnostics report
+ * a degraded installation without taking down unrelated connectors.
  */
 class ProviderNeutralMcpServerFactory(
     providerModules: List<McpProviderModule> = emptyList(),
@@ -79,7 +93,7 @@ class ProviderNeutralMcpServerFactory(
     private val providers = providerModules.toList()
     private val lifecycleMutex = Mutex()
     private val startedProviders = mutableListOf<McpProviderModule>()
-    private val lifecycleStates = ConcurrentHashMap<String, McpProviderDiagnostics>()
+    private val lifecycleStates = linkedMapOf<String, McpProviderDiagnostics>()
     private var started = false
 
     init {
@@ -112,15 +126,15 @@ class ProviderNeutralMcpServerFactory(
             } catch (cause: CancellationException) {
                 lifecycleStates[provider.providerId] =
                     McpProviderDiagnostics(provider.providerId, McpProviderState.FAILED, safeFailureCode(cause))
+                stopPartiallyStartedProvider(provider)
                 rollback(startedThisAttempt)
                 throw cause
             } catch (cause: Exception) {
+                // A provider may allocate some resources before reporting startup failure.
+                // Best-effort stop that provider, then continue starting independent providers.
                 lifecycleStates[provider.providerId] =
                     McpProviderDiagnostics(provider.providerId, McpProviderState.FAILED, safeFailureCode(cause))
-                rollback(startedThisAttempt)
-                throw IllegalStateException(
-                    "MCP provider '${provider.providerId}' failed to start (${safeFailureCode(cause)})",
-                )
+                stopPartiallyStartedProvider(provider)
             }
         }
 
@@ -130,40 +144,53 @@ class ProviderNeutralMcpServerFactory(
     }
 
     override suspend fun stop() = lifecycleMutex.withLock {
-        val toStop = startedProviders.toList().asReversed()
-        var failed = false
-        for (provider in toStop) {
-            try {
-                provider.stop()
-                lifecycleStates[provider.providerId] =
-                    McpProviderDiagnostics(provider.providerId, McpProviderState.STOPPED)
-            } catch (cause: CancellationException) {
-                lifecycleStates[provider.providerId] =
-                    McpProviderDiagnostics(provider.providerId, McpProviderState.FAILED, safeFailureCode(cause))
-                failed = true
-                throw cause
-            } catch (cause: Exception) {
-                lifecycleStates[provider.providerId] =
-                    McpProviderDiagnostics(provider.providerId, McpProviderState.FAILED, safeFailureCode(cause))
-                failed = true
+        withContext(NonCancellable) {
+            for (provider in startedProviders.asReversed()) {
+                try {
+                    provider.stop()
+                    lifecycleStates[provider.providerId] =
+                        McpProviderDiagnostics(provider.providerId, McpProviderState.STOPPED)
+                } catch (cause: Exception) {
+                    lifecycleStates[provider.providerId] =
+                        McpProviderDiagnostics(provider.providerId, McpProviderState.FAILED, safeFailureCode(cause))
+                }
             }
+            startedProviders.clear()
+            started = false
         }
-        startedProviders.clear()
-        started = false
-        if (failed) throw IllegalStateException("One or more MCP providers failed to stop")
     }
 
     override fun diagnostics(): List<McpProviderDiagnostics> = providers.map { provider ->
         val lifecycle = lifecycleStates[provider.providerId]
             ?: McpProviderDiagnostics(provider.providerId, McpProviderState.STOPPED)
-        if (lifecycle.state == McpProviderState.READY) {
-            runCatching { provider.diagnostics() }
-                .getOrElse { McpProviderDiagnostics(provider.providerId, McpProviderState.DEGRADED, safeFailureCode(it)) }
-        } else {
+        if (lifecycle.state != McpProviderState.READY) {
             lifecycle
+        } else {
+            runCatching { provider.diagnostics() }
+                .fold(
+                    onSuccess = { reported ->
+                        if (reported.providerId == provider.providerId) {
+                            reported
+                        } else {
+                            McpProviderDiagnostics(
+                                providerId = provider.providerId,
+                                state = McpProviderState.DEGRADED,
+                                lastFailureCode = "INVALID_HEALTH_REPORT",
+                            )
+                        }
+                    },
+                    onFailure = {
+                        McpProviderDiagnostics(
+                            providerId = provider.providerId,
+                            state = McpProviderState.DEGRADED,
+                            lastFailureCode = safeFailureCode(it),
+                        )
+                    },
+                )
         }
     }
 
+    /** Called by LocalMcpHost once per newly initialized transport session. */
     fun create(): Server = Server(
         serverInfo = Implementation(
             name = implementationName,
@@ -175,7 +202,21 @@ class ProviderNeutralMcpServerFactory(
             ),
         ),
     ).also { server ->
-        providers.forEach { provider -> provider.registerTools(server) }
+        val readyProviderIds = diagnostics()
+            .filter { it.state == McpProviderState.READY }
+            .mapTo(hashSetOf()) { it.providerId }
+        providers.filter { it.providerId in readyProviderIds }
+            .forEach { provider -> provider.registerTools(server) }
+    }
+
+    private suspend fun stopPartiallyStartedProvider(provider: McpProviderModule) {
+        withContext(NonCancellable) {
+            try {
+                provider.stop()
+            } catch (_: Exception) {
+                // Preserve the original startup failure category.
+            }
+        }
     }
 
     private suspend fun rollback(startedThisAttempt: List<McpProviderModule>) {
