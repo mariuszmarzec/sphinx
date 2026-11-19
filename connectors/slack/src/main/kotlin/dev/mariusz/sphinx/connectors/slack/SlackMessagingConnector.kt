@@ -115,7 +115,7 @@ class SlackMessagingConnector(
         val loaded = loadSnapshots(query.refresh)
             ?: return ConnectorResult.Failure(ConnectorError.ProviderUnavailable("SLACK_READ_UNAVAILABLE"))
         val relevant = loaded.snapshots.mapNotNull { snapshot ->
-            val reason = intakePolicy.classify(snapshot) ?: return@mapNotNull null
+            val reason = intakePolicy.classifyForPersonalRead(snapshot) ?: return@mapNotNull null
             if (query.since != null && snapshot.sentAt.isBefore(query.since)) return@mapNotNull null
             val conversationIdFilter = query.conversationIdFilter
             if (conversationIdFilter != null &&
