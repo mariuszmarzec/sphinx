@@ -1,10 +1,14 @@
 package dev.mariusz.sphinx.mcp
 
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
+import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.application.install
+import io.ktor.server.application.isHandled
 import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.UserIdPrincipal
 import io.ktor.server.auth.authenticate
@@ -13,11 +17,14 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.request.header
+import io.ktor.server.request.httpMethod
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.server.routing.Route
 import io.ktor.server.sse.SSE
 import io.ktor.server.sse.sse
 import io.ktor.server.netty.Netty
@@ -229,6 +236,7 @@ class LocalMcpHost(
                         )
                     }
 
+                    installGetSessionGuard()
                     sse {
                         val entry = findSession(call) ?: return@sse
                         entry.touch()
@@ -251,6 +259,31 @@ class LocalMcpHost(
                 }
             }
         }
+    }
+
+    /**
+     * SSE sends status and content headers before executing its handler. Validate the
+     * session in the route call pipeline so malformed/unknown GETs still receive 400/404.
+     * This follows the guard used by the official Kotlin SDK Streamable HTTP route.
+     */
+    private fun Route.installGetSessionGuard() {
+        val guard = createRouteScopedPlugin("SphinxMcpGetSessionGuard") {
+            onCall { call ->
+                if (call.request.httpMethod != HttpMethod.Get || call.isHandled) return@onCall
+                val sessionId = call.request.header(MCP_SESSION_ID_HEADER)
+                if (sessionId.isNullOrBlank()) {
+                    call.respond(HttpStatusCode.BadRequest, "MCP session ID is required")
+                    return@onCall
+                }
+                val entry = entriesById[sessionId]
+                if (entry == null || !entry.touch()) {
+                    call.respond(HttpStatusCode.NotFound, "MCP session not found")
+                    return@onCall
+                }
+                call.response.header(MCP_SESSION_ID_HEADER, sessionId)
+            }
+        }
+        install(guard)
     }
 
     private suspend fun handlePost(call: io.ktor.server.application.ApplicationCall) {
@@ -427,8 +460,10 @@ class LocalMcpHost(
         @Volatile var session: io.modelcontextprotocol.kotlin.sdk.server.ServerSession? = null
         @Volatile var onReleased: (() -> Unit)? = null
 
-        fun touch() {
+        fun touch(): Boolean {
+            if (closed.get()) return false
             lastTouchedNanos.set(System.nanoTime())
+            return !closed.get()
         }
 
         fun beginClose(): Boolean = closed.compareAndSet(false, true)
