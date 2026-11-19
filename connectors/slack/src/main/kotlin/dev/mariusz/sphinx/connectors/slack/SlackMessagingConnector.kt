@@ -102,7 +102,8 @@ class SlackMessagingConnector(
             )
         }
         if (query.workspace != workspace) return invalidQuery("WORKSPACE_MISMATCH")
-        if (query.operatorUser != null && query.operatorUser.id != operator.id) {
+        val requestedOperator = query.operatorUser
+        if (requestedOperator != null && requestedOperator.id != operator.id) {
             return invalidQuery("OPERATOR_MISMATCH")
         }
         if (query.providerFilter != null && query.providerFilter != provider.id) {
@@ -114,8 +115,9 @@ class SlackMessagingConnector(
         val relevant = loaded.snapshots.mapNotNull { snapshot ->
             val reason = intakePolicy.classify(snapshot) ?: return@mapNotNull null
             if (query.since != null && snapshot.sentAt.isBefore(query.since)) return@mapNotNull null
-            if (query.conversationIdFilter != null &&
-                snapshot.conversationId != query.conversationIdFilter.value
+            val conversationIdFilter = query.conversationIdFilter
+            if (conversationIdFilter != null &&
+                snapshot.conversationId != conversationIdFilter.value
             ) return@mapNotNull null
             if (query.conversationKindFilter != null &&
                 snapshot.conversationKind != query.conversationKindFilter
