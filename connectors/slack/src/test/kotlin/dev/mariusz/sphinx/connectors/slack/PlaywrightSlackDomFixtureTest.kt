@@ -21,6 +21,30 @@ import kotlin.test.assertTrue
 
 class PlaywrightSlackDomFixtureTest {
     @Test
+    fun `on demand MCP read scans snapshots without advancing the watcher cursor`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-read-only-scan-test")
+        val cursorFile = temporaryDirectory.resolve("cursor.json")
+        val scanResults = mutableListOf<Boolean>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(cursorFile = cursorFile),
+            onScanSucceeded = { cursorPersisted -> scanResults += cursorPersisted },
+        )
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertTrue(snapshots.isNotEmpty())
+        assertEquals(listOf(false), scanResults)
+        assertFalse(Files.exists(cursorFile), "Read-only MCP scans must not create or advance the watch cursor")
+    }
+
+    @Test
     fun `source reports scan lifecycle and cursor persistence`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
