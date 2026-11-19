@@ -209,6 +209,8 @@ class ProviderNeutralMcpServerFactory(
                 if (providerServer.tools.isNotEmpty()) {
                     server.addTools(providerServer.tools.values.toList())
                 }
+            } catch (cause: CancellationException) {
+                throw cause
             } catch (cause: Exception) {
                 lifecycleStates[provider.providerId] =
                     McpProviderDiagnostics(provider.providerId, McpProviderState.DEGRADED, safeFailureCode(cause))
