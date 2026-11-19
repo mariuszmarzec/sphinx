@@ -202,6 +202,10 @@ class ProviderNeutralMcpServerFactory(
             try {
                 val providerServer = newServer()
                 provider.registerTools(providerServer)
+                val conflictingToolNames = providerServer.tools.keys.intersect(server.tools.keys)
+                require(conflictingToolNames.isEmpty()) {
+                    "MCP provider tool names must be unique across configured providers"
+                }
                 if (providerServer.tools.isNotEmpty()) {
                     server.addTools(providerServer.tools.values.toList())
                 }
