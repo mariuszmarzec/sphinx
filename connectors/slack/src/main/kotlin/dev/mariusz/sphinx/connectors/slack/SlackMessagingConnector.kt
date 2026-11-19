@@ -115,7 +115,7 @@ class SlackMessagingConnector(
         }
 
         val loaded = loadSnapshots(query.refresh)
-            ?: return ConnectorResult.Failure(ConnectorError.ProviderUnavailable("SLACK_READ_UNAVAILABLE"))
+            ?: return unavailableReadResult()
         val relevant = loaded.snapshots.mapNotNull { snapshot ->
             val reason = intakePolicy.classifyForPersonalRead(snapshot) ?: return@mapNotNull null
             if (query.since != null && snapshot.sentAt.isBefore(query.since)) return@mapNotNull null
@@ -148,7 +148,7 @@ class SlackMessagingConnector(
         if (query.conversation.workspace.provider.id != provider.id) return invalidQuery("PROVIDER_MISMATCH")
 
         val loaded = loadSnapshots(query.refresh)
-            ?: return ConnectorResult.Failure(ConnectorError.ProviderUnavailable("SLACK_READ_UNAVAILABLE"))
+            ?: return unavailableReadResult()
         val history = loaded.snapshots.asSequence()
             .filter { it.conversationId == query.conversation.id.value }
             .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name, query.includeThreadContext) }
@@ -170,13 +170,27 @@ class SlackMessagingConnector(
         val term = query.searchTerm.trim()
         if (term.isEmpty()) return invalidQuery("EMPTY_SEARCH_TERM")
         val loaded = loadSnapshots(query.refresh)
-            ?: return ConnectorResult.Failure(ConnectorError.ProviderUnavailable("SLACK_READ_UNAVAILABLE"))
+            ?: return unavailableReadResult()
 
         val candidates = when (query.kind) {
             DestinationKind.USER -> resolveUsers(loaded.snapshots, term)
             DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
         }
         return ConnectorResult.Success(DestinationResolution(candidates.take(query.limit)))
+    }
+
+    private fun unavailableReadResult(): ConnectorResult.Failure {
+        return if (healthTracker?.snapshot()?.state?.name == "DEGRADED") {
+            ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "SLACK_DISCONNECTED",
+                    detail = "The Slack browser session is unavailable",
+                    retryable = true,
+                ),
+            )
+        } else {
+            ConnectorResult.Failure(ConnectorError.ProviderUnavailable("SLACK_READ_UNAVAILABLE"))
+        }
     }
 
     private suspend fun loadSnapshots(refresh: Boolean): SnapshotRead? {
