@@ -46,6 +46,8 @@ import dev.mariusz.sphinx.domain.InboxItemId
 import dev.mariusz.sphinx.domain.InboxStatus
 import dev.mariusz.sphinx.security.OutboundDenialNotification
 import dev.mariusz.sphinx.security.OutboundDenialNotificationStore
+import dev.mariusz.sphinx.mcp.LocalMcpHost
+import dev.mariusz.sphinx.mcp.McpHostDiagnostics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.awt.Desktop
@@ -72,7 +74,7 @@ private fun SphinxRoot() {
         onDispose { runtime.close() }
     }
     val inboxService = remember(runtime) { InboxService(runtime.repository) }
-    InboxScreen(inboxService, runtime.startupMessage, runtime.healthTracker, runtime.outboundAuditStore)
+    InboxScreen(inboxService, runtime.startupMessage, runtime.healthTracker, runtime.outboundAuditStore, runtime.mcpHost)
 }
 
 @Composable
@@ -81,6 +83,7 @@ private fun InboxScreen(
     runtimeStatus: String?,
     healthTracker: ConnectorHealthTracker,
     outboundAuditStore: OutboundDenialNotificationStore,
+    mcpHost: LocalMcpHost?,
 ) {
     val scope = rememberCoroutineScope()
     var inboxItems by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
@@ -91,6 +94,7 @@ private fun InboxScreen(
     var healthSnapshot by remember { mutableStateOf(healthTracker.snapshot()) }
     var outboundNotifications by remember { mutableStateOf<List<OutboundDenialNotification>>(emptyList()) }
     var notificationError by remember { mutableStateOf<String?>(null) }
+    var mcpDiagnostics by remember { mutableStateOf<McpHostDiagnostics?>(mcpHost?.diagnostics()) }
 
     suspend fun refresh() {
         runCatching { inboxService.getInboxItems() }
@@ -110,10 +114,11 @@ private fun InboxScreen(
             }
             .onFailure { notificationError = it.message ?: "Could not load outbound notifications." }
         healthSnapshot = healthTracker.snapshot()
+        mcpDiagnostics = mcpHost?.diagnostics()
         loading = false
     }
 
-    LaunchedEffect(inboxService, outboundAuditStore) {
+    LaunchedEffect(inboxService, outboundAuditStore, mcpHost) {
         while (true) {
             refresh()
             delay(2_500)
@@ -146,6 +151,7 @@ private fun InboxScreen(
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             ConnectorHealthLine(snapshot = healthSnapshot, inboxItemCount = inboxItems.size)
+            LocalMcpHostStatusLine(host = mcpHost, diagnostics = mcpDiagnostics)
             OutboundDenialNotificationPanel(
                 notifications = outboundNotifications,
                 errorMessage = notificationError,
@@ -388,6 +394,33 @@ private fun OutboundDenialNotificationPanel(
     }
 }
 
+
+
+@Composable
+private fun LocalMcpHostStatusLine(
+    host: LocalMcpHost?,
+    diagnostics: McpHostDiagnostics?,
+) {
+    val status = when {
+        host == null -> "Local MCP disabled (set mcp.enabled=true to enable)."
+        diagnostics == null -> "Local MCP: starting."
+        else -> buildString {
+            append("Local MCP: ${diagnostics.state.name}")
+            append(" · ${diagnostics.endpointUrl ?: "not listening"}")
+            append(" · sessions ${diagnostics.activeSessions}/${diagnostics.maxSessions}")
+            diagnostics.lastFailureCode?.let { append(" · last failure: $it") }
+        }
+    }
+    Text(
+        status,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (diagnostics?.state == dev.mariusz.sphinx.mcp.McpHostState.FAILED) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+    )
+}
 
 @Composable
 private fun ConnectorHealthLine(
