@@ -38,12 +38,21 @@ class SlackIntakePolicy(
             return SlackTriggerType.USER_MENTION
         }
 
-        // @here is a broadcast, not automatically a personal request. Only likely
-        // action requests are candidates; obvious FYI/announcement messages are ignored.
-        if (settings.includeHereMentions && isActionableHereMention(message)) {
+        // The intake path preserves @here as a candidate for downstream Manul assessment.
+        if (settings.includeHereMentions && message.hasHereMention) {
             return SlackTriggerType.HERE_MENTION
         }
         return null
+    }
+
+    /**
+     * Conservative read-only qualification. The background intake keeps forwarding @here
+     * candidates to Manul; the personal "addressed to me" read omits obvious FYI broadcasts.
+     */
+    fun classifyForPersonalRead(message: SlackMessageSnapshot): SlackTriggerType? {
+        val trigger = classify(message) ?: return null
+        if (trigger == SlackTriggerType.HERE_MENTION && !isActionableHereMention(message)) return null
+        return trigger
     }
 
     private fun isActionableHereMention(message: SlackMessageSnapshot): Boolean {
