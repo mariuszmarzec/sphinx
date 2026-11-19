@@ -136,6 +136,26 @@ class ProviderNeutralMcpServerFactoryTest {
     }
 
     @Test
+    fun `duplicate tool names degrade only the later provider`() = runBlocking {
+        val events = mutableListOf<String>()
+        val first = TestProviderModule("first", events, toolNameOverride = "shared-health")
+        val second = TestProviderModule("second", events, toolNameOverride = "shared-health")
+        val third = TestProviderModule("third", events)
+        val factory = ProviderNeutralMcpServerFactory(providerModules = listOf(first, second, third))
+
+        factory.start()
+        val server = factory.create()
+
+        assertEquals(setOf("shared-health", "third-health"), server.tools.keys)
+        val statuses = factory.diagnostics().associateBy { it.providerId }
+        assertEquals(McpProviderState.READY, statuses.getValue("first").state)
+        assertEquals(McpProviderState.DEGRADED, statuses.getValue("second").state)
+        assertEquals("IllegalArgumentException", statuses.getValue("second").lastFailureCode)
+        assertEquals(McpProviderState.READY, statuses.getValue("third").state)
+        factory.stop()
+    }
+
+    @Test
     fun `provider stop failure does not prevent remaining modules from stopping`() = runBlocking {
         val events = mutableListOf<String>()
         val first = TestProviderModule("first", events, stopFailure = IllegalStateException("secret text"))
@@ -185,6 +205,7 @@ class ProviderNeutralMcpServerFactoryTest {
         private val stopFailure: Exception? = null,
         private val registerFailure: Exception? = null,
         private val health: (() -> McpProviderDiagnostics)? = null,
+        private val toolNameOverride: String? = null,
     ) : McpProviderModule {
         override suspend fun start() {
             events += "start:$providerId"
@@ -201,7 +222,7 @@ class ProviderNeutralMcpServerFactoryTest {
 
         override fun registerTools(server: Server) {
             server.addTool(
-                name = "$providerId-health",
+                name = toolNameOverride ?: "$providerId-health",
                 description = "Test tool registered by $providerId",
                 inputSchema = ToolSchema(),
             ) {
