@@ -29,17 +29,27 @@ class SlackIntakePolicyTest {
     }
 
     @Test
-    fun `here mention is forwarded as candidate for Manul decision`() {
+    fun `here mention remains a candidate for downstream Manul decision`() {
         assertEquals(
             SlackTriggerType.HERE_MENTION,
-            policy.classify(message(hasHereMention = true, text = "@here please review the release plan.")),
+            policy.classify(message(hasHereMention = true)),
+        )
+    }
+
+    @Test
+    fun `actionable here mention is included in personal reads`() {
+        assertEquals(
+            SlackTriggerType.HERE_MENTION,
+            policy.classifyForPersonalRead(
+                message(hasHereMention = true, text = "@here please review the release plan."),
+            ),
         )
     }
 
     @Test
     fun `FYI and no action @here broadcasts are excluded from personal actions`() {
         assertNull(
-            policy.classify(
+            policy.classifyForPersonalRead(
                 message(
                     hasHereMention = true,
                     text = "@here FYI, for visibility only. No action required.",
