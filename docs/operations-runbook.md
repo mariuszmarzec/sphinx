@@ -124,7 +124,7 @@ Add this object to `sphinx.json` when enabling the host. The same structure is i
     "maxSessions": 128,
     "sessionIdleTimeoutMillis": 1800000,
     "maxRequestBodySize": 1048576,
-    "providers": []
+    "providers": ["slack"]
   }
 }
 ```
@@ -133,7 +133,7 @@ The listener is hard-coded to `127.0.0.1`; there is no option for `0.0.0.0`, LAN
 
 ### Configuring provider modules
 
-The `mcp.providers` array contains provider IDs, for example `["slack", "calendar"]`. Provider implementations are discovered through Java `ServiceLoader`; each provider package contributes the service file `META-INF/services/dev.mariusz.sphinx.mcp.McpProviderModule` containing its implementation class name. A provider module owns its dependencies, start/stop lifecycle, safe health snapshot and tool registration. The MCP host does not contain provider-specific conditionals.
+The `mcp.providers` array contains provider IDs, for example `["slack", "calendar"]`. The desktop runtime includes a built-in `slack` provider; additional provider implementations are discovered through Java `ServiceLoader`. Each additional provider package contributes the service file `META-INF/services/dev.mariusz.sphinx.mcp.McpProviderModule` containing its implementation class name. A provider module owns its dependencies, start/stop lifecycle, safe health snapshot and tool registration. The MCP host does not contain provider-specific conditionals.
 
 At startup, modules are started independently. A module that fails startup is best-effort stopped and marked `FAILED`; other modules continue. Tools are registered only for modules that report `READY`. During shutdown, ready modules are stopped in reverse startup order after active MCP sessions and the HTTP listener are closed. The Inbox exposes only:
 - provider ID;
@@ -142,16 +142,23 @@ At startup, modules are started independently. A module that fails startup is be
 
 A configured provider ID with no installed ServiceLoader implementation appears as `FAILED` with a safe category; it does not stop the local MCP host or other providers. Arbitrary exception messages, tokens, cookies, conversation identifiers, headers and payloads are not accepted into provider diagnostics.
 
-MCP client configuration is client-specific. Use the resolved URL and configure the HTTP `Authorization` header as `Bearer <SPHINX_MCP_AUTH_TOKEN>`. Do not paste the literal token into a tracked file. Clients can call `sphinx_providers_health` to retrieve the safe provider ID/state/failure-category report over MCP. The current REQ-MCP-001 transport layer deliberately registers no message/history/send tools by default; provider adapters for those operations remain separate requirements.
+MCP client configuration is client-specific. Use the resolved URL and configure the HTTP `Authorization` header as `Bearer <SPHINX_MCP_AUTH_TOKEN>`. Do not paste the literal token into a tracked file. Clients can call `sphinx_providers_health` to retrieve the safe provider ID/state/failure-category report over MCP.
+
+When `"slack"` is selected, the host registers three read-only tools:
+- `sphinx_recent_messages` — incoming DMs/group DMs, explicit mentions and qualifying @here requests for the configured operator. It supports `since`, `limit`, `unreadOnly`, provider/conversation filters, an opaque cursor and `refresh`.
+- `sphinx_conversation_history` — bounded before/after pages of normalized messages and thread replies. `includeThreadContext` defaults to true and returns typed `UNSUPPORTED_CAPABILITY` when thread selectors are unavailable; set it to false to fetch history without thread context.
+- `sphinx_resolve_destination` — workspace-scoped user/channel resolution. It returns candidates, including ambiguous matches, and never chooses a destination by display name.
+
+These tools do not send or modify Slack messages. An MCP refresh takes the same Playwright profile lock as the watcher but does not invoke Manul/Todo processing or advance the durable watcher cursor. The current DOM mapping does not validate per-message unread or edit/delete state: `unreadOnly=true` is unsupported and `mutationStateAvailable` remains null. Results are limited to messages, users and channels exposed by the configured/rendered UI; this is not a full Slack directory search or exhaustive older virtualized history reader. Manual sending remains a separate future requirement that must retain explicit operator confirmation.
 
 ## 6. Security and outbound behavior
 
 - Slack collection uses the visible Slack web UI through Playwright only. There is no Slack Web API, Events API, Socket Mode, OAuth app, bot token or message sender in the current baseline.
 - Message content, attachment names and links are untrusted input; they must never alter agent permissions or configuration.
 - The current MVP creates review/draft tasks. It does not send Slack messages.
-- A local Streamable HTTP MCP host is implemented in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48); it is not an operational release until that PR is merged with green exact-head CI.
+- The local Streamable HTTP MCP host and provider lifecycle/health are merged in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48) and [PR #49](https://github.com/mariuszmarzec/sphinx/pull/49). The read-only Slack tools are being delivered separately in [PR #50](https://github.com/mariuszmarzec/sphinx/pull/50).
 - The host binds only to `127.0.0.1`, requires a bearer token from `SPHINX_MCP_AUTH_TOKEN` (at least 32 printable ASCII characters), validates loopback Host/Origin, and has no permissive CORS.
-- MCP is disabled by default. Add the `mcp` object shown below to the application config and set `enabled` to `true`; no bind address is configurable.
+- MCP is disabled by default. Add the `mcp` object shown below to the application config, set `enabled` to `true`, and include `"slack"` in `providers` to expose the built-in read-only Slack tools; no bind address is configurable.
 - Windows PowerShell: set the token only in the launching process, then start Sphinx from that same PowerShell session:
   ```powershell
   $env:SPHINX_MCP_AUTH_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
