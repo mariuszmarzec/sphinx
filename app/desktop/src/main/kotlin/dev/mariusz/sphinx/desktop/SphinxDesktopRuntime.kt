@@ -199,17 +199,22 @@ class SphinxDesktopRuntime private constructor(
                     ?: 30 * 60 * 1_000L,
                 maxRequestBodySize = settings["maxRequestBodySize"]?.jsonPrimitive?.longOrNull ?: 1_048_576L,
             )
+            val providerRegistry = ProviderNeutralMcpServerFactory(
+                providerModules = configuredMcpProviders(),
+            )
             return LocalMcpHost(
                 config = config,
-                serverFactory = ::createMcpServer,
+                providerLifecycle = providerRegistry,
+                serverFactory = providerRegistry::create,
             )
         }
 
         /**
-         * Provider-neutral server composition point. Read/list/call tools are registered by
-         * provider adapters in their own implementation issues; the host itself stays generic.
+         * Add configured connector modules here as they become available. The registry handles
+         * their lifecycle and health without provider-specific branching in the MCP host.
+         * Message read/history/send modules remain outside REQ-MCP-001.
          */
-        private fun createMcpServer() = ProviderNeutralMcpServerFactory().create()
+        private fun configuredMcpProviders(): List<dev.mariusz.sphinx.mcp.McpProviderModule> = emptyList()
 
         private fun defaultAppDataDirectory(): Path {
             val localAppData = System.getenv("LOCALAPPDATA")
