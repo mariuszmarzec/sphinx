@@ -2,7 +2,6 @@ package dev.mariusz.sphinx.mcp
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
-import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -39,7 +38,7 @@ class LocalMcpHostTest {
     fun `binds loopback and completes initialize tools list and call over Streamable HTTP`() = runBlocking {
         val secret = "sphinx-test-token-" + "x".repeat(40)
         val host = newHost(secret)
-        val httpClient = HttpClient(CIO) { install(SSE) }
+        val httpClient = HttpClient(CIO)
 
         try {
             val diagnostics = host.start()
