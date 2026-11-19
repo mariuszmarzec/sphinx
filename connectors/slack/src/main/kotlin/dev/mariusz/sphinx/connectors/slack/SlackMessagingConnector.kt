@@ -105,7 +105,9 @@ class SlackMessagingConnector(
         }
         if (query.workspace != workspace) return invalidQuery("WORKSPACE_MISMATCH")
         val requestedOperator = query.operatorUser
-        if (requestedOperator != null && requestedOperator.id != operator.id) {
+        if (requestedOperator != null &&
+            (requestedOperator.workspace != workspace || requestedOperator.id != operator.id)
+        ) {
             return invalidQuery("OPERATOR_MISMATCH")
         }
         if (query.providerFilter != null && query.providerFilter != provider.id) {
@@ -303,7 +305,9 @@ class SlackMessagingConnector(
         }
         val rootId = snapshot.threadRootTs
             ?: snapshot.messageTs.takeIf { snapshot.threadMessages.isNotEmpty() || snapshot.threadContextText != null }
-        val threadContext = if (threadContextSupported && includeThreadContext) {
+        val threadInspectionUnavailable = snapshot.threadRootTs != null &&
+            snapshot.threadMessages.isEmpty() && snapshot.threadContextText.isNullOrBlank()
+        val threadContext = if (threadContextSupported && includeThreadContext && !threadInspectionUnavailable) {
             ThreadContext(
                 replies = snapshot.threadMessages
                     .filterNot { it.messageId == snapshot.messageTs && it.senderId != null }
