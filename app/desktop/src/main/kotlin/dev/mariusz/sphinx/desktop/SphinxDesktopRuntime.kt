@@ -103,13 +103,20 @@ class SphinxDesktopRuntime private constructor(
                 )
             }
 
+            var mcpHost: LocalMcpHost? = null
+            var mcpConfigFailure: String? = null
             return try {
+                val root = Json.parseToJsonElement(configFile.toFile().readText()).jsonObject
+                mcpHost = try {
+                    createMcpHost(root)
+                } catch (error: Exception) {
+                    mcpConfigFailure = error::class.simpleName ?: "INVALID_MCP_CONFIG"
+                    null
+                }
                 val loaded = SlackBrowserConfigLoader.load(
                     file = configFile,
                     defaultProfileDirectory = appDirectory.resolve("slack-browser-profile"),
                 )
-                val root = Json.parseToJsonElement(configFile.toFile().readText()).jsonObject
-                val mcpHost = createMcpHost(root)
                 val manul = root["manul"]?.jsonObject
                 val shellExecutable = manul?.get("shellExecutable")?.jsonPrimitive?.contentOrNull ?: "zsh"
                 val shellCommand = manul?.get("shellCommand")?.jsonPrimitive?.contentOrNull
@@ -157,6 +164,7 @@ class SphinxDesktopRuntime private constructor(
                     startupMessage = buildString {
                         append("Slack Playwright watcher configured.")
                         if (mcpHost != null) append(" Local MCP host is enabled and will bind to 127.0.0.1 when started.")
+                        if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
                     },
                 )
             } catch (error: Exception) {
@@ -170,8 +178,12 @@ class SphinxDesktopRuntime private constructor(
                     source = null,
                     intakeService = null,
                     healthTracker = healthTracker,
-                    mcpHost = null,
-                    startupMessage = "Slack watcher configuration failed: ${error.message ?: error::class.simpleName}. No Slack session was started.",
+                    mcpHost = mcpHost,
+                    startupMessage = buildString {
+                        append("Slack watcher configuration failed: ${error.message ?: error::class.simpleName}. No Slack session was started.")
+                        if (mcpHost != null) append(" Local MCP remains independently enabled on loopback.")
+                        if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
+                    },
                 )
             }
         }
