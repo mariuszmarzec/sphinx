@@ -6,25 +6,55 @@
 </head>
 <body>
   <nav aria-label="Conversations">
-    <div data-qa="channel-sidebar-channel"
-         data-qa-channel-sidebar-channel-id="CMOCK123"
-         data-qa-channel-sidebar-channel-type="channel"
-         data-route="#/client/TMOCK123/CMOCK123">#general</div>
-    <div data-qa="channel-sidebar-channel"
-         data-qa-channel-sidebar-channel-id="DMOCK123"
-         data-qa-channel-sidebar-channel-type="im"
-         data-route="#/client/TMOCK123/DMOCK123">Alex</div>
-    <div data-qa="channel-sidebar-channel"
-         data-qa-channel-sidebar-channel-id="GUNREAD1"
-         data-qa-channel-sidebar-channel-type="mpim"
-         data-route="#/client/TMOCK123/GUNREAD1"
-         aria-label="Unread conversation">
-      unread group <span data-qa="badge">1</span>
+    <div role="treeitem" data-qa="virtual-list-item" id="CMOCK123" data-item-key="CMOCK123">
+      <div data-qa="channel-sidebar-channel"
+           data-qa-channel-sidebar-channel-id="CMOCK123"
+           data-qa-channel-sidebar-channel-type="channel"
+           data-route="#/client/TMOCK123/CMOCK123">#general</div>
     </div>
-    <div data-qa="channel-sidebar-channel"
-         data-qa-channel-sidebar-channel-id="DOTHER99"
-         data-qa-channel-sidebar-channel-type="im"
-         data-route="#/client/TOTHER999/DOTHER99">wrong workspace</div>
+    <div role="treeitem" data-qa="virtual-list-item" id="DMOCK123" data-item-key="DMOCK123">
+      <div data-qa="channel-sidebar-channel"
+           data-qa-channel-sidebar-channel-id="DMOCK123"
+           data-qa-channel-sidebar-channel-type="im"
+           data-route="#/client/TMOCK123/DMOCK123">Alex</div>
+    </div>
+    <div role="treeitem" data-qa="virtual-list-item" id="GUNREAD1"
+         class="p-channel_sidebar__channel--unread" data-item-key="GUNREAD1">
+      <div data-qa="channel-sidebar-channel"
+           data-qa-channel-sidebar-channel-id="GUNREAD1"
+           data-qa-channel-sidebar-channel-type="mpim"
+           data-route="#/client/TMOCK123/GUNREAD1">unread group
+        <span class="p-channel_sidebar__badge">1</span>
+      </div>
+    </div>
+    <div role="treeitem" data-qa="virtual-list-item" id="DUNREAD2" data-item-key="DUNREAD2">
+      <div data-qa="channel-sidebar-channel"
+           data-qa-channel-sidebar-channel-id="DUNREAD2"
+           data-qa-channel-sidebar-channel-type="im"
+           data-route="#/client/TMOCK123/DUNREAD2">unread by child marker
+        <span class="p-channel_sidebar__unread-indicator" aria-hidden="true">•</span>
+      </div>
+    </div>
+    <div role="treeitem" data-qa="virtual-list-item" id="DUNREAD3" data-item-key="DUNREAD3">
+      <div data-qa="channel-sidebar-channel"
+           data-qa-channel-sidebar-channel-id="DUNREAD3"
+           data-qa-channel-sidebar-channel-type="im"
+           data-route="#/client/TMOCK123/DUNREAD3">unread by generic badge
+        <span data-qa="badge">2</span>
+      </div>
+    </div>
+    <div role="treeitem" data-qa="virtual-list-item" id="DOTHER99" data-item-key="DOTHER99">
+      <div data-qa="channel-sidebar-channel"
+           data-qa-channel-sidebar-channel-id="DOTHER99"
+           data-qa-channel-sidebar-channel-type="im"
+           data-route="#/client/TOTHER999/DOTHER99">wrong workspace</div>
+    </div>
+    <div role="treeitem" data-qa="virtual-list-item" id="DMISMATCH" data-item-key="DMISMATCH">
+      <div data-qa="channel-sidebar-channel"
+           data-qa-channel-sidebar-channel-id="DMISMATCH"
+           data-qa-channel-sidebar-channel-type="im"
+           data-route="#/client/TMOCK123/DWRONG99">wrong same-workspace route</div>
+    </div>
   </nav>
 
   <h1 data-sphinx="conversation-title">Conversation</h1>
@@ -47,19 +77,33 @@
     </article>
     <article data-sphinx="message" data-conversation-id="GUNREAD1"
              data-message-id="1794852300.000100">
-      <div data-sphinx="sender" data-user-id="U-SAM">
-        <span data-sphinx="sender-name">Sam</span>
-      </div>
+      <div data-sphinx="sender" data-user-id="U-SAM"><span data-sphinx="sender-name">Sam</span></div>
       <time data-sphinx="timestamp" datetime="2026-11-16T18:05:00Z"></time>
       <div data-sphinx="message-text">Unread group message</div>
     </article>
+    <article data-sphinx="message" data-conversation-id="DUNREAD2"
+             data-message-id="1794852310.000100">
+      <div data-sphinx="sender" data-user-id="U-SAM"><span data-sphinx="sender-name">Sam</span></div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:05:10Z"></time>
+      <div data-sphinx="message-text">Unread by child marker</div>
+    </article>
+    <article data-sphinx="message" data-conversation-id="DUNREAD3"
+             data-message-id="1794852320.000100">
+      <div data-sphinx="sender" data-user-id="U-SAM"><span data-sphinx="sender-name">Sam</span></div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:05:20Z"></time>
+      <div data-sphinx="message-text">Unread by generic badge</div>
+    </article>
     <article data-sphinx="message" data-conversation-id="DOTHER99"
              data-message-id="1794852400.000100">
-      <div data-sphinx="sender" data-user-id="U-OTHER">
-        <span data-sphinx="sender-name">Other</span>
-      </div>
+      <div data-sphinx="sender" data-user-id="U-OTHER"><span data-sphinx="sender-name">Other</span></div>
       <time data-sphinx="timestamp" datetime="2026-11-16T18:06:00Z"></time>
       <div data-sphinx="message-text">Wrong workspace message</div>
+    </article>
+    <article data-sphinx="message" data-conversation-id="DMISMATCH"
+             data-message-id="1794852500.000100">
+      <div data-sphinx="sender" data-user-id="U-OTHER"><span data-sphinx="sender-name">Other</span></div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:07:00Z"></time>
+      <div data-sphinx="message-text">Wrong same-workspace route message</div>
     </article>
   </section>
 
