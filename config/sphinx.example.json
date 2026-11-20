@@ -24,9 +24,9 @@
       "senderName": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
       "senderIdSelector": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
       "senderIdAttribute": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
-      "timestampSelector": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
-      "timestampAttribute": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
-      "permalinkSelector": null,
+      "timestampSelector": "[data-ts]",
+      "timestampAttribute": "data-ts",
+      "permalinkSelector": "a[href*='/archives/']",
       "threadRootAttribute": null,
       "threadContextSelector": null,
       "threadMessageContainers": null,
@@ -38,10 +38,11 @@
       "threadMessageTimestampAttribute": null,
       "threadMessageTextSelector": null,
       "threadMessagePermalinkSelector": null,
-      "mentionTargetSelector": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
-      "mentionTargetAttribute": "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__",
-      "attachmentSelector": null,
-      "attachmentNameSelector": null
+      "mentionTargetSelector": "[data-member-id]",
+      "mentionTargetAttribute": "data-member-id",
+      "attachmentSelector": "[data-file-id]",
+      "attachmentNameSelector": null,
+      "attachmentIdAttribute": "data-file-id"
     }
   },
   "manul": {
