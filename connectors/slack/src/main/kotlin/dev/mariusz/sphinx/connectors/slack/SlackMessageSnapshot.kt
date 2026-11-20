@@ -13,6 +13,7 @@ import java.time.Instant
 data class SlackAttachmentSnapshot(
     val name: String?,
     val url: String,
+    val id: String? = null,
 )
 
 data class SlackThreadMessageSnapshot(
