@@ -35,6 +35,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.ServiceLoader
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class SphinxDesktopRuntime private constructor(
@@ -49,8 +50,10 @@ class SphinxDesktopRuntime private constructor(
 ) : AutoCloseable {
     private var collectorJob: Job? = null
     private var mcpStartJob: Job? = null
+    private val closed = AtomicBoolean(false)
 
     fun start() {
+        check(!closed.get()) { "Sphinx desktop runtime is already closed" }
         mcpHost?.let { host ->
             if (mcpStartJob?.isActive != true && host.diagnostics().state != dev.mariusz.sphinx.mcp.McpHostState.RUNNING) {
                 mcpStartJob = scope.launch {
@@ -71,19 +74,41 @@ class SphinxDesktopRuntime private constructor(
     }
 
     override fun close() {
-        collectorJob?.cancel()
-        mcpStartJob?.cancel()
-        mcpHost?.close()
-        scope.cancel()
-        source?.close()
-        healthTracker.markStopped()
-        repository.close()
-        outboundAuditStore.close()
+        if (!closed.compareAndSet(false, true)) return
+
+        val failures = mutableListOf<Throwable>()
+        fun attempt(action: () -> Unit) {
+            try {
+                action()
+            } catch (error: Throwable) {
+                failures += error
+            }
+        }
+
+        attempt { collectorJob?.cancel() }
+        attempt { mcpStartJob?.cancel() }
+        attempt { mcpHost?.close() }
+        attempt { scope.cancel() }
+        attempt { source?.close() }
+        attempt { healthTracker.markStopped() }
+        attempt { repository.close() }
+        attempt { outboundAuditStore.close() }
+
+        if (failures.isNotEmpty()) {
+            throw IllegalStateException(
+                "Sphinx desktop runtime shutdown completed with ${failures.size} failure(s).",
+                failures.first(),
+            ).also { shutdownError ->
+                failures.drop(1).forEach(shutdownError::addSuppressed)
+            }
+        }
     }
 
     companion object {
-        fun create(): SphinxDesktopRuntime {
-            val appDirectory = defaultAppDataDirectory()
+        fun create(): SphinxDesktopRuntime = create(defaultAppDataDirectory())
+
+        /** Creates a runtime in an explicit application-data directory (also used by isolated lifecycle tests). */
+        internal fun create(appDirectory: Path): SphinxDesktopRuntime {
             Files.createDirectories(appDirectory)
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
             val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
