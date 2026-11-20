@@ -112,9 +112,9 @@ The Playwright reader now supports the observed sidebar row shape directly:
 - `data-qa-channel-sidebar-channel-id` supplies the conversation ID; no `href` is required.
 - `data-qa-channel-sidebar-channel-type` supplies the allowlisted conversation-kind value.
 - The reader clicks a row and waits for a route matching `/client/{expectedWorkspaceId}/{expectedConversationId}` on an HTTPS Slack host before reading message containers.
-- Rows with unread/badge markers are skipped before interaction. If marker inspection fails, the row is skipped.
+- Rows with unread/badge markers are skipped before interaction. Detection checks the row, its ancestors, and descendants inside the observed `[data-qa="virtual-list-item"]` wrapper; it includes class-based unread indicators and generic badge elements. If marker inspection fails, the row is skipped.
 - Rows that lead to a different workspace, a different conversation, or no conversation route are not read.
-- A mock-only fixture exercises channel and DM clicks, unread/badge skipping, cross-workspace rejection, and the read-only cursor boundary.
+- The mock-only fixture exercises channel and DM clicks, wrapper/class/descendant badge detection, cross-workspace and wrong-conversation rejection, and the read-only cursor boundary.
 
 This is selector-backed runtime implementation plus deterministic mock coverage. It does **not** claim a successful live Sphinx Lab navigation/E2E run. The exact sender selector/value and remaining message metadata still require a fresh schema-v3 capture before the complete reader can be considered live-validated.
 
