@@ -71,6 +71,7 @@ object SlackBrowserConfigLoader {
             mentionTargetAttribute = optionalString(selectorsJson, "mentionTargetAttribute"),
             attachmentSelector = optionalString(selectorsJson, "attachmentSelector"),
             attachmentNameSelector = optionalString(selectorsJson, "attachmentNameSelector"),
+            attachmentIdAttribute = optionalString(selectorsJson, "attachmentIdAttribute"),
         )
 
         return LoadedSlackSettings(
