@@ -34,8 +34,8 @@ This document records only structural/accessibility observations. It intentional
 The current evidence is not sufficient to configure the production watcher completely. Schema v2 has already confirmed message IDs, conversation IDs, timestamp-shaped values and same-workspace permalink paths. The remaining gaps are:
 
 - the actual value of `data-message-sender` and a stable sender-name element selector;
-- complete mention classification (IDs are present, but v2 did not capture `data-stringify-type`);
-- attachment type/name metadata and a validated runtime selector;
+- complete mention classification (the runtime collects observed `data-member-id` values, but v2 did not capture `data-stringify-type`);
+- attachment type/name metadata beyond the one observed file ID;
 - reaction identity/count extraction;
 - reliable unread/read-state detection and history pagination across route changes;
 - complete thread-pane reply-to-root mapping and sender/timestamp fields;
@@ -63,10 +63,10 @@ These are real Sphinx Lab DOM observations, not a complete live E2E result. Mock
 | Message conversation ID | `data-msg-channel-id` | Captured channel/DM ID on message containers. |
 | Message content region | `[data-qa="message_content"]` | Confirmed as the content subtree. The inventory does not export its text. |
 | Sender ID | `data-message-sender` | Attribute name observed on author buttons, but its value was intentionally not emitted by schema v2. Do not configure the production sender selector until schema v3 confirms the value is a Slack member ID. |
-| Mention target ID | `data-member-id`, `data-stringify-id` | Safe user IDs emitted for mention-like nodes. Their surrounding `data-stringify-type` enum was not emitted in v2, so mention classification is incomplete. |
-| Message timestamp | `data-ts`, `datetime` | Timestamp-shaped values captured on timestamp/link nodes. |
-| Message permalink | `a[href]` under message content | Sanitized same-workspace archive path captured, e.g. `/archives/{conversationId}/p{timestamp}`; query and fragment are omitted. |
-| Attachment ID | `data-file-id` | One file ID was captured. The attachment URL/name are not part of the sanitized inventory; runtime code may read them from the visible element only after selector validation. |
+| Mention target ID | `[data-member-id]` / `data-member-id` (also `data-stringify-id`) | Safe user IDs emitted for mention-like nodes. The runtime can collect the observed member IDs; surrounding `data-stringify-type` was not emitted in v2, so mention classification remains incomplete. |
+| Message timestamp | `[data-ts]` / `data-ts` | Timestamp-shaped values captured on timestamp/link nodes. Runtime parses the Slack timestamp value from this attribute. |
+| Message permalink | `a[href*='/archives/']` under message content | Sanitized archive path captured, e.g. `/archives/{conversationId}/p{timestamp}`; query and fragment are omitted. Runtime resolves only when conversation ID and timestamp match the visible message. |
+| Attachment ID | `[data-file-id]` / `data-file-id` | One stable file ID was captured in the archive. The example selector can preserve it; the capture does not establish file type, file name selector or a complete attachment schema. |
 | Thread root marker | `[data-qa="message_input"][data-thread-ts]` | Thread composer carries the conversation ID and root timestamp. |
 | Thread reply structure | `[data-qa="reply_container"]` | Observed in thread-panel snapshots, but the complete reply-to-root mapping and sender/timestamp fields are not yet proven. |
 | Reaction state | buttons with `aria-pressed="true"` / `"false"` | State attributes are visible. Emoji names/counts and a dedicated reaction selector are not yet established. |
@@ -103,6 +103,19 @@ Schema v3 extends the **capture utility**, not the uploaded schema-v2 archive:
 - Reaction accessible labels are categorized generically; their original text is still not exported.
 
 **Next evidence step:** run one fresh schema-v3 capture and inspect the actual allowed sender IDs, conversation-kind enum values and newly visible structural tokens. The existing uploaded archive remains historical schema v2 and does not contain sender-ID values.
+
+## Evidence-backed message metadata selectors — current implementation branch
+
+The schema-v2 archive is sufficient to configure a small set of values without inferring sender identity:
+
+- Timestamp: `[data-ts]` / `data-ts`.
+- Permalink: `a[href*='/archives/']`; the runtime resolves the relative path against the currently open Slack page and accepts it only when the archive conversation ID and message timestamp exactly match the visible message.
+- Mention target: `[data-member-id]` / `data-member-id`. This collects the observed stable member IDs but does not infer mention type from unavailable `data-stringify-type` evidence.
+- Attachment: `[data-file-id]` / `data-file-id`; one observed file ID is preserved as provider-neutral `AttachmentMetadata.id`. File type and a stable display-name selector are still unknown.
+
+The example config deliberately leaves sender ID and sender display-name selectors as placeholders. The v2 archive only proves that `data-message-sender` exists; it does not expose its value. A fresh schema-v3 capture is still required before wiring the sender field.
+
+The permalink resolver rejects non-Slack hosts, insecure URLs, unexpected ports, and links whose conversation ID or timestamp differs from the message being read. Mock fixtures retain their synthetic links and are not considered live evidence.
 
 ## Runtime non-anchor sidebar navigation — PR implementation
 
