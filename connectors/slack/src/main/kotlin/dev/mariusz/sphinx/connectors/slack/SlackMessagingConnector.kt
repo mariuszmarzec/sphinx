@@ -3,6 +3,7 @@ package dev.mariusz.sphinx.connectors.slack
 import dev.mariusz.sphinx.application.CapabilityAwareMessagingConnector
 import dev.mariusz.sphinx.application.ConnectorHealthTracker
 import dev.mariusz.sphinx.domain.AttachmentMetadata
+import dev.mariusz.sphinx.domain.AttachmentId
 import dev.mariusz.sphinx.domain.ConnectorCapabilities
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorDescriptor
@@ -313,6 +314,7 @@ class SlackMessagingConnector(
         }
         val attachments = snapshot.attachments.map { attachment ->
             AttachmentMetadata(
+                id = attachment.id?.let(::AttachmentId),
                 fileName = attachment.name,
                 permalink = safeHttpsUrl(attachment.url),
             )

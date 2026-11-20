@@ -148,6 +148,10 @@ class PlaywrightSlackDomFixtureTest {
                 assertEquals(1, attachment.count())
                 assertEquals("https://example.invalid/files/release-plan.pdf", attachment.first().getAttribute("href"))
                 assertEquals("release-plan.pdf", attachment.first().locator(selectors.attachmentNameSelector!!).innerText())
+                assertEquals(
+                    "F-MOCK-RELEASE-PLAN",
+                    attachment.first().getAttribute(selectors.attachmentIdAttribute!!),
+                )
             } finally {
                 browser.close()
             }
@@ -185,6 +189,7 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals(6, snapshots.size)
         val channel = snapshots.single { it.messageTs == "1794852000.000100" }
         assertEquals("U-ALICE", channel.senderId)
+        assertEquals("F-MOCK-RELEASE-PLAN", channel.attachments.single().id)
         assertTrue(channel.text.contains("@here"))
         assertEquals(setOf("U-MARIUSZ"), channel.mentionedUserIds)
         assertEquals(2, channel.threadMessages.size)
@@ -598,5 +603,6 @@ class PlaywrightSlackDomFixtureTest {
         mentionTargetAttribute = "data-user-id",
         attachmentSelector = "[data-sphinx='attachment']",
         attachmentNameSelector = "[data-sphinx='attachment-name']",
+        attachmentIdAttribute = "data-file-id",
     )
 }

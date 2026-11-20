@@ -26,6 +26,13 @@ class SlackBrowserConfigLoaderTest {
         }
     }
 
+    @Test
+    fun `attachment ID selector is loaded from the Slack DOM profile`() {
+        val settings = loadSettings(null)
+        assertEquals("[data-file-id]", settings.browser.selectors.attachmentSelector)
+        assertEquals("data-file-id", settings.browser.selectors.attachmentIdAttribute)
+    }
+
     private fun loadSettings(pollInterval: String?): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
@@ -50,7 +57,9 @@ class SlackBrowserConfigLoaderTest {
                   "timestampSelector": "time",
                   "timestampAttribute": "datetime",
                   "mentionTargetSelector": "[data-mention]",
-                  "mentionTargetAttribute": "data-user-id"
+                  "mentionTargetAttribute": "data-user-id",
+                  "attachmentSelector": "[data-file-id]",
+                  "attachmentIdAttribute": "data-file-id"
                 }
               }
             }

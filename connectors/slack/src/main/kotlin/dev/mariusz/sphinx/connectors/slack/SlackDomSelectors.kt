@@ -31,6 +31,7 @@ data class SlackDomSelectors(
     val mentionTargetAttribute: String? = null,
     val attachmentSelector: String? = null,
     val attachmentNameSelector: String? = null,
+    val attachmentIdAttribute: String? = null,
 ) {
     fun validate() {
         val required = listOf(
@@ -46,6 +47,9 @@ data class SlackDomSelectors(
         }
         require(!mentionTargetSelector.isNullOrBlank() && !mentionTargetAttribute.isNullOrBlank()) {
             "mentionTargetSelector and mentionTargetAttribute are required to detect configured user mentions"
+        }
+        require(attachmentIdAttribute.isNullOrBlank() || !attachmentSelector.isNullOrBlank()) {
+            "attachmentIdAttribute requires an attachmentSelector"
         }
         val threadFields = listOf(
             threadMessageContainers,

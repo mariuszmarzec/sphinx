@@ -333,9 +333,32 @@ class PlaywrightSlackMessageSource(
                 val timestampValue = attribute(message, selectors.timestampSelector, selectors.timestampAttribute)
                     ?: continue
                 val sentAt = parseSlackTimestamp(timestampValue) ?: continue
-                val permalink = selectors.permalinkSelector?.let { href(message, it) }
+                val rawPermalink = selectors.permalinkSelector?.let { href(message, it) }
+                val permalink = if (config.mockFixturePath != null) {
+                    rawPermalink
+                } else {
+                    SlackPermalinkResolver.resolve(
+                        currentPageUrl = activePage.url(),
+                        rawHref = rawPermalink,
+                        expectedConversationId = target.id,
+                        expectedMessageTimestamp = messageId,
+                    )
+                }
                 val threadRoot = selectors.threadRootAttribute?.let { message.getAttribute(it) }
-                val renderedThreadMessages = readThreadMessages(message, selectors)
+                val renderedThreadMessages = readThreadMessages(message, selectors) { replyId, rawHref ->
+                    if (config.mockFixturePath != null) {
+                        rawHref
+                    } else {
+                        replyId?.let {
+                            SlackPermalinkResolver.resolve(
+                                currentPageUrl = activePage.url(),
+                                rawHref = rawHref,
+                                expectedConversationId = target.id,
+                                expectedMessageTimestamp = it,
+                            )
+                        }
+                    }
+                }
                 val threadContext = selectors.threadContextSelector
                     ?.let { innerText(message, it).ifBlank { null } }
                     ?: renderedThreadMessages.takeIf { it.isNotEmpty() }
@@ -736,6 +759,7 @@ class PlaywrightSlackMessageSource(
     private fun readThreadMessages(
         parent: Locator,
         selectors: SlackDomSelectors,
+        resolvePermalink: (messageId: String?, rawHref: String?) -> String?,
     ): List<SlackThreadMessageSnapshot> {
         val containersSelector = selectors.threadMessageContainers ?: return emptyList()
         val messageIdAttribute = selectors.threadMessageIdAttribute ?: return emptyList()
@@ -751,14 +775,16 @@ class PlaywrightSlackMessageSource(
                 val item = containers.nth(index)
                 val text = innerText(item, textSelector)
                 if (text.isBlank()) continue
+                val replyId = item.getAttribute(messageIdAttribute)
+                val rawPermalink = selectors.threadMessagePermalinkSelector?.let { href(item, it) }
                 add(
                     SlackThreadMessageSnapshot(
-                        messageId = item.getAttribute(messageIdAttribute),
+                        messageId = replyId,
                         senderId = attribute(item, senderIdSelector, senderIdAttribute),
                         senderName = innerText(item, senderNameSelector).ifBlank { null },
                         sentAt = attribute(item, timestampSelector, timestampAttribute),
                         text = text,
-                        permalink = selectors.threadMessagePermalinkSelector?.let { href(item, it) },
+                        permalink = resolvePermalink(replyId, rawPermalink),
                         mentionedUserIds = selectorAttributeValues(
                             item,
                             selectors.mentionTargetSelector,
@@ -784,7 +810,9 @@ class PlaywrightSlackMessageSource(
                 val item = locator.nth(index)
                 val url = item.getAttribute("href")?.takeIf(String::isNotBlank) ?: continue
                 val name = nameSelector?.let { innerText(item, it).ifBlank { null } }
-                add(SlackAttachmentSnapshot(name, url))
+                val id = selectors.attachmentIdAttribute
+                    ?.let { item.getAttribute(it)?.takeIf(String::isNotBlank) }
+                add(SlackAttachmentSnapshot(name = name, url = url, id = id))
             }
         }
     }
