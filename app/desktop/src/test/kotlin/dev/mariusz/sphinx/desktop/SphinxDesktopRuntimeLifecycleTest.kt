@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class SphinxDesktopRuntimeLifecycleTest {
@@ -54,6 +55,9 @@ class SphinxDesktopRuntimeLifecycleTest {
         }
 
         assertEquals(ConnectorHealthState.STOPPED, firstRuntime.healthTracker.snapshot().state)
+        assertFailsWith<IllegalStateException>("A closed runtime must not restart") {
+            firstRuntime.start()
+        }
 
         val reopenedRepository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
         try {
