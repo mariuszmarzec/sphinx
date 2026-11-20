@@ -148,6 +148,10 @@ class PlaywrightSlackDomFixtureTest {
                 assertEquals(1, attachment.count())
                 assertEquals("https://example.invalid/files/release-plan.pdf", attachment.first().getAttribute("href"))
                 assertEquals("release-plan.pdf", attachment.first().locator(selectors.attachmentNameSelector!!).innerText())
+                assertEquals(
+                    "F-MOCK-RELEASE-PLAN",
+                    attachment.first().getAttribute(selectors.attachmentIdAttribute!!),
+                )
             } finally {
                 browser.close()
             }
@@ -598,5 +602,6 @@ class PlaywrightSlackDomFixtureTest {
         mentionTargetAttribute = "data-user-id",
         attachmentSelector = "[data-sphinx='attachment']",
         attachmentNameSelector = "[data-sphinx='attachment-name']",
+        attachmentIdAttribute = "data-file-id",
     )
 }
