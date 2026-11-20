@@ -604,8 +604,8 @@ class PlaywrightSlackMessageSource(
                 node.getAttribute('data-testid') || '',
                 node.getAttribute('class') || ''
               ].join(' ').toLowerCase();
-              const unreadMarker = /(^|[\\s_-])unread([\\s_-]|$)|unread[_-](badge|count|indicator)/;
-              const badgeMarker = /(^|[\\s_-])badge([\\s_-]|$)|badge[_-](count|indicator)/;
+              const unreadMarker = /(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/;
+              const badgeMarker = /(^|[\s_-])badge([\s_-]|$)|badge[_-](count|indicator)/;
 
               // Slack's observed virtual-list wrapper groups the clickable row
               // and its unread/badge decorations. Inspect that exact row scope,
