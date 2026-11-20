@@ -52,6 +52,7 @@ class SphinxDesktopRuntime private constructor(
     private var mcpStartJob: Job? = null
     private val closed = AtomicBoolean(false)
 
+    @Synchronized
     fun start() {
         check(!closed.get()) { "Sphinx desktop runtime is already closed" }
         mcpHost?.let { host ->
@@ -73,6 +74,7 @@ class SphinxDesktopRuntime private constructor(
         collectorJob = scope.launch { activeService.collect(activeSource) }
     }
 
+    @Synchronized
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
 
