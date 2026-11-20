@@ -537,12 +537,16 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals("Channel message", snapshots.single { it.conversationId == "CMOCK123" }.text)
         assertEquals("Direct message", snapshots.single { it.conversationId == "DMOCK123" }.text)
         assertFalse(
-            snapshots.any { it.conversationId == "GUNREAD1" },
-            "A sidebar item with an unread/badge marker must not be opened",
+            snapshots.any { it.conversationId in setOf("GUNREAD1", "DUNREAD2", "DUNREAD3") },
+            "Unread markers on the wrapper, descendant classes, or generic badges must prevent navigation",
         )
         assertFalse(
             snapshots.any { it.conversationId == "DOTHER99" },
             "A click that lands in a different workspace must not be read",
+        )
+        assertFalse(
+            snapshots.any { it.conversationId == "DMISMATCH" },
+            "A click that lands on a different conversation in the same workspace must not be read",
         )
         assertFalse(Files.exists(config.cursorFile), "Read-only navigation must not advance the watcher cursor")
     }
