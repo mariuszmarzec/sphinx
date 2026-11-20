@@ -598,21 +598,40 @@ class PlaywrightSlackMessageSource(
         item.evaluate(
             """
             element => {
+              const markerText = node => [
+                node.getAttribute('aria-label') || '',
+                node.getAttribute('data-qa') || '',
+                node.getAttribute('data-testid') || '',
+                node.getAttribute('class') || ''
+              ].join(' ').toLowerCase();
+              const unreadMarker = /(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/;
+              const badgeMarker = /(^|[\s_-])badge([\s_-]|$)|badge[_-](count|indicator)/;
+
+              // Slack's observed virtual-list wrapper groups the clickable row
+              // and its unread/badge decorations. Inspect that exact row scope,
+              // not unrelated neighboring conversations.
+              const row = element.closest('[data-qa="virtual-list-item"]') || element;
+
+              // Unread state can be marked on the row or one of its ancestors.
               let current = element;
-              for (let depth = 0; current && depth < 5; depth += 1, current = current.parentElement) {
-                const marker = [
-                  current.getAttribute('aria-label') || '',
-                  current.getAttribute('data-qa') || '',
-                  current.getAttribute('data-testid') || '',
-                  typeof current.className === 'string' ? current.className : ''
-                ].join(' ').toLowerCase();
-                if (/(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/.test(marker)) {
-                  return true;
-                }
+              for (let depth = 0; current && depth < 6; depth += 1, current = current.parentElement) {
+                if (unreadMarker.test(markerText(current))) return true;
               }
-              return Boolean(element.querySelector(
-                '[data-qa="badge"], [data-testid*="badge" i], [aria-label*="unread" i]'
-              ));
+
+              // Slack may render the indicator as a descendant class rather than
+              // an aria-label/data-qa attribute. Include descendants in the
+              // virtual-list item and fail closed on generic badge decorations.
+              const descendants = [row, ...row.querySelectorAll('*')].slice(0, 250);
+              for (const node of descendants) {
+                if (node !== row) {
+                  const style = getComputedStyle(node);
+                  if (style.display === 'none' || style.visibility === 'hidden' ||
+                      node.getClientRects().length === 0) continue;
+                }
+                const marker = markerText(node);
+                if (unreadMarker.test(marker) || badgeMarker.test(marker)) return true;
+              }
+              return false;
             }
             """.trimIndent(),
         ) as? Boolean ?: true
