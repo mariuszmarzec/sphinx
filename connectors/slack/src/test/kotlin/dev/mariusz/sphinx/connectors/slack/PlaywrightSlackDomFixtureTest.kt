@@ -189,6 +189,7 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals(6, snapshots.size)
         val channel = snapshots.single { it.messageTs == "1794852000.000100" }
         assertEquals("U-ALICE", channel.senderId)
+        assertEquals("F-MOCK-RELEASE-PLAN", channel.attachments.single().id)
         assertTrue(channel.text.contains("@here"))
         assertEquals(setOf("U-MARIUSZ"), channel.mentionedUserIds)
         assertEquals(2, channel.threadMessages.size)
