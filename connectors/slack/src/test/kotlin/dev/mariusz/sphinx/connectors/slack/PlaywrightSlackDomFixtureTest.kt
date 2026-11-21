@@ -559,6 +559,37 @@ class PlaywrightSlackDomFixtureTest {
         assertFalse(Files.exists(config.cursorFile), "Read-only navigation must not advance the watcher cursor")
     }
 
+    @Test
+    fun `source does not navigate even read conversations without preference confirmation`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-real-sidebar.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-navigation-disabled-test")
+        val selectors = fixtureSelectors().copy(
+            conversationItems = "[data-qa='channel-sidebar-channel']",
+            conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
+            conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+            conversationReadStateAttribute = "data-sphinx-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
+        )
+        val config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+            workspaceUrl = "https://mock.invalid/client/TMOCK123",
+            selectors = selectors,
+            leaveUnseenMessagesUnreadPreferenceConfirmed = false,
+        )
+        val source = PlaywrightSlackMessageSource(config)
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertTrue(snapshots.isEmpty(), "Navigation must remain disabled without explicit preference confirmation")
+        assertFalse(Files.exists(config.cursorFile), "A passive MCP read must not advance the watcher cursor")
+    }
+
     private fun fixtureConfig(
         fixture: Path,
         pollIntervalMillis: Long,
