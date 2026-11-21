@@ -602,8 +602,10 @@ class PlaywrightSlackMessageSource(
     ): Boolean {
         if (!target.id.matches(SLACK_CONVERSATION_ID)) return false
         if (!isSlackPage(page.url())) return false
-        if (!mayNavigateToConversation(item, config.selectors)) return false
+        // Reading the already-active conversation does not trigger a navigation
+        // side effect. The guard applies before every actual conversation switch.
         if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) return true
+        if (!mayNavigateToConversation(item, config.selectors)) return false
 
         return runCatching {
             item.scrollIntoViewIfNeeded()
