@@ -51,9 +51,6 @@ tasks.register<JavaExec>("captureSlackUiInventory") {
         project.providers.gradleProperty("slackInventoryMaxConversations").orNull?.let {
             cliArgs += listOf("--max-conversations", it)
         }
-        if (project.providers.gradleProperty("slackInventoryPreview").orNull == "true") {
-            cliArgs += "--preview"
-        }
         setArgs(cliArgs)
     }
 }

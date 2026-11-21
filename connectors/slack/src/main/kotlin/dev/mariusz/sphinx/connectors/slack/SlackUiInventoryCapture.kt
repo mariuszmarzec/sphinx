@@ -620,13 +620,11 @@ object SlackUiInventoryCapture {
         var profileDirectory = dataDirectory.resolve("slack-ui-inventory-profile")
         var outputDirectory = dataDirectory.resolve("slack-ui-inventory")
         var maxConversations = 40
-        var preview = true
         var help = false
         var index = 0
         while (index < args.size) {
             when (val argument = args[index]) {
                 "--help", "-h" -> help = true
-                "--preview" -> preview = true
                 "--workspace-url" -> workspaceUrl = args.getOrNull(++index) ?: error("Missing value for --workspace-url")
                 "--workspace-id" -> workspaceId = args.getOrNull(++index) ?: error("Missing value for --workspace-id")
                 "--profile-dir" -> profileDirectory = Path.of(args.getOrNull(++index) ?: error("Missing value for --profile-dir"))
@@ -643,7 +641,6 @@ object SlackUiInventoryCapture {
             profileDirectory.toAbsolutePath().normalize(),
             outputDirectory.toAbsolutePath().normalize(),
             maxConversations,
-            preview,
             help,
         )
     }
@@ -667,8 +664,9 @@ object SlackUiInventoryCapture {
                 [-PslackInventoryOutput=/path/to/output]
                 [-PslackInventoryProfile=/path/to/dedicated-profile]
                 [-PslackInventoryMaxConversations=40]
-                [-PslackInventoryPreview=true]
 
+            Passive capture is always used. Open the target Slack view manually before CAPTURE;
+            this utility does not click conversation rows or scroll message history.
             Passive capture is always used. Open the target Slack view manually before CAPTURE;
             this utility does not click conversation rows or scroll message history.
             The operator signs in interactively in a dedicated headed Chromium profile.
@@ -684,7 +682,6 @@ object SlackUiInventoryCapture {
         val profileDirectory: Path,
         val outputDirectory: Path,
         val maxConversations: Int,
-        val preview: Boolean,
         val help: Boolean,
     )
 
