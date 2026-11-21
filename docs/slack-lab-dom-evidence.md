@@ -220,7 +220,8 @@ Accordingly, both global navigation and entry unread values remain `UNKNOWN`. No
 Branch `feat/global-slack-threads-read` adds an evidence-backed passive reader:
 
 - `SlackThreadsViewDomReader` identifies the active view and the unique matching list, groups entries by root permalink/channel ID and matching composer sentinel, and extracts the latest visible reply, sender, timestamp, permalink and mention IDs.
-- `SlackThreadsViewReader.readThreadsViewNow()` reads only the already-open view under the shared Playwright profile mutex. It does not click the sidebar, open a thread, scroll, advance the watcher cursor or invoke Manul intake.
+- `SlackThreadsViewReader.readThreadsViewNow()` reads only an already-running browser page under the shared Playwright profile mutex. It does not launch a browser, navigate, click the sidebar, open a thread, scroll, advance the watcher cursor or invoke Manul intake.
+- The reader verifies the current `/client/{teamId}` against `workspaceId` (or a team ID embedded in `workspaceUrl`). If the workspace ID cannot be established or the current page belongs to another workspace, it returns null. When `workspaceUrl` is only a workspace root/slug, set the explicit `workspaceId` in config.
 - An absent/ambiguous Threads view returns null. Unread remains `UNKNOWN`; unsupported counts and pagination remain null.
 - `PlaywrightSlackThreadsViewDomReaderTest` adds deterministic DOM fixture coverage for multiple groups, latest reply extraction, mention fields, root-only entries, permalink validation and a non-Threads page.
 
