@@ -94,6 +94,8 @@ object SlackBrowserConfigLoader {
                 maxMessagesPerConversation = optionalLong(slack, "maxMessagesPerConversation", 40).toInt(),
                 navigationTimeoutMillis = optionalLong(slack, "navigationTimeoutMillis", 12_000).toDouble(),
                 headless = optionalBoolean(slack, "headless", false),
+                workspaceId = optionalString(slack, "workspaceId")
+                    ?.takeUnless { it.startsWith("YOUR_") },
             ),
             intake = SlackIntakeSettings(
                 currentUserId = currentUserId,
