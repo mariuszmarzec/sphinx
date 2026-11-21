@@ -49,7 +49,7 @@ gradle :connectors:slack:installSlackBrowser
 gradle :connectors:slack:captureSlackUiInventory -PslackWorkspaceUrl=https://sphinx-lab.slack.com -PslackWorkspaceId=T0CJ373PAR1
 ~~~
 
-Sign in interactively in the dedicated browser, then confirm READY and CAPTURE in the terminal. The collector defaults to a passive workspace-shell capture. It does not navigate into conversations or scroll message history unless the operator explicitly opts in with `-PslackInventoryAllowNavigation=true`. Conversation navigation requires a manually confirmed Slack preference (**Start at the newest message, but leave unseen messages unread**) and positive READ evidence from a configured DOM attribute; missing evidence is UNKNOWN and skipped. Do not interpret the absence of an unread badge as READ. The collector never changes Slack preferences or attempts to restore unread state. Even with the preference enabled, this is a guarded best-effort UI path, not a formal guarantee against concurrent unread changes; use only the disposable Sphinx Lab workspace for any navigation/scroll reconnaissance.
+Sign in interactively in the dedicated browser, then confirm READY and CAPTURE in the terminal. Review the discovered route list and type NAVIGATE to visit channels/DMs without a detected unread marker. The tool skips routes marked unread. Then type SCROLL to permit at most two bounded scroll steps in each main history panel, capturing virtualized-list structure without message text. Declining SCROLL leaves each route at its initial viewport. Opening or scrolling a conversation may still cause Slack to update read state if its UI does not expose reliable unread markers; use only the disposable Sphinx Lab workspace for this operation.
 
 The default output and persistent profile are kept separately under the Sphinx application data directory:
 - Windows: %LOCALAPPDATA%/Sphinx/slack-ui-inventory and %LOCALAPPDATA%/Sphinx/slack-ui-inventory-profile.
@@ -89,8 +89,7 @@ The SQLite Inbox deduplicates source messages by source, conversation ID and sou
 
 - Confirm the correct workspace URL and current Slack member ID.
 - Inspect the live Slack DOM and validate conversation, message, sender, timestamp and mention selectors.
-- To enable guarded navigation, manually select Slack's "Start at the newest message, but leave unseen messages unread" preference, set `leaveUnseenMessagesUnreadPreferenceConfirmed=true`, and configure the observed conversation read-state attribute and exact READ/UNREAD values. Do not guess these values.
-- Without that explicit configuration, Sphinx intentionally skips all conversations it cannot positively classify as READ. Virtualized or unloaded history cannot be collected by the current scan.
+- Confirm the target conversations are visible in the navigation and messages are rendered in the DOM. Virtualized or unloaded history cannot be collected by the current scan.
 - Thread capture is limited to context exposed by the configured selectors; full thread-pane traversal is not yet verified.
 
 ### Slack asks for login again
@@ -150,7 +149,7 @@ When `"slack"` is selected, the host registers three read-only tools:
 - `sphinx_conversation_history` — bounded before/after pages of normalized messages and thread replies. `includeThreadContext` defaults to true and returns typed `UNSUPPORTED_CAPABILITY` when thread selectors are unavailable; set it to false to fetch history without thread context.
 - `sphinx_resolve_destination` — workspace-scoped user/channel resolution. It returns candidates, including ambiguous matches, and never chooses a destination by display name.
 
-These tools do not send or modify Slack messages. An MCP refresh takes the same Playwright profile lock as the watcher but does not invoke Manul/Todo processing or advance the durable watcher cursor. Conversation navigation is fail-closed by default and requires explicit operator confirmation of Slack's leave-unseen-unread preference plus positive READ evidence; unread/unknown conversations are not opened. The current DOM mapping does not validate per-message unread or edit/delete state: `unreadOnly=true` is unsupported and `mutationStateAvailable` remains null. Results are limited to messages, users and channels exposed by the configured/rendered UI; this is not a full Slack directory search or exhaustive older virtualized history reader. Manual sending remains a separate future requirement that must retain explicit operator confirmation.
+These tools do not send or modify Slack messages. An MCP refresh takes the same Playwright profile lock as the watcher but does not invoke Manul/Todo processing or advance the durable watcher cursor. The current DOM mapping does not validate per-message unread or edit/delete state: `unreadOnly=true` is unsupported and `mutationStateAvailable` remains null. Results are limited to messages, users and channels exposed by the configured/rendered UI; this is not a full Slack directory search or exhaustive older virtualized history reader. Manual sending remains a separate future requirement that must retain explicit operator confirmation.
 
 ## 6. Security and outbound behavior
 
