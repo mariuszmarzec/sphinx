@@ -107,13 +107,6 @@ object SlackUiInventoryCapture {
                     snapshot = initialSnapshot,
                 )
                 warnings += "Notification items were not opened because opening them may change notification read state."
-                if (!options.preview) {
-                    captureOptionalPanel(
-                        page, options.workspaceId, "search-panel",
-                        { label -> label.contains("search", ignoreCase = true) },
-                        options, records, currentPath,
-                    )
-                }
 
                 val routes = discoverRoutes(initialSnapshot, options.workspaceId)
                     .distinctBy { it.path }
@@ -665,8 +658,6 @@ object SlackUiInventoryCapture {
                 [-PslackInventoryProfile=/path/to/dedicated-profile]
                 [-PslackInventoryMaxConversations=40]
 
-            Passive capture is always used. Open the target Slack view manually before CAPTURE;
-            this utility does not click conversation rows or scroll message history.
             Passive capture is always used. Open the target Slack view manually before CAPTURE;
             this utility does not click conversation rows or scroll message history.
             The operator signs in interactively in a dedicated headed Chromium profile.
