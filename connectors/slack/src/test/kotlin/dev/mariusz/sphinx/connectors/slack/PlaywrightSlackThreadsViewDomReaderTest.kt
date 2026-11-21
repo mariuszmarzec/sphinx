@@ -36,7 +36,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 )
                 assertEquals("1794936841.942579", first.latestReply?.messageId)
                 assertEquals("U1234568", first.latestReply?.senderId)
-                assertEquals("Reply two", first.latestReply?.text)
+                assertEquals("Reply two @here @mention", first.latestReply?.text)
                 assertEquals(setOf("U1234570"), first.latestReply?.mentionedUserIds)
                 assertEquals(true, first.latestReply?.hasHereMention)
                 assertEquals(
