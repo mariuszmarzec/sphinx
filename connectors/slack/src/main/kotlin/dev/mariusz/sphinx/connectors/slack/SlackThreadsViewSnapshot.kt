@@ -1,0 +1,64 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import java.time.Instant
+
+/**
+ * Read state of the global Slack Threads navigation item or one entry in its
+ * aggregated Threads view. UNKNOWN is intentional: visual styling is not
+ * treated as proof until the live DOM evidence establishes a reliable signal.
+ */
+enum class SlackUnreadState {
+    READ,
+    UNREAD,
+    UNKNOWN,
+}
+
+/**
+ * One row in Slack's global Threads view. This is deliberately separate from
+ * [SlackThreadMessageSnapshot], which represents a reply rendered in a
+ * per-conversation thread pane.
+ *
+ * The root identity scopes a thread; latestReply describes the most recent
+ * reply visible in the global Threads list, not necessarily the full thread.
+ */
+data class SlackThreadListEntrySnapshot(
+    val conversationId: String,
+    val conversationName: String?,
+    val rootMessageTs: String,
+    val rootMessagePermalink: String? = null,
+    val latestReply: SlackThreadMessageSnapshot? = null,
+    val replyCount: Int? = null,
+    val unreadState: SlackUnreadState = SlackUnreadState.UNKNOWN,
+) {
+    init {
+        require(conversationId.isNotBlank()) { "Thread conversation ID must not be blank" }
+        require(rootMessageTs.isNotBlank()) { "Thread root timestamp must not be blank" }
+        require(replyCount == null || replyCount >= 0) { "Thread reply count cannot be negative" }
+    }
+}
+
+/**
+ * A read-only snapshot of Slack's global Threads sidebar destination.
+ *
+ * navigationUnreadState describes the global sidebar item; entry unreadState
+ * describes an individual aggregated thread row. They must not be conflated.
+ */
+data class SlackThreadsViewSnapshot(
+    val capturedAt: Instant,
+    val navigationUnreadState: SlackUnreadState = SlackUnreadState.UNKNOWN,
+    val entries: List<SlackThreadListEntrySnapshot>,
+    /** Null means pagination/continuation was not inspected. */
+    val hasMore: Boolean? = null,
+) {
+    /**
+     * Remove repeated observations of the same root thread while preserving
+     * Slack's first-seen visual order. Rows without identity cannot be safely
+     * deduplicated and are retained.
+     */
+    fun distinctEntries(): List<SlackThreadListEntrySnapshot> {
+        val seen = HashSet<Pair<String, String>>()
+        return entries.filter { entry ->
+            seen.add(entry.conversationId to entry.rootMessageTs)
+        }
+    }
+}
