@@ -28,6 +28,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
 
                 val first = snapshot.entries[0]
                 assertEquals("C1234567", first.conversationId)
+                assertEquals("#channel-one", first.conversationName)
                 assertEquals("1794935736.924989", first.rootMessageTs)
                 assertEquals(
                     "https://sphinx-lab.slack.com/archives/C1234567/p1794935736924989",
@@ -36,6 +37,8 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 assertEquals("1794936841.942579", first.latestReply?.messageId)
                 assertEquals("U1234568", first.latestReply?.senderId)
                 assertEquals("Reply two", first.latestReply?.text)
+                assertEquals(setOf("U1234570"), first.latestReply?.mentionedUserIds)
+                assertEquals(true, first.latestReply?.hasHereMention)
                 assertEquals(
                     "https://sphinx-lab.slack.com/archives/C1234567/p1794936841942579",
                     first.latestReply?.permalink,
@@ -112,7 +115,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                   <div data-qa="message_container"
                        data-msg-ts="1794936841.942579"
                        data-msg-channel-id="C1234567">
-                    <div data-qa="message_content">Reply two</div>
+                    <div data-qa="message_content">Reply two @here <a data-member-id="U1234570">@mention</a></div>
                     <button data-qa="message_sender_name" data-message-sender="U1234568">Reply author two</button>
                     <a data-ts="1794936841.942579" href="/archives/C1234567/p1794936841942579">time</a>
                   </div>
