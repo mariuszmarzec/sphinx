@@ -669,6 +669,10 @@ object SlackUiInventoryCapture {
         require(uri.rawQuery == null && uri.rawFragment == null) {
             "Workspace URL must not contain a query string or fragment."
         }
+        val workspacePath = uri.path.orEmpty().trimEnd('/')
+        require(workspacePath.isEmpty() || workspacePath == "/client/" + options.workspaceId) {
+            "Workspace URL must point to the workspace home, not a conversation. Open the desired Slack view manually after the browser starts."
+        }
     }
 
     private fun isAllowedRoute(url: String, workspaceId: String): Boolean = runCatching {
