@@ -109,7 +109,7 @@ internal object SlackUiInventorySnapshot {
             return parts.length <= 5 && parts.every(part => structuralWords.has(part)) ? value : null;
           };
           const safeComputedColor = (value) =>
-            /^rgba?\\(\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*,\\s*\\d{1,3}(?:\\s*,\\s*(?:0|1|0?\\.\\d+))?\\s*\\)$/.test(value)
+            /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/.test(value)
               ? value
               : null;
           const enumAttribute = (element, name, allowed) => {
