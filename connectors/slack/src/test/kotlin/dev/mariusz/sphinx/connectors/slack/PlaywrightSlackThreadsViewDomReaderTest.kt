@@ -24,12 +24,12 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                     selectors = SlackThreadsDomSelectors(),
                 )
 
-                assertNotNull(snapshot)
-                assertEquals(2, snapshot.entries.size)
-                assertEquals(SlackUnreadState.UNKNOWN, snapshot.navigationUnreadState)
-                assertEquals(null, snapshot.hasMore)
+                val actual = assertNotNull(snapshot)
+                assertEquals(2, actual.entries.size)
+                assertEquals(SlackUnreadState.UNKNOWN, actual.navigationUnreadState)
+                assertNull(actual.hasMore)
 
-                val first = snapshot.entries[0]
+                val first = actual.entries[0]
                 assertEquals("C1234567", first.conversationId)
                 assertEquals("#channel-one", first.conversationName)
                 assertEquals("1794935736.924989", first.rootMessageTs)
@@ -49,7 +49,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 assertEquals(null, first.replyCount)
                 assertEquals(SlackUnreadState.UNKNOWN, first.unreadState)
 
-                val second = snapshot.entries[1]
+                val second = actual.entries[1]
                 assertEquals("D1234567", second.conversationId)
                 assertEquals("1794935000.100200", second.rootMessageTs)
                 assertNull(second.latestReply)
