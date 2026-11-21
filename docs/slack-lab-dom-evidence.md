@@ -170,3 +170,58 @@ The schema-v3 inventory recognized accessible labels such as `Threads` as `ariaL
 The inventory now adds allowlisted computed `fontWeight`, `color`, and `backgroundColor` values per visible node. Only normalized CSS rgb/rgba color strings and numeric weights in the 100–900 range are emitted. It still does not export element text, raw aria labels, style attributes, class names, input values, cookies, storage or network data. This supports comparing bold/white and normal row styling in the next capture without treating visual style as unread truth prematurely.
 
 **Next evidence:** [#64 — capture global Slack Threads view and unread row styling](https://github.com/mariuszmarzec/sphinx/issues/64). The operator must open the global Threads item manually in the dedicated browser and capture that view passively. A read and unread row should be included only if both already exist; no entry should be opened or marked read.
+
+
+## Global Threads view — operator capture schema v4 (2026-11-21)
+
+**Archive:** `slack-ui-inventory(3).zip`  
+**Snapshot:** `001-workspace-shell-workspace.json`  
+**Workspace:** `T0CJ373PAR1`  
+**Manifest:** one schema-v4 snapshot, 870 visible nodes; route remains `/client/T0CJ373PAR1`. The operator had manually selected the global **Threads** sidebar view before passive capture. The collector did not navigate, open a thread, scroll or perform a mutating message action.
+
+### Global view and list structure
+
+The inventory contains a unique active-view marker classified as `ariaLabelKind=threads`, on a `div[role=group]`. The global Threads content list is rendered in a separate DOM root/portal rather than beneath that marker. There are two `[role=list]` elements on the page (the other is an unrelated onboarding checklist), so selecting the first list by document order is unsafe. The Threads list is the unique list containing the observed thread-heading row pattern.
+
+Observed selectors and relationships:
+
+| Purpose | Selector / attribute | Evidence |
+| --- | --- | --- |
+| Active global Threads view marker | `[role="group"][aria-label="Threads"]` | Unique group node classified as `threads`; this is a view marker, not the left-sidebar navigation control. |
+| Candidate list | `[role="list"]` | Two lists exist; select the unique candidate with thread heading rows, not by index. |
+| Virtualized row | `[role="listitem"][data-qa="virtual-list-item"]` | Contains one thread header, message row, or reply-composer boundary. |
+| Thread heading link | `a[href*="/archives/"]` | Relative archive permalink embeds the root conversation ID and root timestamp. |
+| Thread conversation ID | descendant `[data-channel-id]`, attribute `data-channel-id` | Must match the conversation ID in the root permalink. |
+| Message row | `[data-qa="message_container"]` | One message per list item in this capture. |
+| Message identity | `data-msg-ts`, `data-msg-channel-id` | Root and reply timestamps are distinct; each row carries its conversation ID. |
+| Message body | `[data-qa="message_content"]` | Visible message content region. |
+| Sender identity/name | `[data-qa="message_sender_name"][data-message-sender]` | Sender ID is exposed on the button; its visible label is the sender name. |
+| Message timestamp/permalink | `a[data-ts][href*="/archives/"]` | `data-ts` matches `data-msg-ts`; the relative permalink is validated against the conversation and timestamp. |
+| Thread group boundary | `[data-qa="reply_container"] [data-qa="message_input"][data-thread-ts]` | Composer carries `data-channel-id` and `data-thread-ts` matching the thread header/root. It is a boundary marker, not a reply row. |
+
+This single capture contained three thread-heading rows, six message rows and two matching composer boundary rows. The third group was only partially represented at the visible-list boundary and had no composer sentinel in the snapshot. The parser therefore retains visible partial groups. The archive does not expose a trustworthy reply count or pagination/continuation marker; `replyCount` and `hasMore` remain null.
+
+Latest visible reply is selected from the observed message rows by the greatest validated Slack timestamp, excluding the root message itself. The parser does not treat the composer or the duplicated root as a reply. The root and reply permalinks are emitted only after HTTPS Slack-host, conversation-ID and message-timestamp validation.
+
+### Unread evidence
+
+This archive does **not** establish read/unread state:
+
+- No captured attribute name contains `unread` on the global Threads entries.
+- No row-level ARIA selected/current state or explicit unread marker was observed.
+- All visible virtual-list rows have normal `fontWeight=400` and transparent backgrounds. The thread heading link is `fontWeight=700` and sender-name buttons are `fontWeight=900` across the sample; these are not a paired read/unread comparison and cannot safely be interpreted as unread.
+- The unique `ariaLabelKind=threads` node is the active content-view marker, not a proven sidebar navigation unread indicator.
+- The capture has no known read + unread entry pair.
+
+Accordingly, both global navigation and entry unread values remain `UNKNOWN`. No visual heuristic is enabled. The active left-sidebar navigation control's selector/route transition is also not established by this archive; the screenshot confirms the UI location, but not the DOM contract needed for safe automated clicking.
+
+### Implementation from this evidence
+
+Branch `feat/global-slack-threads-read` adds an evidence-backed passive reader:
+
+- `SlackThreadsViewDomReader` identifies the active view and the unique matching list, groups entries by root permalink/channel ID and matching composer sentinel, and extracts the latest visible reply, sender, timestamp, permalink and mention IDs.
+- `SlackThreadsViewReader.readThreadsViewNow()` reads only the already-open view under the shared Playwright profile mutex. It does not click the sidebar, open a thread, scroll, advance the watcher cursor or invoke Manul intake.
+- An absent/ambiguous Threads view returns null. Unread remains `UNKNOWN`; unsupported counts and pagination remain null.
+- `PlaywrightSlackThreadsViewDomReaderTest` adds deterministic DOM fixture coverage for multiple groups, latest reply extraction, mention fields, root-only entries, permalink validation and a non-Threads page.
+
+This completes the global-view capture and structural extraction evidence. Automated navigation to the Threads sidebar item, unread classification and isolated live E2E remain separate follow-ups.
