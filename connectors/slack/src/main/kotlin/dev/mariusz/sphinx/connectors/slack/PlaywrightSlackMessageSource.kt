@@ -159,6 +159,26 @@ class PlaywrightSlackMessageSource(
         }
     }
 
+    /**
+     * Reads the already-open global Threads view without changing Slack state.
+     *
+     * This operation does not click the Threads navigation item, open a thread,
+     * scroll the list, advance the watcher cursor or invoke intake. The operator
+     * must open Threads manually in the dedicated Sphinx browser first.
+     */
+    override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? =
+        profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                val activePage = ensureBrowser()
+                val threadSelectors = config.selectors.threads ?: return@withContext null
+                SlackThreadsViewDomReader.capture(
+                    page = activePage,
+                    currentPageUrl = activePage.url(),
+                    selectors = threadSelectors,
+                )
+            }
+        }
+
     private suspend fun scanAndEmit(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
         reportScanStarted()
         var cursorPersisted = false
