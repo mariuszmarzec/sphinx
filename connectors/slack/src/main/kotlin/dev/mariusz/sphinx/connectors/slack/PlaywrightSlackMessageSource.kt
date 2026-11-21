@@ -174,7 +174,12 @@ class PlaywrightSlackMessageSource(
     override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? =
         profileScanMutex.withLock {
             withContext(browserDispatcher) {
-                val activePage = ensureBrowser()
+                // Passive reads must not create a session or navigate the page.
+                // The watcher/browser must already be running and the operator must
+                // have opened Threads manually in that dedicated window.
+                val activePage = page?.takeIf {
+                    runCatching { !it.isClosed }.getOrDefault(false)
+                } ?: return@withContext null
                 val threadSelectors = config.selectors.threads ?: return@withContext null
                 val expectedWorkspaceId = config.workspaceId
                     ?: extractSlackWorkspaceId(config.workspaceUrl)
