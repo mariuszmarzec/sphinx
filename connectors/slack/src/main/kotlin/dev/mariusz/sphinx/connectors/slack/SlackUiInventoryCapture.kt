@@ -107,175 +107,36 @@ object SlackUiInventoryCapture {
                     snapshot = initialSnapshot,
                 )
                 warnings += "Notification items were not opened because opening them may change notification read state."
-                if (!options.preview) {
-                    captureOptionalPanel(
-                        page, options.workspaceId, "search-panel",
-                        { label -> label.contains("search", ignoreCase = true) },
-                        options, records, currentPath,
-                    )
-                }
 
                 val routes = discoverRoutes(initialSnapshot, options.workspaceId)
                     .distinctBy { it.path }
                     .filter { it.path != currentPath }
                     .take(options.maxConversations)
-                // Current Slack renders sidebar conversations as clickable divs, not anchors.
-                // Resolve their route only after the operator approves NAVIGATE.
-                val sidebarItems = page.locator("[data-qa='channel-sidebar-channel']")
-                val sidebarItemCount = minOf(
-                    sidebarItems.count(),
-                    (options.maxConversations - routes.size).coerceAtLeast(0),
-                )
+                val sidebarItemCount = page.locator("[data-qa='channel-sidebar-channel']").count()
 
                 println(
                     "Discovered " + routes.size + " visible conversation links and " +
-                        sidebarItemCount + " clickable sidebar conversation items (" +
-                        routes.count { it.unread } + " link routes flagged unread)."
+                        sidebarItemCount + " sidebar conversation items."
                 )
-                if (options.preview) {
-                    routes.forEach { route ->
-                        val status = if (route.unread) "SKIP unread" else "candidate"
-                        println("  " + status + "  " + route.kind + "  " + route.id)
-                    }
-                    if (sidebarItemCount > 0) {
-                        warnings += sidebarItemCount.toString() +
-                            " clickable sidebar conversation items were detected; preview mode does not open them."
-                    }
-                    writeManifest(
-                        options, startedAt, records,
-                        routes.map {
-                            SkippedRoute(it.id, it.kind, if (it.unread) "unread-indicator-detected" else "preview-only")
-                        },
-                        warnings,
-                        preview = true,
-                    )
-                    return
+                routes.forEach { route ->
+                    val reason = if (route.unread) "unread-indicator-detected" else "passive-capture-only"
+                    skipped += SkippedRoute(route.id, route.kind, reason)
+                    println("  SKIP " + reason + "  " + route.kind + "  " + route.id)
                 }
-
-                println()
-                println("The collector will open visible conversation links and sidebar items without detected unread/badge markers.")
-                println("Sidebar items are clicked only after this confirmation; rows with badges or unread markers are skipped.")
-                println("Opening a conversation can still trigger Slack's normal read-state behavior if the UI does not expose its unread marker.")
-                println("Run this only in the disposable Sphinx Lab workspace. No message content will be exported.")
-                if (!confirm("Continue with navigation through " +
-                        (routes.size + sidebarItemCount) + " discovered conversation candidates", "NAVIGATE")) {
-                    println("Conversation navigation cancelled. The workspace-shell snapshot is saved.")
-                    writeManifest(
-                        options, startedAt, records,
-                        routes.map {
-                            SkippedRoute(it.id, it.kind, if (it.unread) "unread-indicator-detected" else "navigation-not-approved")
-                        },
-                        warnings,
-                    )
-                    return
+                if (sidebarItemCount > 0) {
+                    warnings += sidebarItemCount.toString() +
+                        " sidebar conversation items were observed but never opened by the passive collector."
                 }
-                val scrollApproved = confirm(
-                    "Allow at most two bounded scroll steps in each main history panel? This may update Slack read state",
-                    "SCROLL",
-                )
-                if (!scrollApproved) {
-                    warnings += "Bounded history scrolling was declined by the operator."
-                }
-
-                currentConversationRoute(page.url(), options.workspaceId)?.let { currentRoute ->
-                    captureConversationView(page, currentRoute, options, records, warnings, scrollApproved)
-                    println("Captured the initially open " + currentRoute.kind + " " + currentRoute.id)
-                }
-
-                val pageUri = URI(page.url())
-                val origin = "https://" + pageUri.host
-                val capturedRoutePaths = mutableSetOf(currentPath)
-                routes.forEachIndexed { index, route ->
-                    if (route.unread) {
-                        skipped += SkippedRoute(route.id, route.kind, "unread-indicator-detected")
-                        println("[" + (index + 1) + "/" + routes.size + "] skipped unread " + route.kind + " " + route.id)
-                    } else {
-                        try {
-                            val target = origin + route.path
-                            if (!isAllowedRoute(target, options.workspaceId)) {
-                                skipped += SkippedRoute(route.id, route.kind, "route-failed-validation")
-                                return@forEachIndexed
-                            }
-                            page.navigate(
-                                target,
-                                Page.NavigateOptions()
-                                    .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
-                                    .setTimeout(45_000.0),
-                            )
-                            page.waitForTimeout(1_500.0)
-                            captureConversationView(page, route, options, records, warnings, scrollApproved)
-                            capturedRoutePaths += route.path
-                            println("[" + (index + 1) + "/" + routes.size + "] captured " + route.kind + " " + route.id)
-                        } catch (_: Exception) {
-                            skipped += SkippedRoute(route.id, route.kind, "navigation-or-capture-failed")
-                            println("[" + (index + 1) + "/" + routes.size + "] skipped " + route.kind + " " + route.id +
-                                " (navigation/capture failed)")
-                        }
-                    }
-                }
-
-                // Resolve route identities from Slack's non-anchor sidebar rows by clicking
-                // each read-safe candidate and observing only the resulting same-workspace URL.
-                // The clicked element's text, labels and message content are never exported.
-                for (index in 0 until sidebarItemCount) {
-                    val item = sidebarItems.nth(index)
-                    val syntheticId = "sidebar-item-" + (index + 1)
-                    try {
-                        if (hasUnreadOrBadgeMarker(item)) {
-                            skipped += SkippedRoute(
-                                syntheticId, "sidebar", "unread-or-badge-indicator-detected",
-                            )
-                            println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] skipped unread/badge candidate")
-                            continue
-                        }
-
-                        val beforePath = currentConversationRoute(page.url(), options.workspaceId)?.path
-                        item.scrollIntoViewIfNeeded()
-                        item.click(Locator.ClickOptions().setTimeout(2_500.0))
-                        page.waitForTimeout(900.0)
-
-                        val route = currentConversationRoute(page.url(), options.workspaceId)
-                        when {
-                            route == null -> {
-                                skipped += SkippedRoute(
-                                    syntheticId, "sidebar", "click-did-not-open-workspace-conversation",
-                                )
-                                println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] no conversation route after click")
-                            }
-                            route.path == beforePath -> {
-                                skipped += SkippedRoute(
-                                    syntheticId, "sidebar", "current-or-no-route-change",
-                                )
-                                println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] current item or no route change")
-                            }
-                            route.path in capturedRoutePaths -> {
-                                skipped += SkippedRoute(
-                                    syntheticId, "sidebar", "duplicate-conversation-route",
-                                )
-                                println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] duplicate route")
-                            }
-                            else -> {
-                                captureConversationView(page, route, options, records, warnings, scrollApproved)
-                                capturedRoutePaths += route.path
-                                println(
-                                    "[sidebar " + (index + 1) + "/" + sidebarItemCount + "] captured " +
-                                        route.kind + " " + route.id
-                                )
-                            }
-                        }
-                    } catch (_: Exception) {
-                        skipped += SkippedRoute(syntheticId, "sidebar", "sidebar-navigation-or-capture-failed")
-                        println("[sidebar " + (index + 1) + "/" + sidebarItemCount + "] skipped (navigation/capture failed)")
-                    }
-                }
-
+                warnings += "Only the manually selected visible Slack view was captured; no conversation was opened or scrolled."
                 writeManifest(
                     options, startedAt, records, skipped, warnings,
-                    boundedScrollApproved = scrollApproved,
+                    preview = true,
+                    boundedScrollApproved = false,
                 )
                 println()
-                println("Capture complete: " + records.size + " snapshots, " + skipped.size + " skipped.")
+                println("Passive capture complete: " + records.size + " snapshots, " + skipped.size + " conversations skipped.")
                 println("Review the JSON files before sharing them: " + options.outputDirectory)
+                return
             } finally {
                 context.close()
             }
@@ -669,6 +530,10 @@ object SlackUiInventoryCapture {
         require(uri.rawQuery == null && uri.rawFragment == null) {
             "Workspace URL must not contain a query string or fragment."
         }
+        val workspacePath = uri.path.orEmpty().trimEnd('/')
+        require(workspacePath.isEmpty() || workspacePath == "/client/" + options.workspaceId) {
+            "Workspace URL must point to the workspace home, not a conversation. Open the desired Slack view manually after the browser starts."
+        }
     }
 
     private fun isAllowedRoute(url: String, workspaceId: String): Boolean = runCatching {
@@ -748,13 +613,11 @@ object SlackUiInventoryCapture {
         var profileDirectory = dataDirectory.resolve("slack-ui-inventory-profile")
         var outputDirectory = dataDirectory.resolve("slack-ui-inventory")
         var maxConversations = 40
-        var preview = false
         var help = false
         var index = 0
         while (index < args.size) {
             when (val argument = args[index]) {
                 "--help", "-h" -> help = true
-                "--preview" -> preview = true
                 "--workspace-url" -> workspaceUrl = args.getOrNull(++index) ?: error("Missing value for --workspace-url")
                 "--workspace-id" -> workspaceId = args.getOrNull(++index) ?: error("Missing value for --workspace-id")
                 "--profile-dir" -> profileDirectory = Path.of(args.getOrNull(++index) ?: error("Missing value for --profile-dir"))
@@ -771,7 +634,6 @@ object SlackUiInventoryCapture {
             profileDirectory.toAbsolutePath().normalize(),
             outputDirectory.toAbsolutePath().normalize(),
             maxConversations,
-            preview,
             help,
         )
     }
@@ -795,8 +657,9 @@ object SlackUiInventoryCapture {
                 [-PslackInventoryOutput=/path/to/output]
                 [-PslackInventoryProfile=/path/to/dedicated-profile]
                 [-PslackInventoryMaxConversations=40]
-                [-PslackInventoryPreview=true]
 
+            Passive capture is always used. Open the target Slack view manually before CAPTURE;
+            this utility does not click conversation rows or scroll message history.
             The operator signs in interactively in a dedicated headed Chromium profile.
             Capture stores structural DOM/accessibility metadata only. Message text,
             user names, form values, cookies and browser storage are not exported.
@@ -810,7 +673,6 @@ object SlackUiInventoryCapture {
         val profileDirectory: Path,
         val outputDirectory: Path,
         val maxConversations: Int,
-        val preview: Boolean,
         val help: Boolean,
     )
 

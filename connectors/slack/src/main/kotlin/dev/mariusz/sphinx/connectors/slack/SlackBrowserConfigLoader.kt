@@ -72,6 +72,9 @@ object SlackBrowserConfigLoader {
             attachmentSelector = optionalString(selectorsJson, "attachmentSelector"),
             attachmentNameSelector = optionalString(selectorsJson, "attachmentNameSelector"),
             attachmentIdAttribute = optionalString(selectorsJson, "attachmentIdAttribute"),
+            conversationReadStateAttribute = optionalString(selectorsJson, "conversationReadStateAttribute"),
+            conversationReadValue = optionalString(selectorsJson, "conversationReadValue"),
+            conversationUnreadValue = optionalString(selectorsJson, "conversationUnreadValue"),
         )
 
         return LoadedSlackSettings(
@@ -82,6 +85,8 @@ object SlackBrowserConfigLoader {
                 profileDirectory = optionalString(slack, "profileDirectory")?.let { Path.of(it) }
                     ?: defaultProfileDirectory,
                 selectors = selectors,
+                leaveUnseenMessagesUnreadPreferenceConfirmed =
+                    optionalBoolean(slack, "leaveUnseenMessagesUnreadPreferenceConfirmed", false),
                 mockFixturePath = optionalString(slack, "mockFixturePath")?.let { Path.of(it) },
                 emitExistingMessagesOnFirstScan = optionalBoolean(slack, "emitExistingMessagesOnFirstScan", false),
                 pollIntervalMillis = optionalLong(slack, "pollIntervalMillis", 60_000),

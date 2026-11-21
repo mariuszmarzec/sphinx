@@ -32,13 +32,13 @@ Todo Local root task
     +-- child task: proposed reply draft
 ```
 
-There is no Slack API connector and no message sender.
+There is no Slack API connector and no message sender. Observation navigation is fail-closed: by default Sphinx does not open conversations. It may navigate only when the operator has manually enabled Slack's "Start at the newest message, but leave unseen messages unread" preference, explicitly confirms that in config, and the configured DOM exposes a positive READ state for the target. UNREAD and UNKNOWN targets are skipped. Sphinx never changes the preference or tries to restore read cursors.
 
 ## Message capture
 
 PlaywrightSlackMessageSource launches a persistent Chromium context in a dedicated Sphinx profile. It scans only the rendered UI, using SlackDomSelectors supplied in the local sphinx.json.
 
-Selectors are intentionally not hardcoded. The actual Slack DOM must be inspected in Sphinx Lab before the watcher is considered operational. The collector currently scans the navigation items found by the configured selector, opens each conversation link, and reads the message rows present in the DOM.
+Selectors are intentionally not hardcoded. The actual Slack DOM must be inspected in Sphinx Lab before the watcher is considered operational. The collector reads only conversations it can positively classify as READ from an explicitly configured DOM attribute. Missing or inconclusive evidence is UNKNOWN and is skipped; absence of an unread badge is not proof that a conversation is read. Navigation is disabled by default. It is enabled only when `slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true` is set by the operator after manually selecting Slack's **Start at the newest message, but leave unseen messages unread** preference. Sphinx never changes that preference. This confirmation is an operator assertion, not a guarantee against Slack behavior changing or a concurrent unread transition; leave navigation disabled when strict zero-side-effect observation is required.
 
 The cursor is stored at slack-message-cursor.json. The first observation of a conversation baselines the history already present; subsequent new messages are emitted in timestamp order. The cursor advances only after the downstream intake handler returns, so an interrupted task/log operation does not acknowledge the message in the cursor prematurely.
 

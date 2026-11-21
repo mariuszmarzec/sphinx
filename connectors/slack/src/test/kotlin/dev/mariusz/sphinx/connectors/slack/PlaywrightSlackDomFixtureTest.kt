@@ -523,6 +523,9 @@ class PlaywrightSlackDomFixtureTest {
             conversationItems = "[data-qa='channel-sidebar-channel']",
             conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
             conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+            conversationReadStateAttribute = "data-sphinx-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
         )
         val config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
             workspaceUrl = "https://mock.invalid/client/TMOCK123",
@@ -542,8 +545,8 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals("Channel message", snapshots.single { it.conversationId == "CMOCK123" }.text)
         assertEquals("Direct message", snapshots.single { it.conversationId == "DMOCK123" }.text)
         assertFalse(
-            snapshots.any { it.conversationId in setOf("GUNREAD1", "DUNREAD2", "DUNREAD3") },
-            "Unread markers on the wrapper, descendant classes, or generic badges must prevent navigation",
+            snapshots.any { it.conversationId in setOf("GUNREAD1", "DUNREAD2", "DUNREAD3", "DUNKNOWN4") },
+            "Unread markers and conversations without positive READ evidence must prevent navigation",
         )
         assertFalse(
             snapshots.any { it.conversationId == "DOTHER99" },
@@ -554,6 +557,49 @@ class PlaywrightSlackDomFixtureTest {
             "A click that lands on a different conversation in the same workspace must not be read",
         )
         assertFalse(Files.exists(config.cursorFile), "Read-only navigation must not advance the watcher cursor")
+    }
+
+    @Test
+    fun `configuration rejects a conversation permalink as workspace URL`() {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            fixtureConfig(fixture, 60_000L).copy(
+                workspaceUrl = "https://mock.invalid/client/T-MOCK/C-MOCK-CHANNEL",
+            )
+        }
+    }
+
+    @Test
+    fun `source does not navigate even read conversations without preference confirmation`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-real-sidebar.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-navigation-disabled-test")
+        val selectors = fixtureSelectors().copy(
+            conversationItems = "[data-qa='channel-sidebar-channel']",
+            conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
+            conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+            conversationReadStateAttribute = "data-sphinx-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
+        )
+        val config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+            workspaceUrl = "https://mock.invalid/client/TMOCK123",
+            selectors = selectors,
+            leaveUnseenMessagesUnreadPreferenceConfirmed = false,
+        )
+        val source = PlaywrightSlackMessageSource(config)
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertTrue(snapshots.isEmpty(), "Navigation must remain disabled without explicit preference confirmation")
+        assertFalse(Files.exists(config.cursorFile), "A passive MCP read must not advance the watcher cursor")
     }
 
     private fun fixtureConfig(
@@ -567,6 +613,7 @@ class PlaywrightSlackDomFixtureTest {
         profileDirectory = temporaryDirectory.resolve("browser-profile"),
         cursorFile = temporaryDirectory.resolve("cursor.json"),
         selectors = fixtureSelectors(),
+        leaveUnseenMessagesUnreadPreferenceConfirmed = true,
         mockFixturePath = fixture,
         emitExistingMessagesOnFirstScan = true,
         pollIntervalMillis = pollIntervalMillis,
@@ -604,5 +651,8 @@ class PlaywrightSlackDomFixtureTest {
         attachmentSelector = "[data-sphinx='attachment']",
         attachmentNameSelector = "[data-sphinx='attachment-name']",
         attachmentIdAttribute = "data-file-id",
+        conversationReadStateAttribute = "data-unread",
+        conversationReadValue = "false",
+        conversationUnreadValue = "true",
     )
 }

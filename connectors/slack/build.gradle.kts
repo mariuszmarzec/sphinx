@@ -31,7 +31,7 @@ tasks.register<JavaExec>("captureSlackUiInventory") {
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("dev.mariusz.sphinx.connectors.slack.SlackUiInventoryCapture")
 
-    // Keep the interactive READY/CAPTURE/NAVIGATE/SCROLL prompts connected to the user's terminal.
+    // Keep the interactive READY/CAPTURE prompts connected to the user's terminal.
     standardInput = System.`in`
 
     doFirst {
@@ -50,9 +50,6 @@ tasks.register<JavaExec>("captureSlackUiInventory") {
         }
         project.providers.gradleProperty("slackInventoryMaxConversations").orNull?.let {
             cliArgs += listOf("--max-conversations", it)
-        }
-        if (project.providers.gradleProperty("slackInventoryPreview").orNull == "true") {
-            cliArgs += "--preview"
         }
         setArgs(cliArgs)
     }
