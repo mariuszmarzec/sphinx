@@ -29,6 +29,8 @@ data class SlackThreadsDomSelectors(
     val replyComposerSelector: String = "[data-qa='reply_container'] [data-qa='message_input'][data-thread-ts]",
     val replyComposerChannelIdAttribute: String = "data-channel-id",
     val replyComposerRootTimestampAttribute: String = "data-thread-ts",
+    val mentionTargetSelector: String = "[data-member-id]",
+    val mentionTargetAttribute: String = "data-member-id",
 ) {
     fun validate() {
         val values = listOf(
@@ -37,6 +39,7 @@ data class SlackThreadsDomSelectors(
             messageTextSelector, senderNameSelector, senderIdAttribute, timestampSelector,
             timestampAttribute, messagePermalinkSelector, replyComposerSelector,
             replyComposerChannelIdAttribute, replyComposerRootTimestampAttribute,
+            mentionTargetSelector, mentionTargetAttribute,
         )
         require(values.all(String::isNotBlank)) { "Global Slack Threads selectors must not be blank" }
     }
@@ -62,6 +65,7 @@ fun interface SlackThreadsViewReader {
 internal object SlackThreadsViewDomReader {
     private val archiveRoot = Regex("^/archives/([CDG][A-Z0-9]{4,30})/p([0-9]{11,20})$")
     private val slackConversationId = Regex("^[CDG][A-Z0-9]{4,30}$")
+    private val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
 
     fun capture(
         page: Page,
@@ -110,7 +114,7 @@ internal object SlackThreadsViewDomReader {
                 ?.second
             entries += SlackThreadListEntrySnapshot(
                 conversationId = group.conversationId,
-                conversationName = null,
+                conversationName = group.conversationName,
                 rootMessageTs = group.rootMessageTs,
                 rootMessagePermalink = group.rootMessagePermalink,
                 latestReply = latestReply,
@@ -127,6 +131,7 @@ internal object SlackThreadsViewDomReader {
                 flush()
                 current = ThreadGroup(
                     conversationId = root.conversationId,
+                    conversationName = root.conversationName,
                     rootMessageTs = root.rootMessageTs,
                     rootMessagePermalink = SlackPermalinkResolver.resolve(
                         currentPageUrl = currentPageUrl,
@@ -183,8 +188,12 @@ internal object SlackThreadsViewDomReader {
             val channelNodes = row.locator(selectors.channelIdSelector)
             if (links.count() == 0 || channelNodes.count() == 0) return null
 
-            val channelId = channelNodes.first().getAttribute(selectors.channelIdAttribute)
+            val channelNode = channelNodes.first()
+            val channelId = channelNode.getAttribute(selectors.channelIdAttribute)
                 ?.takeIf(slackConversationId::matches) ?: return null
+            val conversationName = runCatching {
+                channelNode.innerText().trim().takeIf(String::isNotBlank)
+            }.getOrNull()
             for (index in 0 until links.count()) {
                 val href = links.nth(index).getAttribute("href") ?: continue
                 val path = runCatching {
@@ -200,7 +209,7 @@ internal object SlackThreadsViewDomReader {
                 val digits = match.groupValues[2].removePrefix("p")
                 val timestamp = digits.take(10) + "." + digits.drop(10)
                 if (timestamp.toBigDecimalOrNull() == null) continue
-                return RootIdentity(channelId, timestamp, href)
+                return RootIdentity(channelId, conversationName, timestamp, href)
             }
             null
         }.getOrNull()
@@ -263,17 +272,28 @@ internal object SlackThreadsViewDomReader {
                 expectedConversationId = expectedConversationId,
                 expectedMessageTimestamp = messageId,
             ),
+            mentionedUserIds = buildSet {
+                val mentions = message.locator(selectors.mentionTargetSelector)
+                for (index in 0 until mentions.count()) {
+                    mentions.nth(index).getAttribute(selectors.mentionTargetAttribute)
+                        ?.takeIf { it.matches(Regex("^U[A-Z0-9]{6,30}$")) }
+                        ?.let(::add)
+                }
+            },
+            hasHereMention = HERE_MENTION.containsMatchIn(text),
         )
     }.getOrNull()
 
     private data class RootIdentity(
         val conversationId: String,
+        val conversationName: String?,
         val rootMessageTs: String,
         val rawHref: String,
     )
 
     private data class ThreadGroup(
         val conversationId: String,
+        val conversationName: String?,
         val rootMessageTs: String,
         val rootMessagePermalink: String?,
         val messages: MutableList<SlackThreadMessageSnapshot> = mutableListOf(),
