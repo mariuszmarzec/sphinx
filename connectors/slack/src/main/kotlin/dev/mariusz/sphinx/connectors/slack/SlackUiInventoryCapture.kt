@@ -748,13 +748,14 @@ object SlackUiInventoryCapture {
         var profileDirectory = dataDirectory.resolve("slack-ui-inventory-profile")
         var outputDirectory = dataDirectory.resolve("slack-ui-inventory")
         var maxConversations = 40
-        var preview = false
+        var preview = true
         var help = false
         var index = 0
         while (index < args.size) {
             when (val argument = args[index]) {
                 "--help", "-h" -> help = true
                 "--preview" -> preview = true
+                "--allow-conversation-navigation" -> preview = false
                 "--workspace-url" -> workspaceUrl = args.getOrNull(++index) ?: error("Missing value for --workspace-url")
                 "--workspace-id" -> workspaceId = args.getOrNull(++index) ?: error("Missing value for --workspace-id")
                 "--profile-dir" -> profileDirectory = Path.of(args.getOrNull(++index) ?: error("Missing value for --profile-dir"))
@@ -796,7 +797,9 @@ object SlackUiInventoryCapture {
                 [-PslackInventoryProfile=/path/to/dedicated-profile]
                 [-PslackInventoryMaxConversations=40]
                 [-PslackInventoryPreview=true]
+                 [-PslackInventoryAllowNavigation=true]
 
+            Passive capture is the default. Conversation navigation requires the explicit --allow-conversation-navigation flag and the interactive NAVIGATE confirmation.
             The operator signs in interactively in a dedicated headed Chromium profile.
             Capture stores structural DOM/accessibility metadata only. Message text,
             user names, form values, cookies and browser storage are not exported.

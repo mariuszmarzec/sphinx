@@ -54,6 +54,9 @@ tasks.register<JavaExec>("captureSlackUiInventory") {
         if (project.providers.gradleProperty("slackInventoryPreview").orNull == "true") {
             cliArgs += "--preview"
         }
+        if (project.providers.gradleProperty("slackInventoryAllowNavigation").orNull == "true") {
+            cliArgs += "--allow-conversation-navigation"
+        }
         setArgs(cliArgs)
     }
 }
