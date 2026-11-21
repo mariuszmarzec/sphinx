@@ -143,7 +143,7 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\"schemaVersion\":3")
+                assertContains(serialized, "\"schemaVersion\":4")
                 assertContains(serialized, "\"data-message-id\":\"$messageTs\"")
                 assertContains(serialized, "\"data-user-id\":\"$senderId\"")
                 assertContains(serialized, "\"data-mention-id\":\"$mentionId\"")
@@ -159,6 +159,52 @@ class SlackUiInventorySnapshotTest {
                 assertFalse(serialized.contains(privateMessage))
                 assertFalse(serialized.contains(privateToken))
                 assertFalse(serialized.contains("token="))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+
+
+    @Test
+    fun `snapshot captures sanitized Threads label and visual emphasis without text`() {
+        val privateEntryLabel = "Unread thread from Private Person"
+        val html = """
+            <html><body>
+              <nav aria-label="Sidebar">
+                <button aria-label="Threads"
+                        style="font-weight:700;color:rgb(255, 255, 255);background-color:rgb(24, 24, 24)">
+                  <span>Threads</span>
+                </button>
+                <div role="treeitem" aria-label="$privateEntryLabel"
+                     style="font-weight:700;color:rgb(255, 255, 255)">
+                  private preview text
+                </div>
+                <div role="treeitem" aria-label="Read thread"
+                     style="font-weight:400;color:rgb(210, 210, 210)">
+                  another private preview
+                </div>
+              </nav>
+            </body></html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+                val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
+
+                assertContains(serialized, "\"schemaVersion\":4")
+                assertContains(serialized, "\"ariaLabelKind\":\"threads\"")
+                assertContains(serialized, "\"fontWeight\":700")
+                assertContains(serialized, "\"fontWeight\":400")
+                assertContains(serialized, "\"color\":\"rgb(255, 255, 255)\"")
+                assertContains(serialized, "\"backgroundColor\":\"rgb(24, 24, 24)\"")
+                assertFalse(serialized.contains(privateEntryLabel))
+                assertFalse(serialized.contains("private preview text"))
+                assertFalse(serialized.contains("another private preview"))
             } finally {
                 browser.close()
             }

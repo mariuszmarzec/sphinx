@@ -131,3 +131,42 @@ The Playwright reader now supports the observed sidebar row shape directly:
 
 This is selector-backed runtime implementation plus deterministic mock coverage. It does **not** claim a successful live Sphinx Lab navigation/E2E run. The exact sender selector/value and remaining message metadata still require a fresh schema-v3 capture before the complete reader can be considered live-validated.
 
+
+
+## Fresh operator archive — 2026-11-21 (schema-v3 snapshots)
+
+The uploaded archive contains 24 manifest-listed snapshots captured from workspace `T0CJ373PAR1`. The manifest itself is schema version 1; each individual snapshot is schema version 3. The capture reports no message text, form values, cookies/storage, network requests, or explicit mutating message actions. Bounded history scrolling was declined. Two sidebar candidates were skipped: one duplicate route and one unread/badge-marked item.
+
+Snapshot kinds:
+- 1 workspace shell;
+- 1 search panel;
+- 8 channel views and 2 direct-message views;
+- hover samples (9 first-level, 1 second-level, 1 third-level);
+- 1 snapshot labeled `thread-panel`.
+
+**This archive does not establish the global Threads view.** All 24 manifest route paths are channel routes. Across the snapshots, `ariaLabelKind=threads` does not occur. The one thread-panel-labelled snapshot is still on channel route `/client/T0CJ373PAR1/C0CK3QVB8AC`; it must not be confused with the global left-sidebar Threads view.
+
+### Per-message thread-pane evidence
+
+The later `009-message-hover-3-C0CK3QVB8AC.json` snapshot contains:
+- one `[data-qa="reply_container"]`;
+- a thread composer at `[data-qa="message_input"]`, with observed attribute names `data-channel-id`, `data-thread-key`, and `data-thread-ts`;
+- a root message rendered again in a `[data-qa="message_container"]` row; its `data-msg-ts` matches the composer's `data-thread-ts` and its `data-msg-channel-id` matches the composer's `data-channel-id`.
+
+The observed `reply_container` subtree contains the composer and controls, but **no reply message-container rows**. The archive therefore proves a thread-root association and composer location, not extraction of actual latest replies, sender/timestamp metadata, or reply ordering. Do not configure the existing `threadMessageContainers` as `[data-qa="message_container"]` based on this alone; that selector would also match ordinary channel rows and the duplicated root.
+
+### Unread evidence gap
+
+Across all 24 snapshots:
+- no attribute name contains `unread`;
+- no class token was retained in any node's `classes` array;
+- computed font weight, foreground color and background color are absent;
+- 72 generic badge nodes occur across repeated snapshots, but no evidence associates them with the global Threads item or a specific Threads row.
+
+The schema-v3 inventory recognized accessible labels such as `Threads` as `ariaLabelKind=threads`, but none was present in this archive. It did capture two `reply-in-thread` labels, which are contextual message actions, not the global Threads navigation entry.
+
+### Schema v4 visual metadata
+
+The inventory now adds allowlisted computed `fontWeight`, `color`, and `backgroundColor` values per visible node. Only normalized CSS rgb/rgba color strings and numeric weights in the 100–900 range are emitted. It still does not export element text, raw aria labels, style attributes, class names, input values, cookies, storage or network data. This supports comparing bold/white and normal row styling in the next capture without treating visual style as unread truth prematurely.
+
+**Next evidence:** [#64 — capture global Slack Threads view and unread row styling](https://github.com/mariuszmarzec/sphinx/issues/64). The operator must open the global Threads item manually in the dedicated browser and capture that view passively. A read and unread row should be included only if both already exist; no entry should be opened or marked read.
