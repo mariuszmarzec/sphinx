@@ -43,6 +43,8 @@ data class PlaywrightSlackConfig(
     val currentUserId: String,
     val profileDirectory: Path,
     val selectors: SlackDomSelectors,
+    /** Operator confirmation that Slack's leave-unseen-messages-unread preference was set manually. */
+    val leaveUnseenMessagesUnreadPreferenceConfirmed: Boolean = false,
     /** Optional synthetic HTML fixture used by deterministic tests/local demos only. */
     val mockFixturePath: Path? = null,
     /** Include fixture history on the first scan; never enable this for a live workspace. */
@@ -578,8 +580,8 @@ class PlaywrightSlackMessageSource(
         target: SlackConversationTarget,
         expectedWorkspaceId: String,
     ): Boolean {
+        if (!mayNavigateToConversation(item, config.selectors)) return false
         if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return true
-        if (hasUnreadOrBadgeMarker(item)) return false
         return runCatching {
             item.scrollIntoViewIfNeeded()
             item.click(Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis))
@@ -598,10 +600,10 @@ class PlaywrightSlackMessageSource(
         target: SlackConversationTarget,
         expectedWorkspaceId: String,
     ): Boolean {
-        if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) return true
         if (!target.id.matches(SLACK_CONVERSATION_ID)) return false
         if (!isSlackPage(page.url())) return false
-        if (hasUnreadOrBadgeMarker(item)) return false
+        if (!mayNavigateToConversation(item, config.selectors)) return false
+        if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) return true
 
         return runCatching {
             item.scrollIntoViewIfNeeded()
@@ -615,6 +617,24 @@ class PlaywrightSlackMessageSource(
             }
             false
         }.getOrDefault(false)
+    }
+
+    private fun mayNavigateToConversation(item: Locator, selectors: SlackDomSelectors): Boolean =
+        SlackObservationSafetyPolicy.mayNavigateToConversation(
+            readState = conversationReadState(item, selectors),
+            leaveUnseenMessagesUnreadPreferenceConfirmed = config.leaveUnseenMessagesUnreadPreferenceConfirmed,
+        )
+
+    private fun conversationReadState(item: Locator, selectors: SlackDomSelectors): SlackConversationReadState {
+        if (hasUnreadOrBadgeMarker(item)) return SlackConversationReadState.UNREAD
+        val attribute = selectors.conversationReadStateAttribute ?: return SlackConversationReadState.UNKNOWN
+        val value = runCatching { item.getAttribute(attribute) }.getOrNull()
+            ?: return SlackConversationReadState.UNKNOWN
+        return when (value) {
+            selectors.conversationReadValue -> SlackConversationReadState.READ
+            selectors.conversationUnreadValue -> SlackConversationReadState.UNREAD
+            else -> SlackConversationReadState.UNKNOWN
+        }
     }
 
     private fun hasUnreadOrBadgeMarker(item: Locator): Boolean = runCatching {

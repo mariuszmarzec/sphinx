@@ -27,6 +27,11 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `conversation navigation safety confirmation defaults to false`() {
+        assertEquals(false, loadSettings(null).browser.leaveUnseenMessagesUnreadPreferenceConfirmed)
+    }
+
+    @Test
     fun `attachment ID selector is loaded from the Slack DOM profile`() {
         val settings = loadSettings(null)
         assertEquals("[data-file-id]", settings.browser.selectors.attachmentSelector)
@@ -48,6 +53,9 @@ class SlackBrowserConfigLoaderTest {
                   "conversationIdAttribute": "data-id",
                   "conversationKindAttribute": "data-kind",
                   "conversationTitle": "h1",
+                  "conversationReadStateAttribute": "data-read-state",
+                  "conversationReadValue": "read",
+                  "conversationUnreadValue": "unread",
                   "messageContainers": "article",
                   "messageIdAttribute": "data-message-id",
                   "messageText": ".text",

@@ -523,6 +523,9 @@ class PlaywrightSlackDomFixtureTest {
             conversationItems = "[data-qa='channel-sidebar-channel']",
             conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
             conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+            conversationReadStateAttribute = "data-sphinx-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
         )
         val config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
             workspaceUrl = "https://mock.invalid/client/TMOCK123",
@@ -542,8 +545,8 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals("Channel message", snapshots.single { it.conversationId == "CMOCK123" }.text)
         assertEquals("Direct message", snapshots.single { it.conversationId == "DMOCK123" }.text)
         assertFalse(
-            snapshots.any { it.conversationId in setOf("GUNREAD1", "DUNREAD2", "DUNREAD3") },
-            "Unread markers on the wrapper, descendant classes, or generic badges must prevent navigation",
+            snapshots.any { it.conversationId in setOf("GUNREAD1", "DUNREAD2", "DUNREAD3", "DUNKNOWN4") },
+            "Unread markers and conversations without positive READ evidence must prevent navigation",
         )
         assertFalse(
             snapshots.any { it.conversationId == "DOTHER99" },
@@ -567,6 +570,7 @@ class PlaywrightSlackDomFixtureTest {
         profileDirectory = temporaryDirectory.resolve("browser-profile"),
         cursorFile = temporaryDirectory.resolve("cursor.json"),
         selectors = fixtureSelectors(),
+        leaveUnseenMessagesUnreadPreferenceConfirmed = true,
         mockFixturePath = fixture,
         emitExistingMessagesOnFirstScan = true,
         pollIntervalMillis = pollIntervalMillis,
@@ -604,5 +608,8 @@ class PlaywrightSlackDomFixtureTest {
         attachmentSelector = "[data-sphinx='attachment']",
         attachmentNameSelector = "[data-sphinx='attachment-name']",
         attachmentIdAttribute = "data-file-id",
+        conversationReadStateAttribute = "data-unread",
+        conversationReadValue = "false",
+        conversationUnreadValue = "true",
     )
 }

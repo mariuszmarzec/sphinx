@@ -1,0 +1,39 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class SlackObservationSafetyPolicyTest {
+    @Test
+    fun `navigation is denied by default even for a read conversation`() {
+        assertFalse(
+            SlackObservationSafetyPolicy.mayNavigateToConversation(
+                SlackConversationReadState.READ,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `navigation requires explicit read state and confirmed Slack preference`() {
+        assertTrue(
+            SlackObservationSafetyPolicy.mayNavigateToConversation(
+                SlackConversationReadState.READ,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
+            ),
+        )
+        assertFalse(
+            SlackObservationSafetyPolicy.mayNavigateToConversation(
+                SlackConversationReadState.UNKNOWN,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
+            ),
+        )
+        assertFalse(
+            SlackObservationSafetyPolicy.mayNavigateToConversation(
+                SlackConversationReadState.UNREAD,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
+            ),
+        )
+    }
+}

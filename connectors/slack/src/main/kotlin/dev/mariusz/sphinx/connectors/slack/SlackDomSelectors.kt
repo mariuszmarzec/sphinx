@@ -32,6 +32,10 @@ data class SlackDomSelectors(
     val attachmentSelector: String? = null,
     val attachmentNameSelector: String? = null,
     val attachmentIdAttribute: String? = null,
+    /** Explicit DOM attribute whose value positively identifies read/unread state. */
+    val conversationReadStateAttribute: String? = null,
+    val conversationReadValue: String? = null,
+    val conversationUnreadValue: String? = null,
 ) {
     fun validate() {
         val required = listOf(
@@ -44,6 +48,13 @@ data class SlackDomSelectors(
         }
         require(required.none { it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__") }) {
             "Slack DOM selector placeholders remain. Inspect a real Slack workspace and replace every placeholder before starting the watcher."
+        }
+        val readStateFields = listOf(conversationReadStateAttribute, conversationReadValue, conversationUnreadValue)
+        require(readStateFields.all { it == null } || readStateFields.all { !it.isNullOrBlank() }) {
+            "Conversation read-state attribute and both values must be configured together"
+        }
+        require(conversationReadValue == null || conversationReadValue != conversationUnreadValue) {
+            "Conversation read and unread values must be different"
         }
         require(!mentionTargetSelector.isNullOrBlank() && !mentionTargetAttribute.isNullOrBlank()) {
             "mentionTargetSelector and mentionTargetAttribute are required to detect configured user mentions"
