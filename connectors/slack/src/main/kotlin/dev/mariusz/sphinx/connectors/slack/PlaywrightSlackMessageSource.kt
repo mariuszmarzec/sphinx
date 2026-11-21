@@ -88,7 +88,7 @@ class PlaywrightSlackMessageSource(
     private val onScanError: (Throwable) -> Unit = {},
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
-) : MessageSource, SlackSnapshotReader, AutoCloseable {
+) : MessageSource, SlackSnapshotReader, SlackThreadsViewReader, AutoCloseable {
     override val sourceName: String = "slack-playwright"
 
     private val browserDispatcher: ExecutorCoroutineDispatcher =
