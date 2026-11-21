@@ -752,7 +752,7 @@ object SlackUiInventoryCapture {
         var profileDirectory = dataDirectory.resolve("slack-ui-inventory-profile")
         var outputDirectory = dataDirectory.resolve("slack-ui-inventory")
         var maxConversations = 40
-        var preview = false
+        var preview = true
         var help = false
         var index = 0
         while (index < args.size) {
@@ -801,6 +801,8 @@ object SlackUiInventoryCapture {
                 [-PslackInventoryMaxConversations=40]
                 [-PslackInventoryPreview=true]
 
+            Passive capture is always used. Open the target Slack view manually before CAPTURE;
+            this utility does not click conversation rows or scroll message history.
             The operator signs in interactively in a dedicated headed Chromium profile.
             Capture stores structural DOM/accessibility metadata only. Message text,
             user names, form values, cookies and browser storage are not exported.
