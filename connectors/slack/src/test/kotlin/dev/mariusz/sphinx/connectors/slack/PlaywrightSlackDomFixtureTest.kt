@@ -560,6 +560,18 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `configuration rejects a conversation permalink as workspace URL`() {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            fixtureConfig(fixture, 60_000L).copy(
+                workspaceUrl = "https://mock.invalid/client/T-MOCK/C-MOCK-CHANNEL",
+            )
+        }
+    }
+
+    @Test
     fun `source does not navigate even read conversations without preference confirmation`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-real-sidebar.html")).toURI(),

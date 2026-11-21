@@ -60,6 +60,13 @@ data class PlaywrightSlackConfig(
     init {
         require(workspaceName.isNotBlank())
         require(workspaceUrl.startsWith("https://")) { "Slack workspaceUrl must use HTTPS" }
+        val workspacePathSegments = URI(workspaceUrl).path.orEmpty().split('/').filter(String::isNotBlank)
+        require(
+            workspacePathSegments.isEmpty() ||
+                (workspacePathSegments.size == 2 && workspacePathSegments.first() == "client"),
+        ) {
+            "Slack workspaceUrl must point to the workspace home, not a conversation route"
+        }
         require(currentUserId.isNotBlank()) { "currentUserId must be configured" }
         require(pollIntervalMillis in 5_000L..3_600_000L) { "pollIntervalMillis must be between 5000 and 3600000 milliseconds (inclusive); got $pollIntervalMillis" }
         require(maxConversationsPerCycle > 0)
