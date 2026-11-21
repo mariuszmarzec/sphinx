@@ -1,8 +1,11 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -54,6 +57,46 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             } finally {
                 browser.close()
             }
+        }
+    }
+
+    @Test
+    fun `source does not launch or navigate a browser for a passive Threads read`() = runBlocking {
+        val temporaryDirectory = Files.createTempDirectory("sphinx-threads-passive-read-test")
+        val profileDirectory = temporaryDirectory.resolve("browser-profile")
+        val selectors = SlackDomSelectors(
+            conversationItems = "[data-qa='channel-sidebar-channel']",
+            conversationIdAttribute = "data-channel-id",
+            conversationKindAttribute = "data-channel-type",
+            conversationTitle = "[data-qa='view_header']",
+            messageContainers = "[data-qa='message_container']",
+            messageIdAttribute = "data-msg-ts",
+            messageText = "[data-qa='message_content']",
+            senderName = "[data-qa='message_sender_name']",
+            senderIdSelector = "[data-qa='message_sender_name']",
+            senderIdAttribute = "data-message-sender",
+            timestampSelector = "[data-ts]",
+            timestampAttribute = "data-ts",
+            mentionTargetSelector = "[data-member-id]",
+            mentionTargetAttribute = "data-member-id",
+        )
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Lab",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+                workspaceId = "T0CJ373PAR1",
+                currentUserId = "U1234567",
+                profileDirectory = profileDirectory,
+                selectors = selectors,
+                headless = true,
+            ),
+        )
+
+        try {
+            assertNull(source.readThreadsViewNow())
+            assertFalse(Files.exists(profileDirectory), "A passive read must not create a browser profile")
+        } finally {
+            source.close()
         }
     }
 
