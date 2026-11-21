@@ -4,7 +4,6 @@ import com.microsoft.playwright.Locator
 import com.microsoft.playwright.Page
 import java.net.URI
 import java.time.Instant
-import java.util.Locale
 
 /**
  * DOM selectors observed in the sanitized Sphinx Lab global Threads capture
@@ -188,7 +187,13 @@ internal object SlackThreadsViewDomReader {
                 ?.takeIf(slackConversationId::matches) ?: return null
             for (index in 0 until links.count()) {
                 val href = links.nth(index).getAttribute("href") ?: continue
-                val path = runCatching { URI(href).path }.getOrNull() ?: continue
+                val path = runCatching {
+                    val uri = URI(href)
+                    if (uri.isAbsolute || uri.rawAuthority != null || uri.rawQuery != null ||
+                        uri.rawFragment != null
+                    ) return@runCatching null
+                    uri.path
+                }.getOrNull() ?: continue
                 val match = archiveRoot.matchEntire(path) ?: continue
                 val linkConversationId = match.groupValues[1]
                 if (linkConversationId != channelId) continue
