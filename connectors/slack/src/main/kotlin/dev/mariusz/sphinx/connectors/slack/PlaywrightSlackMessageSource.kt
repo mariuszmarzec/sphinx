@@ -239,11 +239,14 @@ class PlaywrightSlackMessageSource(
                         SlackThreadsNavigationStatus.WRONG_WORKSPACE,
                     )
                 val currentPageUrl = if (config.mockFixturePath != null) {
-                    config.workspaceUrl.takeIf {
-                        extractMockWorkspaceId(it) == expectedWorkspaceId
-                    } ?: return@withContext SlackThreadsNavigationResult(
-                        SlackThreadsNavigationStatus.WRONG_WORKSPACE,
-                    )
+                    val activeMockWorkspaceId = extractMockWorkspaceId(activePage.url())
+                        ?: extractMockWorkspaceId(config.workspaceUrl)
+                    if (activeMockWorkspaceId != expectedWorkspaceId) {
+                        return@withContext SlackThreadsNavigationResult(
+                            SlackThreadsNavigationStatus.WRONG_WORKSPACE,
+                        )
+                    }
+                    config.workspaceUrl
                 } else {
                     activePage.url().takeIf {
                         extractSlackWorkspaceId(it) == expectedWorkspaceId
@@ -375,7 +378,8 @@ class PlaywrightSlackMessageSource(
                     activePage.url()
                 }
                 val confirmedWorkspaceId = if (config.mockFixturePath != null) {
-                    extractMockWorkspaceId(confirmedPageUrl)
+                    extractMockWorkspaceId(activePage.url())
+                        ?: extractMockWorkspaceId(config.workspaceUrl)
                 } else {
                     extractSlackWorkspaceId(confirmedPageUrl)
                 }
@@ -948,11 +952,16 @@ class PlaywrightSlackMessageSource(
 
     private fun extractMockWorkspaceId(url: String): String? = runCatching {
         val uri = URI(url)
-        if (uri.scheme != "https" || uri.userInfo != null ||
-            (uri.port != -1 && uri.port != 443)
-        ) return null
-        Regex("^/client/(T[A-Z0-9]{6,30})(?:/.*)?$")
-            .matchEntire(uri.path.orEmpty())
+        val route = if (uri.scheme == "https") {
+            if (uri.userInfo != null || (uri.port != -1 && uri.port != 443)) return null
+            uri.path.orEmpty()
+        } else {
+            // The mock browser uses about:blank; fixture clicks can encode its
+            // synthetic route in the fragment so workspace transitions are testable.
+            uri.rawFragment?.substringBefore('?') ?: return null
+        }
+        Regex("^/?client/(T[A-Z0-9]{6,30})(?:/.*)?$")
+            .matchEntire(route)
             ?.groupValues
             ?.get(1)
     }.getOrNull()
