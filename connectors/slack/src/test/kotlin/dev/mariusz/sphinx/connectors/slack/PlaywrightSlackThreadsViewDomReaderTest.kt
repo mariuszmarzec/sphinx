@@ -358,7 +358,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             )
             .replace(
                 "document.querySelector(\"#main\").innerHTML =",
-                "throw new Error('Already-open Threads navigation must not click'); document.querySelector(\"#main\").innerHTML =",
+                "document.querySelector(\"#main\").remove(); document.querySelector(\"#main\").innerHTML =",
             )
         Files.writeString(fixture, html)
         val cursorFile = temporaryDirectory.resolve("cursor.json")
