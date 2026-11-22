@@ -255,7 +255,7 @@ class PlaywrightSlackMessageSource(
                 if (SlackThreadsViewDomReader.capture(activePage, currentPageUrl, selectors) != null) {
                     return@withContext SlackThreadsNavigationResult(
                         status = SlackThreadsNavigationStatus.ALREADY_OPEN,
-                        routePath = runCatching { java.net.URI(activePage.url()).path }.getOrNull(),
+                        routePath = runCatching { java.net.URI(currentPageUrl).path }.getOrNull(),
                     )
                 }
 
@@ -312,6 +312,37 @@ class PlaywrightSlackMessageSource(
                     ?: return@withContext SlackThreadsNavigationResult(
                         SlackThreadsNavigationStatus.UNAVAILABLE,
                     )
+
+                // Re-evaluate immediately before clicking so a sidebar rerender cannot
+                // turn a previously matched index into a different navigation item.
+                val refreshedFacts = buildList {
+                    for (index in 0 until treeItems.count()) {
+                        val item = treeItems.nth(index)
+                        if (!runCatching { item.isVisible }.getOrDefault(false)) continue
+                        add(
+                            SlackThreadsNavigationItem(
+                                index = index,
+                                role = item.getAttribute("role"),
+                                ariaLabel = item.getAttribute("aria-label"),
+                                title = item.getAttribute("title"),
+                                visibleText = runCatching { item.innerText() }.getOrNull(),
+                                level = item.getAttribute("aria-level")?.toIntOrNull(),
+                                expanded = item.getAttribute("aria-expanded").equals("true", ignoreCase = true),
+                                disabled = item.getAttribute("aria-disabled").equals("true", ignoreCase = true),
+                            ),
+                        )
+                    }
+                }
+                if (SlackThreadsNavigationMatcher.resolve(refreshedFacts) != match) {
+                    return@withContext SlackThreadsNavigationResult(
+                        status = SlackThreadsNavigationStatus.AMBIGUOUS,
+                        candidateCount = refreshedFacts.count {
+                            it.role.equals("treeitem", ignoreCase = true) && !it.disabled && it.level == 1 && !it.expanded
+                        },
+                        matchedSignals = match.matchedSignals,
+                    )
+                }
+
                 val target = treeItems.nth(targetIndex)
                 if (!runCatching { target.isVisible }.getOrDefault(false) ||
                     target.getAttribute("aria-disabled").equals("true", ignoreCase = true)
