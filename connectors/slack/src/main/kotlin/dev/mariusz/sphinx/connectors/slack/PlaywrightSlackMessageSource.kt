@@ -182,14 +182,27 @@ class PlaywrightSlackMessageSource(
                 } ?: return@withContext null
                 val threadSelectors = config.selectors.threads ?: return@withContext null
                 val expectedWorkspaceId = config.workspaceId
-                    ?: extractSlackWorkspaceId(config.workspaceUrl)
+                    ?: if (config.mockFixturePath != null) {
+                        extractMockWorkspaceId(config.workspaceUrl)
+                    } else {
+                        extractSlackWorkspaceId(config.workspaceUrl)
+                    }
                     ?: return@withContext null
-                if (extractSlackWorkspaceId(activePage.url()) != expectedWorkspaceId) {
-                    return@withContext null
+                // Mock fixtures use about:blank plus a synthetic route fragment. Their
+                // configured workspace URL is the trusted URL base for permalink validation;
+                // production reads must validate the actual active Slack page URL.
+                val currentPageUrl = if (config.mockFixturePath != null) {
+                    config.workspaceUrl.takeIf {
+                        extractMockWorkspaceId(it) == expectedWorkspaceId
+                    } ?: return@withContext null
+                } else {
+                    activePage.url().takeIf {
+                        extractSlackWorkspaceId(it) == expectedWorkspaceId
+                    } ?: return@withContext null
                 }
                 SlackThreadsViewDomReader.capture(
                     page = activePage,
-                    currentPageUrl = activePage.url(),
+                    currentPageUrl = currentPageUrl,
                     selectors = threadSelectors,
                 )
             }
