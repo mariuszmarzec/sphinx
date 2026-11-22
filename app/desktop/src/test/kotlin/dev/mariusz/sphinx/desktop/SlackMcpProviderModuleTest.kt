@@ -5,6 +5,9 @@ import dev.mariusz.sphinx.connectors.slack.SlackMessageSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.connectors.slack.SlackSnapshotReader
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewReader
+import dev.mariusz.sphinx.connectors.slack.SlackThreadsNavigationReader
+import dev.mariusz.sphinx.connectors.slack.SlackThreadsNavigationResult
+import dev.mariusz.sphinx.connectors.slack.SlackThreadsNavigationStatus
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackThreadListEntrySnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackUnreadState
@@ -110,11 +113,18 @@ class SlackMcpProviderModuleTest {
                         "sphinx_conversation_history",
                         "sphinx_resolve_destination",
                         "sphinx_threads_view",
+                        "sphinx_navigate_threads_view",
                     ),
                     tools.map { it.name }.toSet(),
                 )
-                tools.filter { it.name.startsWith("sphinx_") && it.name != "sphinx_providers_health" }
-                    .forEach { assertEquals(true, it.annotations?.readOnlyHint) }
+                tools.filter {
+                    it.name.startsWith("sphinx_") &&
+                        it.name != "sphinx_providers_health" &&
+                        it.name != "sphinx_navigate_threads_view"
+                }.forEach { assertEquals(true, it.annotations?.readOnlyHint) }
+                val navigationTool = tools.single { it.name == "sphinx_navigate_threads_view" }
+                assertEquals(false, navigationTool.annotations?.readOnlyHint)
+                assertEquals(false, navigationTool.annotations?.destructiveHint)
 
                 val recent = client.callTool(
                     name = "sphinx_recent_messages",
@@ -155,6 +165,16 @@ class SlackMcpProviderModuleTest {
                 assertFalse(resolution.isError == true)
                 val resolutionJson = Json.parseToJsonElement(assertIs<TextContent>(resolution.content.single()).text).jsonObject
                 assertEquals(2, resolutionJson.getValue("candidates").jsonArray.size)
+
+                val navigation = client.callTool(
+                    name = "sphinx_navigate_threads_view",
+                    arguments = mapOf("workspaceId" to "T-TEST"),
+                )
+                assertFalse(navigation.isError == true)
+                val navigationJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(navigation.content.single()).text,
+                ).jsonObject
+                assertEquals("ALREADY_OPEN", navigationJson.getValue("status").jsonPrimitive.content)
 
                 val threads = client.callTool(
                     name = "sphinx_threads_view",
@@ -198,9 +218,11 @@ class SlackMcpProviderModuleTest {
     private class FakeReader(
         private val snapshots: List<SlackMessageSnapshot>,
         private val threadsView: SlackThreadsViewSnapshot? = null,
-    ) : SlackSnapshotReader, SlackThreadsViewReader {
+    ) : SlackSnapshotReader, SlackThreadsViewReader, SlackThreadsNavigationReader {
         override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = snapshots
         override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? = threadsView
+        override suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult =
+            SlackThreadsNavigationResult(SlackThreadsNavigationStatus.ALREADY_OPEN)
     }
 
     private fun message(

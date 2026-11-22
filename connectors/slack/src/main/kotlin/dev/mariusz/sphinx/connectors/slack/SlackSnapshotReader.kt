@@ -9,3 +9,13 @@ package dev.mariusz.sphinx.connectors.slack
 fun interface SlackSnapshotReader {
     suspend fun readSnapshotsNow(): List<SlackMessageSnapshot>
 }
+
+/**
+ * Explicit navigation to Slack's global Threads destination.
+ *
+ * Implementations must resolve the target inside the sidebar, refuse ambiguous
+ * labels, and confirm the destination in the same workspace before reporting success.
+ */
+fun interface SlackThreadsNavigationReader {
+    suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult
+}

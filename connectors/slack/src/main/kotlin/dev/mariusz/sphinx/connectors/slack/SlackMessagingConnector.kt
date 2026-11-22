@@ -77,12 +77,14 @@ class SlackMessagingConnector(
         workspaceUrl,
         threadContextSupported,
         globalThreadsViewSupported = source is SlackThreadsViewReader,
+        globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
     ),
 ) {
     private val provider = descriptor.provider
     private val workspace = providerWorkspace(descriptor, workspaceName, workspaceUrl)
     private val operator = UserReference(workspace, UserId(currentUserId))
     private val threadsViewReader = source as? SlackThreadsViewReader
+    private val threadsNavigationReader = source as? SlackThreadsNavigationReader
 
     /** True only when the configured Playwright source supports passive global Threads reads. */
     val supportsGlobalThreadsView: Boolean get() = threadsViewReader != null
@@ -93,6 +95,13 @@ class SlackMessagingConnector(
      */
     suspend fun readGlobalThreadsViewNow(): SlackThreadsViewSnapshot? =
         threadsViewReader?.readThreadsViewNow()
+
+    /** True only when this source implements explicit sidebar navigation and post-click verification. */
+    val supportsGlobalThreadsNavigation: Boolean get() = threadsNavigationReader != null
+
+    /** Explicit navigation; never invoked implicitly by the passive read tool. */
+    suspend fun navigateGlobalThreadsViewNow(): SlackThreadsNavigationResult? =
+        threadsNavigationReader?.navigateToThreadsViewNow()
 
     val providerReference: ProviderReference get() = provider
     val workspaceReference: WorkspaceReference get() = workspace
@@ -520,6 +529,7 @@ class SlackMessagingConnector(
             workspaceUrl: String,
             threadContextSupported: Boolean,
             globalThreadsViewSupported: Boolean,
+            globalThreadsNavigationSupported: Boolean,
         ): ConnectorDescriptor {
             val provider = ProviderReference(ProviderId("slack"), "Slack")
             val capabilities = buildSet {
@@ -529,6 +539,7 @@ class SlackMessagingConnector(
                 add(ConnectorCapability.RESOLVE_CHANNELS)
                 if (threadContextSupported) add(ConnectorCapability.READ_THREADS)
                 if (globalThreadsViewSupported) add(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)
+                if (globalThreadsNavigationSupported) add(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)
             }
             return ConnectorDescriptor(provider, ConnectorCapabilities(capabilities))
         }

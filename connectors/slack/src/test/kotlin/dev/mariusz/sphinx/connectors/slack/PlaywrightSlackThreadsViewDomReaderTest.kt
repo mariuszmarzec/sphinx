@@ -182,6 +182,100 @@ class PlaywrightSlackThreadsViewDomReaderTest {
         }
     }
 
+    @Test
+    fun `source navigates only from an exact top level sidebar label and verifies Threads in workspace`() = runBlocking {
+        val temporaryDirectory = Files.createTempDirectory("sphinx-threads-navigation-test")
+        val fixture = temporaryDirectory.resolve("navigation-workspace.html")
+        Files.writeString(fixture, navigationFixtureHtml())
+        val cursorFile = temporaryDirectory.resolve("cursor.json")
+        val selectors = SlackDomSelectors(
+            conversationItems = "[data-sphinx='conversation']",
+            conversationIdAttribute = "data-conversation-id",
+            conversationKindAttribute = "data-conversation-kind",
+            conversationTitle = "[data-sphinx='conversation-title']",
+            messageContainers = "[data-sphinx='message']",
+            messageIdAttribute = "data-message-id",
+            messageConversationIdAttribute = "data-conversation-id",
+            messageText = "[data-sphinx='message-text']",
+            senderName = "[data-sphinx='message-sender']",
+            senderIdSelector = "[data-sphinx='message-sender']",
+            senderIdAttribute = "data-user-id",
+            timestampSelector = "time[data-ts]",
+            timestampAttribute = "data-ts",
+            mentionTargetSelector = "[data-member-id]",
+            mentionTargetAttribute = "data-member-id",
+        )
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                workspaceId = "T1234567",
+                currentUserId = "U1234567",
+                profileDirectory = temporaryDirectory.resolve("profile"),
+                cursorFile = cursorFile,
+                selectors = selectors,
+                mockFixturePath = fixture,
+                headless = true,
+            ),
+        )
+        try {
+            source.refreshNow { }
+            val cursorBeforeNavigation = Files.readString(cursorFile)
+
+            val result = source.navigateToThreadsViewNow()
+
+            assertEquals(SlackThreadsNavigationStatus.NAVIGATED, result.status)
+            assertEquals(setOf("aria-label", "visible-text"), result.matchedSignals)
+            assertEquals("/client/T1234567", result.routePath)
+            assertEquals(
+                cursorBeforeNavigation,
+                Files.readString(cursorFile),
+                "Navigating to Threads must not change the message watcher cursor",
+            )
+            val snapshot = assertNotNull(source.readThreadsViewNow())
+            assertEquals(1, snapshot.entries.size)
+            assertEquals("C1234567", snapshot.entries.single().conversationId)
+        } finally {
+            source.close()
+        }
+    }
+
+    private fun navigationFixtureHtml() = """
+        <!doctype html>
+        <html>
+          <body>
+            <nav>
+              <button data-sphinx="conversation"
+                      data-conversation-id="C1234567"
+                      data-conversation-kind="channel"
+                      href="#/client/T1234567/C1234567">#general</button>
+              <div role="tree" aria-label="Sidebar">
+                <div role="treeitem" aria-level="1" aria-label="Threads">Threads</div>
+                <div role="treeitem" aria-level="2" aria-label="Threads mentions">Threads mentions</div>
+              </div>
+            </nav>
+            <h2 data-sphinx="conversation-title">#general</h2>
+            <div data-sphinx="message"
+                 data-message-id="1794935736.924989"
+                 data-conversation-id="C1234567">
+              <div data-sphinx="message-text">Root message</div>
+              <button data-sphinx="message-sender" data-user-id="U1234567">Root author</button>
+              <time data-ts="1794935736.924989"></time>
+            </div>
+            <div id="main"></div>
+            <script>
+              document.querySelector("[role='treeitem'][aria-label='Threads']").addEventListener("click", function () {
+                document.querySelector("#main").innerHTML =
+                  '<div role="group" aria-label="Threads"></div>' +
+                  '<div role="list"><div role="listitem" data-qa="virtual-list-item">' +
+                  '<a href="/archives/C1234567/p1794935736924989">' +
+                  '<span data-channel-id="C1234567">#general</span></a></div></div>';
+              });
+            </script>
+          </body>
+        </html>
+    """.trimIndent()
+
     private fun sourceFixtureHtml() = """
         <!doctype html>
         <html>
