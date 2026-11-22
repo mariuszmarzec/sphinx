@@ -121,6 +121,123 @@ class PlaywrightSlackThreadsViewDomReaderTest {
         }
     }
 
+
+    @Test
+    fun `source reads global Threads from the active mock Playwright page without advancing watcher cursor`() = runBlocking {
+        val temporaryDirectory = Files.createTempDirectory("sphinx-threads-source-e2e")
+        val fixture = temporaryDirectory.resolve("global-threads.html")
+        Files.writeString(fixture, sourceFixtureHtml())
+        val cursorFile = temporaryDirectory.resolve("cursor.json")
+        val selectors = SlackDomSelectors(
+            conversationItems = "[data-sphinx='conversation']",
+            conversationIdAttribute = "data-conversation-id",
+            conversationKindAttribute = "data-conversation-kind",
+            conversationTitle = "[data-sphinx='conversation-title']",
+            messageContainers = "[data-sphinx='message']",
+            messageIdAttribute = "data-message-id",
+            messageConversationIdAttribute = "data-conversation-id",
+            messageText = "[data-sphinx='message-text']",
+            senderName = "[data-sphinx='message-sender']",
+            senderIdSelector = "[data-sphinx='message-sender']",
+            senderIdAttribute = "data-user-id",
+            timestampSelector = "time[data-ts]",
+            timestampAttribute = "data-ts",
+            mentionTargetSelector = "[data-member-id]",
+            mentionTargetAttribute = "data-member-id",
+            conversationReadStateAttribute = "data-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
+        )
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                workspaceId = "T1234567",
+                currentUserId = "U1234567",
+                profileDirectory = temporaryDirectory.resolve("profile"),
+                cursorFile = cursorFile,
+                selectors = selectors,
+                mockFixturePath = fixture,
+                emitExistingMessagesOnFirstScan = true,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
+                headless = true,
+            ),
+        )
+        var intakeCallbacks = 0
+        try {
+            source.refreshNow { intakeCallbacks++ }
+            val cursorBeforeRead = Files.readString(cursorFile)
+            val snapshot = assertNotNull(source.readThreadsViewNow())
+            val cursorAfterRead = Files.readString(cursorFile)
+
+            assertEquals(cursorBeforeRead, cursorAfterRead, "Passive Threads reads must not advance the watcher cursor")
+            assertEquals(1, intakeCallbacks, "Only the baseline watcher scan may invoke the callback")
+            assertEquals(1, snapshot.entries.size)
+            assertEquals("C1234567", snapshot.entries.single().conversationId)
+            assertEquals("1794936841.942579", snapshot.entries.single().latestReply?.messageId)
+            assertEquals("Latest reply", snapshot.entries.single().latestReply?.text)
+            assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries.single().unreadState)
+        } finally {
+            source.close()
+        }
+    }
+
+    private fun sourceFixtureHtml() = """
+        <!doctype html>
+        <html>
+          <body>
+            <nav>
+              <button data-sphinx="conversation"
+                      data-conversation-id="C1234567"
+                      data-conversation-kind="channel"
+                      data-read-state="read"
+                      onclick="location.hash='/client/T1234567/C1234567'">#general</button>
+            </nav>
+            <h2 data-sphinx="conversation-title">#general</h2>
+            <div data-sphinx="message"
+                 data-message-id="1794935736.924989"
+                 data-conversation-id="C1234567">
+              <div data-sphinx="message-text">Root message</div>
+              <button data-sphinx="message-sender" data-user-id="U1234567">Root author</button>
+              <time data-ts="1794935736.924989" datetime="1794935736.924989"></time>
+            </div>
+            <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+            <div role="list">
+              <div role="listitem" data-qa="virtual-list-item">
+                <a href="/archives/C1234567/p1794935736924989">
+                  <span data-channel-id="C1234567">#general</span>
+                </a>
+              </div>
+              <div role="listitem" data-qa="virtual-list-item">
+                <div data-qa="message_container"
+                     data-msg-ts="1794935736.924989"
+                     data-msg-channel-id="C1234567">
+                  <div data-qa="message_content">Root message</div>
+                  <button data-qa="message_sender_name" data-message-sender="U1234567">Root author</button>
+                  <a data-ts="1794935736.924989" href="/archives/C1234567/p1794935736924989">time</a>
+                </div>
+              </div>
+              <div role="listitem" data-qa="virtual-list-item">
+                <div data-qa="message_container"
+                     data-msg-ts="1794936841.942579"
+                     data-msg-channel-id="C1234567">
+                  <div data-qa="message_content">Latest reply</div>
+                  <button data-qa="message_sender_name" data-message-sender="U1234568">Reply author</button>
+                  <a data-ts="1794936841.942579" href="/archives/C1234567/p1794936841942579">time</a>
+                </div>
+              </div>
+              <div role="listitem" data-qa="virtual-list-item">
+                <div data-qa="reply_container">
+                  <div data-qa="message_input"
+                       data-channel-id="C1234567"
+                       data-thread-ts="1794935736.924989"></div>
+                </div>
+              </div>
+            </div>
+          </body>
+        </html>
+    """.trimIndent()
+
     private fun fixtureHtml() = """
         <!doctype html>
         <html>
