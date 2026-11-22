@@ -19,22 +19,28 @@ Sphinx never sends a Slack message. Reply generation/task creation and any futur
 
 ## Automated Slack UI inventory (Sphinx Lab)
 
-The one-command UI inventory collector uses a dedicated headed Chromium profile and the existing Playwright dependency. It does not reuse Chrome, Sphinx's runtime profile or Manul's browser state.
+The UI inventory collector opens its own headed Chromium window with a dedicated persistent profile. It does not reuse everyday Chrome, Sphinx's runtime profile or Manul's browser. The collector is passive: it captures only the currently visible Slack view.
+
+Run from the repository root:
 
 ~~~bash
+# Only needed once, if Playwright Chromium is not installed yet:
 gradle :connectors:slack:installSlackBrowser
+
 gradle :connectors:slack:captureSlackUiInventory \
   -PslackWorkspaceUrl=https://sphinx-lab.slack.com \
   -PslackWorkspaceId=T0CJ373PAR1
 ~~~
 
-On first run, sign in interactively in the opened Chromium window using Google or Slack's email sign-in flow. Return to the terminal and type READY, then CAPTURE. Review the visible route list; type NAVIGATE to let the tool visit discovered channel/DM routes, skipping routes with a detected unread marker. Then type SCROLL to allow at most two bounded scroll steps in each main history panel; this helps sample virtualized history structure without exporting message text. Declining SCROLL keeps capture to the initially rendered viewport. Slack may still update read state when a conversation is opened or scrolled, so use this only in the disposable Sphinx Lab workspace.
+Sign in interactively in the opened Chromium window if needed. When the terminal asks for `READY`, type `READY` and press Enter. The utility then verifies the workspace and asks for `CAPTURE`. **Before typing `CAPTURE`**, manually open the exact top-level Slack view you want to inspect (for example, the global **Threads** item in the left sidebar). Keep the relevant sidebar and content visible, then return to the terminal and type `CAPTURE`.
 
-The output defaults to %LOCALAPPDATA%/Sphinx/slack-ui-inventory on Windows or ~/.local/share/sphinx/slack-ui-inventory on Linux/WSL. The persistent browser profile is stored separately in slack-ui-inventory-profile. Override paths with -PslackInventoryOutput=... and -PslackInventoryProfile=...; set -PslackInventoryMaxConversations=40 to bound route navigation. Add -PslackInventoryPreview=true to write the workspace-shell snapshot and a dry-run route manifest without navigating through conversations.
+The collector saves one `workspace-shell` snapshot of the current visible UI and exits. It does not click Slack navigation items or conversation rows, open threads, hover messages, scroll, reply, react, or change read state. There are no `NAVIGATE` or `SCROLL` prompts. For a combined Threads investigation, one capture with global Threads selected records the left sidebar and the visible Threads list together.
 
-Snapshots contain structural metadata only: element tags, roles, safe structural data-qa/data-testid tokens, selected ARIA state, allowlisted attribute names and strictly validated Slack IDs/timestamps/permalink paths, generic categories for recognized controls, same-workspace route paths and scroll-container dimensions. Schema v3 additionally captures a message sender ID only when it matches the Slack user-ID pattern, plus a small fixed allowlist of conversation-kind and stringify-type enum values. The collector does not read/export message bodies, arbitrary element text, input values, user names, email addresses, cookies, local/session storage, auth headers or tokens. It does not submit forms or send/edit/delete/react to messages. Conversation routes are discovered from both visible Slack links and the current non-anchor sidebar rows (`data-qa=channel-sidebar-channel`). Sidebar rows are opened only after the operator confirms `NAVIGATE`; rows with an unread marker or a badge are skipped conservatively. The collector records only the resulting same-workspace route IDs, never the row labels or message content. Hidden or inaccessible views are reported as unavailable rather than guessed. See [the sanitized Sphinx Lab DOM evidence](docs/slack-lab-dom-evidence.md) for observed structural selectors and the remaining verification gaps.
+The output defaults to `%LOCALAPPDATA%/Sphinx/slack-ui-inventory` on Windows or `~/.local/share/sphinx/slack-ui-inventory` on Linux/WSL. The persistent browser profile is stored separately in `slack-ui-inventory-profile`. Override the output path with `-PslackInventoryOutput=/path/to/output` and the dedicated profile path with `-PslackInventoryProfile=/path/to/profile`.
 
-Inspect manifest.json and all snapshots before sharing. Upload only the sanitized JSON files; never upload the browser profile directory. Mock snapshots are not live E2E verification and do not substitute for real DOM evidence.
+Schema v4 records structural metadata only: element tags and roles, safe structural data-qa/data-testid/class tokens, allowlisted attribute names and safe values, categorical `ariaLabelKind`, selected ARIA state, same-workspace route paths, scroll-container dimensions, and normalized computed `fontWeight`, foreground `color` and `backgroundColor`. It does not export message bodies, arbitrary visible text, user names, email addresses, input values, cookies, local/session storage, auth headers or tokens. It does not take screenshots or inspect network traffic.
+
+Inspect `manifest.json` and the snapshot JSON before sharing. Upload only the sanitized JSON output; never upload the browser profile. Use the disposable Sphinx Lab workspace for UI reconnaissance. See [the sanitized Sphinx Lab DOM evidence](docs/slack-lab-dom-evidence.md) for observed structures and remaining verification gaps.
 
 ## Local MCP host
 
