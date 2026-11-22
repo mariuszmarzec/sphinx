@@ -61,6 +61,123 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `reader deduplicates repeated root headings in the visible virtualized list`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads"></div>
+                        <div role="list">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#general</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C1234567"
+                                   data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#general</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C1234567"
+                                   data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val snapshot = assertNotNull(
+                    SlackThreadsViewDomReader.capture(
+                        page = page,
+                        currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                        selectors = SlackThreadsDomSelectors(),
+                    ),
+                )
+
+                assertEquals(1, snapshot.entries.size)
+                assertEquals("C1234567", snapshot.entries.single().conversationId)
+                assertEquals("1794935736.924989", snapshot.entries.single().rootMessageTs)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `mismatched composer sentinel does not split the current thread group`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads"></div>
+                        <div role="list">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#general</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container" data-msg-ts="1794935736.924989"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Root message</div>
+                              <button data-qa="message_sender_name" data-message-sender="U1234567">Root author</button>
+                              <a data-ts="1794935736.924989" href="/archives/C1234567/p1794935736924989">time</a>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="D1234567"
+                                   data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container" data-msg-ts="1794936841.942579"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Latest reply</div>
+                              <button data-qa="message_sender_name" data-message-sender="U1234568">Reply author</button>
+                              <a data-ts="1794936841.942579" href="/archives/C1234567/p1794936841942579">time</a>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C1234567"
+                                   data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val snapshot = assertNotNull(
+                    SlackThreadsViewDomReader.capture(
+                        page = page,
+                        currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                        selectors = SlackThreadsDomSelectors(),
+                    ),
+                )
+
+                assertEquals(1, snapshot.entries.size)
+                assertEquals("1794936841.942579", snapshot.entries.single().latestReply?.messageId)
+                assertEquals("Latest reply", snapshot.entries.single().latestReply?.text)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `reader ignores a hidden Threads view marker`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
