@@ -6,9 +6,10 @@ import java.net.URI
 import java.time.Instant
 
 /**
- * DOM selectors observed in the sanitized Sphinx Lab global Threads capture
- * (inventory schema v4, 2026-11-21). These selectors are used only to read the
- * already-open Threads view. The reader never clicks, scrolls or navigates.
+ * DOM selectors observed in sanitized Sphinx Lab captures (inventory schema v4,
+ * 2026-11-22). View/list/message selectors support the passive Threads reader;
+ * sidebar tree/tablist selectors scope the separate explicit navigation action.
+ * The reader itself never clicks, scrolls or navigates.
  */
 data class SlackThreadsDomSelectors(
     /** Sidebar semantics observed in the 2026-11-22 schema-v4 capture. */
@@ -81,12 +82,13 @@ internal object SlackThreadsViewDomReader {
         // separate DOM roots/portals. Verify the view marker first, then locate
         // exactly one list containing the observed root-heading structure.
         val view = page.locator(selectors.viewContainer)
-        if (view.count() != 1) return null
+        if (view.count() != 1 || !runCatching { view.isVisible }.getOrDefault(false)) return null
 
         val lists = page.locator(selectors.list)
         val matchingLists = buildList {
             for (index in 0 until lists.count()) {
                 val candidate = lists.nth(index)
+                if (!runCatching { candidate.isVisible }.getOrDefault(false)) continue
                 val rows = candidate.locator(selectors.listItems)
                 if (rows.count() == 0) continue
                 var hasRootHeading = false

@@ -19,6 +19,33 @@ class SlackThreadsNavigationMatcherTest {
         assertEquals(setOf("aria-label"), result.matchedSignals)
     }
 
+
+    @Test
+    fun `matches exact labels on global navigation tabs as well as sidebar treeitems`() {
+        val result = SlackThreadsNavigationMatcher.resolve(
+            listOf(
+                SlackThreadsNavigationItem(0, "tab", ariaLabel = "Threads", visibleText = "Threads"),
+                SlackThreadsNavigationItem(1, "treeitem", ariaLabel = "Threads mentions", level = 2),
+            ),
+        )
+        assertEquals(SlackThreadsNavigationMatchStatus.EXACT_CANDIDATE, result.status)
+        assertEquals(0, result.itemIndex)
+        assertEquals(setOf("aria-label", "visible-text"), result.matchedSignals)
+    }
+
+    @Test
+    fun `duplicate exact tab and treeitem labels remain ambiguous`() {
+        val result = SlackThreadsNavigationMatcher.resolve(
+            listOf(
+                SlackThreadsNavigationItem(0, "tab", ariaLabel = "Threads"),
+                SlackThreadsNavigationItem(1, "treeitem", title = "Threads", level = 1),
+            ),
+        )
+        assertEquals(SlackThreadsNavigationMatchStatus.AMBIGUOUS, result.status)
+        assertEquals(2, result.candidateCount)
+        assertNull(result.itemIndex)
+    }
+
     @Test
     fun `matches exact visible label case insensitively and accepts a numeric badge suffix`() {
         val result = SlackThreadsNavigationMatcher.resolve(

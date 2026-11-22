@@ -49,9 +49,10 @@ internal data class SlackThreadsNavigationMatch(
 )
 
 /**
- * Matches only semantic treeitems in the sidebar. Labels are supporting evidence,
- * not global selectors: "Threads" in a message, channel name, composer or other
- * area of the page is never considered.
+ * Matches only semantic tabs inside the app-shell tablist and top-level treeitems
+ * inside the workspace sidebar tree. Labels are supporting evidence, not global
+ * selectors: "Threads" in a message, channel name, composer or unrelated content
+ * is never considered.
  *
  * Exact standalone labels are eligible for a click, but only a subsequent
  * same-workspace Threads-view check can confirm navigation. Partial label matches

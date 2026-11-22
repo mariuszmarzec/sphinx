@@ -61,6 +61,38 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `reader ignores a hidden Threads view marker`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="display:none"></div>
+                        <div role="list">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#general</span>
+                            </a>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val snapshot = SlackThreadsViewDomReader.capture(
+                    page = page,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                    selectors = SlackThreadsDomSelectors(),
+                )
+
+                assertNull(snapshot)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `source does not launch or navigate a browser for a passive Threads read`() = runBlocking {
         val temporaryDirectory = Files.createTempDirectory("sphinx-threads-passive-read-test")
         val profileDirectory = temporaryDirectory.resolve("browser-profile")
