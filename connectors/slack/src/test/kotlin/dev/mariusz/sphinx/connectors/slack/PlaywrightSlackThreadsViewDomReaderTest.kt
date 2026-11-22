@@ -94,7 +94,12 @@ class PlaywrightSlackThreadsViewDomReaderTest {
 
         try {
             assertNull(source.readThreadsViewNow())
-            assertFalse(Files.exists(profileDirectory), "A passive read must not create a browser profile")
+            assertEquals(
+                SlackThreadsNavigationStatus.UNAVAILABLE,
+                source.navigateToThreadsViewNow().status,
+                "Explicit navigation must not create a browser profile or launch a new session",
+            )
+            assertFalse(Files.exists(profileDirectory), "Passive reads/navigation must not create a browser profile")
         } finally {
             source.close()
         }
@@ -240,7 +245,91 @@ class PlaywrightSlackThreadsViewDomReaderTest {
         }
     }
 
-    private fun navigationFixtureHtml() = """
+    @Test
+    fun `source refuses Threads content after a mock sidebar click switches workspace`() = runBlocking {
+        val temporaryDirectory = Files.createTempDirectory("sphinx-threads-navigation-wrong-workspace-test")
+        val fixture = temporaryDirectory.resolve("wrong-workspace.html")
+        Files.writeString(fixture, navigationFixtureHtml(workspaceAfterClick = "T7654321"))
+        val cursorFile = temporaryDirectory.resolve("cursor.json")
+        val selectors = navigationTestSelectors()
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                workspaceId = "T1234567",
+                currentUserId = "U1234567",
+                profileDirectory = temporaryDirectory.resolve("profile"),
+                cursorFile = cursorFile,
+                selectors = selectors,
+                mockFixturePath = fixture,
+                headless = true,
+            ),
+        )
+        try {
+            source.refreshNow { }
+            val cursorBeforeNavigation = Files.readString(cursorFile)
+
+            val result = source.navigateToThreadsViewNow()
+
+            assertEquals(SlackThreadsNavigationStatus.WRONG_WORKSPACE, result.status)
+            assertEquals(cursorBeforeNavigation, Files.readString(cursorFile))
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
+    fun `source does not report navigation when exact label click fails to show Threads view`() = runBlocking {
+        val temporaryDirectory = Files.createTempDirectory("sphinx-threads-navigation-no-view-test")
+        val fixture = temporaryDirectory.resolve("no-threads-view.html")
+        Files.writeString(fixture, navigationFixtureHtml(showThreadsView = false))
+        val selectors = navigationTestSelectors()
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                workspaceId = "T1234567",
+                currentUserId = "U1234567",
+                profileDirectory = temporaryDirectory.resolve("profile"),
+                selectors = selectors,
+                mockFixturePath = fixture,
+                navigationTimeoutMillis = 250.0,
+                headless = true,
+            ),
+        )
+        try {
+            source.refreshNow { }
+
+            val result = source.navigateToThreadsViewNow()
+
+            assertEquals(SlackThreadsNavigationStatus.VIEW_NOT_CONFIRMED, result.status)
+        } finally {
+            source.close()
+        }
+    }
+
+    private fun navigationTestSelectors() = SlackDomSelectors(
+        conversationItems = "[data-sphinx='conversation']",
+        conversationIdAttribute = "data-conversation-id",
+        conversationKindAttribute = "data-conversation-kind",
+        conversationTitle = "[data-sphinx='conversation-title']",
+        messageContainers = "[data-sphinx='message']",
+        messageIdAttribute = "data-message-id",
+        messageConversationIdAttribute = "data-conversation-id",
+        messageText = "[data-sphinx='message-text']",
+        senderName = "[data-sphinx='message-sender']",
+        senderIdSelector = "[data-sphinx='message-sender']",
+        senderIdAttribute = "data-user-id",
+        timestampSelector = "time[data-ts]",
+        timestampAttribute = "data-ts",
+        mentionTargetSelector = "[data-member-id]",
+        mentionTargetAttribute = "data-member-id",
+    )
+
+    private fun navigationFixtureHtml(
+        workspaceAfterClick: String? = null,
+        showThreadsView: Boolean = true,
+    ) = """
         <!doctype html>
         <html>
           <body>
@@ -265,11 +354,14 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             <div id="main"></div>
             <script>
               document.querySelector("[role='treeitem'][aria-label='Threads']").addEventListener("click", function () {
+                ${if (showThreadsView) """
                 document.querySelector("#main").innerHTML =
                   '<div role="group" aria-label="Threads"></div>' +
                   '<div role="list"><div role="listitem" data-qa="virtual-list-item">' +
                   '<a href="/archives/C1234567/p1794935736924989">' +
                   '<span data-channel-id="C1234567">#general</span></a></div></div>';
+                """ else ""}
+                ${workspaceAfterClick?.let { "location.hash='/client/$it';" }.orEmpty()}
               });
             </script>
           </body>
