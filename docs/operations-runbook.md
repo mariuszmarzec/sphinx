@@ -42,20 +42,33 @@ The first observation of each conversation establishes a baseline; it does not f
 
 ## Automated Slack UI inventory
 
-For the Sphinx Lab DOM reconnaissance, use the automated Playwright inventory task instead of manually switching views or pasting DevTools snippets:
+For Sphinx Lab DOM reconnaissance, use the passive Playwright inventory task. It captures the one Slack view you manually leave open; it does not navigate through conversations.
+
+Run from the Sphinx repository root:
 
 ~~~bash
+# Only needed if Playwright Chromium is not installed yet:
 gradle :connectors:slack:installSlackBrowser
-gradle :connectors:slack:captureSlackUiInventory -PslackWorkspaceUrl=https://sphinx-lab.slack.com -PslackWorkspaceId=T0CJ373PAR1
+
+OUT="$HOME/.local/share/sphinx/threads-evidence-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$OUT"
+
+gradle :connectors:slack:captureSlackUiInventory \
+  -PslackWorkspaceUrl=https://sphinx-lab.slack.com \
+  -PslackWorkspaceId=T0CJ373PAR1 \
+  -PslackInventoryOutput="$OUT"
+
+printf 'Capture output: %s\\n' "$OUT"
+ls -lh "$OUT"
 ~~~
 
-Sign in interactively in the dedicated browser, open the desired Slack view manually (for example, Threads), then confirm READY and CAPTURE in the terminal. The inventory utility captures only the currently visible view. It does not click conversation rows, navigate into other conversations, or scroll message history.
+The utility opens its own headed Chromium window and uses the dedicated persistent profile at `~/.local/share/sphinx/slack-ui-inventory-profile`. Sign in to Sphinx Lab if needed. When prompted, type `READY` in the terminal. The tool validates the workspace and then prompts for `CAPTURE`. Before confirming `CAPTURE`, manually select the exact top-level view to inspect (for example, the global **Threads** item in the left sidebar), ensure its content and the sidebar are visible, then return to the terminal and type `CAPTURE`.
 
-The default output and persistent profile are kept separately under the Sphinx application data directory:
-- Windows: %LOCALAPPDATA%/Sphinx/slack-ui-inventory and %LOCALAPPDATA%/Sphinx/slack-ui-inventory-profile.
-- Linux/WSL: ~/.local/share/sphinx/slack-ui-inventory and ~/.local/share/sphinx/slack-ui-inventory-profile.
+The capture produces `manifest.json` and a sanitized `001-*.json` workspace-shell snapshot. For Threads evidence, one capture is sufficient for both the left-sidebar Threads control and visible thread rows. If an already-known read and unread row pair is visible, leave both on screen; never open a row or alter its read state to create an example. If no pair exists, capture the current view anyway and report that no pair was available.
 
-Passive capture is the default and requires no extra flag. Use -PslackInventoryOutput=... and -PslackInventoryProfile=... to override the defaults. Review manifest.json and the snapshots before sharing. Only share sanitized JSON output; never share the browser profile. Message bodies, form values, user names, emails, cookies and browser storage are not exported.
+No screenshot is required: schema v4 records DOM structure and normalized computed font weight, foreground and background colors directly, while omitting message bodies and visible user names. The collector never clicks Slack navigation or message rows, opens a thread, scrolls, replies, reacts or marks anything read. Do not expect `NAVIGATE` or `SCROLL` prompts.
+
+Review the manifest and snapshot before sharing. Attach only those sanitized JSON files to the related GitHub issue. Never upload the dedicated browser profile, cookies, logs or private conversation screenshots.
 
 ## 3. Mock mode
 
