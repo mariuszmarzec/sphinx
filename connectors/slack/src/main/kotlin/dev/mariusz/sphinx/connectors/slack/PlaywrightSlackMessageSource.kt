@@ -262,35 +262,58 @@ class PlaywrightSlackMessageSource(
                     )
                 }
 
-                val trees = activePage.locator(selectors.sidebarTree)
-                if (trees.count() != 1) {
-                    return@withContext SlackThreadsNavigationResult(
-                        status = if (trees.count() > 1) SlackThreadsNavigationStatus.AMBIGUOUS
-                        else SlackThreadsNavigationStatus.UNAVAILABLE,
-                        candidateCount = trees.count(),
-                    )
-                }
+                fun collectNavigationCandidates(): Pair<List<SlackThreadsNavigationItem>, Map<Int, Locator>>? {
+                    val tabLists = activePage.locator(selectors.sidebarTabList)
+                    val trees = activePage.locator(selectors.sidebarTree)
+                    if (tabLists.count() > 1 || trees.count() > 1 ||
+                        (tabLists.count() == 0 && trees.count() == 0)
+                    ) return null
 
-                val treeItems = trees.first().locator(selectors.sidebarTreeItems)
-                val facts = buildList {
-                    for (index in 0 until treeItems.count()) {
-                        val item = treeItems.nth(index)
-                        if (!runCatching { item.isVisible }.getOrDefault(false)) continue
-                        add(
-                            SlackThreadsNavigationItem(
-                                index = index,
+                    val facts = mutableListOf<SlackThreadsNavigationItem>()
+                    val targets = linkedMapOf<Int, Locator>()
+
+                    fun append(items: Locator) {
+                        for (index in 0 until items.count()) {
+                            val item = items.nth(index)
+                            if (!runCatching { item.isVisible }.getOrDefault(false)) continue
+                            val candidateIndex = facts.size
+                            facts += SlackThreadsNavigationItem(
+                                index = candidateIndex,
                                 role = item.getAttribute("role"),
                                 ariaLabel = item.getAttribute("aria-label"),
                                 title = item.getAttribute("title"),
                                 visibleText = runCatching { item.innerText() }.getOrNull(),
                                 level = item.getAttribute("aria-level")?.toIntOrNull(),
                                 expandable = item.getAttribute("aria-expanded") != null,
-                                disabled = item.getAttribute("aria-disabled").equals("true", ignoreCase = true),
-                            ),
-                        )
+                                disabled = item.getAttribute("aria-disabled").equals("true", ignoreCase = true) ||
+                                    !runCatching { item.isEnabled }.getOrDefault(true),
+                            )
+                            targets[candidateIndex] = item
+                        }
                     }
+
+                    // The app-shell tablist contains global navigation tabs; the tree
+                    // contains workspace/channel navigation. Search both semantic scopes,
+                    // never the page-wide DOM.
+                    if (tabLists.count() == 1) append(tabLists.first().locator(selectors.sidebarTabs))
+                    if (trees.count() == 1) append(trees.first().locator(selectors.sidebarTreeItems))
+                    return facts to targets
                 }
-                val match = SlackThreadsNavigationMatcher.resolve(facts)
+
+                val initialCandidates = collectNavigationCandidates()
+                if (initialCandidates == null) {
+                    val tabCount = activePage.locator(selectors.sidebarTabList).count()
+                    val treeCount = activePage.locator(selectors.sidebarTree).count()
+                    return@withContext SlackThreadsNavigationResult(
+                        status = if (tabCount > 1 || treeCount > 1) {
+                            SlackThreadsNavigationStatus.AMBIGUOUS
+                        } else {
+                            SlackThreadsNavigationStatus.UNAVAILABLE
+                        },
+                        candidateCount = tabCount + treeCount,
+                    )
+                }
+                val match = SlackThreadsNavigationMatcher.resolve(initialCandidates.first)
                 when (match.status) {
                     SlackThreadsNavigationMatchStatus.NOT_FOUND ->
                         return@withContext SlackThreadsNavigationResult(
@@ -316,39 +339,30 @@ class PlaywrightSlackMessageSource(
                         SlackThreadsNavigationStatus.UNAVAILABLE,
                     )
 
-                // Re-evaluate immediately before clicking so a sidebar rerender cannot
+                // Re-evaluate immediately before clicking so a rerender cannot
                 // turn a previously matched index into a different navigation item.
-                val refreshedFacts = buildList {
-                    for (index in 0 until treeItems.count()) {
-                        val item = treeItems.nth(index)
-                        if (!runCatching { item.isVisible }.getOrDefault(false)) continue
-                        add(
-                            SlackThreadsNavigationItem(
-                                index = index,
-                                role = item.getAttribute("role"),
-                                ariaLabel = item.getAttribute("aria-label"),
-                                title = item.getAttribute("title"),
-                                visibleText = runCatching { item.innerText() }.getOrNull(),
-                                level = item.getAttribute("aria-level")?.toIntOrNull(),
-                                expandable = item.getAttribute("aria-expanded") != null,
-                                disabled = item.getAttribute("aria-disabled").equals("true", ignoreCase = true),
-                            ),
-                        )
-                    }
-                }
-                if (SlackThreadsNavigationMatcher.resolve(refreshedFacts) != match) {
+                val refreshedCandidates = collectNavigationCandidates()
+                    ?: return@withContext SlackThreadsNavigationResult(
+                        status = SlackThreadsNavigationStatus.AMBIGUOUS,
+                        matchedSignals = match.matchedSignals,
+                    )
+                if (SlackThreadsNavigationMatcher.resolve(refreshedCandidates.first) != match) {
                     return@withContext SlackThreadsNavigationResult(
                         status = SlackThreadsNavigationStatus.AMBIGUOUS,
-                        candidateCount = refreshedFacts.count {
-                            it.role.equals("treeitem", ignoreCase = true) && !it.disabled && it.level == 1 && !it.expandable
-                        },
+                        candidateCount = refreshedCandidates.first.size,
                         matchedSignals = match.matchedSignals,
                     )
                 }
 
-                val target = treeItems.nth(targetIndex)
+                val target = refreshedCandidates.second[targetIndex]
+                    ?: return@withContext SlackThreadsNavigationResult(
+                        SlackThreadsNavigationStatus.UNAVAILABLE,
+                        candidateCount = 1,
+                        matchedSignals = match.matchedSignals,
+                    )
                 if (!runCatching { target.isVisible }.getOrDefault(false) ||
-                    target.getAttribute("aria-disabled").equals("true", ignoreCase = true)
+                    target.getAttribute("aria-disabled").equals("true", ignoreCase = true) ||
+                    !runCatching { target.isEnabled }.getOrDefault(true)
                 ) {
                     return@withContext SlackThreadsNavigationResult(
                         SlackThreadsNavigationStatus.UNAVAILABLE,
