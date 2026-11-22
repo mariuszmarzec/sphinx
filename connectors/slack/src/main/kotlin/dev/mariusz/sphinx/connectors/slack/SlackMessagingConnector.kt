@@ -72,11 +72,27 @@ class SlackMessagingConnector(
     private val maxFreshnessAgeMillis: Long = 120_000,
     private val clock: Clock = Clock.systemUTC(),
 ) : CapabilityAwareMessagingConnector(
-    descriptor = createDescriptor(workspaceName, workspaceUrl, threadContextSupported),
+    descriptor = createDescriptor(
+        workspaceName,
+        workspaceUrl,
+        threadContextSupported,
+        globalThreadsViewSupported = source is SlackThreadsViewReader,
+    ),
 ) {
     private val provider = descriptor.provider
     private val workspace = providerWorkspace(descriptor, workspaceName, workspaceUrl)
     private val operator = UserReference(workspace, UserId(currentUserId))
+    private val threadsViewReader = source as? SlackThreadsViewReader
+
+    /** True only when the configured Playwright source supports passive global Threads reads. */
+    val supportsGlobalThreadsView: Boolean get() = threadsViewReader != null
+
+    /**
+     * Reads the currently open global Threads view without navigating or changing read state.
+     * Returns null when Threads is not currently open or the DOM cannot be identified safely.
+     */
+    suspend fun readGlobalThreadsViewNow(): SlackThreadsViewSnapshot? =
+        threadsViewReader?.readThreadsViewNow()
 
     val providerReference: ProviderReference get() = provider
     val workspaceReference: WorkspaceReference get() = workspace
@@ -503,6 +519,7 @@ class SlackMessagingConnector(
             workspaceName: String,
             workspaceUrl: String,
             threadContextSupported: Boolean,
+            globalThreadsViewSupported: Boolean,
         ): ConnectorDescriptor {
             val provider = ProviderReference(ProviderId("slack"), "Slack")
             val capabilities = buildSet {
@@ -511,6 +528,7 @@ class SlackMessagingConnector(
                 add(ConnectorCapability.RESOLVE_USERS)
                 add(ConnectorCapability.RESOLVE_CHANNELS)
                 if (threadContextSupported) add(ConnectorCapability.READ_THREADS)
+                if (globalThreadsViewSupported) add(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)
             }
             return ConnectorDescriptor(provider, ConnectorCapabilities(capabilities))
         }

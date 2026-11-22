@@ -1,7 +1,9 @@
 package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
+import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
 import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.ConversationId
@@ -83,6 +85,14 @@ class SlackMcpProviderModule(
         ) { request -> callConversationHistory(connector, request) }
 
         server.addTool(
+            name = GLOBAL_THREADS_VIEW_TOOL,
+            title = "Read Slack global Threads view",
+            description = "Read the currently open global Threads view from Slack's left sidebar, including thread roots and latest visible replies. The operator must open Threads in the dedicated browser first. This tool is passive: it does not navigate, open entries, scroll, mark read or trigger Manul.",
+            inputSchema = globalThreadsViewSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callGlobalThreadsView(connector, request) }
+
+        server.addTool(
             name = RESOLVE_DESTINATION_TOOL,
             title = "Resolve a Slack recipient or channel",
             description = "Resolve a workspace-scoped name or exact provider ID to zero, one or multiple candidate destinations. Ambiguous matches are returned as candidates and are never selected automatically.",
@@ -160,6 +170,57 @@ class SlackMcpProviderModule(
             is ConnectorResult.Success -> pageResult(result.value)
             is ConnectorResult.Failure -> connectorError(result.error)
         }
+    }
+
+    private suspend fun callGlobalThreadsView(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        if (!connector.descriptor.capabilities.supports(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)) {
+            return toolError("UNSUPPORTED_CAPABILITY", ConnectorCapability.READ_GLOBAL_THREADS_VIEW.name)
+        }
+        val snapshot = connector.readGlobalThreadsViewNow()
+            ?: return toolError("THREADS_VIEW_NOT_OPEN_OR_UNAVAILABLE")
+        return success(globalThreadsViewJson(snapshot))
+    }
+
+    private fun globalThreadsViewJson(snapshot: SlackThreadsViewSnapshot) = buildJsonObject {
+        put("capturedAt", snapshot.capturedAt.toString())
+        put("navigationUnreadState", snapshot.navigationUnreadState.name)
+        put("hasMore", snapshot.hasMore?.let(::JsonPrimitive) ?: JsonNull)
+        put(
+            "entries",
+            JsonArray(
+                snapshot.distinctEntries().map { entry ->
+                    buildJsonObject {
+                        put("conversationId", entry.conversationId)
+                        put("conversationName", entry.conversationName?.let(::JsonPrimitive) ?: JsonNull)
+                        put("rootMessageTs", entry.rootMessageTs)
+                        put("rootMessagePermalink", entry.rootMessagePermalink?.let(::JsonPrimitive) ?: JsonNull)
+                        put("replyCount", entry.replyCount?.let(::JsonPrimitive) ?: JsonNull)
+                        put("unreadState", entry.unreadState.name)
+                        put(
+                            "latestReply",
+                            entry.latestReply?.let { reply ->
+                                buildJsonObject {
+                                    put("messageId", reply.messageId?.let(::JsonPrimitive) ?: JsonNull)
+                                    put("senderId", reply.senderId?.let(::JsonPrimitive) ?: JsonNull)
+                                    put("senderName", reply.senderName?.let(::JsonPrimitive) ?: JsonNull)
+                                    put("sentAt", reply.sentAt?.let(::JsonPrimitive) ?: JsonNull)
+                                    put("text", reply.text)
+                                    put("permalink", reply.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                                    put("mentionedUserIds", JsonArray(reply.mentionedUserIds.map(::JsonPrimitive)))
+                                    put("hasHereMention", reply.hasHereMention)
+                                }
+                            } ?: JsonNull,
+                        )
+                    }
+                },
+            ),
+        )
     }
 
     private suspend fun callResolveDestination(
@@ -430,6 +491,13 @@ class SlackMcpProviderModule(
         required = listOf("conversationId", "conversationKind"),
     )
 
+    private fun globalThreadsViewSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+        },
+    )
+
     private fun resolveDestinationSchema() = ToolSchema(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
@@ -484,6 +552,7 @@ class SlackMcpProviderModule(
         const val RECENT_MESSAGES_TOOL = "sphinx_recent_messages"
         const val CONVERSATION_HISTORY_TOOL = "sphinx_conversation_history"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
+        const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
 
         val READ_ONLY_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = true,

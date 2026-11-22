@@ -4,6 +4,10 @@ import dev.mariusz.sphinx.connectors.slack.SlackAttachmentSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackMessageSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.connectors.slack.SlackSnapshotReader
+import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewReader
+import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
+import dev.mariusz.sphinx.connectors.slack.SlackThreadListEntrySnapshot
+import dev.mariusz.sphinx.connectors.slack.SlackUnreadState
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.mcp.LocalMcpHost
 import dev.mariusz.sphinx.mcp.McpHostConfig
@@ -53,6 +57,26 @@ class SlackMcpProviderModuleTest {
                         mentions = setOf("U-OPERATOR"),
                     ),
                 ),
+                threadsView = SlackThreadsViewSnapshot(
+                    capturedAt = Instant.parse("2026-11-19T10:05:00Z"),
+                    navigationUnreadState = SlackUnreadState.UNKNOWN,
+                    entries = listOf(
+                        SlackThreadListEntrySnapshot(
+                            conversationId = "C-THREAD",
+                            conversationName = "#general",
+                            rootMessageTs = "100.1",
+                            latestReply = dev.mariusz.sphinx.connectors.slack.SlackThreadMessageSnapshot(
+                                messageId = "100.2",
+                                senderId = "U-REPLY",
+                                senderName = "Reply Author",
+                                sentAt = "2026-11-19T10:04:00Z",
+                                text = "latest reply",
+                                permalink = "https://app.slack.com/archives/C-THREAD/p1002",
+                            ),
+                            unreadState = SlackUnreadState.UNREAD,
+                        ),
+                    ),
+                ),
             ),
             workspaceName = "Sphinx Test",
             workspaceUrl = "https://app.slack.com/client/T-TEST",
@@ -85,6 +109,7 @@ class SlackMcpProviderModuleTest {
                         "sphinx_recent_messages",
                         "sphinx_conversation_history",
                         "sphinx_resolve_destination",
+                        "sphinx_threads_view",
                     ),
                     tools.map { it.name }.toSet(),
                 )
@@ -131,6 +156,18 @@ class SlackMcpProviderModuleTest {
                 val resolutionJson = Json.parseToJsonElement(assertIs<TextContent>(resolution.content.single()).text).jsonObject
                 assertEquals(2, resolutionJson.getValue("candidates").jsonArray.size)
 
+                val threads = client.callTool(
+                    name = "sphinx_threads_view",
+                    arguments = mapOf("workspaceId" to "T-TEST"),
+                )
+                assertFalse(threads.isError == true)
+                val threadsJson = Json.parseToJsonElement(assertIs<TextContent>(threads.content.single()).text).jsonObject
+                assertEquals("UNKNOWN", threadsJson.getValue("navigationUnreadState").jsonPrimitive.content)
+                val threadEntry = threadsJson.getValue("entries").jsonArray.single().jsonObject
+                assertEquals("C-THREAD", threadEntry.getValue("conversationId").jsonPrimitive.content)
+                assertEquals("UNREAD", threadEntry.getValue("unreadState").jsonPrimitive.content)
+                assertEquals("latest reply", threadEntry.getValue("latestReply").jsonObject.getValue("text").jsonPrimitive.content)
+
                 val unread = client.callTool(
                     name = "sphinx_recent_messages",
                     arguments = mapOf("workspaceId" to "T-TEST", "unreadOnly" to true),
@@ -160,8 +197,10 @@ class SlackMcpProviderModuleTest {
 
     private class FakeReader(
         private val snapshots: List<SlackMessageSnapshot>,
-    ) : SlackSnapshotReader {
+        private val threadsView: SlackThreadsViewSnapshot? = null,
+    ) : SlackSnapshotReader, SlackThreadsViewReader {
         override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = snapshots
+        override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? = threadsView
     }
 
     private fun message(
