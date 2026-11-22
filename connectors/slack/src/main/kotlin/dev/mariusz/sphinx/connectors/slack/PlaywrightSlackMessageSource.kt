@@ -280,6 +280,8 @@ class PlaywrightSlackMessageSource(
                                 ariaLabel = item.getAttribute("aria-label"),
                                 title = item.getAttribute("title"),
                                 visibleText = runCatching { item.innerText() }.getOrNull(),
+                                level = item.getAttribute("aria-level")?.toIntOrNull(),
+                                expanded = item.getAttribute("aria-expanded").equals("true", ignoreCase = true),
                                 disabled = item.getAttribute("aria-disabled").equals("true", ignoreCase = true),
                             ),
                         )

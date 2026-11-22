@@ -27,6 +27,9 @@ internal data class SlackThreadsNavigationItem(
     val ariaLabel: String? = null,
     val title: String? = null,
     val visibleText: String? = null,
+    /** Top-level sidebar items are level 1; deeper channel/folder rows are not nav targets. */
+    val level: Int? = 1,
+    val expanded: Boolean = false,
     val disabled: Boolean = false,
 )
 
@@ -62,7 +65,7 @@ internal object SlackThreadsNavigationMatcher {
         val weak = mutableListOf<Pair<SlackThreadsNavigationItem, Set<String>>>()
 
         for (item in items) {
-            if (!item.role.equals("treeitem", ignoreCase = true) || item.disabled) continue
+            if (!item.role.equals("treeitem", ignoreCase = true) || item.disabled || item.level != 1 || item.expanded) continue
 
             val sources = listOf(
                 "aria-label" to item.ariaLabel,
@@ -90,6 +93,13 @@ internal object SlackThreadsNavigationMatcher {
                 status = SlackThreadsNavigationMatchStatus.AMBIGUOUS,
                 candidateCount = exact.size,
                 matchedSignals = exact.flatMap { it.second }.toSet(),
+            )
+        }
+        if (exact.size == 1 && weak.any { it.first.index != exact.single().first.index }) {
+            return SlackThreadsNavigationMatch(
+                status = SlackThreadsNavigationMatchStatus.AMBIGUOUS,
+                candidateCount = exact.size + weak.size,
+                matchedSignals = exact.flatMap { it.second }.toSet() + weak.flatMap { it.second },
             )
         }
         if (exact.size == 1) {

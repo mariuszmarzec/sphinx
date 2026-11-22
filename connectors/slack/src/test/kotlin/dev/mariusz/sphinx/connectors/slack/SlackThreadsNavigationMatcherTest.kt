@@ -69,6 +69,30 @@ class SlackThreadsNavigationMatcherTest {
         assertTrue(result.matchedSignals.isEmpty())
     }
 
+
+    @Test
+    fun `does not treat a nested channel or expanded section named Threads as the global destination`() {
+        val result = SlackThreadsNavigationMatcher.resolve(
+            listOf(
+                SlackThreadsNavigationItem(0, "treeitem", ariaLabel = "Threads", level = 2),
+                SlackThreadsNavigationItem(1, "treeitem", title = "Threads", expanded = true),
+            ),
+        )
+        assertEquals(SlackThreadsNavigationMatchStatus.NOT_FOUND, result.status)
+    }
+
+    @Test
+    fun `a competing partial sidebar label makes the result ambiguous`() {
+        val result = SlackThreadsNavigationMatcher.resolve(
+            listOf(
+                SlackThreadsNavigationItem(0, "treeitem", ariaLabel = "Threads"),
+                SlackThreadsNavigationItem(1, "treeitem", visibleText = "Threads mentions"),
+            ),
+        )
+        assertEquals(SlackThreadsNavigationMatchStatus.AMBIGUOUS, result.status)
+        assertEquals(2, result.candidateCount)
+    }
+
     @Test
     fun `multiple partial matches are ambiguous`() {
         val result = SlackThreadsNavigationMatcher.resolve(
