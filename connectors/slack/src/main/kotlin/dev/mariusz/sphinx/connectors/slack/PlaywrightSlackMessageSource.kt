@@ -56,6 +56,8 @@ data class PlaywrightSlackConfig(
     val maxMessagesPerConversation: Int = 40,
     val navigationTimeoutMillis: Double = 12_000.0,
     val headless: Boolean = false,
+    /** Explicit team ID when workspaceUrl is a workspace slug/root without /client/{teamId}. */
+    val workspaceId: String? = null,
 ) {
     init {
         require(workspaceName.isNotBlank())
@@ -68,6 +70,9 @@ data class PlaywrightSlackConfig(
             "Slack workspaceUrl must point to the workspace home, not a conversation route"
         }
         require(currentUserId.isNotBlank()) { "currentUserId must be configured" }
+        require(workspaceId == null || workspaceId.matches(Regex("^T[A-Z0-9]{6,30}$"))) {
+            "workspaceId must be a Slack team ID such as T0123456789"
+        }
         require(pollIntervalMillis in 5_000L..3_600_000L) { "pollIntervalMillis must be between 5000 and 3600000 milliseconds (inclusive); got $pollIntervalMillis" }
         require(maxConversationsPerCycle > 0)
         require(maxMessagesPerConversation > 0)
@@ -88,7 +93,7 @@ class PlaywrightSlackMessageSource(
     private val onScanError: (Throwable) -> Unit = {},
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
-) : MessageSource, SlackSnapshotReader, AutoCloseable {
+) : MessageSource, SlackSnapshotReader, SlackThreadsViewReader, AutoCloseable {
     override val sourceName: String = "slack-playwright"
 
     private val browserDispatcher: ExecutorCoroutineDispatcher =
@@ -158,6 +163,37 @@ class PlaywrightSlackMessageSource(
             throw error
         }
     }
+
+    /**
+     * Reads the already-open global Threads view without changing Slack state.
+     *
+     * This operation does not click the Threads navigation item, open a thread,
+     * scroll the list, advance the watcher cursor or invoke intake. The operator
+     * must open Threads manually in the dedicated Sphinx browser first.
+     */
+    override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? =
+        profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                // Passive reads must not create a session or navigate the page.
+                // The watcher/browser must already be running and the operator must
+                // have opened Threads manually in that dedicated window.
+                val activePage = page?.takeIf {
+                    runCatching { !it.isClosed }.getOrDefault(false)
+                } ?: return@withContext null
+                val threadSelectors = config.selectors.threads ?: return@withContext null
+                val expectedWorkspaceId = config.workspaceId
+                    ?: extractSlackWorkspaceId(config.workspaceUrl)
+                    ?: return@withContext null
+                if (extractSlackWorkspaceId(activePage.url()) != expectedWorkspaceId) {
+                    return@withContext null
+                }
+                SlackThreadsViewDomReader.capture(
+                    page = activePage,
+                    currentPageUrl = activePage.url(),
+                    selectors = threadSelectors,
+                )
+            }
+        }
 
     private suspend fun scanAndEmit(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
         reportScanStarted()

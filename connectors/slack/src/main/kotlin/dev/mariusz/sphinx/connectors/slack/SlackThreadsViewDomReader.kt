@@ -1,0 +1,301 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import com.microsoft.playwright.Locator
+import com.microsoft.playwright.Page
+import java.net.URI
+import java.time.Instant
+
+/**
+ * DOM selectors observed in the sanitized Sphinx Lab global Threads capture
+ * (inventory schema v4, 2026-11-21). These selectors are used only to read the
+ * already-open Threads view. The reader never clicks, scrolls or navigates.
+ */
+data class SlackThreadsDomSelectors(
+    val viewContainer: String = "[role='group'][aria-label='Threads']",
+    val list: String = "[role='list']",
+    val listItems: String = "[role='listitem'][data-qa='virtual-list-item']",
+    val rootLink: String = "a[href*='/archives/']",
+    val channelIdSelector: String = "[data-channel-id]",
+    val channelIdAttribute: String = "data-channel-id",
+    val messageContainer: String = "[data-qa='message_container']",
+    val messageIdAttribute: String = "data-msg-ts",
+    val messageConversationIdAttribute: String = "data-msg-channel-id",
+    val messageTextSelector: String = "[data-qa='message_content']",
+    val senderNameSelector: String = "[data-qa='message_sender_name']",
+    val senderIdAttribute: String = "data-message-sender",
+    val timestampSelector: String = "[data-ts]",
+    val timestampAttribute: String = "data-ts",
+    val messagePermalinkSelector: String = "a[data-ts][href*='/archives/']",
+    val replyComposerSelector: String = "[data-qa='reply_container'] [data-qa='message_input'][data-thread-ts]",
+    val replyComposerChannelIdAttribute: String = "data-channel-id",
+    val replyComposerRootTimestampAttribute: String = "data-thread-ts",
+    val mentionTargetSelector: String = "[data-member-id]",
+    val mentionTargetAttribute: String = "data-member-id",
+) {
+    fun validate() {
+        val values = listOf(
+            viewContainer, list, listItems, rootLink, channelIdSelector, channelIdAttribute,
+            messageContainer, messageIdAttribute, messageConversationIdAttribute,
+            messageTextSelector, senderNameSelector, senderIdAttribute, timestampSelector,
+            timestampAttribute, messagePermalinkSelector, replyComposerSelector,
+            replyComposerChannelIdAttribute, replyComposerRootTimestampAttribute,
+            mentionTargetSelector, mentionTargetAttribute,
+        )
+        require(values.all(String::isNotBlank)) { "Global Slack Threads selectors must not be blank" }
+    }
+}
+
+/** Read-only access to the currently open global Threads view. */
+fun interface SlackThreadsViewReader {
+    /**
+     * Returns null when the global Threads view is not currently open or its
+     * structure cannot be identified unambiguously. No navigation is attempted.
+     */
+    suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot?
+}
+
+/**
+ * Extracts global Threads entries from the evidence-backed list structure.
+ *
+ * Slack renders each thread as a heading list item (root permalink + channel ID),
+ * followed by message list items and a reply-composer list item whose
+ * data-thread-ts identifies the root. The composer is a group boundary, not a
+ * reply message. Partial groups at the visible-list boundary are retained.
+ */
+internal object SlackThreadsViewDomReader {
+    private val archiveRoot = Regex("^/archives/([CDG][A-Z0-9]{4,30})/p([0-9]{11,20})$")
+    private val slackConversationId = Regex("^[CDG][A-Z0-9]{4,30}$")
+    private val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
+
+    fun capture(
+        page: Page,
+        currentPageUrl: String,
+        selectors: SlackThreadsDomSelectors,
+    ): SlackThreadsViewSnapshot? {
+        selectors.validate()
+
+        // The capture showed the Threads view group and the virtualized list in
+        // separate DOM roots/portals. Verify the view marker first, then locate
+        // exactly one list containing the observed root-heading structure.
+        val view = page.locator(selectors.viewContainer)
+        if (view.count() != 1) return null
+
+        val lists = page.locator(selectors.list)
+        val matchingLists = buildList {
+            for (index in 0 until lists.count()) {
+                val candidate = lists.nth(index)
+                val rows = candidate.locator(selectors.listItems)
+                if (rows.count() == 0) continue
+                var hasRootHeading = false
+                for (rowIndex in 0 until rows.count()) {
+                    if (readRootIdentity(rows.nth(rowIndex), selectors) != null) {
+                        hasRootHeading = true
+                        break
+                    }
+                }
+                if (hasRootHeading) add(candidate)
+            }
+        }
+        if (matchingLists.size != 1) return null
+
+        val rows = matchingLists.single().locator(selectors.listItems)
+        val entries = mutableListOf<SlackThreadListEntrySnapshot>()
+        var current: ThreadGroup? = null
+
+        fun flush() {
+            val group = current ?: return
+            val latestReply = group.messages
+                .asSequence()
+                .filter { it.messageId != group.rootMessageTs }
+                .mapNotNull { message ->
+                    message.messageId?.toBigDecimalOrNull()?.let { it to message }
+                }
+                .maxByOrNull { it.first }
+                ?.second
+            entries += SlackThreadListEntrySnapshot(
+                conversationId = group.conversationId,
+                conversationName = group.conversationName,
+                rootMessageTs = group.rootMessageTs,
+                rootMessagePermalink = group.rootMessagePermalink,
+                latestReply = latestReply,
+                replyCount = null,
+                unreadState = SlackUnreadState.UNKNOWN,
+            )
+            current = null
+        }
+
+        for (index in 0 until rows.count()) {
+            val row = rows.nth(index)
+            val root = readRootIdentity(row, selectors)
+            if (root != null) {
+                flush()
+                current = ThreadGroup(
+                    conversationId = root.conversationId,
+                    conversationName = root.conversationName,
+                    rootMessageTs = root.rootMessageTs,
+                    rootMessagePermalink = SlackPermalinkResolver.resolve(
+                        currentPageUrl = currentPageUrl,
+                        rawHref = root.rawHref,
+                        expectedConversationId = root.conversationId,
+                        expectedMessageTimestamp = root.rootMessageTs,
+                    ),
+                )
+                continue
+            }
+
+            val group = current ?: continue
+            val composers = row.locator(selectors.replyComposerSelector)
+            if (composers.count() > 0) {
+                val composer = composers.first()
+                val composerChannelId = composer.getAttribute(selectors.replyComposerChannelIdAttribute)
+                val composerRootTs = composer.getAttribute(selectors.replyComposerRootTimestampAttribute)
+                // Only a composer carrying the same root identity closes this
+                // group. A mismatched sentinel is ignored rather than merged.
+                if (composerChannelId == group.conversationId && composerRootTs == group.rootMessageTs) {
+                    flush()
+                }
+                continue
+            }
+
+            val messages = row.locator(selectors.messageContainer)
+            for (messageIndex in 0 until messages.count()) {
+                val message = readMessage(
+                    messages.nth(messageIndex),
+                    group.conversationId,
+                    currentPageUrl,
+                    selectors,
+                ) ?: continue
+                group.messages += message
+            }
+        }
+        flush()
+
+        return SlackThreadsViewSnapshot(
+            capturedAt = Instant.now(),
+            navigationUnreadState = SlackUnreadState.UNKNOWN,
+            entries = entries.distinctBy { it.conversationId to it.rootMessageTs },
+            hasMore = null,
+        )
+    }
+
+    private fun readRootIdentity(row: Locator, selectors: SlackThreadsDomSelectors): RootIdentity? =
+        runCatching {
+            if (row.locator(selectors.messageContainer).count() > 0 ||
+                row.locator(selectors.replyComposerSelector).count() > 0
+            ) return null
+
+            val links = row.locator(selectors.rootLink)
+            val channelNodes = row.locator(selectors.channelIdSelector)
+            if (links.count() == 0 || channelNodes.count() == 0) return null
+
+            val channelNode = channelNodes.first()
+            val channelId = channelNode.getAttribute(selectors.channelIdAttribute)
+                ?.takeIf(slackConversationId::matches) ?: return null
+            val conversationName = runCatching {
+                channelNode.innerText().trim().takeIf(String::isNotBlank)
+            }.getOrNull()
+            for (index in 0 until links.count()) {
+                val href = links.nth(index).getAttribute("href") ?: continue
+                val path = runCatching {
+                    val uri = URI(href)
+                    if (uri.isAbsolute || uri.rawAuthority != null || uri.rawQuery != null ||
+                        uri.rawFragment != null
+                    ) return@runCatching null
+                    uri.path
+                }.getOrNull() ?: continue
+                val match = archiveRoot.matchEntire(path) ?: continue
+                val linkConversationId = match.groupValues[1]
+                if (linkConversationId != channelId) continue
+                val digits = match.groupValues[2].removePrefix("p")
+                val timestamp = digits.take(10) + "." + digits.drop(10)
+                if (timestamp.toBigDecimalOrNull() == null) continue
+                return RootIdentity(channelId, conversationName, timestamp, href)
+            }
+            null
+        }.getOrNull()
+
+    private fun readMessage(
+        message: Locator,
+        expectedConversationId: String,
+        currentPageUrl: String,
+        selectors: SlackThreadsDomSelectors,
+    ): SlackThreadMessageSnapshot? = runCatching {
+        val messageId = message.getAttribute(selectors.messageIdAttribute)
+            ?.takeIf(String::isNotBlank) ?: return null
+        if (message.getAttribute(selectors.messageConversationIdAttribute) != expectedConversationId) {
+            return null
+        }
+
+        val timestampNode = message.locator(selectors.timestampSelector)
+        val timestamp = if (timestampNode.count() > 0) {
+            timestampNode.first().getAttribute(selectors.timestampAttribute)
+        } else {
+            null
+        }
+        if (timestamp != null && timestamp.toBigDecimalOrNull() != messageId.toBigDecimalOrNull()) {
+            return null
+        }
+
+        val sender = message.locator(selectors.senderNameSelector)
+        val senderNode = sender.first()
+        val senderId = if (sender.count() > 0) {
+            senderNode.getAttribute(selectors.senderIdAttribute)?.takeIf(String::isNotBlank)
+        } else {
+            null
+        }
+        val senderName = if (sender.count() > 0) {
+            runCatching { senderNode.innerText().trim().takeIf(String::isNotBlank) }.getOrNull()
+        } else {
+            null
+        }
+        val textNode = message.locator(selectors.messageTextSelector)
+        val text = if (textNode.count() > 0) {
+            runCatching { textNode.first().innerText() }.getOrDefault("")
+        } else {
+            ""
+        }
+        val permalinkNodes = message.locator(selectors.messagePermalinkSelector)
+        val rawPermalink = if (permalinkNodes.count() > 0) {
+            permalinkNodes.first().getAttribute("href")
+        } else {
+            null
+        }
+        SlackThreadMessageSnapshot(
+            messageId = messageId,
+            senderId = senderId,
+            senderName = senderName,
+            sentAt = timestamp,
+            text = text,
+            permalink = SlackPermalinkResolver.resolve(
+                currentPageUrl = currentPageUrl,
+                rawHref = rawPermalink,
+                expectedConversationId = expectedConversationId,
+                expectedMessageTimestamp = messageId,
+            ),
+            mentionedUserIds = buildSet {
+                val mentions = message.locator(selectors.mentionTargetSelector)
+                for (index in 0 until mentions.count()) {
+                    mentions.nth(index).getAttribute(selectors.mentionTargetAttribute)
+                        ?.takeIf { it.matches(Regex("^U[A-Z0-9]{6,30}$")) }
+                        ?.let(::add)
+                }
+            },
+            hasHereMention = HERE_MENTION.containsMatchIn(text),
+        )
+    }.getOrNull()
+
+    private data class RootIdentity(
+        val conversationId: String,
+        val conversationName: String?,
+        val rootMessageTs: String,
+        val rawHref: String,
+    )
+
+    private data class ThreadGroup(
+        val conversationId: String,
+        val conversationName: String?,
+        val rootMessageTs: String,
+        val rootMessagePermalink: String?,
+        val messages: MutableList<SlackThreadMessageSnapshot> = mutableListOf(),
+    )
+}

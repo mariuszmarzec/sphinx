@@ -36,6 +36,8 @@ data class SlackDomSelectors(
     val conversationReadStateAttribute: String? = null,
     val conversationReadValue: String? = null,
     val conversationUnreadValue: String? = null,
+    /** Evidence-backed selectors for the currently open global Threads view. */
+    val threads: SlackThreadsDomSelectors? = SlackThreadsDomSelectors(),
 ) {
     fun validate() {
         val required = listOf(
@@ -56,6 +58,7 @@ data class SlackDomSelectors(
         require(conversationReadValue == null || conversationReadValue != conversationUnreadValue) {
             "Conversation read and unread values must be different"
         }
+        threads?.validate()
         require(!mentionTargetSelector.isNullOrBlank() && !mentionTargetAttribute.isNullOrBlank()) {
             "mentionTargetSelector and mentionTargetAttribute are required to detect configured user mentions"
         }
