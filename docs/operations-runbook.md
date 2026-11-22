@@ -58,7 +58,7 @@ gradle :connectors:slack:captureSlackUiInventory \
   -PslackWorkspaceId=T0CJ373PAR1 \
   -PslackInventoryOutput="$OUT"
 
-printf 'Capture output: %s\\n' "$OUT"
+echo "Capture output: $OUT"
 ls -lh "$OUT"
 ~~~
 
