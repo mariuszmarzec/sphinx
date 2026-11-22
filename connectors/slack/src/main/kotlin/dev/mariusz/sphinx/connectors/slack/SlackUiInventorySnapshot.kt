@@ -7,7 +7,12 @@ import kotlinx.serialization.json.jsonObject
 
 /**
  * Extracts only allowlisted structural metadata from the current visible DOM.
- * No textContent, innerText, input value, storage, cookie or network API is read.
+ *
+ * For semantic navigation tabs/treeitems, aria-label, title and visible text are
+ * inspected only to emit a bounded category (for example `threads` or
+ * `threads-candidate`). Their actual values are never serialized. Message text,
+ * arbitrary visible text, form values, storage, cookies and network data are not
+ * exported or inspected.
  */
 internal object SlackUiInventorySnapshot {
     private val json = Json { ignoreUnknownKeys = true }
