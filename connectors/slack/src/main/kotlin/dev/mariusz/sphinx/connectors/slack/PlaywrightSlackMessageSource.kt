@@ -281,7 +281,7 @@ class PlaywrightSlackMessageSource(
                                 title = item.getAttribute("title"),
                                 visibleText = runCatching { item.innerText() }.getOrNull(),
                                 level = item.getAttribute("aria-level")?.toIntOrNull(),
-                                expanded = item.getAttribute("aria-expanded").equals("true", ignoreCase = true),
+                                expandable = item.getAttribute("aria-expanded") != null,
                                 disabled = item.getAttribute("aria-disabled").equals("true", ignoreCase = true),
                             ),
                         )
@@ -327,7 +327,7 @@ class PlaywrightSlackMessageSource(
                                 title = item.getAttribute("title"),
                                 visibleText = runCatching { item.innerText() }.getOrNull(),
                                 level = item.getAttribute("aria-level")?.toIntOrNull(),
-                                expanded = item.getAttribute("aria-expanded").equals("true", ignoreCase = true),
+                                expandable = item.getAttribute("aria-expanded") != null,
                                 disabled = item.getAttribute("aria-disabled").equals("true", ignoreCase = true),
                             ),
                         )
@@ -337,7 +337,7 @@ class PlaywrightSlackMessageSource(
                     return@withContext SlackThreadsNavigationResult(
                         status = SlackThreadsNavigationStatus.AMBIGUOUS,
                         candidateCount = refreshedFacts.count {
-                            it.role.equals("treeitem", ignoreCase = true) && !it.disabled && it.level == 1 && !it.expanded
+                            it.role.equals("treeitem", ignoreCase = true) && !it.disabled && it.level == 1 && !it.expandable
                         },
                         matchedSignals = match.matchedSignals,
                     )

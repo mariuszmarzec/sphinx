@@ -75,7 +75,7 @@ class SlackThreadsNavigationMatcherTest {
         val result = SlackThreadsNavigationMatcher.resolve(
             listOf(
                 SlackThreadsNavigationItem(0, "treeitem", ariaLabel = "Threads", level = 2),
-                SlackThreadsNavigationItem(1, "treeitem", title = "Threads", expanded = true),
+                SlackThreadsNavigationItem(1, "treeitem", title = "Threads", expandable = true),
             ),
         )
         assertEquals(SlackThreadsNavigationMatchStatus.NOT_FOUND, result.status)
