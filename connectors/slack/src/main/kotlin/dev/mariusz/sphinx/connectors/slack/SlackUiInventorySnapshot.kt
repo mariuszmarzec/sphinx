@@ -7,7 +7,12 @@ import kotlinx.serialization.json.jsonObject
 
 /**
  * Extracts only allowlisted structural metadata from the current visible DOM.
- * No textContent, innerText, input value, storage, cookie or network API is read.
+ *
+ * For semantic navigation tabs/treeitems, aria-label, title and visible text are
+ * inspected only to emit a bounded category (for example `threads` or
+ * `threads-candidate`). Their actual values are never serialized. Message text,
+ * arbitrary visible text, form values, storage, cookies and network data are not
+ * exported or inspected.
  */
 internal object SlackUiInventorySnapshot {
     private val json = Json { ignoreUnknownKeys = true }
@@ -58,6 +63,13 @@ internal object SlackUiInventorySnapshot {
               if (type === 'radio') return 'radio';
               return 'textbox';
             }
+            return null;
+          };
+          const threadsNavigationLabelKind = (raw) => {
+            if (!raw) return null;
+            const value = raw.trim().toLowerCase().replace(/\s+/g, ' ');
+            if (/^threads(?:\s+\(?[0-9]+\)?)?(?:\s+(?:new|unread))?$/.test(value)) return 'threads';
+            if (/\bthreads\b/.test(value)) return 'threads-candidate';
             return null;
           };
           const labelKind = (raw) => {
@@ -220,6 +232,17 @@ internal object SlackUiInventorySnapshot {
               ? element.className.split(/\s+/).map(safeStructuralToken).filter(Boolean).slice(0, 8)
               : [];
             const label = element.getAttribute('aria-label');
+            const role = roleFor(element);
+            const isNavigationItem = role === 'tab' || role === 'treeitem';
+            // Only emit a bounded category for semantic navigation labels. Never
+            // serialize aria-label/title/innerText values or other element text.
+            const navigationAriaLabelKind = isNavigationItem ? threadsNavigationLabelKind(label) : null;
+            const navigationTitleKind = isNavigationItem
+              ? threadsNavigationLabelKind(element.getAttribute('title'))
+              : null;
+            const navigationTextKind = isNavigationItem
+              ? threadsNavigationLabelKind(element.innerText)
+              : null;
             const hrefPath = tag === 'a' ? allowedHrefPath(element) : null;
             const attributeNames = Array.from(element.attributes)
               .map(attribute => attribute.name.toLowerCase())
@@ -238,6 +261,9 @@ internal object SlackUiInventorySnapshot {
               attributeNames,
               safeAttributes,
               ariaLabelKind: labelKind(label),
+              navigationAriaLabelKind,
+              navigationTitleKind,
+              navigationTextKind,
               visualStyle: {
                 fontWeight,
                 color: safeComputedColor(computedStyle.color),
@@ -262,7 +288,7 @@ internal object SlackUiInventorySnapshot {
               index,
               parentIndex: parent === undefined ? null : parent,
               tag,
-              role: roleFor(element),
+              role,
               classes,
               ...attrs
             };
@@ -302,7 +328,7 @@ internal object SlackUiInventorySnapshot {
             .slice(0, 30);
 
           return JSON.stringify({
-            schemaVersion: 4,
+            schemaVersion: 5,
             routePath: safeRoutePath,
             titlePresent: Boolean(document.title),
             visibleNodeCount: nodes.length,
