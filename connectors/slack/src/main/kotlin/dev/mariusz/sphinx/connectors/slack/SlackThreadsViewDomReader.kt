@@ -11,6 +11,9 @@ import java.time.Instant
  * already-open Threads view. The reader never clicks, scrolls or navigates.
  */
 data class SlackThreadsDomSelectors(
+    /** Sidebar semantics observed in the 2026-11-22 schema-v4 capture. */
+    val sidebarTree: String = "[role='tree']",
+    val sidebarTreeItems: String = "[role='treeitem']",
     val viewContainer: String = "[role='group'][aria-label='Threads']",
     val list: String = "[role='list']",
     val listItems: String = "[role='listitem'][data-qa='virtual-list-item']",
@@ -34,7 +37,7 @@ data class SlackThreadsDomSelectors(
 ) {
     fun validate() {
         val values = listOf(
-            viewContainer, list, listItems, rootLink, channelIdSelector, channelIdAttribute,
+            sidebarTree, sidebarTreeItems, viewContainer, list, listItems, rootLink, channelIdSelector, channelIdAttribute,
             messageContainer, messageIdAttribute, messageConversationIdAttribute,
             messageTextSelector, senderNameSelector, senderIdAttribute, timestampSelector,
             timestampAttribute, messagePermalinkSelector, replyComposerSelector,

@@ -4,6 +4,7 @@ import com.microsoft.playwright.BrowserContext
 import com.microsoft.playwright.Locator
 import com.microsoft.playwright.Page
 import com.microsoft.playwright.Playwright
+import com.microsoft.playwright.options.WaitForSelectorState
 import dev.mariusz.sphinx.application.MessageSource
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.IncomingMessage
@@ -93,7 +94,7 @@ class PlaywrightSlackMessageSource(
     private val onScanError: (Throwable) -> Unit = {},
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
-) : MessageSource, SlackSnapshotReader, SlackThreadsViewReader, AutoCloseable {
+) : MessageSource, SlackSnapshotReader, SlackThreadsViewReader, SlackThreadsNavigationReader, AutoCloseable {
     override val sourceName: String = "slack-playwright"
 
     private val browserDispatcher: ExecutorCoroutineDispatcher =
@@ -204,6 +205,168 @@ class PlaywrightSlackMessageSource(
                     page = activePage,
                     currentPageUrl = currentPageUrl,
                     selectors = threadSelectors,
+                )
+            }
+        }
+
+    /**
+     * Explicitly navigate to the global Threads view using a uniquely matched
+     * exact label inside Slack's sidebar tree. Partial labels are diagnostic only.
+     *
+     * The action never opens a thread row, scrolls the list, marks messages read,
+     * advances the watcher cursor or invokes intake. Success is reported only
+     * after the Threads view structure is visible in the configured workspace.
+     */
+    override suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult =
+        profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                val activePage = page?.takeIf {
+                    runCatching { !it.isClosed }.getOrDefault(false)
+                } ?: return@withContext SlackThreadsNavigationResult(
+                    SlackThreadsNavigationStatus.UNAVAILABLE,
+                )
+                val selectors = config.selectors.threads
+                    ?: return@withContext SlackThreadsNavigationResult(
+                        SlackThreadsNavigationStatus.UNAVAILABLE,
+                    )
+                val expectedWorkspaceId = config.workspaceId
+                    ?: if (config.mockFixturePath != null) {
+                        extractMockWorkspaceId(config.workspaceUrl)
+                    } else {
+                        extractSlackWorkspaceId(config.workspaceUrl)
+                    }
+                    ?: return@withContext SlackThreadsNavigationResult(
+                        SlackThreadsNavigationStatus.WRONG_WORKSPACE,
+                    )
+                val currentPageUrl = if (config.mockFixturePath != null) {
+                    config.workspaceUrl.takeIf {
+                        extractMockWorkspaceId(it) == expectedWorkspaceId
+                    } ?: return@withContext SlackThreadsNavigationResult(
+                        SlackThreadsNavigationStatus.WRONG_WORKSPACE,
+                    )
+                } else {
+                    activePage.url().takeIf {
+                        extractSlackWorkspaceId(it) == expectedWorkspaceId
+                    } ?: return@withContext SlackThreadsNavigationResult(
+                        SlackThreadsNavigationStatus.WRONG_WORKSPACE,
+                    )
+                }
+
+                if (SlackThreadsViewDomReader.capture(activePage, currentPageUrl, selectors) != null) {
+                    return@withContext SlackThreadsNavigationResult(
+                        status = SlackThreadsNavigationStatus.ALREADY_OPEN,
+                        routePath = runCatching { java.net.URI(activePage.url()).path }.getOrNull(),
+                    )
+                }
+
+                val trees = activePage.locator(selectors.sidebarTree)
+                if (trees.count() != 1) {
+                    return@withContext SlackThreadsNavigationResult(
+                        status = if (trees.count() > 1) SlackThreadsNavigationStatus.AMBIGUOUS
+                        else SlackThreadsNavigationStatus.UNAVAILABLE,
+                        candidateCount = trees.count(),
+                    )
+                }
+
+                val treeItems = trees.first().locator(selectors.sidebarTreeItems)
+                val facts = buildList {
+                    for (index in 0 until treeItems.count()) {
+                        val item = treeItems.nth(index)
+                        if (!runCatching { item.isVisible }.getOrDefault(false)) continue
+                        add(
+                            SlackThreadsNavigationItem(
+                                index = index,
+                                role = item.getAttribute("role"),
+                                ariaLabel = item.getAttribute("aria-label"),
+                                title = item.getAttribute("title"),
+                                visibleText = runCatching { item.innerText() }.getOrNull(),
+                                disabled = item.getAttribute("aria-disabled").equals("true", ignoreCase = true),
+                            ),
+                        )
+                    }
+                }
+                val match = SlackThreadsNavigationMatcher.resolve(facts)
+                when (match.status) {
+                    SlackThreadsNavigationMatchStatus.NOT_FOUND ->
+                        return@withContext SlackThreadsNavigationResult(
+                            SlackThreadsNavigationStatus.NOT_FOUND,
+                        )
+                    SlackThreadsNavigationMatchStatus.AMBIGUOUS ->
+                        return@withContext SlackThreadsNavigationResult(
+                            status = SlackThreadsNavigationStatus.AMBIGUOUS,
+                            candidateCount = match.candidateCount,
+                            matchedSignals = match.matchedSignals,
+                        )
+                    SlackThreadsNavigationMatchStatus.WEAK_CANDIDATE ->
+                        return@withContext SlackThreadsNavigationResult(
+                            status = SlackThreadsNavigationStatus.WEAK_CANDIDATE,
+                            candidateCount = match.candidateCount,
+                            matchedSignals = match.matchedSignals,
+                        )
+                    SlackThreadsNavigationMatchStatus.EXACT_CANDIDATE -> Unit
+                }
+
+                val targetIndex = match.itemIndex
+                    ?: return@withContext SlackThreadsNavigationResult(
+                        SlackThreadsNavigationStatus.UNAVAILABLE,
+                    )
+                val target = treeItems.nth(targetIndex)
+                if (!runCatching { target.isVisible }.getOrDefault(false) ||
+                    target.getAttribute("aria-disabled").equals("true", ignoreCase = true)
+                ) {
+                    return@withContext SlackThreadsNavigationResult(
+                        SlackThreadsNavigationStatus.UNAVAILABLE,
+                        candidateCount = 1,
+                        matchedSignals = match.matchedSignals,
+                    )
+                }
+
+                try {
+                    target.click()
+                    activePage.locator(selectors.viewContainer).first().waitFor(
+                        Locator.WaitForOptions()
+                            .setState(WaitForSelectorState.VISIBLE)
+                            .setTimeout(config.navigationTimeoutMillis),
+                    )
+                } catch (_: Exception) {
+                    return@withContext SlackThreadsNavigationResult(
+                        status = SlackThreadsNavigationStatus.VIEW_NOT_CONFIRMED,
+                        candidateCount = 1,
+                        matchedSignals = match.matchedSignals,
+                    )
+                }
+
+                val confirmedPageUrl = if (config.mockFixturePath != null) {
+                    config.workspaceUrl
+                } else {
+                    activePage.url()
+                }
+                val confirmedWorkspaceId = if (config.mockFixturePath != null) {
+                    extractMockWorkspaceId(confirmedPageUrl)
+                } else {
+                    extractSlackWorkspaceId(confirmedPageUrl)
+                }
+                if (confirmedWorkspaceId != expectedWorkspaceId) {
+                    return@withContext SlackThreadsNavigationResult(
+                        status = SlackThreadsNavigationStatus.WRONG_WORKSPACE,
+                        candidateCount = 1,
+                        matchedSignals = match.matchedSignals,
+                    )
+                }
+
+                if (SlackThreadsViewDomReader.capture(activePage, confirmedPageUrl, selectors) == null) {
+                    return@withContext SlackThreadsNavigationResult(
+                        status = SlackThreadsNavigationStatus.VIEW_NOT_CONFIRMED,
+                        candidateCount = 1,
+                        matchedSignals = match.matchedSignals,
+                    )
+                }
+
+                SlackThreadsNavigationResult(
+                    status = SlackThreadsNavigationStatus.NAVIGATED,
+                    candidateCount = 1,
+                    matchedSignals = match.matchedSignals,
+                    routePath = runCatching { java.net.URI(confirmedPageUrl).path }.getOrNull(),
                 )
             }
         }
