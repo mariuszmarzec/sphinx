@@ -93,6 +93,14 @@ class SlackMcpProviderModule(
         ) { request -> callGlobalThreadsView(connector, request) }
 
         server.addTool(
+            name = NAVIGATE_GLOBAL_THREADS_VIEW_TOOL,
+            title = "Navigate to Slack global Threads view",
+            description = "Explicitly navigate to the global Threads destination. Candidate labels are inspected only inside the Slack sidebar tree; exact unique labels may be clicked, partial matches are returned as candidates without clicking, and success requires the Threads view to appear in the same workspace. This does not open thread entries, scroll, mark read, send messages or trigger Manul.",
+            inputSchema = globalThreadsViewSchema(),
+            toolAnnotations = NAVIGATION_ANNOTATIONS,
+        ) { request -> callNavigateGlobalThreadsView(connector, request) }
+
+        server.addTool(
             name = RESOLVE_DESTINATION_TOOL,
             title = "Resolve a Slack recipient or channel",
             description = "Resolve a workspace-scoped name or exact provider ID to zero, one or multiple candidate destinations. Ambiguous matches are returned as candidates and are never selected automatically.",
@@ -185,6 +193,28 @@ class SlackMcpProviderModule(
         val snapshot = connector.readGlobalThreadsViewNow()
             ?: return toolError("THREADS_VIEW_NOT_OPEN_OR_UNAVAILABLE")
         return success(globalThreadsViewJson(snapshot))
+    }
+
+    private suspend fun callNavigateGlobalThreadsView(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        if (!connector.descriptor.capabilities.supports(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)) {
+            return toolError("UNSUPPORTED_CAPABILITY", ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW.name)
+        }
+        val result = connector.navigateGlobalThreadsViewNow()
+            ?: return toolError("THREADS_NAVIGATION_UNAVAILABLE")
+        return success(
+            buildJsonObject {
+                put("status", result.status.name)
+                put("candidateCount", result.candidateCount)
+                put("matchedSignals", JsonArray(result.matchedSignals.sorted().map(::JsonPrimitive)))
+                put("routePath", result.routePath?.let(::JsonPrimitive) ?: JsonNull)
+            },
+        )
     }
 
     private fun globalThreadsViewJson(snapshot: SlackThreadsViewSnapshot) = buildJsonObject {
@@ -553,9 +583,18 @@ class SlackMcpProviderModule(
         const val CONVERSATION_HISTORY_TOOL = "sphinx_conversation_history"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
+        const val NAVIGATE_GLOBAL_THREADS_VIEW_TOOL = "sphinx_navigate_threads_view"
 
         val READ_ONLY_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = true,
+            destructiveHint = false,
+            idempotentHint = true,
+            openWorldHint = true,
+        )
+
+        // Navigates the local browser UI but never mutates messages or read state.
+        val NAVIGATION_ANNOTATIONS = ToolAnnotations(
+            readOnlyHint = false,
             destructiveHint = false,
             idempotentHint = true,
             openWorldHint = true,
