@@ -337,6 +337,60 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `source reports AlreadyOpen without clicking when the global Threads view is already visible`() = runBlocking {
+        val temporaryDirectory = Files.createTempDirectory("sphinx-threads-already-open-test")
+        val fixture = temporaryDirectory.resolve("threads-already-open.html")
+        val html = navigationTabFixtureHtml()
+            .replace(
+                "            <div id=\"main\"></div>",
+                """
+                <div id="main">
+                  <div role="group" aria-label="Threads"></div>
+                  <div role="list">
+                    <div role="listitem" data-qa="virtual-list-item">
+                      <a href="/archives/C1234567/p1794935736924989">
+                        <span data-channel-id="C1234567">#general</span>
+                      </a>
+                    </div>
+                  </div>
+                </div>
+                """.trimIndent(),
+            )
+            .replace(
+                "document.querySelector(\"#main\").innerHTML =",
+                "throw new Error('Already-open Threads navigation must not click'); document.querySelector(\"#main\").innerHTML =",
+            )
+        Files.writeString(fixture, html)
+        val cursorFile = temporaryDirectory.resolve("cursor.json")
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                workspaceId = "T1234567",
+                currentUserId = "U1234567",
+                profileDirectory = temporaryDirectory.resolve("profile"),
+                cursorFile = cursorFile,
+                selectors = navigationTestSelectors(),
+                mockFixturePath = fixture,
+                headless = true,
+            ),
+        )
+        try {
+            source.refreshNow { }
+            val cursorBeforeNavigation = Files.readString(cursorFile)
+
+            val result = source.navigateToThreadsViewNow()
+
+            assertEquals(SlackThreadsNavigationStatus.ALREADY_OPEN, result.status)
+            assertEquals("/client/T1234567", result.routePath)
+            assertEquals(cursorBeforeNavigation, Files.readString(cursorFile))
+            assertEquals(1, assertNotNull(source.readThreadsViewNow()).entries.size)
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
     fun `source navigates only from an exact top level sidebar label and verifies Threads in workspace`() = runBlocking {
         val temporaryDirectory = Files.createTempDirectory("sphinx-threads-navigation-test")
         val fixture = temporaryDirectory.resolve("navigation-workspace.html")
