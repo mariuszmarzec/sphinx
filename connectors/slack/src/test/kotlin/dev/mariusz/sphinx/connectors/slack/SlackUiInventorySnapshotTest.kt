@@ -143,7 +143,7 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\"schemaVersion\":4")
+                assertContains(serialized, "\"schemaVersion\":5")
                 assertContains(serialized, "\"data-message-id\":\"$messageTs\"")
                 assertContains(serialized, "\"data-user-id\":\"$senderId\"")
                 assertContains(serialized, "\"data-mention-id\":\"$mentionId\"")
@@ -166,6 +166,54 @@ class SlackUiInventorySnapshotTest {
     }
 
 
+
+    @Test
+    fun `snapshot classifies navigation label sources without exporting their text`() {
+        val privateChannelName = "Private Channel Alpha"
+        val privateNavigationTitle = "Threads for $privateChannelName"
+        val privateAriaLabel = "Open Threads for $privateChannelName"
+        val html = """
+            <html><body>
+              <div role="tablist" aria-label="Primary navigation">
+                <button role="tab" aria-label="$privateAriaLabel" title="$privateNavigationTitle">
+                  Threads 4
+                </button>
+              </div>
+              <div role="tree">
+                <div role="treeitem" aria-level="1" title="Threads">
+                  $privateChannelName
+                </div>
+              </div>
+              <main>
+                <article aria-label="Threads in a private message">
+                  private body
+                </article>
+              </main>
+            </body></html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+                val nodes = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1")
+                    .getValue("nodes").toString()
+                val serialized = nodes
+
+                assertContains(serialized, "\"navigationAriaLabelKind\":\"threads-candidate\"")
+                assertContains(serialized, "\"navigationTitleKind\":\"threads-candidate\"")
+                assertContains(serialized, "\"navigationTextKind\":\"threads\"")
+                assertFalse(serialized.contains(privateChannelName))
+                assertFalse(serialized.contains(privateAriaLabel))
+                assertFalse(serialized.contains(privateNavigationTitle))
+                assertFalse(serialized.contains("private body"))
+                assertFalse(serialized.contains("\"navigationTextKind\":\"threads-candidate\""))
+            } finally {
+                browser.close()
+            }
+        }
+    }
 
     @Test
     fun `snapshot captures sanitized Threads label and visual emphasis without text`() {
@@ -196,7 +244,7 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\"schemaVersion\":4")
+                assertContains(serialized, "\"schemaVersion\":5")
                 assertContains(serialized, "\"ariaLabelKind\":\"threads\"")
                 assertContains(serialized, "\"fontWeight\":700")
                 assertContains(serialized, "\"fontWeight\":400")
