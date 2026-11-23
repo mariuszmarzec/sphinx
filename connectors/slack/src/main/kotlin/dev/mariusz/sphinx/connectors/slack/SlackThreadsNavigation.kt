@@ -10,6 +10,7 @@ enum class SlackThreadsNavigationStatus {
     NOT_FOUND,
     VIEW_NOT_CONFIRMED,
     WRONG_WORKSPACE,
+    BLOCKED_BY_READ_POLICY,
     UNAVAILABLE,
 }
 
@@ -67,7 +68,13 @@ internal object SlackThreadsNavigationMatcher {
         val weak = mutableListOf<Pair<SlackThreadsNavigationItem, Set<String>>>()
 
         for (item in items) {
-            if (!item.role.equals("treeitem", ignoreCase = true) || item.disabled || item.level != 1 || item.expandable) continue
+            val role = item.role?.lowercase(Locale.ROOT)
+            val eligibleRole = when (role) {
+                "tab" -> true
+                "treeitem" -> item.level == 1 && !item.expandable
+                else -> false
+            }
+            if (!eligibleRole || item.disabled) continue
 
             val sources = listOf(
                 "aria-label" to item.ariaLabel,
