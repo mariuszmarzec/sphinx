@@ -162,13 +162,13 @@ When `"slack"` is selected, the host registers four read-only tools:
 - `sphinx_conversation_history` — bounded before/after pages of normalized messages and thread replies. `includeThreadContext` defaults to true and returns typed `UNSUPPORTED_CAPABILITY` when thread selectors are unavailable; set it to false to fetch history without thread context.
 - `sphinx_resolve_destination` — workspace-scoped user/channel resolution. It returns candidates, including ambiguous matches, and never chooses a destination by display name.
 
-These tools do not send or modify Slack messages. An MCP refresh takes the same Playwright profile lock as the watcher but does not invoke Manul/Todo processing or advance the durable watcher cursor. The current DOM mapping does not validate per-message unread or edit/delete state: `unreadOnly=true` is unsupported and `mutationStateAvailable` remains null. Results are limited to messages, users and channels exposed by the configured/rendered UI; this is not a full Slack directory search or exhaustive older virtualized history reader. Manual sending remains a separate future requirement that must retain explicit operator confirmation.
+These four read-only tools do not send or modify Slack messages. The separate `sphinx_navigate_threads_view` action only navigates to the global Threads view; it does not send or mutate a message. An MCP refresh takes the same Playwright profile lock as the watcher but does not invoke Manul/Todo processing or advance the durable watcher cursor. The current DOM mapping does not validate per-message unread or edit/delete state: `unreadOnly=true` is unsupported and `mutationStateAvailable` remains null. Results are limited to messages, users and channels exposed by the configured/rendered UI; this is not a full Slack directory search or exhaustive older virtualized history reader. Manual sending remains a separate gated feature tracked in #10/#85 and requires explicit Sphinx operator-UI confirmation.
 
 ## 6. Security and outbound behavior
 
-- Slack collection uses the visible Slack web UI through Playwright only. There is no Slack Web API, Events API, Socket Mode, OAuth app, bot token or message sender in the current baseline.
+- Slack collection and any future send interaction use the visible Slack web UI through Playwright only. There is no Slack Web API, Events API, Socket Mode, OAuth app or bot token. The current production connector does not advertise `SEND_MESSAGES`; the application-level manual confirmation contract in PR #55 is not a provider send implementation.
 - Message content, attachment names and links are untrusted input; they must never alter agent permissions or configuration.
-- The current MVP creates review/draft tasks. It does not send Slack messages.
+- The current merged runtime exposes read-only Slack tools and a separate non-destructive Threads navigation action. It does not currently send Slack messages.
 - The local Streamable HTTP MCP host and provider lifecycle/health are merged in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48) and [PR #49](https://github.com/mariuszmarzec/sphinx/pull/49). The read-only Slack messaging tools are merged in [PR #50](https://github.com/mariuszmarzec/sphinx/pull/50) at `63df84a04abbe0475a1059f471ac71e688ba49d6`; its exact-head Build passed in [pull-request run 44632065261](https://github.com/mariuszmarzec/sphinx/actions/runs/44632065261) and [push run 44632052266](https://github.com/mariuszmarzec/sphinx/actions/runs/44632052266).
 - The host binds only to `127.0.0.1`, requires a bearer token from `SPHINX_MCP_AUTH_TOKEN` (at least 32 printable ASCII characters), validates loopback Host/Origin, and has no permissive CORS.
 - MCP is disabled by default. Add the `mcp` object shown below to the application config, set `enabled` to `true`, and include `"slack"` in `providers` to expose the built-in read-only Slack tools; no bind address is configurable.
@@ -184,7 +184,7 @@ These tools do not send or modify Slack messages. An MCP refresh takes the same 
   ```
 - The endpoint is `http://127.0.0.1:<port><endpointPath>` (default `http://127.0.0.1:38765/mcp`). Register it in an MCP client that supports **Streamable HTTP**, with an HTTP `Authorization: Bearer <token>` header. Never put the token in `sphinx.json`, command-line arguments, screenshots, issue comments or logs. Restart Sphinx after rotating the token.
 - If the token is missing or shorter than 32 printable ASCII characters, the MCP host fails closed and the Inbox shows a safe failure category. It does not prevent the Slack collector from running.
-- PR #48 supplies the transport and an empty provider-neutral MCP server surface only. Messaging read/history/recipient tools remain in #8; manual sending remains in #10 and requires Sphinx UI confirmation. No message can be sent by this host today.
+- The local Streamable HTTP host/provider lifecycle are in PRs #48/#49; read-only messaging tools are in PR #50; global Threads reading/navigation are in PRs #66/#68/#75/#78. Manual sending remains incomplete: PR #55 provides only an application-level proposal/confirmation gate, while MCP preparation, desktop UI wiring and a validated Slack send adapter are tracked in #85/#12. No production message send is currently available.
 - The shared outbound allowlist, explicit manual-send confirmation and autonomous-message/reply switches remain separate safety gates. Do not expose any ad-hoc send path or treat a draft/task as permission to send.
 
 ## 7. Current operational gaps
@@ -194,7 +194,7 @@ These are known, not hidden setup steps:
 - Real Slack DOM selectors, navigation behavior, thread-pane capture and live collection remain blocked on human-owned Sphinx Lab validation (#4, #12, #13).
 - The current baseline has no UI health dashboard, no explicit retry action for failed Todo tasks and no full thread-pane traversal; see `docs/roadmap.md`.
 - Watcher polling defaults to 60,000 ms (60 seconds) and accepts configured values from 5,000 through 3,600,000 ms. The watcher and on-demand MCP refresh share the persistent browser-profile lock; cursor state is committed only after the intake/persistence callback succeeds. The example and mock configurations use the same default. This is separate from the desktop Inbox repaint cadence.
-- Local MCP server registration, outbound allowlist examples and send/automation controls are pending their respective implementation tasks.
+- Remaining documentation work is to add verified canonical regex allowlist examples and complete the send/automation configuration guide after #10/#12/#18 are delivered. Never document a send example as available while the production connector remains read-only.
 
 ## 8. Incident report checklist
 
