@@ -676,29 +676,34 @@ class PlaywrightSlackMessageSource(
 
     private fun hasConfirmedDirectMessagePeer(page: Page, userId: String): Boolean {
         if (!userId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
-        // Captured from the real DM's conversation-intro row. A generic mention
-        // elsewhere in message history is not sufficient to identify the peer.
-        val introRows = page.locator(
-            "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
-        )
+        // These selectors come from the captured DM introduction row; a generic
+        // mention elsewhere in message history is not sufficient peer evidence.
+        val rowSelector = config.selectors.directMessagePeerRowSelector ?: return false
+        val memberSelector = config.selectors.directMessagePeerMemberSelector ?: return false
+        val memberIdAttribute = config.selectors.directMessagePeerMemberIdAttribute ?: return false
+        val introRows = page.locator(rowSelector)
         if (introRows.count() != 1) return false
-        val memberLinks = introRows.first().locator("[data-member-id]")
+        val memberLinks = introRows.first().locator(memberSelector)
         if (memberLinks.count() != 1) return false
-        return memberLinks.first().getAttribute("data-member-id") == userId
+        return memberLinks.first().getAttribute(memberIdAttribute) == userId
     }
 
     private fun uniqueVisibleComposerRoot(page: Page): Locator? {
-        // The real DM capture shows a role=group containing the message_input
-        // wrapper and a sibling toolbar/send button. Do not rely on a guessed
-        // message_input_container data-qa that is absent from the capture.
-        val groups = page.locator("[role='group']")
+        // The captured DM/channel structure has a semantic group containing
+        // the message_input wrapper and a sibling toolbar/send control.
+        val rootSelector = config.selectors.sendComposerRootSelector ?: return null
+        val composerSelector = config.selectors.sendComposerSelector ?: return null
+        val conversationIdAttribute = config.selectors.sendComposerConversationIdAttribute ?: return null
+        val editorSelector = config.selectors.sendComposerEditorSelector ?: return null
+        val groups = page.locator(rootSelector)
         val matches = buildList {
             for (index in 0 until groups.count()) {
                 val group = groups.nth(index)
                 if (!runCatching { group.isVisible }.getOrDefault(false)) continue
-                val composers = group.locator("[data-qa='message_input'][data-channel-id]")
+                val composers = group.locator(composerSelector)
                 if (composers.count() != 1) continue
-                val editors = composers.first().locator("[role='textbox'][contenteditable='true']")
+                if (composers.first().getAttribute(conversationIdAttribute).isNullOrBlank()) continue
+                val editors = composers.first().locator(editorSelector)
                 if (editors.count() != 1) continue
                 if (uniqueSendButton(group) == null) continue
                 add(group)
@@ -708,15 +713,25 @@ class PlaywrightSlackMessageSource(
     }
 
     private fun uniqueComposer(root: Locator, conversationId: String): Locator? {
-        val composers = root.locator(
-            "[data-qa='message_input'][data-channel-id='" + conversationId + "']",
-        )
-        if (composers.count() != 1) return null
-        return composers.first().takeIf { runCatching { it.isVisible }.getOrDefault(false) }
+        val selector = config.selectors.sendComposerSelector ?: return null
+        val conversationIdAttribute = config.selectors.sendComposerConversationIdAttribute ?: return null
+        val candidates = root.locator(selector)
+        val matches = buildList {
+            for (index in 0 until candidates.count()) {
+                val candidate = candidates.nth(index)
+                if (candidate.getAttribute(conversationIdAttribute) == conversationId &&
+                    runCatching { candidate.isVisible }.getOrDefault(false)
+                ) {
+                    add(candidate)
+                }
+            }
+        }
+        return matches.singleOrNull()
     }
 
     private fun uniqueComposerEditor(composer: Locator): Locator? {
-        val editors = composer.locator("[role='textbox'][contenteditable='true']")
+        val selector = config.selectors.sendComposerEditorSelector ?: return null
+        val editors = composer.locator(selector)
         if (editors.count() != 1) return null
         return editors.first().takeIf { runCatching { it.isVisible }.getOrDefault(false) }
     }
@@ -734,15 +749,23 @@ class PlaywrightSlackMessageSource(
     }.getOrNull()
 
     private fun uniqueSendButton(root: Locator): Locator? {
-        val buttons = root.locator("button[aria-label]")
+        val buttonSelector = config.selectors.sendButtonSelector ?: return null
+        val labelAttribute = config.selectors.sendButtonLabelAttribute ?: return null
+        val exactLabels = config.selectors.sendButtonExactLabels
+            .map { it.trim().lowercase().replace(Regex("\\s+"), " ") }
+            .toSet()
+        if (exactLabels.isEmpty()) return null
+        val buttons = root.locator(buttonSelector)
         val matches = buildList {
             for (index in 0 until buttons.count()) {
                 val button = buttons.nth(index)
-                val label = button.getAttribute("aria-label")
+                val label = button.getAttribute(labelAttribute)
                     ?.trim()
                     ?.lowercase()
                     ?.replace(Regex("\\s+"), " ")
-                if (label != null && label in SEND_BUTTON_LABELS && runCatching { button.isVisible }.getOrDefault(false)) {
+                if (label != null && label in exactLabels &&
+                    runCatching { button.isVisible }.getOrDefault(false)
+                ) {
                     add(button)
                 }
             }
@@ -1545,7 +1568,6 @@ class PlaywrightSlackMessageSource(
     }
 
     private companion object {
-        val SEND_BUTTON_LABELS = setOf("send", "send message", "send now")
         val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
         val SLACK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9]{4,30}$")
         val PROFILE_SCAN_LOCKS = ConcurrentHashMap<Path, Mutex>()
