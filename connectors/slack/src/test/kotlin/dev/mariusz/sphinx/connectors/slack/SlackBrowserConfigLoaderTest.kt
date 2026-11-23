@@ -74,7 +74,8 @@ class SlackBrowserConfigLoaderTest {
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
-        val sendSelectorProperties = if (includeSendSelectors) """
+        val sendSelectorProperties = if (includeSendSelectors) {
+            ",\n" + """
                   "sendComposerRootSelector": "[role='group']",
                   "sendComposerSelector": "[data-qa='message_input'][data-channel-id]",
                   "sendComposerConversationIdAttribute": "data-channel-id",
@@ -84,8 +85,9 @@ class SlackBrowserConfigLoaderTest {
                   "sendButtonExactLabels": ["Send", "Send message", "Send now"],
                   "directMessagePeerRowSelector": "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
                   "directMessagePeerMemberSelector": "[data-member-id]",
-                  "directMessagePeerMemberIdAttribute": "data-member-id",
-        """.trimIndent() else ""
+                  "directMessagePeerMemberIdAttribute": "data-member-id"
+            """.trimIndent()
+        } else ""
         val config = """
             {
               "slack": {
@@ -112,8 +114,7 @@ class SlackBrowserConfigLoaderTest {
                   "mentionTargetSelector": "[data-mention]",
                   "mentionTargetAttribute": "data-user-id",
                   "attachmentSelector": "[data-file-id]",
-                  "attachmentIdAttribute": "data-file-id",
-                  $sendSelectorProperties
+                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties
                 }
               }
             }
