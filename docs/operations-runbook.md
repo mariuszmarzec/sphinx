@@ -193,7 +193,7 @@ These are known, not hidden setup steps:
 
 - Real Slack DOM selectors, navigation behavior, thread-pane capture and live collection remain blocked on human-owned Sphinx Lab validation (#4, #12, #13).
 - The current baseline has no UI health dashboard, no explicit retry action for failed Todo tasks and no full thread-pane traversal; see `docs/roadmap.md`.
-- Poll interval values in the pre-implementation sample configs are not yet consistent: the example config currently specifies 8000 ms while the mock config specifies 60000 ms. Issue #11 owns the approved 60000 ms default and validation behavior; consult the merged implementation before changing local settings.
+- Watcher polling defaults to 60,000 ms (60 seconds) and accepts configured values from 5,000 through 3,600,000 ms. The watcher and on-demand MCP refresh share the persistent browser-profile lock; cursor state is committed only after the intake/persistence callback succeeds. The example and mock configurations use the same default. This is separate from the desktop Inbox repaint cadence.
 - Local MCP server registration, outbound allowlist examples and send/automation controls are pending their respective implementation tasks.
 
 ## 8. Incident report checklist
