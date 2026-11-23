@@ -100,6 +100,41 @@ class SlackMessagingConnectorSendTest {
     }
 
     @Test
+    fun `reloaded deny policy is checked again immediately before the UI click`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val notifications = mutableListOf<OutboundAuditRecord>()
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("^slack://T-TEST/user/U-TESTER\\$")),
+        )
+        val source = FakeSendSource(
+            beforeAuthorization = {
+                policy.reload(OutboundAllowlistConfig.missing())
+            },
+        ) { cmd ->
+            ConnectorResult.Success(sentMessage(cmd.body))
+        }
+        val connector = connector(
+            source = source,
+            sendMessagesEnabled = true,
+            policy = policy,
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { notifications += it },
+        )
+
+        val result = connector.sendMessage(command())
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
+        assertEquals("NO_RULES_CONFIGURED", denied.reason)
+        assertEquals(0, source.sendCalls, "Provider send must not happen after the final policy re-check denies")
+        assertEquals(
+            listOf(OutboundOutcome.ALLOWED, OutboundOutcome.DENIED),
+            records.map { it.outcome },
+        )
+        assertEquals(1, notifications.size)
+    }
+
+    @Test
     fun `allowlisted UI send is audited before and after the single provider result`() = runBlocking {
         val records = mutableListOf<OutboundAuditRecord>()
         val source = FakeSendSource { cmd ->
@@ -168,6 +203,7 @@ class SlackMessagingConnectorSendTest {
 
     private class FakeSendSource(
         override val supportsManualSend: Boolean = true,
+        private val beforeAuthorization: suspend () -> Unit = {},
         private val send: suspend (SendMessageCommand) -> ConnectorResult<SentMessage>,
     ) : SlackSnapshotReader, SlackUiMessageSender {
         var sendCalls: Int = 0
@@ -177,7 +213,10 @@ class SlackMessagingConnectorSendTest {
 
         override suspend fun sendFromActiveConversation(
             command: SendMessageCommand,
+            authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
         ): ConnectorResult<SentMessage> {
+            beforeAuthorization()
+            authorizeImmediatelyBeforeClick()?.let { return ConnectorResult.Failure(it) }
             sendCalls++
             return send(command)
         }
