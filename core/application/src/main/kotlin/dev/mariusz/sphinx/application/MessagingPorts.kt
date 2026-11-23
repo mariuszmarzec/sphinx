@@ -38,7 +38,7 @@ interface DestinationResolver {
  * Low-level provider send port. Application use cases must enforce shared outbound authorization
  * and manual-confirmation/automation policy immediately before invoking this operation.
  */
-interface MessageSender {
+fun interface MessageSender {
     suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage>
 }
 
