@@ -25,6 +25,7 @@ import java.time.Instant
  * The collector deliberately does not export element text, form values, message
  * bodies, user-facing names, cookies, browser storage, network traffic or auth
  * material. It uses the visible UI only and requires a human to sign in.
+ * It never clicks, hovers, opens conversations/notifications or scrolls history.
  */
 object SlackUiInventoryCapture {
     private const val DEFAULT_WORKSPACE_URL = "https://sphinx-lab.slack.com"
@@ -131,7 +132,6 @@ object SlackUiInventoryCapture {
                 writeManifest(
                     options, startedAt, records, skipped, warnings,
                     preview = true,
-                    boundedScrollApproved = false,
                 )
                 println()
                 println("Passive capture complete: " + records.size + " snapshots, " + skipped.size + " conversations skipped.")
@@ -145,97 +145,6 @@ object SlackUiInventoryCapture {
         }
     }
 
-    private fun captureConversationView(
-        page: Page,
-        route: RouteCandidate,
-        options: Options,
-        records: MutableList<SnapshotRecord>,
-        warnings: MutableList<String>,
-        scrollApproved: Boolean,
-    ) {
-        val snapshot = SlackUiInventorySnapshot.capture(page, options.workspaceId)
-        saveSnapshot(options, records, route.kind, route.path, snapshot)
-
-        if (scrollApproved) {
-            val scrollSnapshots = captureBoundedMainHistory(
-                page = page,
-                workspaceId = options.workspaceId,
-                options = options,
-                records = records,
-                routePath = route.path,
-            )
-            if (scrollSnapshots == 0) {
-                warnings += "No scrollable message-history container was discovered for " + route.id + "."
-            }
-        }
-
-        val messageCount = captureMessageInteractions(page, route, options, records)
-        if (messageCount == 0) {
-            warnings += "No rendered message containers were discovered for " + route.id +
-                "; message hover/actions/thread controls were not sampled."
-        }
-    }
-
-    /**
-     * Hover a small, bounded sample of rendered messages to reveal Slack's
-     * contextual action toolbar. The snapshot remains structural-only; no text
-     * or message content is read. The operator already approved NAVIGATE.
-     */
-    private fun captureMessageInteractions(
-        page: Page,
-        route: RouteCandidate,
-        options: Options,
-        records: MutableList<SnapshotRecord>,
-    ): Int {
-        val messages = page.locator("[data-qa='message_container']")
-        val count = minOf(messages.count(), MAX_MESSAGE_INTERACTION_SAMPLES)
-        var captured = 0
-        for (index in 0 until count) {
-            val message = messages.nth(index)
-            try {
-                message.scrollIntoViewIfNeeded()
-                message.hover(Locator.HoverOptions().setTimeout(2_500.0))
-                page.waitForTimeout(200.0)
-                val hoverSnapshot = SlackUiInventorySnapshot.capture(page, options.workspaceId)
-                saveSnapshot(
-                    options,
-                    records,
-                    kind = "message-hover-" + (index + 1),
-                    routePath = route.path,
-                    snapshot = hoverSnapshot,
-                )
-                captured++
-
-                captureOptionalPanel(
-                    page, options.workspaceId, "message-actions-menu",
-                    { label ->
-                        label.contains("more actions", ignoreCase = true) ||
-                            label.contains("message actions", ignoreCase = true)
-                    },
-                    options, records, route.path,
-                )
-                captureOptionalPanel(
-                    page, options.workspaceId, "thread-panel",
-                    { label ->
-                        label.contains("reply in thread", ignoreCase = true) ||
-                            label.contains("open thread", ignoreCase = true) ||
-                            label.contains("view thread", ignoreCase = true) ||
-                            THREAD_REPLY_COUNT.matches(label.trim())
-                    },
-                    options, records, route.path,
-                )
-            } catch (_: Exception) {
-                runCatching { page.keyboard().press("Escape") }
-            }
-        }
-        return captured
-    }
-
-    /**
-     * Slack Lab currently renders sidebar conversation rows as non-anchor
-     * elements. Any unread marker or generic badge in the row/subtree is treated
-     * conservatively as unread, because the badge's meaning is not exported.
-     */
     private fun hasUnreadOrBadgeMarker(item: Locator): Boolean = runCatching {
         item.evaluate(
             """
@@ -280,160 +189,6 @@ object SlackUiInventoryCapture {
         RouteCandidate(path, id, kind, unread = false)
     }.getOrNull()
 
-    private fun captureOptionalPanel(
-        page: Page,
-        workspaceId: String,
-        panelKind: String,
-        matches: (String) -> Boolean,
-        options: Options,
-        records: MutableList<SnapshotRecord>,
-        routePath: String,
-    ) {
-        val buttons = page.locator(
-            "button[aria-label], [role='button'][aria-label]",
-        )
-        val count = minOf(buttons.count(), 120)
-        for (index in 0 until count) {
-            val button = buttons.nth(index)
-            val label = button.getAttribute("aria-label") ?: continue
-            if (!matches(label)) continue
-            try {
-                button.click(Locator.ClickOptions().setTimeout(1_500.0))
-                page.waitForTimeout(250.0)
-                val snapshot = SlackUiInventorySnapshot.capture(page, workspaceId)
-                saveSnapshot(options, records, panelKind, routePath, snapshot)
-                page.keyboard().press("Escape")
-                page.waitForTimeout(100.0)
-            } catch (_: Exception) {
-                runCatching { page.keyboard().press("Escape") }
-            }
-            return
-        }
-    }
-
-    /**
-     * Scrolls only the main-content history container, at most twice, after an
-     * explicit operator confirmation. The snapshots preserve numeric scroll
-     * dimensions/positions but never export message text.
-     */
-    private fun captureBoundedMainHistory(
-        page: Page,
-        workspaceId: String,
-        options: Options,
-        records: MutableList<SnapshotRecord>,
-        routePath: String,
-    ): Int {
-        val rawPlan = page.evaluate(SCROLL_PLAN_SCRIPT) as? String ?: return 0
-        val plan = runCatching { json.parseToJsonElement(rawPlan) as JsonObject }.getOrNull() ?: return 0
-        if (plan["found"]?.jsonPrimitive?.content != "true") return 0
-
-        val originalScrollTop = plan["originalScrollTop"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
-        val positions = (plan["positions"] as? JsonArray)
-            ?.mapNotNull { it.jsonPrimitive.content.toIntOrNull() }
-            .orEmpty()
-            .distinct()
-            .take(2)
-        if (positions.isEmpty()) return 0
-
-        var captured = 0
-        try {
-            positions.forEachIndexed { index, position ->
-                page.evaluate(SCROLL_TO_SCRIPT, position)
-                page.waitForTimeout(350.0)
-                val snapshot = SlackUiInventorySnapshot.capture(page, workspaceId)
-                saveSnapshot(
-                    options,
-                    records,
-                    kind = "history-scroll-" + (index + 1),
-                    routePath = routePath,
-                    snapshot = snapshot,
-                )
-                captured++
-            }
-        } finally {
-            runCatching {
-                page.evaluate(SCROLL_TO_SCRIPT, originalScrollTop)
-                page.waitForTimeout(150.0)
-            }
-        }
-        return captured
-    }
-
-    private val SCROLL_PLAN_SCRIPT = """
-        () => {
-          const visible = element => {
-            const rect = element.getBoundingClientRect();
-            const style = getComputedStyle(element);
-            return rect.width > 0 && rect.height > 0 &&
-              style.visibility !== 'hidden' && style.display !== 'none';
-          };
-          const main = document.querySelector('[data-qa="message_pane"]') ||
-            document.querySelector('main, [role="main"]');
-          if (!main) return JSON.stringify({found: false, reason: 'message-pane-not-found'});
-          const candidates = [main, ...main.querySelectorAll('*')].filter(element =>
-            visible(element) &&
-            element.clientHeight >= 120 &&
-            element.scrollHeight > element.clientHeight + 120
-          );
-          candidates.sort((left, right) =>
-            (right.scrollHeight - right.clientHeight) - (left.scrollHeight - left.clientHeight)
-          );
-          const target = candidates[0];
-          if (!target) return JSON.stringify({found: false, reason: 'no-scrollable-main-history'});
-          const max = Math.max(0, target.scrollHeight - target.clientHeight);
-          // Slack opens conversations at the newest message (usually scrollTop=max).
-          // Sample up to two positions away from the current offset so history above
-          // the newest messages is inspected as well.
-          const positions = [...new Set([0, Math.round(max / 2), max])]
-            .filter(position => Math.abs(position - target.scrollTop) > 48)
-            .slice(0, 2);
-          return JSON.stringify({
-            found: positions.length > 0,
-            reason: positions.length > 0 ? null : 'already-at-history-end',
-            originalScrollTop: Math.round(target.scrollTop),
-            positions,
-            clientHeight: target.clientHeight,
-            scrollHeight: target.scrollHeight,
-            maxScrollTop: max
-          });
-        }
-    """.trimIndent()
-
-    private val SCROLL_TO_SCRIPT = """
-        (requestedPosition) => {
-          const visible = element => {
-            const rect = element.getBoundingClientRect();
-            const style = getComputedStyle(element);
-            return rect.width > 0 && rect.height > 0 &&
-              style.visibility !== 'hidden' && style.display !== 'none';
-          };
-          const main = document.querySelector('[data-qa="message_pane"]') ||
-            document.querySelector('main, [role="main"]');
-          if (!main) return JSON.stringify({found: false});
-          const candidates = [main, ...main.querySelectorAll('*')].filter(element =>
-            visible(element) &&
-            element.clientHeight >= 120 &&
-            element.scrollHeight > element.clientHeight + 120
-          );
-          candidates.sort((left, right) =>
-            (right.scrollHeight - right.clientHeight) - (left.scrollHeight - left.clientHeight)
-          );
-          const target = candidates[0];
-          if (!target) return JSON.stringify({found: false});
-          const max = Math.max(0, target.scrollHeight - target.clientHeight);
-          const before = Math.round(target.scrollTop);
-          target.scrollTop = Math.max(0, Math.min(max, Number(requestedPosition) || 0));
-          return JSON.stringify({
-            found: true,
-            before,
-            after: Math.round(target.scrollTop),
-            maxScrollTop: max,
-            clientHeight: target.clientHeight,
-            scrollHeight: target.scrollHeight
-          });
-        }
-    """.trimIndent()
-
     private fun discoverRoutes(snapshot: JsonObject, workspaceId: String): List<RouteCandidate> {
         val links = snapshot["conversationLinks"] as? JsonArray ?: return emptyList()
         return links.mapNotNull { element ->
@@ -470,7 +225,6 @@ object SlackUiInventoryCapture {
         skipped: List<SkippedRoute>,
         warnings: List<String>,
         preview: Boolean = false,
-        boundedScrollApproved: Boolean = false,
     ) {
         val manifest = buildJsonObject {
             put("schemaVersion", 1)
@@ -486,7 +240,7 @@ object SlackUiInventoryCapture {
             put("networkRequestsUsed", false)
             put("mutatingMessageActionsUsed", false)
             put("maxConversationRoutes", options.maxConversations)
-            put("boundedHistoryScrollEnabled", boundedScrollApproved)
+            put("boundedHistoryScrollEnabled", false)
             put("maxHistoryScrollStepsPerConversation", 2)
             put("snapshots", buildJsonArray {
                 records.forEach { record ->
@@ -693,7 +447,6 @@ object SlackUiInventoryCapture {
 
     private data class SkippedRoute(val id: String, val kind: String, val reason: String)
 
-    private val MAX_MESSAGE_INTERACTION_SAMPLES = 3
     private val WORKSPACE_ID = Regex("^T[A-Z0-9]{6,20}$")
     private val CONVERSATION_ID = Regex("^[CDG][A-Z0-9]{4,30}$")
     private val ROUTE_ID = Regex("/client/T[A-Z0-9]+/([CDG][A-Z0-9]+)")
