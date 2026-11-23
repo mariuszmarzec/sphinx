@@ -35,10 +35,13 @@ data class SlackThreadsDomSelectors(
     val replyComposerRootTimestampAttribute: String = "data-thread-ts",
     val mentionTargetSelector: String = "[data-member-id]",
     val mentionTargetAttribute: String = "data-member-id",
+    /** Global app-shell navigation tabs, distinct from workspace sidebar tree items. */
+    val sidebarTabList: String = "[role='tablist']",
+    val sidebarTabs: String = "[role='tab']",
 ) {
     fun validate() {
         val values = listOf(
-            sidebarTree, sidebarTreeItems, viewContainer, list, listItems, rootLink, channelIdSelector, channelIdAttribute,
+            sidebarTree, sidebarTreeItems, sidebarTabList, sidebarTabs, viewContainer, list, listItems, rootLink, channelIdSelector, channelIdAttribute,
             messageContainer, messageIdAttribute, messageConversationIdAttribute,
             messageTextSelector, senderNameSelector, senderIdAttribute, timestampSelector,
             timestampAttribute, messagePermalinkSelector, replyComposerSelector,
