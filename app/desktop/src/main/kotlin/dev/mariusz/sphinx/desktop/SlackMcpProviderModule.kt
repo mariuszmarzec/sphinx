@@ -39,8 +39,8 @@ import kotlinx.serialization.json.put
 import java.time.Instant
 
 /**
- * Registers the Slack read-only MCP surface. The connector is supplied by the desktop runtime so
- * MCP reads share the exact same Playwright source/profile lock as the background watcher.
+ * Registers the Slack read and policy-gated navigation MCP surface. The connector is supplied by
+ * the desktop runtime so MCP reads share the Playwright source/profile lock with the background watcher.
  */
 class SlackMcpProviderModule(
     private val connectorProvider: () -> SlackMessagingConnector?,
