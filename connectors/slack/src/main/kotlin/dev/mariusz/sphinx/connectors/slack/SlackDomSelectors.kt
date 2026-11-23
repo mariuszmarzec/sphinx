@@ -38,6 +38,18 @@ data class SlackDomSelectors(
     val conversationUnreadValue: String? = null,
     /** Evidence-backed selectors for the currently open global Threads view. */
     val threads: SlackThreadsDomSelectors? = SlackThreadsDomSelectors(),
+    /** Evidence-backed composer/send controls; absent means provider sending stays unavailable. */
+    val sendComposerRootSelector: String? = null,
+    val sendComposerSelector: String? = null,
+    val sendComposerConversationIdAttribute: String? = null,
+    val sendComposerEditorSelector: String? = null,
+    val sendButtonSelector: String? = null,
+    val sendButtonLabelAttribute: String? = null,
+    val sendButtonExactLabels: List<String> = emptyList(),
+    /** Evidence-backed DM intro-row peer identity; absent means DM sends fail closed. */
+    val directMessagePeerRowSelector: String? = null,
+    val directMessagePeerMemberSelector: String? = null,
+    val directMessagePeerMemberIdAttribute: String? = null,
 ) {
     fun validate() {
         val required = listOf(
@@ -50,6 +62,35 @@ data class SlackDomSelectors(
         }
         require(required.none { it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__") }) {
             "Slack DOM selector placeholders remain. Inspect a real Slack workspace and replace every placeholder before starting the watcher."
+        }
+        val sendFields = listOf(
+            sendComposerRootSelector,
+            sendComposerSelector,
+            sendComposerConversationIdAttribute,
+            sendComposerEditorSelector,
+            sendButtonSelector,
+            sendButtonLabelAttribute,
+        )
+        require(sendFields.all { it == null } || sendFields.all { !it.isNullOrBlank() }) {
+            "Send composer selectors must be configured as a complete set"
+        }
+        require(
+            sendFields.all { it == null } ||
+                (sendButtonExactLabels.isNotEmpty() && sendButtonExactLabels.all(String::isNotBlank) &&
+                    sendButtonExactLabels.distinct().size == sendButtonExactLabels.size),
+        ) {
+            "Send button exact labels must be non-blank, unique and configured with the send selectors"
+        }
+        require(sendFields.all { it != null } || sendButtonExactLabels.isEmpty()) {
+            "Send button labels require the complete send selector set"
+        }
+        val directMessagePeerFields = listOf(
+            directMessagePeerRowSelector,
+            directMessagePeerMemberSelector,
+            directMessagePeerMemberIdAttribute,
+        )
+        require(directMessagePeerFields.all { it == null } || directMessagePeerFields.all { !it.isNullOrBlank() }) {
+            "Direct-message peer selectors must be configured as a complete set"
         }
         val readStateFields = listOf(conversationReadStateAttribute, conversationReadValue, conversationUnreadValue)
         require(readStateFields.all { it == null } || readStateFields.all { !it.isNullOrBlank() }) {
