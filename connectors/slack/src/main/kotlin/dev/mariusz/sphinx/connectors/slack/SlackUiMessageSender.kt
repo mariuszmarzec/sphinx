@@ -1,5 +1,6 @@
 package dev.mariusz.sphinx.connectors.slack
 
+import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
@@ -15,5 +16,8 @@ fun interface SlackUiMessageSender {
     val supportsManualSend: Boolean
         get() = false
 
-    suspend fun sendFromActiveConversation(command: SendMessageCommand): ConnectorResult<SentMessage>
+    suspend fun sendFromActiveConversation(
+        command: SendMessageCommand,
+        authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+    ): ConnectorResult<SentMessage>
 }
