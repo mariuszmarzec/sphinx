@@ -111,6 +111,18 @@ class PlaywrightSlackMessageSource(
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
 ) : MessageSource, SlackSnapshotReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, AutoCloseable {
+    override val supportsManualSend: Boolean
+        get() = config.selectors.sendComposerRootSelector != null &&
+            config.selectors.sendComposerSelector != null &&
+            config.selectors.sendComposerConversationIdAttribute != null &&
+            config.selectors.sendComposerEditorSelector != null &&
+            config.selectors.sendButtonSelector != null &&
+            config.selectors.sendButtonLabelAttribute != null &&
+            config.selectors.sendButtonExactLabels.isNotEmpty() &&
+            config.selectors.directMessagePeerRowSelector != null &&
+            config.selectors.directMessagePeerMemberSelector != null &&
+            config.selectors.directMessagePeerMemberIdAttribute != null
+
     override val sourceName: String = "slack-playwright"
 
     private val browserDispatcher: ExecutorCoroutineDispatcher =
