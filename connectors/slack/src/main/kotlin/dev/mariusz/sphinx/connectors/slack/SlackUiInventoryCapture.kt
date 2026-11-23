@@ -132,7 +132,7 @@ object SlackUiInventoryCapture {
                 writeManifest(
                     options, startedAt, records, skipped, warnings,
                     preview = true,
-                    )
+                )
                 println()
                 println("Passive capture complete: " + records.size + " snapshots, " + skipped.size + " conversations skipped.")
                 println("Review the JSON files before sharing them: " + options.outputDirectory)
