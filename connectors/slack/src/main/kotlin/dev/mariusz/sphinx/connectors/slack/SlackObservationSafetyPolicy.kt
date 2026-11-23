@@ -13,4 +13,12 @@ object SlackObservationSafetyPolicy {
         leaveUnseenMessagesUnreadPreferenceConfirmed: Boolean,
     ): Boolean =
         leaveUnseenMessagesUnreadPreferenceConfirmed && readState == SlackConversationReadState.READ
+
+    /**
+     * Global Threads is reached through a browser click, which may affect Slack
+     * read state. This explicit opt-in is best-effort, not a guarantee.
+     */
+    fun mayNavigateToGlobalThreadsView(
+        leaveUnseenMessagesUnreadPreferenceConfirmed: Boolean,
+    ): Boolean = leaveUnseenMessagesUnreadPreferenceConfirmed
 }

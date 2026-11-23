@@ -39,8 +39,8 @@ import kotlinx.serialization.json.put
 import java.time.Instant
 
 /**
- * Registers the Slack read-only MCP surface. The connector is supplied by the desktop runtime so
- * MCP reads share the exact same Playwright source/profile lock as the background watcher.
+ * Registers the Slack read and policy-gated navigation MCP surface. The connector is supplied by
+ * the desktop runtime so MCP reads share the Playwright source/profile lock with the background watcher.
  */
 class SlackMcpProviderModule(
     private val connectorProvider: () -> SlackMessagingConnector?,
@@ -95,7 +95,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = NAVIGATE_GLOBAL_THREADS_VIEW_TOOL,
             title = "Navigate to Slack global Threads view",
-            description = "Explicitly navigate to the global Threads destination. Candidate labels are inspected only inside the Slack sidebar tree; exact unique labels may be clicked, partial matches are returned as candidates without clicking, and success requires the Threads view to appear in the same workspace. This does not open thread entries, scroll, mark read, send messages or trigger Manul.",
+            description = "Explicitly navigate to the global Threads destination. Candidate labels are inspected only inside the app-shell tablist or workspace sidebar tree. A browser click may affect Slack read state, so navigation is blocked unless slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true is set after manually enabling the Slack preference; that preference is not a guarantee. Exact unique labels may be clicked; partial matches are not clicked.",
             inputSchema = globalThreadsViewSchema(),
             toolAnnotations = NAVIGATION_ANNOTATIONS,
         ) { request -> callNavigateGlobalThreadsView(connector, request) }
@@ -592,11 +592,11 @@ class SlackMcpProviderModule(
             openWorldHint = true,
         )
 
-        // Navigates the local browser UI but never mutates messages or read state.
+        // A browser click may mark previously unseen Threads as read; advertise the state risk.
         val NAVIGATION_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = false,
-            destructiveHint = false,
-            idempotentHint = true,
+            destructiveHint = true,
+            idempotentHint = false,
             openWorldHint = true,
         )
     }

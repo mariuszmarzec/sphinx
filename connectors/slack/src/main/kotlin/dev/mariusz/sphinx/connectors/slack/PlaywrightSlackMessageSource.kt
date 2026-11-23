@@ -211,11 +211,13 @@ class PlaywrightSlackMessageSource(
 
     /**
      * Explicitly navigate to the global Threads view using a uniquely matched
-     * exact label inside Slack's sidebar tree. Partial labels are diagnostic only.
+     * exact label inside Slack's app-shell tablist or workspace sidebar tree. Partial labels are diagnostic only.
      *
-     * The action never opens a thread row, scrolls the list, marks messages read,
-     * advances the watcher cursor or invokes intake. Success is reported only
-     * after the Threads view structure is visible in the configured workspace.
+     * The action never opens a thread row, scrolls the list, advances the watcher
+     * cursor or invokes intake. Because the browser click may affect read state,
+     * navigation is blocked unless the operator explicitly confirms Slack's
+     * leave-unseen-messages-unread preference; that preference is not a guarantee.
+     * Success is reported only after the Threads view is visible in the workspace.
      */
     override suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult =
         profileScanMutex.withLock {
@@ -366,6 +368,17 @@ class PlaywrightSlackMessageSource(
                 ) {
                     return@withContext SlackThreadsNavigationResult(
                         SlackThreadsNavigationStatus.UNAVAILABLE,
+                        candidateCount = 1,
+                        matchedSignals = match.matchedSignals,
+                    )
+                }
+
+                if (!SlackObservationSafetyPolicy.mayNavigateToGlobalThreadsView(
+                        config.leaveUnseenMessagesUnreadPreferenceConfirmed,
+                    )
+                ) {
+                    return@withContext SlackThreadsNavigationResult(
+                        status = SlackThreadsNavigationStatus.BLOCKED_BY_READ_POLICY,
                         candidateCount = 1,
                         matchedSignals = match.matchedSignals,
                     )

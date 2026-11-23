@@ -391,6 +391,43 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `source blocks global Threads navigation unless leave-unseen preference is confirmed`() = runBlocking {
+        val temporaryDirectory = Files.createTempDirectory("sphinx-threads-navigation-policy-test")
+        val fixture = temporaryDirectory.resolve("navigation-policy.html")
+        Files.writeString(fixture, navigationFixtureHtml())
+        val cursorFile = temporaryDirectory.resolve("cursor.json")
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                workspaceId = "T1234567",
+                currentUserId = "U1234567",
+                profileDirectory = temporaryDirectory.resolve("profile"),
+                cursorFile = cursorFile,
+                selectors = navigationTestSelectors(),
+                mockFixturePath = fixture,
+                headless = true,
+            ),
+        )
+        try {
+            source.refreshNow { }
+            val cursorBeforeNavigation = Files.readString(cursorFile)
+
+            val result = source.navigateToThreadsViewNow()
+
+            assertEquals(SlackThreadsNavigationStatus.BLOCKED_BY_READ_POLICY, result.status)
+            assertEquals(1, result.candidateCount)
+            assertEquals(cursorBeforeNavigation, Files.readString(cursorFile))
+            assertNull(
+                source.readThreadsViewNow(),
+                "The Threads view must remain closed when navigation is blocked by the read-state policy",
+            )
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
     fun `source navigates only from an exact top level sidebar label and verifies Threads in workspace`() = runBlocking {
         val temporaryDirectory = Files.createTempDirectory("sphinx-threads-navigation-test")
         val fixture = temporaryDirectory.resolve("navigation-workspace.html")
@@ -422,6 +459,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 profileDirectory = temporaryDirectory.resolve("profile"),
                 cursorFile = cursorFile,
                 selectors = selectors,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
                 mockFixturePath = fixture,
                 headless = true,
             ),
@@ -464,6 +502,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 profileDirectory = temporaryDirectory.resolve("profile"),
                 cursorFile = cursorFile,
                 selectors = selectors,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
                 mockFixturePath = fixture,
                 headless = true,
             ),
@@ -495,6 +534,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 currentUserId = "U1234567",
                 profileDirectory = temporaryDirectory.resolve("profile"),
                 selectors = selectors,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
                 mockFixturePath = fixture,
                 navigationTimeoutMillis = 250.0,
                 headless = true,

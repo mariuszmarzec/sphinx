@@ -37,7 +37,8 @@ import kotlin.test.assertTrue
 
 class SlackMcpProviderModuleTest {
     @Test
-    fun `exposes only read-only tools and completes read resolver and history calls over MCP`() = runBlocking {
+    fun `exposes Slack MCP tools with safety annotations and completes read calls over MCP`() = runBlocking {
+        var navigationStatus = SlackThreadsNavigationStatus.ALREADY_OPEN
         val connector = SlackMessagingConnector(
             source = FakeReader(
                 listOf(
@@ -80,6 +81,7 @@ class SlackMcpProviderModuleTest {
                         ),
                     ),
                 ),
+                navigationStatus = { navigationStatus },
             ),
             workspaceName = "Sphinx Test",
             workspaceUrl = "https://app.slack.com/client/T-TEST",
@@ -124,7 +126,8 @@ class SlackMcpProviderModuleTest {
                 }.forEach { assertEquals(true, it.annotations?.readOnlyHint) }
                 val navigationTool = tools.single { it.name == "sphinx_navigate_threads_view" }
                 assertEquals(false, navigationTool.annotations?.readOnlyHint)
-                assertEquals(false, navigationTool.annotations?.destructiveHint)
+                assertEquals(true, navigationTool.annotations?.destructiveHint)
+                assertEquals(false, navigationTool.annotations?.idempotentHint)
 
                 val recent = client.callTool(
                     name = "sphinx_recent_messages",
@@ -176,6 +179,20 @@ class SlackMcpProviderModuleTest {
                 ).jsonObject
                 assertEquals("ALREADY_OPEN", navigationJson.getValue("status").jsonPrimitive.content)
 
+                navigationStatus = SlackThreadsNavigationStatus.BLOCKED_BY_READ_POLICY
+                val blockedNavigation = client.callTool(
+                    name = "sphinx_navigate_threads_view",
+                    arguments = mapOf("workspaceId" to "T-TEST"),
+                )
+                assertFalse(blockedNavigation.isError == true)
+                val blockedNavigationJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(blockedNavigation.content.single()).text,
+                ).jsonObject
+                assertEquals(
+                    "BLOCKED_BY_READ_POLICY",
+                    blockedNavigationJson.getValue("status").jsonPrimitive.content,
+                )
+
                 val threads = client.callTool(
                     name = "sphinx_threads_view",
                     arguments = mapOf("workspaceId" to "T-TEST"),
@@ -218,11 +235,14 @@ class SlackMcpProviderModuleTest {
     private class FakeReader(
         private val snapshots: List<SlackMessageSnapshot>,
         private val threadsView: SlackThreadsViewSnapshot? = null,
+        private val navigationStatus: () -> SlackThreadsNavigationStatus = {
+            SlackThreadsNavigationStatus.ALREADY_OPEN
+        },
     ) : SlackSnapshotReader, SlackThreadsViewReader, SlackThreadsNavigationReader {
         override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = snapshots
         override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? = threadsView
         override suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult =
-            SlackThreadsNavigationResult(SlackThreadsNavigationStatus.ALREADY_OPEN)
+            SlackThreadsNavigationResult(navigationStatus())
     }
 
     private fun message(

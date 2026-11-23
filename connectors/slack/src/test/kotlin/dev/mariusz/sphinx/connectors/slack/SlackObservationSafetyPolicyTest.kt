@@ -36,4 +36,18 @@ class SlackObservationSafetyPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `global Threads navigation requires explicit leave-unseen preference confirmation`() {
+        assertFalse(
+            SlackObservationSafetyPolicy.mayNavigateToGlobalThreadsView(
+                leaveUnseenMessagesUnreadPreferenceConfirmed = false,
+            ),
+        )
+        assertTrue(
+            SlackObservationSafetyPolicy.mayNavigateToGlobalThreadsView(
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
+            ),
+        )
+    }
 }
