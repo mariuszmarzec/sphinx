@@ -181,6 +181,16 @@ class PlaywrightSlackUiMessageSenderTest {
             conversationUnreadValue = "unread",
             mentionTargetSelector = "[data-member-id]",
             mentionTargetAttribute = "data-member-id",
+            sendComposerRootSelector = "[role='group']",
+            sendComposerSelector = "[data-qa='message_input'][data-channel-id]",
+            sendComposerConversationIdAttribute = "data-channel-id",
+            sendComposerEditorSelector = "[role='textbox'][contenteditable='true']",
+            sendButtonSelector = "button[aria-label]",
+            sendButtonLabelAttribute = "aria-label",
+            sendButtonExactLabels = listOf("Send", "Send message", "Send now"),
+            directMessagePeerRowSelector = "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
+            directMessagePeerMemberSelector = "[data-member-id]",
+            directMessagePeerMemberIdAttribute = "data-member-id",
         )
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
