@@ -110,6 +110,22 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `refuses a matching but hidden DM peer identity`() = runBlocking {
+        val session = session(peerVisible = false)
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(command()) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_DESTINATION_NOT_CONFIRMED", error.code)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `does not overwrite a pre existing composer draft`() = runBlocking {
         val session = session(initialDraft = "operator's existing draft")
         try {
@@ -169,6 +185,7 @@ class PlaywrightSlackUiMessageSenderTest {
         conversationKind: String = "im",
         ariaDisabled: String = "false",
         peerId: String = "UTESTER01",
+        peerVisible: Boolean = true,
         initialDraft: String = "",
         duplicateComposer: Boolean = false,
         duplicateSendResults: Boolean = false,
@@ -182,6 +199,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 conversationKind = conversationKind,
                 ariaDisabled = ariaDisabled,
                 peerId = peerId,
+                peerVisible = peerVisible,
                 initialDraft = initialDraft,
                 duplicateComposer = duplicateComposer,
                 duplicateSendResults = duplicateSendResults,
@@ -251,6 +269,7 @@ class PlaywrightSlackUiMessageSenderTest {
         conversationKind: String,
         ariaDisabled: String,
         peerId: String,
+        peerVisible: Boolean,
         initialDraft: String,
         duplicateComposer: Boolean,
         duplicateSendResults: Boolean,
@@ -273,6 +292,7 @@ class PlaywrightSlackUiMessageSenderTest {
         """.trimIndent()
         val duplicate = if (duplicateComposer) composer else ""
         val sendResultCount = if (duplicateSendResults) 2 else 1
+        val peerDisplayStyle = if (peerVisible) "" else " style=\"display:none\""
         return """
             <!doctype html>
             <html lang="en">
@@ -288,7 +308,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 </nav>
                 <div role="list">
                   <div role="listitem" data-qa="virtual-list-item" data-item-key="0000000000.000001">
-                    <a data-member-id="$peerId">Sphinx Tester</a>
+                    <a data-member-id="$peerId"$peerDisplayStyle>Sphinx Tester</a>
                   </div>
                 </div>
                 <h2 data-sphinx="conversation-title">Sphinx Tester</h2>
