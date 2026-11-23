@@ -37,7 +37,7 @@ import kotlin.test.assertTrue
 
 class SlackMcpProviderModuleTest {
     @Test
-    fun `exposes only read-only tools and completes read resolver and history calls over MCP`() = runBlocking {
+    fun `exposes Slack MCP tools with safety annotations and completes read calls over MCP`() = runBlocking {
         var navigationStatus = SlackThreadsNavigationStatus.ALREADY_OPEN
         val connector = SlackMessagingConnector(
             source = FakeReader(
