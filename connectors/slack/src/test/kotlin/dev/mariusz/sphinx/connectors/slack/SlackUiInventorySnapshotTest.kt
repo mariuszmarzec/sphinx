@@ -143,7 +143,7 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\"schemaVersion\":5")
+                assertContains(serialized, "\"schemaVersion\":6")
                 assertContains(serialized, "\"data-message-id\":\"$messageTs\"")
                 assertContains(serialized, "\"data-user-id\":\"$senderId\"")
                 assertContains(serialized, "\"data-mention-id\":\"$mentionId\"")
@@ -244,7 +244,7 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\"schemaVersion\":5")
+                assertContains(serialized, "\"schemaVersion\":6")
                 assertContains(serialized, "\"ariaLabelKind\":\"threads\"")
                 assertContains(serialized, "\"fontWeight\":700")
                 assertContains(serialized, "\"fontWeight\":400")
@@ -260,4 +260,45 @@ class SlackUiInventorySnapshotTest {
     }
 
 
+
+    @Test
+    fun `snapshot classifies send controls without exporting label or draft contents`() {
+        val privateDraft = "PRIVATE_DRAFT_BODY_74ac"
+        val privateTooltip = "Send this private draft now"
+        val privateInputValue = "FORM_VALUE_MUST_NOT_LEAK_58d1"
+        val html = """
+            <html><body>
+              <main>
+                <div role="textbox" data-qa="message_input" contenteditable="true" aria-label="Message composer">
+                  $privateDraft
+                </div>
+                <button data-qa="message_send_button" aria-label="Send message" title="$privateTooltip">
+                  Send
+                </button>
+                <input type="text" aria-label="Message composer" value="$privateInputValue" />
+              </main>
+            </body></html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+                val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
+
+                assertContains(serialized, "\"schemaVersion\":6")
+                assertContains(serialized, "\"dataQa\":\"message_input\"")
+                assertContains(serialized, "\"dataQa\":\"message_send_button\"")
+                assertContains(serialized, "\"ariaLabelKind\":\"message-composer\"")
+                assertContains(serialized, "\"ariaLabelKind\":\"send-message\"")
+                assertFalse(serialized.contains(privateDraft))
+                assertFalse(serialized.contains(privateTooltip))
+                assertFalse(serialized.contains(privateInputValue))
+                assertFalse(serialized.contains("Send message"))
+            } finally {
+                browser.close()
+            }
+        }
+    }
 }
