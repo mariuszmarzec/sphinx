@@ -197,7 +197,18 @@ class SphinxDesktopRuntime private constructor(
                     outboundPolicy.reload(allowlistConfig) is ReloadResult.Applied
                 val sendMessagesRequested = root["slack"]?.jsonObject
                     ?.get("sendMessagesEnabled")?.jsonPrimitive?.booleanOrNull ?: false
-                val sendMessagesEnabled = sendMessagesRequested && allowlistValid
+                val sendSelectors = loaded.browser.selectors
+                val sendSelectorsConfigured = sendSelectors.sendComposerRootSelector != null &&
+                    sendSelectors.sendComposerSelector != null &&
+                    sendSelectors.sendComposerConversationIdAttribute != null &&
+                    sendSelectors.sendComposerEditorSelector != null &&
+                    sendSelectors.sendButtonSelector != null &&
+                    sendSelectors.sendButtonLabelAttribute != null &&
+                    sendSelectors.sendButtonExactLabels.isNotEmpty() &&
+                    sendSelectors.directMessagePeerRowSelector != null &&
+                    sendSelectors.directMessagePeerMemberSelector != null &&
+                    sendSelectors.directMessagePeerMemberIdAttribute != null
+                val sendMessagesEnabled = sendMessagesRequested && allowlistValid && sendSelectorsConfigured
 
                 val slackConnector = SlackMessagingConnector(
                         source = source,
@@ -242,7 +253,7 @@ class SphinxDesktopRuntime private constructor(
                         if (mcpHost != null) append(" Local MCP host is enabled and will bind to 127.0.0.1 when started.")
                         if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
                         if (sendMessagesEnabled) append(" Manual Slack sending is enabled behind the outbound allowlist and explicit desktop confirmation.")
-                        else append(" Manual Slack sending remains disabled; enable slack.sendMessagesEnabled only with a valid non-empty outbound.allowlistRegex.")
+                        else append(" Manual Slack sending remains disabled; it requires slack.sendMessagesEnabled=true, a valid non-empty outbound.allowlistRegex, and the complete captured composer/peer selector profile.")
                     },
                 )
             } catch (error: Exception) {
