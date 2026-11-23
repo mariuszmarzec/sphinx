@@ -242,6 +242,7 @@ class PlaywrightSlackUiMessageSenderTest {
             </div>
         """.trimIndent()
         val duplicate = if (duplicateComposer) composer else ""
+        val sendResultCount = if (duplicateSendResults) 2 else 1
         return """
             <!doctype html>
             <html lang="en">
@@ -268,7 +269,7 @@ class PlaywrightSlackUiMessageSenderTest {
                   document.querySelectorAll('button[aria-label="Send"]').forEach(button => {
                     button.addEventListener('click', () => {
                       const body = document.querySelector('[role="textbox"]').innerText;
-                      const resultCount = ${duplicateSendResults ? 2 : 1};
+                      const resultCount = $sendResultCount;
                       for (let index = 0; index < resultCount; index += 1) {
                         const message = document.createElement('div');
                         message.setAttribute('data-qa', 'message_container');
