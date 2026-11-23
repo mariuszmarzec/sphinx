@@ -1,0 +1,269 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.UserId
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+
+class PlaywrightSlackUiMessageSenderTest {
+    private val workspace = WorkspaceReference(
+        provider = ProviderReference(ProviderId("slack"), "Slack"),
+        id = WorkspaceId("TMOCK123"),
+        displayName = "Sphinx Mock",
+    )
+
+    @Test
+    fun `sends exact approved body once in the already open matching DM`() = runBlocking {
+        val session = session()
+        try {
+            session.source.readSnapshotsNow()
+
+            val body = "Approved text: preserve every byte, punctuation, and line\nsecond line"
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                    body = body,
+                    requestId = "manual-send-test-1",
+                ),
+            )
+
+            val success = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, success.value.message.body)
+            assertEquals("1795560000.123456", success.value.message.reference.id.value)
+            assertEquals("DMOCK123", success.value.message.reference.conversation.id.value)
+            assertEquals("UMARIUSZ", success.value.message.author.id.value)
+            assertEquals(
+                "https://sphinx-lab.slack.com/archives/DMOCK123/p1795560000123456",
+                success.value.message.permalink,
+            )
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `does not click when aria-disabled is true even if the native button is enabled`() = runBlocking {
+        val session = session(ariaDisabled = "true")
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(command())
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_SEND_CONTROL_DISABLED", error.code)
+            assertEquals(false, error.retryable)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `refuses a direct message whose captured peer does not match the approved destination`() = runBlocking {
+        val session = session(peerId = "UOTHER01")
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(command())
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_DESTINATION_NOT_CONFIRMED", error.code)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `does not overwrite a pre existing composer draft`() = runBlocking {
+        val session = session(initialDraft = "operator's existing draft")
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(command())
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_COMPOSER_NOT_EMPTY", error.code)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `refuses ambiguous duplicate composer groups`() = runBlocking {
+        val session = session(duplicateComposer = true)
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(command())
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_COMPOSER_NOT_UNIQUE", error.code)
+        } finally {
+            session.close()
+        }
+    }
+
+    private fun command() = SendMessageCommand(
+        destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+        body = "Approved test message",
+        requestId = "manual-send-test",
+    )
+
+    private fun session(
+        ariaDisabled: String = "false",
+        peerId: String = "UTESTER01",
+        initialDraft: String = "",
+        duplicateComposer: Boolean = false,
+    ): Session {
+        val directory = Files.createTempDirectory("sphinx-slack-ui-send-test")
+        val fixture = directory.resolve("dm.html")
+        Files.writeString(
+            fixture,
+            fixtureHtml(
+                ariaDisabled = ariaDisabled,
+                peerId = peerId,
+                initialDraft = initialDraft,
+                duplicateComposer = duplicateComposer,
+            ),
+        )
+        val selectors = SlackDomSelectors(
+            conversationItems = "[data-qa='channel-sidebar-channel']",
+            conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
+            conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+            conversationTitle = "[data-sphinx='conversation-title']",
+            messageContainers = "[data-qa='message_container']",
+            messageIdAttribute = "data-msg-ts",
+            messageConversationIdAttribute = "data-msg-channel-id",
+            messageText = "[data-qa='message_content']",
+            senderName = "[data-qa='message_sender_name']",
+            senderIdSelector = "[data-qa='message_sender_name']",
+            senderIdAttribute = "data-message-sender",
+            timestampSelector = "[data-ts]",
+            timestampAttribute = "data-ts",
+            permalinkSelector = "a[href*='/archives/']",
+            conversationReadStateAttribute = "data-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
+            mentionTargetSelector = "[data-member-id]",
+            mentionTargetAttribute = "data-member-id",
+        )
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/TMOCK123",
+                workspaceId = "TMOCK123",
+                currentUserId = "UMARIUSZ",
+                profileDirectory = directory.resolve("profile"),
+                cursorFile = directory.resolve("cursor.json"),
+                selectors = selectors,
+                mockFixturePath = fixture,
+                emitExistingMessagesOnFirstScan = true,
+                headless = true,
+                navigationTimeoutMillis = 2_000.0,
+            ),
+        )
+        return Session(source, directory)
+    }
+
+    private data class Session(
+        val source: PlaywrightSlackMessageSource,
+        val directory: Path,
+    ) : AutoCloseable {
+        override fun close() {
+            source.close()
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    private fun fixtureHtml(
+        ariaDisabled: String,
+        peerId: String,
+        initialDraft: String,
+        duplicateComposer: Boolean,
+    ): String {
+        val draft = initialDraft
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        val composer = """
+            <div role="group" aria-label="Slack composer">
+              <div data-buttons="true">
+                <div data-qa="message_input" data-channel-id="DMOCK123" data-message-input="true">
+                  <div role="textbox" contenteditable="true">$draft</div>
+                </div>
+              </div>
+              <div role="toolbar">
+                <button type="button" aria-label="Send" aria-disabled="$ariaDisabled">Send</button>
+              </div>
+            </div>
+        """.trimIndent()
+        val duplicate = if (duplicateComposer) composer else ""
+        return """
+            <!doctype html>
+            <html lang="en">
+              <head><meta charset="utf-8"><title>Sphinx DM fixture</title></head>
+              <body>
+                <div data-sphinx-current-route="/client/TMOCK123/DMOCK123"></div>
+                <nav>
+                  <a data-qa="channel-sidebar-channel"
+                     data-qa-channel-sidebar-channel-id="DMOCK123"
+                     data-qa-channel-sidebar-channel-type="im"
+                     data-read-state="read"
+                     href="#/client/TMOCK123/DMOCK123">Sphinx Tester</a>
+                </nav>
+                <div role="list">
+                  <div role="listitem" data-qa="virtual-list-item" data-item-key="0000000000.000001">
+                    <a data-member-id="$peerId">Sphinx Tester</a>
+                  </div>
+                </div>
+                <h2 data-sphinx="conversation-title">Sphinx Tester</h2>
+                <div data-qa="messages"></div>
+                $composer
+                $duplicate
+                <script>
+                  document.querySelectorAll('button[aria-label="Send"]').forEach(button => {
+                    button.addEventListener('click', () => {
+                      const body = document.querySelector('[role="textbox"]').innerText;
+                      const message = document.createElement('div');
+                      message.setAttribute('data-qa', 'message_container');
+                      message.setAttribute('data-msg-ts', '1795560000.123456');
+                      message.setAttribute('data-msg-channel-id', 'DMOCK123');
+
+                      const author = document.createElement('button');
+                      author.setAttribute('data-qa', 'message_sender_name');
+                      author.setAttribute('data-message-sender', 'UMARIUSZ');
+                      author.textContent = 'Operator';
+                      const text = document.createElement('div');
+                      text.setAttribute('data-qa', 'message_content');
+                      text.textContent = body;
+                      const time = document.createElement('time');
+                      time.setAttribute('data-ts', '1795560000.123456');
+                      const permalink = document.createElement('a');
+                      permalink.setAttribute('href', '/archives/DMOCK123/p1795560000123456');
+                      message.append(author, text, time, permalink);
+                      document.querySelector('[data-qa="messages"]').append(message);
+                      document.querySelector('[role="textbox"]').innerText = '';
+                    });
+                  });
+                </script>
+              </body>
+            </html>
+        """.trimIndent()
+    }
+}
