@@ -91,9 +91,11 @@ class GuardedMessageSender(
             auditRecorder.record(record)
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            // Recording failure never changes a denial into an allow.
-            // Durable success-send audit wiring is tracked separately.
+        } catch (error: Exception) {
+            // A denied destination still needs an operator-visible notification if the audit
+            // store is unavailable. Allowed sends remain blocked before provider invocation.
+            if (record.outcome == OutboundOutcome.DENIED) safeNotify(record)
+            throw OutboundAuditUnavailableException(record.outcome, error)
         }
     }
 
@@ -116,6 +118,19 @@ class GuardedMessageSender(
             ),
         )
 }
+
+/** Raised when an outbound audit record cannot be durably persisted. */
+class OutboundAuditUnavailableException(
+    val outcome: OutboundOutcome,
+    cause: Throwable,
+) : IllegalStateException(
+    if (outcome == OutboundOutcome.SENT || outcome == OutboundOutcome.FAILURE) {
+        "Outbound provider was invoked but its outcome could not be durably audited; do not retry automatically."
+    } else {
+        "Outbound authorization could not be durably audited; send was blocked."
+    },
+    cause,
+)
 
 /**
  * Persist only a stable error category. Provider detail strings may contain

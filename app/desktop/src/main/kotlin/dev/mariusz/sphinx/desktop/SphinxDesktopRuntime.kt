@@ -3,6 +3,8 @@ package dev.mariusz.sphinx.desktop
 import dev.mariusz.sphinx.application.ConnectorHealthTracker
 import dev.mariusz.sphinx.application.IntakeLogRecord
 import dev.mariusz.sphinx.application.InboxService
+import dev.mariusz.sphinx.application.ManualSendConfirmationService
+import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource
 import dev.mariusz.sphinx.connectors.slack.SlackBrowserConfigLoader
 import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
@@ -46,6 +48,8 @@ class SphinxDesktopRuntime private constructor(
     private val intakeService: SlackIntakeService?,
     val healthTracker: ConnectorHealthTracker,
     val mcpHost: LocalMcpHost?,
+    val manualSendConfirmationService: ManualSendConfirmationService?,
+    val sendMessagesSupported: Boolean,
     val startupMessage: String?,
 ) : AutoCloseable {
     private var collectorJob: Job? = null
@@ -128,6 +132,8 @@ class SphinxDesktopRuntime private constructor(
                     intakeService = null,
                     healthTracker = healthTracker,
                     mcpHost = null,
+                    manualSendConfirmationService = null,
+                    sendMessagesSupported = false,
                     startupMessage = "Slack watcher is not configured. Create $configFile using config/sphinx.example.json; no Slack session is started.",
                 )
             }
@@ -137,7 +143,11 @@ class SphinxDesktopRuntime private constructor(
             return try {
                 val root = Json.parseToJsonElement(configFile.toFile().readText()).jsonObject
                 val slackConnectorRef = AtomicReference<SlackMessagingConnector?>(null)
-                val slackMcpProvider = SlackMcpProviderModule { slackConnectorRef.get() }
+                val manualSendServiceRef = AtomicReference<ManualSendConfirmationService?>(null)
+                val slackMcpProvider = SlackMcpProviderModule(
+                    connectorProvider = { slackConnectorRef.get() },
+                    manualSendConfirmationServiceProvider = { manualSendServiceRef.get() },
+                )
                 mcpHost = try {
                     createMcpHost(root, listOf(slackMcpProvider))
                 } catch (error: Exception) {
@@ -175,8 +185,7 @@ class SphinxDesktopRuntime private constructor(
                     onScanStarted = { healthTracker.scanStarted() },
                     onScanSucceeded = { cursorPersisted -> healthTracker.scanSucceeded(cursorPersisted) },
                 )
-                slackConnectorRef.set(
-                    SlackMessagingConnector(
+                val slackConnector = SlackMessagingConnector(
                         source = source,
                         workspaceName = loaded.browser.workspaceName,
                         workspaceUrl = loaded.browser.workspaceUrl,
@@ -187,8 +196,10 @@ class SphinxDesktopRuntime private constructor(
                         threadContextSupported = loaded.browser.selectors.threadMessageContainers != null,
                         healthTracker = healthTracker,
                         maxFreshnessAgeMillis = loaded.browser.pollIntervalMillis * 2,
-                    ),
-                )
+                    )
+                slackConnectorRef.set(slackConnector)
+                val manualSendConfirmationService = ManualSendConfirmationService(sender = slackConnector)
+                manualSendServiceRef.set(manualSendConfirmationService)
                 val service = SlackIntakeService(
                     settings = loaded.intake,
                     inboxRepository = repository,
@@ -206,6 +217,8 @@ class SphinxDesktopRuntime private constructor(
                     intakeService = service,
                     healthTracker = healthTracker,
                     mcpHost = mcpHost,
+                    manualSendConfirmationService = manualSendConfirmationService,
+                    sendMessagesSupported = slackConnector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES),
                     startupMessage = buildString {
                         append("Slack Playwright watcher configured.")
                         if (mcpHost != null) append(" Local MCP host is enabled and will bind to 127.0.0.1 when started.")
@@ -224,6 +237,8 @@ class SphinxDesktopRuntime private constructor(
                     intakeService = null,
                     healthTracker = healthTracker,
                     mcpHost = mcpHost,
+                    manualSendConfirmationService = null,
+                    sendMessagesSupported = false,
                     startupMessage = buildString {
                         append("Slack watcher configuration failed: ${error.message ?: error::class.simpleName}. No Slack session was started.")
                         if (mcpHost != null) append(" Local MCP remains independently enabled on loopback.")
