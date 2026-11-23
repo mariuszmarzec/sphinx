@@ -58,6 +58,21 @@ class SlackMessagingConnectorSendTest {
     }
 
     @Test
+    fun `send capability stays disabled when the UI source lacks a complete captured selector profile`() = runBlocking {
+        val source = FakeSendSource(supportsManualSend = false) { cmd ->
+            ConnectorResult.Success(sentMessage(cmd.body))
+        }
+        val connector = connector(source, sendMessagesEnabled = true)
+
+        assertFalse(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
+        val result = connector.sendMessage(command())
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertIs<ConnectorError.UnsupportedCapability>(failure.error)
+        assertEquals(0, source.sendCalls)
+    }
+
+    @Test
     fun `empty outbound allowlist denies before the UI sender and records a durable denial`() = runBlocking {
         val records = mutableListOf<OutboundAuditRecord>()
         val notifications = mutableListOf<OutboundAuditRecord>()
@@ -152,6 +167,7 @@ class SlackMessagingConnectorSendTest {
     )
 
     private class FakeSendSource(
+        override val supportsManualSend: Boolean = true,
         private val send: suspend (SendMessageCommand) -> ConnectorResult<SentMessage>,
     ) : SlackSnapshotReader, SlackUiMessageSender {
         var sendCalls: Int = 0
