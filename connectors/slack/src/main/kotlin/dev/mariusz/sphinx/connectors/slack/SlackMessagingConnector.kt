@@ -57,12 +57,14 @@ import java.time.Instant
 import java.util.Base64
 
 /**
- * Provider-neutral, read-only adapter over the Slack Playwright snapshot source.
+ * Provider-neutral adapter over the Slack Playwright source.
  *
- * It deliberately does not call SlackIntakeService and therefore never creates Manul/Todo tasks.
- * Every refresh uses the same profile lock as the background watcher, but does not advance the
- * watcher's cursor. Read capabilities are declared individually; unread state is not advertised
- * until the real Slack DOM exposes a validated per-message read-state selector.
+ * Reads are passive and never call SlackIntakeService or create Manul/Todo tasks. Every refresh
+ * uses the same profile lock as the background watcher but does not advance the watcher's cursor.
+ * Outbound sending remains disabled by default and is advertised only when the desktop config
+ * explicitly enables it with complete captured selectors, a valid non-empty allowlist and durable
+ * audit/denial sinks. The source sends only from the already-open, exactly verified conversation.
+ * Unread state is not advertised until the real Slack DOM exposes a validated read-state signal.
  */
 class SlackMessagingConnector(
     private val source: SlackSnapshotReader,
