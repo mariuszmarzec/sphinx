@@ -7,6 +7,22 @@ import com.microsoft.playwright.Playwright
 import com.microsoft.playwright.options.WaitForSelectorState
 import dev.mariusz.sphinx.application.MessageSource
 import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.NormalizedMessage
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.UserId
+import dev.mariusz.sphinx.domain.UserReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.domain.IncomingMessage
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
@@ -94,7 +110,7 @@ class PlaywrightSlackMessageSource(
     private val onScanError: (Throwable) -> Unit = {},
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
-) : MessageSource, SlackSnapshotReader, SlackThreadsViewReader, SlackThreadsNavigationReader, AutoCloseable {
+) : MessageSource, SlackSnapshotReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, AutoCloseable {
     override val sourceName: String = "slack-playwright"
 
     private val browserDispatcher: ExecutorCoroutineDispatcher =
@@ -434,6 +450,356 @@ class PlaywrightSlackMessageSource(
                 )
             }
         }
+
+
+    /**
+     * Sends through the currently open, already authenticated Slack conversation.
+     *
+     * This deliberately never launches a browser, navigates, opens a conversation,
+     * or retries. The application connector applies the shared outbound policy and
+     * durable audit immediately before this method is called from the operator UI.
+     */
+    override suspend fun sendFromActiveConversation(
+        command: SendMessageCommand,
+    ): ConnectorResult<SentMessage> {
+        if (command.body.isBlank()) return sendFailure("EMPTY_MESSAGE")
+        if (command.thread != null) return sendFailure("THREAD_SEND_NOT_SUPPORTED")
+        if (command.requestId.isBlank()) return sendFailure("INVALID_REQUEST_ID")
+
+        return try {
+            profileScanMutex.withLock {
+                withContext(browserDispatcher) {
+                    val activePage = page?.takeIf {
+                        runCatching { !it.isClosed }.getOrDefault(false)
+                    } ?: return@withContext sendFailure("SLACK_BROWSER_NOT_OPEN")
+
+                    val expectedWorkspaceId = config.workspaceId
+                        ?: extractSlackWorkspaceId(config.workspaceUrl)
+                        ?: return@withContext sendFailure("SLACK_WORKSPACE_NOT_CONFIRMED")
+                    val currentPageUrl = if (config.mockFixturePath != null) {
+                        config.workspaceUrl
+                    } else {
+                        activePage.url()
+                    }
+
+                    val target = resolveSendTarget(
+                        page = activePage,
+                        command = command,
+                        expectedWorkspaceId = expectedWorkspaceId,
+                        currentPageUrl = currentPageUrl,
+                    ) ?: return@withContext sendFailure("SLACK_DESTINATION_NOT_CONFIRMED")
+
+                    val composerRoot = uniqueVisibleComposerRoot(activePage)
+                        ?: return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
+                    val composer = uniqueComposer(composerRoot, target.conversationId)
+                        ?: return@withContext sendFailure("SLACK_COMPOSER_DESTINATION_MISMATCH")
+                    val editor = uniqueComposerEditor(composer)
+                        ?: return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
+                    val beforeMessageIds = visibleMessageIds(activePage, target.conversationId)
+                        ?: return@withContext sendFailure("SLACK_MESSAGE_IDENTITY_UNAVAILABLE")
+
+                    try {
+                        editor.fill(command.body)
+                    } catch (_: Exception) {
+                        return@withContext sendFailure("SLACK_COMPOSER_FILL_FAILED")
+                    }
+                    if (readEditorValue(editor) != command.body) {
+                        return@withContext sendFailure("SLACK_COMPOSER_BODY_MISMATCH")
+                    }
+
+                    // Revalidate the route, DM member and composer after fill and
+                    // immediately before the only permitted provider-side click.
+                    val recheckedTarget = resolveSendTarget(
+                        page = activePage,
+                        command = command,
+                        expectedWorkspaceId = expectedWorkspaceId,
+                        currentPageUrl = if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
+                    )
+                    if (recheckedTarget != target) {
+                        return@withContext sendFailure("SLACK_DESTINATION_CHANGED")
+                    }
+                    val recheckedRoot = uniqueVisibleComposerRoot(activePage)
+                        ?: return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
+                    val recheckedComposer = uniqueComposer(recheckedRoot, target.conversationId)
+                        ?: return@withContext sendFailure("SLACK_COMPOSER_DESTINATION_MISMATCH")
+                    val recheckedEditor = uniqueComposerEditor(recheckedComposer)
+                        ?: return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
+                    if (readEditorValue(recheckedEditor) != command.body) {
+                        return@withContext sendFailure("SLACK_COMPOSER_BODY_MISMATCH")
+                    }
+
+                    val sendButton = uniqueSendButton(recheckedRoot)
+                        ?: return@withContext sendFailure("SLACK_SEND_CONTROL_NOT_UNIQUE")
+                    if (!isSendButtonReady(sendButton)) {
+                        return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
+                    }
+
+                    // A click exception can happen after the browser dispatched the
+                    // click. Treat that as ambiguous and never try the send again.
+                    try {
+                        sendButton.click(
+                            Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis),
+                        )
+                    } catch (_: Exception) {
+                        return@withContext sendFailure("SEND_OUTCOME_UNKNOWN")
+                    }
+
+                    val deadline = System.nanoTime() +
+                        (config.navigationTimeoutMillis * 1_000_000.0).toLong()
+                    var confirmed: OutgoingMessageEvidence? = null
+                    var ambiguous = false
+                    while (System.nanoTime() < deadline) {
+                        val matches = findNewOutgoingMessages(
+                            page = activePage,
+                            conversationId = target.conversationId,
+                            body = command.body,
+                            previousMessageIds = beforeMessageIds,
+                            currentPageUrl = if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
+                        )
+                        if (matches.size == 1) {
+                            confirmed = matches.single()
+                            break
+                        }
+                        if (matches.size > 1) {
+                            ambiguous = true
+                            break
+                        }
+                        activePage.waitForTimeout(50.0)
+                    }
+
+                    val message = confirmed
+                        ?: return@withContext sendFailure(
+                            if (ambiguous) "SEND_OUTCOME_AMBIGUOUS" else "SEND_OUTCOME_UNKNOWN",
+                        )
+                    val conversation = ScopedConversationReference(
+                        workspace = WorkspaceReference(
+                            provider = ProviderReference(ProviderId("slack"), "Slack"),
+                            id = WorkspaceId(expectedWorkspaceId),
+                            displayName = command.destination.workspace.displayName,
+                        ),
+                        id = ConversationId(target.conversationId),
+                        kind = target.kind,
+                        displayName = command.destination.displayName,
+                        permalink = message.permalink,
+                    )
+                    ConnectorResult.Success(
+                        SentMessage(
+                            NormalizedMessage(
+                                reference = MessageReference(conversation, MessageId(message.messageId)),
+                                author = UserReference(
+                                    conversation.workspace,
+                                    UserId(config.currentUserId),
+                                ),
+                                sentAt = message.sentAt,
+                                body = command.body,
+                                permalink = message.permalink,
+                            ),
+                        ),
+                    )
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Provider details and message content must not leak into errors/logs.
+            sendFailure("SLACK_SEND_FAILED")
+        }
+    }
+
+    private fun resolveSendTarget(
+        page: Page,
+        command: SendMessageCommand,
+        expectedWorkspaceId: String,
+        currentPageUrl: String,
+    ): SendTarget? {
+        val destination = command.destination
+        if (destination.workspace.provider.id.value != "slack" ||
+            destination.workspace.id.value != expectedWorkspaceId
+        ) return null
+
+        val conversationId = currentConversationIdForSend(page, expectedWorkspaceId, currentPageUrl)
+            ?: return null
+        val rowSelector = config.selectors.conversationItems +
+            "[" + config.selectors.conversationIdAttribute + "='" + conversationId + "']"
+        val rows = page.locator(rowSelector)
+        if (rows.count() != 1) return null
+        val row = rows.first()
+        if (!runCatching { row.isVisible }.getOrDefault(false)) return null
+        val kindText = row.getAttribute(config.selectors.conversationKindAttribute) ?: return null
+        val kind = runCatching { parseConversationKind(kindText) }.getOrNull() ?: return null
+
+        return when (destination) {
+            is MessagingDestination.User -> {
+                if (!conversationId.startsWith("D") || kind != ConversationKind.DIRECT_MESSAGE) return null
+                if (!hasConfirmedDirectMessagePeer(page, destination.userId.value)) return null
+                SendTarget(conversationId, kind)
+            }
+            is MessagingDestination.Channel -> {
+                if (conversationId != destination.conversationId.value ||
+                    !conversationId.startsWith("C") ||
+                    kind !in setOf(ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL)
+                ) return null
+                SendTarget(conversationId, kind)
+            }
+        }
+    }
+
+    private fun currentConversationIdForSend(
+        page: Page,
+        expectedWorkspaceId: String,
+        currentPageUrl: String,
+    ): String? {
+        if (config.mockFixturePath == null) {
+            return currentSlackConversationId(currentPageUrl, expectedWorkspaceId)
+        }
+        // Mock-only route marker. It is never queried in a live Slack session.
+        val route = runCatching {
+            page.locator("[data-sphinx-current-route]").first().getAttribute("data-sphinx-current-route")
+        }.getOrNull() ?: return null
+        val match = Regex(
+            "^/client/" + Regex.escape(expectedWorkspaceId) + "/([CDG][A-Z0-9]{4,30})$",
+        ).matchEntire(route) ?: return null
+        return match.groupValues[1]
+    }
+
+    private fun hasConfirmedDirectMessagePeer(page: Page, userId: String): Boolean {
+        if (!userId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
+        // Captured from the real DM's conversation-intro row. A generic mention
+        // elsewhere in message history is not sufficient to identify the peer.
+        val introRows = page.locator(
+            "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
+        )
+        if (introRows.count() != 1) return false
+        val memberLinks = introRows.first().locator("[data-member-id]")
+        if (memberLinks.count() != 1) return false
+        return memberLinks.first().getAttribute("data-member-id") == userId
+    }
+
+    private fun uniqueVisibleComposerRoot(page: Page): Locator? {
+        val roots = page.locator("[data-qa='message_input_container']")
+        if (roots.count() != 1) return null
+        val root = roots.first()
+        return root.takeIf { runCatching { it.isVisible }.getOrDefault(false) }
+    }
+
+    private fun uniqueComposer(root: Locator, conversationId: String): Locator? {
+        val composers = root.locator(
+            "[data-qa='message_input'][data-channel-id='" + conversationId + "']",
+        )
+        if (composers.count() != 1) return null
+        return composers.first().takeIf { runCatching { it.isVisible }.getOrDefault(false) }
+    }
+
+    private fun uniqueComposerEditor(composer: Locator): Locator? {
+        val editors = composer.locator("[role='textbox'][contenteditable='true']")
+        if (editors.count() != 1) return null
+        return editors.first().takeIf { runCatching { it.isVisible }.getOrDefault(false) }
+    }
+
+    private fun readEditorValue(editor: Locator): String? = runCatching {
+        editor.evaluate(
+            "element => element.isContentEditable ? element.innerText : element.value",
+        ) as? String
+    }.getOrNull()
+
+    private fun uniqueSendButton(root: Locator): Locator? {
+        val buttons = root.locator("button[aria-label]")
+        val matches = buildList {
+            for (index in 0 until buttons.count()) {
+                val button = buttons.nth(index)
+                val label = button.getAttribute("aria-label")
+                    ?.trim()
+                    ?.lowercase()
+                    ?.replace(Regex("\\s+"), " ")
+                if (label in SEND_BUTTON_LABELS && runCatching { button.isVisible }.getOrDefault(false)) {
+                    add(button)
+                }
+            }
+        }
+        return matches.singleOrNull()
+    }
+
+    private fun isSendButtonReady(button: Locator): Boolean = runCatching {
+        button.isVisible &&
+            button.isEnabled &&
+            button.getAttribute("aria-disabled")?.equals("false", ignoreCase = true) == true
+    }.getOrDefault(false)
+
+    private fun visibleMessageIds(page: Page, conversationId: String): Set<String>? {
+        val conversationAttribute = config.selectors.messageConversationIdAttribute ?: return null
+        if (config.selectors.messageIdAttribute.isBlank()) return null
+        val messages = page.locator(config.selectors.messageContainers)
+        return buildSet {
+            for (index in 0 until messages.count()) {
+                val message = messages.nth(index)
+                if (message.getAttribute(conversationAttribute) != conversationId) continue
+                message.getAttribute(config.selectors.messageIdAttribute)
+                    ?.takeIf(String::isNotBlank)
+                    ?.let(::add)
+            }
+        }
+    }
+
+    private fun findNewOutgoingMessages(
+        page: Page,
+        conversationId: String,
+        body: String,
+        previousMessageIds: Set<String>,
+        currentPageUrl: String,
+    ): List<OutgoingMessageEvidence> {
+        val conversationAttribute = config.selectors.messageConversationIdAttribute ?: return emptyList()
+        val messages = page.locator(config.selectors.messageContainers)
+        return buildList {
+            for (index in 0 until messages.count()) {
+                val message = messages.nth(index)
+                if (message.getAttribute(conversationAttribute) != conversationId) continue
+                val id = message.getAttribute(config.selectors.messageIdAttribute)
+                    ?.takeIf(String::isNotBlank) ?: continue
+                if (id in previousMessageIds) continue
+                val senders = message.locator(config.selectors.senderIdSelector)
+                if (senders.count() != 1 ||
+                    senders.first().getAttribute(config.selectors.senderIdAttribute) != config.currentUserId
+                ) continue
+                val textNodes = message.locator(config.selectors.messageText)
+                if (textNodes.count() != 1 || textNodes.first().innerText() != body) continue
+                val timestampNodes = message.locator(config.selectors.timestampSelector)
+                if (timestampNodes.count() != 1) continue
+                val sentAt = timestampNodes.first()
+                    .getAttribute(config.selectors.timestampAttribute)
+                    ?.let(::parseSlackTimestamp) ?: continue
+                val rawPermalink = config.selectors.permalinkSelector?.let { selector ->
+                    val links = message.locator(selector)
+                    if (links.count() == 1) links.first().getAttribute("href") else null
+                }
+                add(
+                    OutgoingMessageEvidence(
+                        messageId = id,
+                        sentAt = sentAt,
+                        permalink = SlackPermalinkResolver.resolve(
+                            currentPageUrl = currentPageUrl,
+                            rawHref = rawPermalink,
+                            expectedConversationId = conversationId,
+                            expectedMessageTimestamp = id,
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun sendFailure(code: String): ConnectorResult.Failure =
+        ConnectorResult.Failure(ConnectorError.Failed(code, code, retryable = false))
+
+    private data class SendTarget(
+        val conversationId: String,
+        val kind: ConversationKind,
+    )
+
+    private data class OutgoingMessageEvidence(
+        val messageId: String,
+        val sentAt: Instant,
+        val permalink: String?,
+    )
 
     private suspend fun scanAndEmit(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
         reportScanStarted()
