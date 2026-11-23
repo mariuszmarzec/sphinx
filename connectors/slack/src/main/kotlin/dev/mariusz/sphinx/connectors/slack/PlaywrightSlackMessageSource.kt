@@ -711,7 +711,7 @@ class PlaywrightSlackMessageSource(
                     ?.trim()
                     ?.lowercase()
                     ?.replace(Regex("\\s+"), " ")
-                if (label in SEND_BUTTON_LABELS && runCatching { button.isVisible }.getOrDefault(false)) {
+                if (label != null && label in SEND_BUTTON_LABELS && runCatching { button.isVisible }.getOrDefault(false)) {
                     add(button)
                 }
             }
@@ -1514,6 +1514,7 @@ class PlaywrightSlackMessageSource(
     }
 
     private companion object {
+        val SEND_BUTTON_LABELS = setOf("send", "send message", "send now")
         val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
         val SLACK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9]{4,30}$")
         val PROFILE_SCAN_LOCKS = ConcurrentHashMap<Path, Mutex>()
