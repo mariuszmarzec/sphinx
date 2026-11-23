@@ -36,7 +36,7 @@ class PlaywrightSlackUiMessageSenderTest {
                     body = body,
                     requestId = "manual-send-test-1",
                 ),
-            )
+            ) { null }
 
             val success = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
             assertEquals(body, success.value.message.body)
@@ -58,7 +58,7 @@ class PlaywrightSlackUiMessageSenderTest {
         try {
             session.source.readSnapshotsNow()
 
-            val result = session.source.sendFromActiveConversation(command())
+            val result = session.source.sendFromActiveConversation(command()) { null }
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
@@ -75,7 +75,7 @@ class PlaywrightSlackUiMessageSenderTest {
         try {
             session.source.readSnapshotsNow()
 
-            val result = session.source.sendFromActiveConversation(command())
+            val result = session.source.sendFromActiveConversation(command()) { null }
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
@@ -91,7 +91,7 @@ class PlaywrightSlackUiMessageSenderTest {
         try {
             session.source.readSnapshotsNow()
 
-            val result = session.source.sendFromActiveConversation(command())
+            val result = session.source.sendFromActiveConversation(command()) { null }
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
@@ -107,7 +107,7 @@ class PlaywrightSlackUiMessageSenderTest {
         try {
             session.source.readSnapshotsNow()
 
-            val result = session.source.sendFromActiveConversation(command())
+            val result = session.source.sendFromActiveConversation(command()) { null }
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
@@ -124,7 +124,7 @@ class PlaywrightSlackUiMessageSenderTest {
         try {
             session.source.readSnapshotsNow()
 
-            val result = session.source.sendFromActiveConversation(command())
+            val result = session.source.sendFromActiveConversation(command()) { null }
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
