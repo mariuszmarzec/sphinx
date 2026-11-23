@@ -89,7 +89,8 @@ class SlackMessagingConnector(
         threadContextSupported,
         globalThreadsViewSupported = source is SlackThreadsViewReader,
         globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
-        sendMessagesSupported = sendMessagesEnabled && source is SlackUiMessageSender,
+        sendMessagesSupported = sendMessagesEnabled &&
+            (source as? SlackUiMessageSender)?.supportsManualSend == true,
     ),
     outboundPolicy = outboundPolicy,
     outboundAuditRecorder = outboundAuditRecorder,
