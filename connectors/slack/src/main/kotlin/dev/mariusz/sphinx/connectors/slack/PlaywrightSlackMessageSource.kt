@@ -558,6 +558,24 @@ class PlaywrightSlackMessageSource(
                         return@withContext abortBeforeClick("SLACK_SEND_CONTROL_DISABLED")
                     }
 
+                    // Final destination/body/button check immediately before the
+                    // one allowed click; no browser navigation or further typing.
+                    val finalTarget = resolveSendTarget(
+                        page = activePage,
+                        command = command,
+                        expectedWorkspaceId = expectedWorkspaceId,
+                        currentPageUrl = if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
+                    )
+                    if (finalTarget != target) {
+                        return@withContext abortBeforeClick("SLACK_DESTINATION_CHANGED")
+                    }
+                    if (readEditorValue(recheckedEditor) != command.body) {
+                        return@withContext abortBeforeClick("SLACK_COMPOSER_BODY_MISMATCH")
+                    }
+                    if (!isSendButtonReady(sendButton)) {
+                        return@withContext abortBeforeClick("SLACK_SEND_CONTROL_DISABLED")
+                    }
+
                     // A click exception can happen after the browser dispatched the
                     // click. Treat that as ambiguous and never try the send again.
                     try {
