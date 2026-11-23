@@ -585,10 +585,46 @@ class PlaywrightSlackMessageSource(
                         return@withContext ConnectorResult.Failure(finalAuthorizationError)
                     }
 
+                    // The authorization callback may suspend for durable audit. Re-read
+                    // UI context after it returns, so an operator changing conversations
+                    // during that write cannot turn the earlier composer into a stale target.
+                    val postAuthorizationTarget = resolveSendTarget(
+                        page = activePage,
+                        command = command,
+                        expectedWorkspaceId = expectedWorkspaceId,
+                        currentPageUrl = if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
+                    )
+                    if (postAuthorizationTarget != target) {
+                        clearExactDraft(recheckedEditor, command.body)
+                        return@withContext sendFailure("SLACK_DESTINATION_CHANGED")
+                    }
+                    val postAuthorizationRoot = uniqueVisibleComposerRoot(activePage)
+                    if (postAuthorizationRoot == null) {
+                        clearExactDraft(recheckedEditor, command.body)
+                        return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
+                    }
+                    val postAuthorizationComposer = uniqueComposer(postAuthorizationRoot, target.conversationId)
+                    if (postAuthorizationComposer == null) {
+                        clearExactDraft(recheckedEditor, command.body)
+                        return@withContext sendFailure("SLACK_COMPOSER_DESTINATION_MISMATCH")
+                    }
+                    val postAuthorizationEditor = uniqueComposerEditor(postAuthorizationComposer)
+                    if (postAuthorizationEditor == null ||
+                        readEditorValue(postAuthorizationEditor) != command.body
+                    ) {
+                        clearExactDraft(recheckedEditor, command.body)
+                        return@withContext sendFailure("SLACK_COMPOSER_BODY_MISMATCH")
+                    }
+                    val postAuthorizationButton = uniqueSendButton(postAuthorizationRoot)
+                    if (postAuthorizationButton == null || !isSendButtonReady(postAuthorizationButton)) {
+                        clearExactDraft(postAuthorizationEditor, command.body)
+                        return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
+                    }
+
                     // A click exception can happen after the browser dispatched the
                     // click. Treat that as ambiguous and never try the send again.
                     try {
-                        sendButton.click(
+                        postAuthorizationButton.click(
                             Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis),
                         )
                     } catch (_: Exception) {
@@ -722,9 +758,13 @@ class PlaywrightSlackMessageSource(
         val memberIdAttribute = config.selectors.directMessagePeerMemberIdAttribute ?: return false
         val introRows = page.locator(rowSelector)
         if (introRows.count() != 1) return false
-        val memberLinks = introRows.first().locator(memberSelector)
+        val introRow = introRows.first()
+        if (!runCatching { introRow.isVisible }.getOrDefault(false)) return false
+        val memberLinks = introRow.locator(memberSelector)
         if (memberLinks.count() != 1) return false
-        return memberLinks.first().getAttribute(memberIdAttribute) == userId
+        val peerLink = memberLinks.first()
+        return runCatching { peerLink.isVisible }.getOrDefault(false) &&
+            peerLink.getAttribute(memberIdAttribute) == userId
     }
 
     private fun uniqueVisibleComposerRoot(page: Page): Locator? {
