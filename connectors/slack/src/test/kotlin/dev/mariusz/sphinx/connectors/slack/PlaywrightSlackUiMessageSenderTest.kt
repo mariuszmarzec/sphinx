@@ -2,7 +2,6 @@ package dev.mariusz.sphinx.connectors.slack
 
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
-import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
@@ -16,7 +15,6 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertNotNull
 
 class PlaywrightSlackUiMessageSenderTest {
     private val workspace = WorkspaceReference(
