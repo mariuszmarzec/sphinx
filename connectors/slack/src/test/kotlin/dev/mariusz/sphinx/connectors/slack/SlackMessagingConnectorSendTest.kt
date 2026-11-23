@@ -94,7 +94,7 @@ class SlackMessagingConnectorSendTest {
             source = source,
             sendMessagesEnabled = true,
             policy = OutboundAuthorizationPolicy(
-                OutboundAllowlistConfig(listOf("^slack://T-TEST/user/U-TESTER$")),
+                OutboundAllowlistConfig(listOf("^slack://T-TEST/user/U-TESTER\$")),
             ),
             audit = OutboundAuditRecorder { records += it },
             notifier = OutboundDenialNotifier { },
