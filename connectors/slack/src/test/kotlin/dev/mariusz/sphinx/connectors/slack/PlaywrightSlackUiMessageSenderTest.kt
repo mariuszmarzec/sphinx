@@ -2,6 +2,7 @@ package dev.mariusz.sphinx.connectors.slack
 
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
@@ -47,6 +48,29 @@ class PlaywrightSlackUiMessageSenderTest {
                 "https://sphinx-lab.slack.com/archives/DMOCK123/p1795560000123456",
                 success.value.message.permalink,
             )
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `sends from the already open channel only when the route and composer match`() = runBlocking {
+        val session = session(conversationId = "CMOCK123", conversationKind = "channel")
+        try {
+            session.source.readSnapshotsNow()
+
+            val body = "Channel message approved by the operator"
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.Channel(workspace, ConversationId("CMOCK123"), "#sphinx-playground"),
+                    body = body,
+                    requestId = "manual-channel-send-test",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("CMOCK123", sent.value.message.reference.conversation.id.value)
         } finally {
             session.close()
         }
@@ -141,6 +165,8 @@ class PlaywrightSlackUiMessageSenderTest {
     )
 
     private fun session(
+        conversationId: String = "DMOCK123",
+        conversationKind: String = "im",
         ariaDisabled: String = "false",
         peerId: String = "UTESTER01",
         initialDraft: String = "",
@@ -152,6 +178,8 @@ class PlaywrightSlackUiMessageSenderTest {
         Files.writeString(
             fixture,
             fixtureHtml(
+                conversationId = conversationId,
+                conversationKind = conversationKind,
                 ariaDisabled = ariaDisabled,
                 peerId = peerId,
                 initialDraft = initialDraft,
@@ -219,6 +247,8 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     private fun fixtureHtml(
+        conversationId: String,
+        conversationKind: String,
         ariaDisabled: String,
         peerId: String,
         initialDraft: String,
@@ -232,7 +262,7 @@ class PlaywrightSlackUiMessageSenderTest {
         val composer = """
             <div role="group" aria-label="Slack composer">
               <div data-buttons="true">
-                <div data-qa="message_input" data-channel-id="DMOCK123" data-message-input="true">
+                <div data-qa="message_input" data-channel-id="$conversationId" data-message-input="true">
                   <div role="textbox" contenteditable="true">$draft</div>
                 </div>
               </div>
@@ -248,13 +278,13 @@ class PlaywrightSlackUiMessageSenderTest {
             <html lang="en">
               <head><meta charset="utf-8"><title>Sphinx DM fixture</title></head>
               <body>
-                <div data-sphinx-current-route="/client/TMOCK123/DMOCK123"></div>
+                <div data-sphinx-current-route="/client/TMOCK123/$conversationId"></div>
                 <nav>
                   <a data-qa="channel-sidebar-channel"
-                     data-qa-channel-sidebar-channel-id="DMOCK123"
-                     data-qa-channel-sidebar-channel-type="im"
+                     data-qa-channel-sidebar-channel-id="$conversationId"
+                     data-qa-channel-sidebar-channel-type="$conversationKind"
                      data-read-state="read"
-                     href="#/client/TMOCK123/DMOCK123">Sphinx Tester</a>
+                     href="#/client/TMOCK123/$conversationId">Sphinx Tester</a>
                 </nav>
                 <div role="list">
                   <div role="listitem" data-qa="virtual-list-item" data-item-key="0000000000.000001">
@@ -274,7 +304,7 @@ class PlaywrightSlackUiMessageSenderTest {
                         const message = document.createElement('div');
                         message.setAttribute('data-qa', 'message_container');
                         message.setAttribute('data-msg-ts', '1795560000.123456');
-                        message.setAttribute('data-msg-channel-id', 'DMOCK123');
+                        message.setAttribute('data-msg-channel-id', '$conversationId');
 
                         const author = document.createElement('button');
                         author.setAttribute('data-qa', 'message_sender_name');
@@ -286,7 +316,7 @@ class PlaywrightSlackUiMessageSenderTest {
                         const time = document.createElement('time');
                         time.setAttribute('data-ts', '1795560000.123456');
                         const permalink = document.createElement('a');
-                        permalink.setAttribute('href', '/archives/DMOCK123/p1795560000123456');
+                        permalink.setAttribute('href', '/archives/$conversationId/p1795560000123456');
                         message.append(author, text, time, permalink);
                         document.querySelector('[data-qa="messages"]').append(message);
                       }
