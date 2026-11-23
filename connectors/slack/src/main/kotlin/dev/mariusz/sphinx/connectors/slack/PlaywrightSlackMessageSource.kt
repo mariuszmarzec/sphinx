@@ -211,7 +211,7 @@ class PlaywrightSlackMessageSource(
 
     /**
      * Explicitly navigate to the global Threads view using a uniquely matched
-     * exact label inside Slack's sidebar tree. Partial labels are diagnostic only.
+     * exact label inside Slack's app-shell tablist or workspace sidebar tree. Partial labels are diagnostic only.
      *
      * The action never opens a thread row, scrolls the list, advances the watcher
      * cursor or invokes intake. Because the browser click may affect read state,

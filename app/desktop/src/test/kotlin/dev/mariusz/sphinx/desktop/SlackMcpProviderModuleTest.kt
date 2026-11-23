@@ -124,7 +124,8 @@ class SlackMcpProviderModuleTest {
                 }.forEach { assertEquals(true, it.annotations?.readOnlyHint) }
                 val navigationTool = tools.single { it.name == "sphinx_navigate_threads_view" }
                 assertEquals(false, navigationTool.annotations?.readOnlyHint)
-                assertEquals(false, navigationTool.annotations?.destructiveHint)
+                assertEquals(true, navigationTool.annotations?.destructiveHint)
+                assertEquals(false, navigationTool.annotations?.idempotentHint)
 
                 val recent = client.callTool(
                     name = "sphinx_recent_messages",
