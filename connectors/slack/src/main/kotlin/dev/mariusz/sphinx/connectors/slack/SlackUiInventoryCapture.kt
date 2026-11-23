@@ -145,6 +145,11 @@ object SlackUiInventoryCapture {
         }
     }
 
+    /**
+     * Slack Lab currently renders sidebar conversation rows as non-anchor
+     * elements. Any unread marker or generic badge in the row/subtree is treated
+     * conservatively as unread, because the badge's meaning is not exported.
+     */
     private fun hasUnreadOrBadgeMarker(item: Locator): Boolean = runCatching {
         item.evaluate(
             """
@@ -450,5 +455,4 @@ object SlackUiInventoryCapture {
     private val WORKSPACE_ID = Regex("^T[A-Z0-9]{6,20}$")
     private val CONVERSATION_ID = Regex("^[CDG][A-Z0-9]{4,30}$")
     private val ROUTE_ID = Regex("/client/T[A-Z0-9]+/([CDG][A-Z0-9]+)")
-    private val THREAD_REPLY_COUNT = Regex("^[0-9]+ replies?$", RegexOption.IGNORE_CASE)
 }
