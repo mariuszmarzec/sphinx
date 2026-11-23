@@ -8,11 +8,11 @@ import kotlinx.serialization.json.jsonObject
 /**
  * Extracts only allowlisted structural metadata from the current visible DOM.
  *
- * For semantic navigation tabs/treeitems, aria-label, title and visible text are
- * inspected only to emit a bounded category (for example `threads` or
- * `threads-candidate`). Their actual values are never serialized. Message text,
- * arbitrary visible text, form values, storage, cookies and network data are not
- * exported or inspected.
+ * For semantic navigation tabs/treeitems and known message-action controls,
+ * accessible labels/title/visible text are inspected only to emit bounded categories
+ * (for example `threads`, `threads-candidate` or `send-message`). Raw labels and
+ * visible text are never serialized. Message bodies, form values, storage, cookies
+ * and network data are not exported or inspected.
  */
 internal object SlackUiInventorySnapshot {
     private val json = Json { ignoreUnknownKeys = true }
@@ -87,6 +87,9 @@ internal object SlackUiInventorySnapshot {
               'reply in thread': 'reply-in-thread',
               'add reaction': 'add-reaction',
               'message composer': 'message-composer',
+              'send': 'send-message',
+              'send message': 'send-message',
+              'send now': 'send-message',
               'view channel details': 'view-channel-details',
               'browse channels': 'browse-channels',
               'new message': 'new-message',
@@ -115,7 +118,7 @@ internal object SlackUiInventorySnapshot {
               'row','section','tab','link','icon','avatar','virtual','view','listbox',
               'badge','pane','root','reply','replies','group','direct','dm','field',
               'sender','author','name','timestamp','date','time','permalink',
-              'file','reaction','emoji','attachment','broadcast','count','download','metadata'
+              'file','reaction','emoji','attachment','broadcast','count','download','metadata','send','submit'
             ]);
             const parts = normalized.split(/[-_]/);
             return parts.length <= 5 && parts.every(part => structuralWords.has(part)) ? value : null;
@@ -328,7 +331,7 @@ internal object SlackUiInventorySnapshot {
             .slice(0, 30);
 
           return JSON.stringify({
-            schemaVersion: 5,
+            schemaVersion: 6,
             routePath: safeRoutePath,
             titlePresent: Boolean(document.title),
             visibleNodeCount: nodes.length,
