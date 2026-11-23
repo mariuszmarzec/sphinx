@@ -4,7 +4,9 @@ import dev.mariusz.sphinx.application.CapabilityAwareMessagingConnector
 import dev.mariusz.sphinx.application.ConnectorHealthTracker
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.domain.AttachmentMetadata
@@ -79,9 +81,9 @@ class SlackMessagingConnector(
     private val maxFreshnessAgeMillis: Long = 120_000,
     private val clock: Clock = Clock.systemUTC(),
     sendMessagesEnabled: Boolean = false,
-    outboundPolicy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
-    outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
-    outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
+    private val outboundPolicy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
+    private val outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
+    private val outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
 ) : CapabilityAwareMessagingConnector(
     descriptor = createDescriptor(
         workspaceName,
@@ -223,10 +225,48 @@ class SlackMessagingConnector(
     }
 
     override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> =
-        uiMessageSender?.sendFromActiveConversation(command)
-            ?: ConnectorResult.Failure(
-                ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
-            )
+        uiMessageSender?.sendFromActiveConversation(command) {
+            authorizeImmediatelyBeforeClick(command)
+        } ?: ConnectorResult.Failure(
+            ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
+        )
+
+    /**
+     * The base connector checks and audits authorization before entering the UI adapter.
+     * Playwright then fills and validates the draft. Re-check once more immediately before
+     * the send click so a policy reload during UI preparation cannot authorize a stale send.
+     */
+    private suspend fun authorizeImmediatelyBeforeClick(command: SendMessageCommand): ConnectorError? {
+        return when (val decision = outboundPolicy.evaluate(command)) {
+            is OutboundDecision.Allowed -> null
+            is OutboundDecision.Denied -> {
+                val record = OutboundAuditRecord.build(command, decision)
+                try {
+                    outboundAuditRecorder.record(record)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    return ConnectorError.Failed(
+                        code = "OUTBOUND_AUDIT_UNAVAILABLE",
+                        detail = "The final outbound authorization could not be durably audited.",
+                        retryable = false,
+                    )
+                }
+                try {
+                    outboundDenialNotifier.notify(record)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // A failed denial notification never changes the deny decision.
+                }
+                ConnectorError.OutboundDenied(
+                    canonicalAddress = decision.canonicalAddress,
+                    reason = decision.reason.code,
+                    policyVersion = decision.policyVersion,
+                )
+            }
+        }
+    }
 
     private fun unavailableReadResult(): ConnectorResult.Failure {
         return if (healthTracker?.snapshot()?.state?.name == "DEGRADED") {
