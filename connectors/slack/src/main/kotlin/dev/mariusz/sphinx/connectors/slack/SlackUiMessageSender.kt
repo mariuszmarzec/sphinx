@@ -11,5 +11,9 @@ import dev.mariusz.sphinx.domain.SentMessage
  * an ambiguous click outcome, or bypass the application outbound policy.
  */
 fun interface SlackUiMessageSender {
+    /** True only when the complete evidence-backed composer, send and peer selectors are configured. */
+    val supportsManualSend: Boolean
+        get() = false
+
     suspend fun sendFromActiveConversation(command: SendMessageCommand): ConnectorResult<SentMessage>
 }
