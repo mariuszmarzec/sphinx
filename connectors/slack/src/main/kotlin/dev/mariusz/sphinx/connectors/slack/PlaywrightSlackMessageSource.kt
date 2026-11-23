@@ -688,10 +688,23 @@ class PlaywrightSlackMessageSource(
     }
 
     private fun uniqueVisibleComposerRoot(page: Page): Locator? {
-        val roots = page.locator("[data-qa='message_input_container']")
-        if (roots.count() != 1) return null
-        val root = roots.first()
-        return root.takeIf { runCatching { it.isVisible }.getOrDefault(false) }
+        // The real DM capture shows a role=group containing the message_input
+        // wrapper and a sibling toolbar/send button. Do not rely on a guessed
+        // message_input_container data-qa that is absent from the capture.
+        val groups = page.locator("[role='group']")
+        val matches = buildList {
+            for (index in 0 until groups.count()) {
+                val group = groups.nth(index)
+                if (!runCatching { group.isVisible }.getOrDefault(false)) continue
+                val composers = group.locator("[data-qa='message_input'][data-channel-id]")
+                if (composers.count() != 1) continue
+                val editors = composers.first().locator("[role='textbox'][contenteditable='true']")
+                if (editors.count() != 1) continue
+                if (uniqueSendButton(group) == null) continue
+                add(group)
+            }
+        }
+        return matches.singleOrNull()
     }
 
     private fun uniqueComposer(root: Locator, conversationId: String): Locator? {
