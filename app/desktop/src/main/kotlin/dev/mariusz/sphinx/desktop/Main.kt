@@ -41,6 +41,9 @@ import dev.mariusz.sphinx.application.ConnectorHealthSnapshot
 import dev.mariusz.sphinx.application.ConnectorHealthState
 import dev.mariusz.sphinx.application.ConnectorHealthTracker
 import dev.mariusz.sphinx.application.InboxService
+import dev.mariusz.sphinx.application.ManualSendConfirmationService
+import dev.mariusz.sphinx.application.ManualSendConfirmationResult
+import dev.mariusz.sphinx.application.ManualSendProposal
 import dev.mariusz.sphinx.domain.InboxItem
 import dev.mariusz.sphinx.domain.InboxItemId
 import dev.mariusz.sphinx.domain.InboxStatus
@@ -74,7 +77,7 @@ private fun SphinxRoot() {
         onDispose { runtime.close() }
     }
     val inboxService = remember(runtime) { InboxService(runtime.repository) }
-    InboxScreen(inboxService, runtime.startupMessage, runtime.healthTracker, runtime.outboundAuditStore, runtime.mcpHost)
+    InboxScreen(inboxService, runtime.startupMessage, runtime.healthTracker, runtime.outboundAuditStore, runtime.mcpHost, runtime.manualSendConfirmationService, runtime.sendMessagesSupported)
 }
 
 @Composable
@@ -84,6 +87,8 @@ private fun InboxScreen(
     healthTracker: ConnectorHealthTracker,
     outboundAuditStore: OutboundDenialNotificationStore,
     mcpHost: LocalMcpHost?,
+    manualSendConfirmationService: ManualSendConfirmationService?,
+    sendMessagesSupported: Boolean,
 ) {
     val scope = rememberCoroutineScope()
     var inboxItems by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
@@ -95,6 +100,8 @@ private fun InboxScreen(
     var outboundNotifications by remember { mutableStateOf<List<OutboundDenialNotification>>(emptyList()) }
     var notificationError by remember { mutableStateOf<String?>(null) }
     var mcpDiagnostics by remember { mutableStateOf<McpHostDiagnostics?>(mcpHost?.diagnostics()) }
+    var manualSendProposals by remember { mutableStateOf<List<ManualSendProposal>>(emptyList()) }
+    var manualSendStatus by remember { mutableStateOf<String?>(null) }
 
     suspend fun refresh() {
         runCatching { inboxService.getInboxItems() }
@@ -113,12 +120,15 @@ private fun InboxScreen(
                 notificationError = null
             }
             .onFailure { notificationError = it.message ?: "Could not load outbound notifications." }
+        runCatching { manualSendConfirmationService?.pendingProposals().orEmpty() }
+            .onSuccess { manualSendProposals = it }
+            .onFailure { manualSendStatus = "Could not load prepared message proposals." }
         healthSnapshot = healthTracker.snapshot()
         mcpDiagnostics = mcpHost?.diagnostics()
         loading = false
     }
 
-    LaunchedEffect(inboxService, outboundAuditStore, mcpHost) {
+    LaunchedEffect(inboxService, outboundAuditStore, mcpHost, manualSendConfirmationService) {
         while (true) {
             refresh()
             delay(2_500)
@@ -158,6 +168,45 @@ private fun InboxScreen(
                 onMarkRead = { id ->
                     scope.launch {
                         outboundAuditStore.markNotificationRead(id)
+                        refresh()
+                    }
+                },
+            )
+            ManualSendProposalPanel(
+                proposals = manualSendProposals,
+                canConfirm = sendMessagesSupported,
+                statusMessage = manualSendStatus,
+                onConfirm = { confirmationId ->
+                    scope.launch {
+                        val service = manualSendConfirmationService
+                        if (service != null) {
+                            manualSendStatus = try {
+                                when (val result = service.confirmFromOperatorUi(confirmationId)) {
+                                    is ManualSendConfirmationResult.Sent -> "Message sent."
+                                    is ManualSendConfirmationResult.Failed -> when (result.error) {
+                                        is dev.mariusz.sphinx.domain.ConnectorError.OutboundDenied ->
+                                            "Send blocked by outbound policy."
+                                        is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability ->
+                                            "Sending is unavailable until Slack send support is validated."
+                                        else -> "Send failed. Review the outbound audit status before retrying."
+                                    }
+                                    is ManualSendConfirmationResult.Rejected ->
+                                        "Proposal expired or was already consumed."
+                                }
+                            } catch (_: Exception) {
+                                "The send outcome could not be confirmed. Check Slack and the audit log; do not retry automatically."
+                            }
+                            refresh()
+                        }
+                    }
+                },
+                onCancel = { confirmationId ->
+                    scope.launch {
+                        manualSendStatus = if (manualSendConfirmationService?.cancelFromOperatorUi(confirmationId) == true) {
+                            "Prepared message cancelled."
+                        } else {
+                            "Proposal expired or was already consumed."
+                        }
                         refresh()
                     }
                 },
@@ -395,6 +444,68 @@ private fun OutboundDenialNotificationPanel(
 }
 
 
+
+@Composable
+private fun ManualSendProposalPanel(
+    proposals: List<ManualSendProposal>,
+    canConfirm: Boolean,
+    statusMessage: String?,
+    onConfirm: (String) -> Unit,
+    onCancel: (String) -> Unit,
+) {
+    if (proposals.isEmpty() && statusMessage == null) return
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Prepared messages — operator review", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            if (!canConfirm) {
+                Text(
+                    "Sending is disabled. Slack SEND_MESSAGES remains unavailable until the real composer and send interaction are validated.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            statusMessage?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (proposals.isNotEmpty()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(proposals, key = { it.confirmationId }) { proposal ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(proposal.destinationLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(proposal.destinationAddress, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Exact message body", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+                            Text(proposal.body, style = MaterialTheme.typography.bodyMedium)
+                            Text("Expires: ${proposal.expiresAt}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    enabled = canConfirm,
+                                    onClick = { onConfirm(proposal.confirmationId) },
+                                ) { Text("Confirm send") }
+                                OutlinedButton(onClick = { onCancel(proposal.confirmationId) }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        }
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun LocalMcpHostStatusLine(
