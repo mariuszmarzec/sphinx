@@ -497,14 +497,26 @@ class PlaywrightSlackMessageSource(
                         ?: return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
                     val beforeMessageIds = visibleMessageIds(activePage, target.conversationId)
                         ?: return@withContext sendFailure("SLACK_MESSAGE_IDENTITY_UNAVAILABLE")
+                    val initialEditorValue = readEditorValue(editor)
+                        ?: return@withContext sendFailure("SLACK_COMPOSER_VALUE_UNAVAILABLE")
+                    if (initialEditorValue.isNotEmpty()) {
+                        return@withContext sendFailure("SLACK_COMPOSER_NOT_EMPTY")
+                    }
 
                     try {
                         editor.fill(command.body)
                     } catch (_: Exception) {
+                        clearExactDraft(editor, command.body)
                         return@withContext sendFailure("SLACK_COMPOSER_FILL_FAILED")
                     }
                     if (readEditorValue(editor) != command.body) {
+                        clearExactDraft(editor, command.body)
                         return@withContext sendFailure("SLACK_COMPOSER_BODY_MISMATCH")
+                    }
+
+                    fun abortBeforeClick(code: String): ConnectorResult.Failure {
+                        clearExactDraft(editor, command.body)
+                        return sendFailure(code)
                     }
 
                     // Revalidate the route, DM member and composer after fill and
@@ -516,22 +528,22 @@ class PlaywrightSlackMessageSource(
                         currentPageUrl = if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
                     )
                     if (recheckedTarget != target) {
-                        return@withContext sendFailure("SLACK_DESTINATION_CHANGED")
+                        return@withContext abortBeforeClick("SLACK_DESTINATION_CHANGED")
                     }
                     val recheckedRoot = uniqueVisibleComposerRoot(activePage)
-                        ?: return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
+                        ?: return@withContext abortBeforeClick("SLACK_COMPOSER_NOT_UNIQUE")
                     val recheckedComposer = uniqueComposer(recheckedRoot, target.conversationId)
-                        ?: return@withContext sendFailure("SLACK_COMPOSER_DESTINATION_MISMATCH")
+                        ?: return@withContext abortBeforeClick("SLACK_COMPOSER_DESTINATION_MISMATCH")
                     val recheckedEditor = uniqueComposerEditor(recheckedComposer)
-                        ?: return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
+                        ?: return@withContext abortBeforeClick("SLACK_COMPOSER_NOT_UNIQUE")
                     if (readEditorValue(recheckedEditor) != command.body) {
-                        return@withContext sendFailure("SLACK_COMPOSER_BODY_MISMATCH")
+                        return@withContext abortBeforeClick("SLACK_COMPOSER_BODY_MISMATCH")
                     }
 
                     val sendButton = uniqueSendButton(recheckedRoot)
-                        ?: return@withContext sendFailure("SLACK_SEND_CONTROL_NOT_UNIQUE")
+                        ?: return@withContext abortBeforeClick("SLACK_SEND_CONTROL_NOT_UNIQUE")
                     if (!isSendButtonReady(sendButton)) {
-                        return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
+                        return@withContext abortBeforeClick("SLACK_SEND_CONTROL_DISABLED")
                     }
 
                     // A click exception can happen after the browser dispatched the
@@ -694,6 +706,12 @@ class PlaywrightSlackMessageSource(
         val editors = composer.locator("[role='textbox'][contenteditable='true']")
         if (editors.count() != 1) return null
         return editors.first().takeIf { runCatching { it.isVisible }.getOrDefault(false) }
+    }
+
+    private fun clearExactDraft(editor: Locator, expectedBody: String) {
+        if (readEditorValue(editor) == expectedBody) {
+            runCatching { editor.fill("") }
+        }
     }
 
     private fun readEditorValue(editor: Locator): String? = runCatching {
