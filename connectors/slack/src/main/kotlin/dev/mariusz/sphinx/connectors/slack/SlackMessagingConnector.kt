@@ -2,6 +2,11 @@ package dev.mariusz.sphinx.connectors.slack
 
 import dev.mariusz.sphinx.application.CapabilityAwareMessagingConnector
 import dev.mariusz.sphinx.application.ConnectorHealthTracker
+import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.domain.AttachmentMetadata
 import dev.mariusz.sphinx.domain.AttachmentId
 import dev.mariusz.sphinx.domain.ConnectorCapabilities
@@ -71,6 +76,10 @@ class SlackMessagingConnector(
     private val healthTracker: ConnectorHealthTracker? = null,
     private val maxFreshnessAgeMillis: Long = 120_000,
     private val clock: Clock = Clock.systemUTC(),
+    sendMessagesEnabled: Boolean = false,
+    outboundPolicy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
+    outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
+    outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
 ) : CapabilityAwareMessagingConnector(
     descriptor = createDescriptor(
         workspaceName,
@@ -78,13 +87,18 @@ class SlackMessagingConnector(
         threadContextSupported,
         globalThreadsViewSupported = source is SlackThreadsViewReader,
         globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
+        sendMessagesSupported = sendMessagesEnabled && source is SlackUiMessageSender,
     ),
+    outboundPolicy = outboundPolicy,
+    outboundAuditRecorder = outboundAuditRecorder,
+    outboundDenialNotifier = outboundDenialNotifier,
 ) {
     private val provider = descriptor.provider
     private val workspace = providerWorkspace(descriptor, workspaceName, workspaceUrl)
     private val operator = UserReference(workspace, UserId(currentUserId))
     private val threadsViewReader = source as? SlackThreadsViewReader
     private val threadsNavigationReader = source as? SlackThreadsNavigationReader
+    private val uiMessageSender = source as? SlackUiMessageSender
 
     /** True only when the configured Playwright source supports passive global Threads reads. */
     val supportsGlobalThreadsView: Boolean get() = threadsViewReader != null
@@ -204,6 +218,12 @@ class SlackMessagingConnector(
         }
         return ConnectorResult.Success(DestinationResolution(candidates.take(query.limit)))
     }
+
+    override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> =
+        uiMessageSender?.sendFromActiveConversation(command)
+            ?: ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
+            )
 
     private fun unavailableReadResult(): ConnectorResult.Failure {
         return if (healthTracker?.snapshot()?.state?.name == "DEGRADED") {
@@ -530,6 +550,7 @@ class SlackMessagingConnector(
             threadContextSupported: Boolean,
             globalThreadsViewSupported: Boolean,
             globalThreadsNavigationSupported: Boolean,
+            sendMessagesSupported: Boolean,
         ): ConnectorDescriptor {
             val provider = ProviderReference(ProviderId("slack"), "Slack")
             val capabilities = buildSet {
@@ -540,6 +561,7 @@ class SlackMessagingConnector(
                 if (threadContextSupported) add(ConnectorCapability.READ_THREADS)
                 if (globalThreadsViewSupported) add(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)
                 if (globalThreadsNavigationSupported) add(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)
+                if (sendMessagesSupported) add(ConnectorCapability.SEND_MESSAGES)
             }
             return ConnectorDescriptor(provider, ConnectorCapabilities(capabilities))
         }
