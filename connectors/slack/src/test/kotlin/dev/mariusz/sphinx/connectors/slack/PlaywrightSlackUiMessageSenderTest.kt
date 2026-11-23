@@ -31,7 +31,7 @@ class PlaywrightSlackUiMessageSenderTest {
         try {
             session.source.readSnapshotsNow()
 
-            val body = "Approved text: preserve every byte, punctuation, and line\nsecond line"
+            val body = "Approved text — preserve punctuation & exact bytes."
             val result = session.source.sendFromActiveConversation(
                 SendMessageCommand(
                     destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
@@ -104,6 +104,23 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `does not retry when one click produces an ambiguous UI result`() = runBlocking {
+        val session = session(duplicateSendResults = true)
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(command())
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SEND_OUTCOME_AMBIGUOUS", error.code)
+            assertEquals(false, error.retryable)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `refuses ambiguous duplicate composer groups`() = runBlocking {
         val session = session(duplicateComposer = true)
         try {
@@ -130,6 +147,7 @@ class PlaywrightSlackUiMessageSenderTest {
         peerId: String = "UTESTER01",
         initialDraft: String = "",
         duplicateComposer: Boolean = false,
+        duplicateSendResults: Boolean = false,
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-send-test")
         val fixture = directory.resolve("dm.html")
@@ -140,6 +158,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 peerId = peerId,
                 initialDraft = initialDraft,
                 duplicateComposer = duplicateComposer,
+                duplicateSendResults = duplicateSendResults,
             ),
         )
         val selectors = SlackDomSelectors(
@@ -196,6 +215,7 @@ class PlaywrightSlackUiMessageSenderTest {
         peerId: String,
         initialDraft: String,
         duplicateComposer: Boolean,
+        duplicateSendResults: Boolean,
     ): String {
         val draft = initialDraft
             .replace("&", "&amp;")
@@ -240,24 +260,27 @@ class PlaywrightSlackUiMessageSenderTest {
                   document.querySelectorAll('button[aria-label="Send"]').forEach(button => {
                     button.addEventListener('click', () => {
                       const body = document.querySelector('[role="textbox"]').innerText;
-                      const message = document.createElement('div');
-                      message.setAttribute('data-qa', 'message_container');
-                      message.setAttribute('data-msg-ts', '1795560000.123456');
-                      message.setAttribute('data-msg-channel-id', 'DMOCK123');
+                      const resultCount = ${duplicateSendResults ? 2 : 1};
+                      for (let index = 0; index < resultCount; index += 1) {
+                        const message = document.createElement('div');
+                        message.setAttribute('data-qa', 'message_container');
+                        message.setAttribute('data-msg-ts', '1795560000.123456');
+                        message.setAttribute('data-msg-channel-id', 'DMOCK123');
 
-                      const author = document.createElement('button');
-                      author.setAttribute('data-qa', 'message_sender_name');
-                      author.setAttribute('data-message-sender', 'UMARIUSZ');
-                      author.textContent = 'Operator';
-                      const text = document.createElement('div');
-                      text.setAttribute('data-qa', 'message_content');
-                      text.textContent = body;
-                      const time = document.createElement('time');
-                      time.setAttribute('data-ts', '1795560000.123456');
-                      const permalink = document.createElement('a');
-                      permalink.setAttribute('href', '/archives/DMOCK123/p1795560000123456');
-                      message.append(author, text, time, permalink);
-                      document.querySelector('[data-qa="messages"]').append(message);
+                        const author = document.createElement('button');
+                        author.setAttribute('data-qa', 'message_sender_name');
+                        author.setAttribute('data-message-sender', 'UMARIUSZ');
+                        author.textContent = 'Operator';
+                        const text = document.createElement('div');
+                        text.setAttribute('data-qa', 'message_content');
+                        text.textContent = body;
+                        const time = document.createElement('time');
+                        time.setAttribute('data-ts', '1795560000.123456');
+                        const permalink = document.createElement('a');
+                        permalink.setAttribute('href', '/archives/DMOCK123/p1795560000123456');
+                        message.append(author, text, time, permalink);
+                        document.querySelector('[data-qa="messages"]').append(message);
+                      }
                       document.querySelector('[role="textbox"]').innerText = '';
                     });
                   });
