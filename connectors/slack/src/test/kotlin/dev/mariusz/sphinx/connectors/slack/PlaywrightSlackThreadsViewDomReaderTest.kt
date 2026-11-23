@@ -342,7 +342,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
         val fixture = temporaryDirectory.resolve("threads-already-open.html")
         val html = navigationTabFixtureHtml()
             .replace(
-                "            <div id=\"main\"></div>",
+                "<div id=\"main\"></div>",
                 """
                 <div id="main">
                   <div role="group" aria-label="Threads"></div>
