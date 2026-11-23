@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 class SphinxDesktopRuntimeManualSendGateTest {
     @Test
     fun `manual send capability requires explicit flag valid allowlist and complete captured selectors`() {
-        val validRule = "^slack://T0CJ373PAR1/user/U0CJ98TCXPC$"
+        val validRule = "^slack://T0CJ373PAR1/user/U0CJ98TCXPC\$"
 
         val missingSelectors = runtime(
             sendEnabled = true,
