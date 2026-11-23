@@ -15,6 +15,9 @@ data class SlackThreadsDomSelectors(
     /** Sidebar semantics observed in the 2026-11-22 schema-v4 capture. */
     val sidebarTree: String = "[role='tree']",
     val sidebarTreeItems: String = "[role='treeitem']",
+    /** Global app-shell navigation tabs, distinct from workspace sidebar tree items. */
+    val sidebarTabList: String = "[role='tablist']",
+    val sidebarTabs: String = "[role='tab']",
     val viewContainer: String = "[role='group'][aria-label='Threads']",
     val list: String = "[role='list']",
     val listItems: String = "[role='listitem'][data-qa='virtual-list-item']",
@@ -38,7 +41,7 @@ data class SlackThreadsDomSelectors(
 ) {
     fun validate() {
         val values = listOf(
-            sidebarTree, sidebarTreeItems, viewContainer, list, listItems, rootLink, channelIdSelector, channelIdAttribute,
+            sidebarTree, sidebarTreeItems, sidebarTabList, sidebarTabs, viewContainer, list, listItems, rootLink, channelIdSelector, channelIdAttribute,
             messageContainer, messageIdAttribute, messageConversationIdAttribute,
             messageTextSelector, senderNameSelector, senderIdAttribute, timestampSelector,
             timestampAttribute, messagePermalinkSelector, replyComposerSelector,
