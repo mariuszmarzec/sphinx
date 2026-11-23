@@ -1,0 +1,169 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import dev.mariusz.sphinx.domain.ConnectorCapability
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.NormalizedMessage
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.domain.UserId
+import dev.mariusz.sphinx.domain.UserReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
+import dev.mariusz.sphinx.security.OutboundAllowlistConfig
+import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.OutboundAuditRecord
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.OutboundOutcome
+import kotlinx.coroutines.runBlocking
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class SlackMessagingConnectorSendTest {
+    private val workspace = WorkspaceReference(
+        provider = ProviderReference(ProviderId("slack"), "Slack"),
+        id = WorkspaceId("T-TEST"),
+        displayName = "Sphinx Test",
+    )
+
+    @Test
+    fun `send capability stays disabled by default even when source implements the UI sender`() = runBlocking {
+        val source = FakeSendSource { command ->
+            ConnectorResult.Success(sentMessage(command.body))
+        }
+        val connector = connector(source)
+
+        assertFalse(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
+        val result = connector.sendMessage(command())
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertEquals(
+            ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
+            failure.error,
+        )
+        assertEquals(0, source.sendCalls)
+    }
+
+    @Test
+    fun `empty outbound allowlist denies before the UI sender and records a durable denial`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val notifications = mutableListOf<OutboundAuditRecord>()
+        val source = FakeSendSource { command ->
+            ConnectorResult.Success(sentMessage(command.body))
+        }
+        val connector = connector(
+            source = source,
+            sendMessagesEnabled = true,
+            policy = OutboundAuthorizationPolicy(),
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { notifications += it },
+        )
+
+        assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
+        val result = connector.sendMessage(command())
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
+        assertEquals("NO_RULES_CONFIGURED", denied.reason)
+        assertEquals(0, source.sendCalls)
+        assertEquals(listOf(OutboundOutcome.DENIED), records.map { it.outcome })
+        assertEquals(1, notifications.size)
+        assertEquals("NO_RULES_CONFIGURED", notifications.single().reason?.code)
+    }
+
+    @Test
+    fun `allowlisted UI send is audited before and after the single provider result`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val source = FakeSendSource { cmd ->
+            ConnectorResult.Success(sentMessage(cmd.body))
+        }
+        val connector = connector(
+            source = source,
+            sendMessagesEnabled = true,
+            policy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(listOf("^slack://T-TEST/user/U-TESTER$")),
+            ),
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { },
+        )
+
+        val result = connector.sendMessage(command())
+
+        val sent = assertIs<ConnectorResult.Success<SentMessage>>(result)
+        assertEquals("Exact approved payload", sent.value.message.body)
+        assertEquals(1, source.sendCalls)
+        assertEquals(
+            listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT),
+            records.map { it.outcome },
+        )
+        assertTrue(records.all { !it.bodyDigest.contains("Exact approved payload") })
+    }
+
+    private fun connector(
+        source: SlackSnapshotReader,
+        sendMessagesEnabled: Boolean = false,
+        policy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
+        audit: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
+        notifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
+    ) = SlackMessagingConnector(
+        source = source,
+        workspaceName = "Sphinx Test",
+        workspaceUrl = "https://app.slack.com/client/T-TEST",
+        currentUserId = "U-OPERATOR",
+        sendMessagesEnabled = sendMessagesEnabled,
+        outboundPolicy = policy,
+        outboundAuditRecorder = audit,
+        outboundDenialNotifier = notifier,
+    )
+
+    private fun command() = SendMessageCommand(
+        destination = MessagingDestination.User(workspace, UserId("U-TESTER"), "Tester"),
+        body = "Exact approved payload",
+        requestId = "manual-send-connector-test",
+    )
+
+    private fun sentMessage(body: String) = SentMessage(
+        NormalizedMessage(
+            reference = MessageReference(
+                ScopedConversationReference(
+                    workspace = workspace,
+                    id = ConversationId("D-TEST"),
+                    kind = ConversationKind.DIRECT_MESSAGE,
+                ),
+                MessageId("1795560000.123456"),
+            ),
+            author = UserReference(workspace, UserId("U-OPERATOR"), "Operator"),
+            sentAt = Instant.parse("2026-11-24T12:00:00Z"),
+            body = body,
+        ),
+    )
+
+    private class FakeSendSource(
+        private val send: suspend (SendMessageCommand) -> ConnectorResult<SentMessage>,
+    ) : SlackSnapshotReader, SlackUiMessageSender {
+        var sendCalls: Int = 0
+            private set
+
+        override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = emptyList()
+
+        override suspend fun sendFromActiveConversation(
+            command: SendMessageCommand,
+        ): ConnectorResult<SentMessage> {
+            sendCalls++
+            return send(command)
+        }
+    }
+}
