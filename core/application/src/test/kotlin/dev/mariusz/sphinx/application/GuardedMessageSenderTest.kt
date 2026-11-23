@@ -274,6 +274,74 @@ class GuardedMessageSenderTest {
         }
     }
 
+    @Test
+    fun deniedTargetIsNotifiedWhenDecisionAuditCannotBePersisted() = runBlocking {
+        val policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing())
+        var notifications = 0
+        var providerInvocations = 0
+        val guard = GuardedMessageSender(
+            delegate = FakeMessageSender {
+                providerInvocations++
+                fail("Denied provider must never be invoked")
+            },
+            policy = policy,
+            auditRecorder = OutboundAuditRecorder { throw IllegalStateException("audit store unavailable") },
+            denialNotifier = OutboundDenialNotifier { notifications++ },
+        )
+
+        val error = assertFailsWith<OutboundAuditUnavailableException> { guard.sendMessage(sendCmd()) }
+
+        assertEquals(OutboundOutcome.DENIED, error.outcome)
+        assertEquals(1, notifications)
+        assertEquals(0, providerInvocations)
+    }
+
+    @Test
+    fun allowedSendIsBlockedWhenDecisionAuditCannotBePersisted() = runBlocking {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("slack://T123456/user/.*")),
+        )
+        var providerInvocations = 0
+        val guard = GuardedMessageSender(
+            delegate = FakeMessageSender {
+                providerInvocations++
+                ConnectorResult.Success(makeSentMessage("MUST-NOT-SEND"))
+            },
+            policy = policy,
+            auditRecorder = OutboundAuditRecorder { throw IllegalStateException("storage unavailable") },
+            denialNotifier = testDenialNotifier,
+        )
+
+        val error = assertFailsWith<OutboundAuditUnavailableException> { guard.sendMessage(sendCmd()) }
+        assertEquals(OutboundOutcome.ALLOWED, error.outcome)
+        assertEquals(0, providerInvocations)
+    }
+
+    @Test
+    fun providerIsInvokedOnceButFinalAuditFailureIsSurfacedAsUnknownOutcome() = runBlocking {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("slack://T123456/user/.*")),
+        )
+        var providerInvocations = 0
+        var auditCalls = 0
+        val guard = GuardedMessageSender(
+            delegate = FakeMessageSender {
+                providerInvocations++
+                ConnectorResult.Success(makeSentMessage("SENT-ONCE"))
+            },
+            policy = policy,
+            auditRecorder = OutboundAuditRecorder {
+                auditCalls++
+                if (auditCalls == 2) throw IllegalStateException("storage unavailable after send")
+            },
+            denialNotifier = testDenialNotifier,
+        )
+
+        val error = assertFailsWith<OutboundAuditUnavailableException> { guard.sendMessage(sendCmd()) }
+        assertEquals(OutboundOutcome.SENT, error.outcome)
+        assertEquals(1, providerInvocations)
+    }
+
     // ------------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------------

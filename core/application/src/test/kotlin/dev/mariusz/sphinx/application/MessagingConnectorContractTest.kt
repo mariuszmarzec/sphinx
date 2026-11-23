@@ -21,6 +21,12 @@ import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
+import dev.mariusz.sphinx.security.OutboundAllowlistConfig
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.OutboundOutcome
+import kotlin.test.assertFailsWith
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,6 +75,48 @@ class MessagingConnectorContractTest {
             ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES)),
             send,
         )
+    }
+
+    @Test
+    fun sendCapableConnectorDoesNotInvokeProviderWhenAllowedAuditCannotBePersisted() = runBlocking {
+        var providerInvocations = 0
+        val connector = FakeSendCapableConnector(
+            auditRecorder = OutboundAuditRecorder { throw IllegalStateException("audit store unavailable") },
+            providerInvocations = { providerInvocations++ },
+        )
+
+        val error = assertFailsWith<OutboundAuditUnavailableException> {
+            connector.sendMessage(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(workspace, UserId("U-1")),
+                    body = "never sent",
+                    requestId = "request-audit-failure",
+                ),
+            )
+        }
+
+        assertEquals(OutboundOutcome.ALLOWED, error.outcome)
+        assertEquals(0, providerInvocations)
+    }
+
+    private class FakeSendCapableConnector(
+        auditRecorder: OutboundAuditRecorder,
+        private val providerInvocations: () -> Unit,
+    ) : CapabilityAwareMessagingConnector(
+        descriptor = ConnectorDescriptor(
+            provider = ProviderReference(ProviderId("fake-provider"), "Fake provider"),
+            capabilities = ConnectorCapabilities(setOf(ConnectorCapability.SEND_MESSAGES)),
+        ),
+        outboundPolicy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("fake-provider://tenant-1/user/U-1")),
+        ),
+        outboundAuditRecorder = auditRecorder,
+        outboundDenialNotifier = OutboundDenialNotifier.NoOp,
+    ) {
+        override suspend fun send(command: SendMessageCommand): ConnectorResult<dev.mariusz.sphinx.domain.SentMessage> {
+            providerInvocations()
+            error("Provider code must not run when ALLOWED audit persistence fails")
+        }
     }
 
     private class FakeReadOnlyConnector : CapabilityAwareMessagingConnector(

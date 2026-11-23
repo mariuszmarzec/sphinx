@@ -160,8 +160,9 @@ abstract class CapabilityAwareMessagingConnector(
             outboundAuditRecorder.record(record)
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            // Recording failure never changes a denial into an allow.
+        } catch (error: Exception) {
+            if (record.outcome == OutboundOutcome.DENIED) safeNotify(record)
+            throw OutboundAuditUnavailableException(record.outcome, error)
         }
     }
 
