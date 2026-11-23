@@ -11,6 +11,7 @@ import dev.mariusz.sphinx.connectors.slack.SlackThreadsNavigationStatus
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackThreadListEntrySnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackUnreadState
+import dev.mariusz.sphinx.application.ManualSendConfirmationService
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.mcp.LocalMcpHost
 import dev.mariusz.sphinx.mcp.McpHostConfig
@@ -37,7 +38,7 @@ import kotlin.test.assertTrue
 
 class SlackMcpProviderModuleTest {
     @Test
-    fun `exposes only read-only tools and completes read resolver and history calls over MCP`() = runBlocking {
+    fun `exposes read tools and prepares exact manual send proposals without sending`() = runBlocking {
         val connector = SlackMessagingConnector(
             source = FakeReader(
                 listOf(
@@ -86,7 +87,11 @@ class SlackMcpProviderModuleTest {
             currentUserId = "U-OPERATOR",
             threadContextSupported = true,
         )
-        val module = SlackMcpProviderModule { connector }
+        val manualSendService = ManualSendConfirmationService(sender = connector)
+        val module = SlackMcpProviderModule(
+            connectorProvider = { connector },
+            manualSendConfirmationServiceProvider = { manualSendService },
+        )
         val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
         val bearer = "sphinx-mcp-contract-" + "x".repeat(40)
         val host = LocalMcpHost(
@@ -114,17 +119,23 @@ class SlackMcpProviderModuleTest {
                         "sphinx_resolve_destination",
                         "sphinx_threads_view",
                         "sphinx_navigate_threads_view",
+                        "sphinx_prepare_manual_send",
                     ),
                     tools.map { it.name }.toSet(),
                 )
                 tools.filter {
                     it.name.startsWith("sphinx_") &&
                         it.name != "sphinx_providers_health" &&
-                        it.name != "sphinx_navigate_threads_view"
+                        it.name != "sphinx_navigate_threads_view" &&
+                        it.name != "sphinx_prepare_manual_send"
                 }.forEach { assertEquals(true, it.annotations?.readOnlyHint) }
                 val navigationTool = tools.single { it.name == "sphinx_navigate_threads_view" }
                 assertEquals(false, navigationTool.annotations?.readOnlyHint)
                 assertEquals(false, navigationTool.annotations?.destructiveHint)
+                val prepareTool = tools.single { it.name == "sphinx_prepare_manual_send" }
+                assertEquals(false, prepareTool.annotations?.readOnlyHint)
+                assertEquals(false, prepareTool.annotations?.destructiveHint)
+                assertEquals(true, prepareTool.annotations?.idempotentHint)
 
                 val recent = client.callTool(
                     name = "sphinx_recent_messages",
@@ -165,6 +176,45 @@ class SlackMcpProviderModuleTest {
                 assertFalse(resolution.isError == true)
                 val resolutionJson = Json.parseToJsonElement(assertIs<TextContent>(resolution.content.single()).text).jsonObject
                 assertEquals(2, resolutionJson.getValue("candidates").jsonArray.size)
+
+                val prepare = client.callTool(
+                    name = "sphinx_prepare_manual_send",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "USER",
+                        "destinationId" to "U-ALEX-1",
+                        "body" to "Exact message body — do not rewrite.",
+                        "requestId" to "manual-send-request-1",
+                    ),
+                )
+                assertFalse(prepare.isError == true)
+                val prepareJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(prepare.content.single()).text,
+                ).jsonObject
+                assertEquals("PENDING_REVIEW", prepareJson.getValue("status").jsonPrimitive.content)
+                assertEquals(
+                    "slack://T-TEST/user/U-ALEX-1",
+                    prepareJson.getValue("canonicalDestination").jsonPrimitive.content,
+                )
+                assertEquals(
+                    "Exact message body — do not rewrite.",
+                    prepareJson.getValue("body").jsonPrimitive.content,
+                )
+                assertFalse("confirmationId" in prepareJson, "MCP must not receive the UI-only confirmation token")
+                assertEquals(1, manualSendService.pendingProposals().size)
+
+                val prepareRetry = client.callTool(
+                    name = "sphinx_prepare_manual_send",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "USER",
+                        "destinationId" to "U-ALEX-1",
+                        "body" to "Exact message body — do not rewrite.",
+                        "requestId" to "manual-send-request-1",
+                    ),
+                )
+                assertFalse(prepareRetry.isError == true)
+                assertEquals(1, manualSendService.pendingProposals().size)
 
                 val navigation = client.callTool(
                     name = "sphinx_navigate_threads_view",
