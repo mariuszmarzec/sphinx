@@ -2,6 +2,8 @@ package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
+import dev.mariusz.sphinx.application.ManualSendConfirmationService
+import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorResult
@@ -44,6 +46,7 @@ import java.time.Instant
  */
 class SlackMcpProviderModule(
     private val connectorProvider: () -> SlackMessagingConnector?,
+    private val manualSendConfirmationServiceProvider: () -> ManualSendConfirmationService? = { null },
 ) : McpProviderModule {
     override val providerId: String = "slack"
 
@@ -99,6 +102,16 @@ class SlackMcpProviderModule(
             inputSchema = globalThreadsViewSchema(),
             toolAnnotations = NAVIGATION_ANNOTATIONS,
         ) { request -> callNavigateGlobalThreadsView(connector, request) }
+
+        manualSendConfirmationServiceProvider()?.let { confirmationService ->
+            server.addTool(
+                name = PREPARE_MANUAL_SEND_TOOL,
+                title = "Prepare a Slack message for operator review",
+                description = "Create a short-lived proposal showing the exact recipient, canonical destination and exact message body in the Sphinx desktop review panel. This does not send, schedule or confirm a message. Only the desktop operator UI can confirm or cancel the proposal; no MCP confirmation action exists.",
+                inputSchema = prepareManualSendSchema(),
+                toolAnnotations = PREPARE_MANUAL_SEND_ANNOTATIONS,
+            ) { request -> callPrepareManualSend(connector, confirmationService, request) }
+        }
 
         server.addTool(
             name = RESOLVE_DESTINATION_TOOL,
@@ -250,6 +263,79 @@ class SlackMcpProviderModule(
                     }
                 },
             ),
+        )
+    }
+
+    private suspend fun callPrepareManualSend(
+        connector: SlackMessagingConnector,
+        confirmationService: ManualSendConfirmationService,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val kind = args.string("destinationKind")?.let {
+            enumValueOrNull<DestinationKind>(it) ?: return toolError("INVALID_DESTINATION_KIND")
+        } ?: return toolError("MISSING_DESTINATION_KIND")
+        val destinationId = args.string("destinationId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_DESTINATION_ID")
+        val body = args.string("body")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_MESSAGE_BODY")
+        val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_REQUEST_ID")
+
+        val resolution = connector.resolveDestination(
+            DestinationQuery(
+                workspace = connector.workspaceReference,
+                kind = kind,
+                searchTerm = destinationId,
+                limit = 100,
+                refresh = true,
+            ),
+        )
+        val candidates = when (resolution) {
+            is ConnectorResult.Success -> resolution.value.candidates
+            is ConnectorResult.Failure -> return connectorError(resolution.error)
+        }
+        val exact = candidates.filter { candidate ->
+            when {
+                candidate.workspace != connector.workspaceReference -> false
+                kind == DestinationKind.USER && candidate is MessagingDestination.User ->
+                    candidate.userId.value == destinationId
+                kind == DestinationKind.CHANNEL && candidate is MessagingDestination.Channel ->
+                    candidate.conversationId.value == destinationId
+                else -> false
+            }
+        }
+        val destination = when (exact.size) {
+            0 -> return toolError("DESTINATION_NOT_FOUND")
+            1 -> exact.single()
+            else -> return toolError("AMBIGUOUS_DESTINATION")
+        }
+        val proposal = try {
+            confirmationService.prepare(
+                SendMessageCommand(
+                    destination = destination,
+                    body = body,
+                    requestId = requestId,
+                ),
+            )
+        } catch (_: IllegalStateException) {
+            return toolError("REQUEST_ID_CONFLICT")
+        } catch (_: IllegalArgumentException) {
+            return toolError("INVALID_PROPOSAL")
+        }
+        // Never return the opaque confirmation ID to MCP. It is a desktop-UI-only authority.
+        return success(
+            buildJsonObject {
+                put("status", "PENDING_REVIEW")
+                put("requestId", proposal.requestId)
+                put("destinationLabel", proposal.destinationLabel)
+                put("canonicalDestination", proposal.destinationAddress)
+                put("body", proposal.body)
+                put("preparedAt", proposal.preparedAt.toString())
+                put("expiresAt", proposal.expiresAt.toString())
+            },
         )
     }
 
@@ -528,6 +614,18 @@ class SlackMcpProviderModule(
         },
     )
 
+    private fun prepareManualSendSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER or CHANNEL"))
+            put("destinationId", stringSchema("Exact Slack user or channel ID; display-name resolution is not accepted for sending"))
+            put("body", stringSchema("Exact message text to be reviewed by the operator"))
+            put("requestId", stringSchema("Caller-generated idempotency key; a key cannot be reused for different content or after cancellation/confirmation"))
+        },
+        required = listOf("destinationKind", "destinationId", "body", "requestId"),
+    )
+
     private fun resolveDestinationSchema() = ToolSchema(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
@@ -584,6 +682,7 @@ class SlackMcpProviderModule(
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
         const val NAVIGATE_GLOBAL_THREADS_VIEW_TOOL = "sphinx_navigate_threads_view"
+        const val PREPARE_MANUAL_SEND_TOOL = "sphinx_prepare_manual_send"
 
         val READ_ONLY_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = true,
@@ -594,6 +693,14 @@ class SlackMcpProviderModule(
 
         // Navigates the local browser UI but never mutates messages or read state.
         val NAVIGATION_ANNOTATIONS = ToolAnnotations(
+            readOnlyHint = false,
+            destructiveHint = false,
+            idempotentHint = true,
+            openWorldHint = true,
+        )
+
+        // Creates an in-memory review proposal but performs no provider side effect.
+        val PREPARE_MANUAL_SEND_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = false,
             destructiveHint = false,
             idempotentHint = true,
