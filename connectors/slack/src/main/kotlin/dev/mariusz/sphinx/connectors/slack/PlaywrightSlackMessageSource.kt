@@ -473,6 +473,7 @@ class PlaywrightSlackMessageSource(
      */
     override suspend fun sendFromActiveConversation(
         command: SendMessageCommand,
+        authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
     ): ConnectorResult<SentMessage> {
         if (command.body.isBlank()) return sendFailure("EMPTY_MESSAGE")
         if (command.thread != null) return sendFailure("THREAD_SEND_NOT_SUPPORTED")
@@ -574,6 +575,14 @@ class PlaywrightSlackMessageSource(
                     }
                     if (!isSendButtonReady(sendButton)) {
                         return@withContext abortBeforeClick("SLACK_SEND_CONTROL_DISABLED")
+                    }
+
+                    // The shared outbound allowlist is checked again only after
+                    // all UI/destination validation, immediately before the send side effect.
+                    val finalAuthorizationError = authorizeImmediatelyBeforeClick()
+                    if (finalAuthorizationError != null) {
+                        clearExactDraft(recheckedEditor, command.body)
+                        return@withContext ConnectorResult.Failure(finalAuthorizationError)
                     }
 
                     // A click exception can happen after the browser dispatched the
