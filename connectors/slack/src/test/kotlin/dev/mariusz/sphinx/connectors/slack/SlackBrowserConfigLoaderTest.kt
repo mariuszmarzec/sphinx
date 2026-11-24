@@ -32,15 +32,71 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `send selector profile is optional and therefore disabled by default`() {
+        assertEquals(null, loadSettings(null).browser.selectors.sendComposerRootSelector)
+        assertTrue(loadSettings(null).browser.selectors.sendButtonExactLabels.isEmpty())
+    }
+
+    @Test
+    fun `send and direct message peer selectors are loaded from captured profile values`() {
+        val selectors = loadSettings(null, includeSendSelectors = true).browser.selectors
+
+        assertEquals("[role='group']", selectors.sendComposerRootSelector)
+        assertEquals("[data-qa='message_input'][data-channel-id]", selectors.sendComposerSelector)
+        assertEquals("data-channel-id", selectors.sendComposerConversationIdAttribute)
+        assertEquals("[role='textbox'][contenteditable='true']", selectors.sendComposerEditorSelector)
+        assertEquals("button[aria-label]", selectors.sendButtonSelector)
+        assertEquals(listOf("Send", "Send message", "Send now"), selectors.sendButtonExactLabels)
+        assertEquals(
+            "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
+            selectors.directMessagePeerRowSelector,
+        )
+    }
+
+    @Test
+    fun `partial send selector configuration is rejected rather than guessed`() {
+        val selectors = loadSettings(null).browser.selectors.copy(
+            sendComposerRootSelector = "[role='group']",
+        )
+        assertFailsWith<IllegalArgumentException> { selectors.validate() }
+    }
+
+    @Test
+    fun `unobserved destructive labels cannot be configured as the send control`() {
+        val selectors = loadSettings(null, includeSendSelectors = true).browser.selectors.copy(
+            sendButtonExactLabels = listOf("Delete"),
+        )
+
+        assertFailsWith<IllegalArgumentException> { selectors.validate() }
+    }
+
+    @Test
     fun `attachment ID selector is loaded from the Slack DOM profile`() {
         val settings = loadSettings(null)
         assertEquals("[data-file-id]", settings.browser.selectors.attachmentSelector)
         assertEquals("data-file-id", settings.browser.selectors.attachmentIdAttribute)
     }
 
-    private fun loadSettings(pollInterval: String?): LoadedSlackSettings {
+    private fun loadSettings(
+        pollInterval: String?,
+        includeSendSelectors: Boolean = false,
+    ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
+        val sendSelectorProperties = if (includeSendSelectors) {
+            ",\n" + """
+                  "sendComposerRootSelector": "[role='group']",
+                  "sendComposerSelector": "[data-qa='message_input'][data-channel-id]",
+                  "sendComposerConversationIdAttribute": "data-channel-id",
+                  "sendComposerEditorSelector": "[role='textbox'][contenteditable='true']",
+                  "sendButtonSelector": "button[aria-label]",
+                  "sendButtonLabelAttribute": "aria-label",
+                  "sendButtonExactLabels": ["Send", "Send message", "Send now"],
+                  "directMessagePeerRowSelector": "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
+                  "directMessagePeerMemberSelector": "[data-member-id]",
+                  "directMessagePeerMemberIdAttribute": "data-member-id"
+            """.trimIndent()
+        } else ""
         val config = """
             {
               "slack": {
@@ -67,7 +123,7 @@ class SlackBrowserConfigLoaderTest {
                   "mentionTargetSelector": "[data-mention]",
                   "mentionTargetAttribute": "data-user-id",
                   "attachmentSelector": "[data-file-id]",
-                  "attachmentIdAttribute": "data-file-id"
+                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties
                 }
               }
             }

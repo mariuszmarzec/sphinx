@@ -127,6 +127,12 @@ abstract class CapabilityAwareMessagingConnector(
             return@execute when (decision) {
                 is OutboundDecision.Allowed -> {
                     val result = send(command)
+                    // A send adapter may re-check policy at the last UI boundary after preparing
+                    // a draft. Such a denial is already durably audited/notified by that boundary;
+                    // do not turn it into a second, misleading provider FAILURE record.
+                    if (result is ConnectorResult.Failure && result.error is ConnectorError.OutboundDenied) {
+                        return@execute result
+                    }
                     val audit = when (result) {
                         is ConnectorResult.Success -> record.copy(
                             outcome = OutboundOutcome.SENT,
@@ -136,7 +142,7 @@ abstract class CapabilityAwareMessagingConnector(
                         is ConnectorResult.Failure -> record.copy(
                             outcome = OutboundOutcome.FAILURE,
                             error = result.error.toSafeAuditCode(),
-                        errorRetryable = result.error.toSafeAuditRetryable(),
+                            errorRetryable = result.error.toSafeAuditRetryable(),
                         )
                     }
                     safeRecord(audit)

@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -26,6 +27,13 @@ object SlackBrowserConfigLoader {
 
         fun optionalString(source: JsonObject, key: String): String? =
             source[key]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+
+        fun optionalStringList(source: JsonObject, key: String): List<String> =
+            source[key]?.jsonArray?.map { element ->
+                val primitive = element.jsonPrimitive
+                require(primitive.isString) { "Slack config '$key' entries must be strings" }
+                primitive.content
+            }.orEmpty()
 
         fun optionalBoolean(source: JsonObject, key: String, default: Boolean): Boolean =
             source[key]?.jsonPrimitive?.booleanOrNull ?: default
@@ -75,6 +83,16 @@ object SlackBrowserConfigLoader {
             conversationReadStateAttribute = optionalString(selectorsJson, "conversationReadStateAttribute"),
             conversationReadValue = optionalString(selectorsJson, "conversationReadValue"),
             conversationUnreadValue = optionalString(selectorsJson, "conversationUnreadValue"),
+            sendComposerRootSelector = optionalString(selectorsJson, "sendComposerRootSelector"),
+            sendComposerSelector = optionalString(selectorsJson, "sendComposerSelector"),
+            sendComposerConversationIdAttribute = optionalString(selectorsJson, "sendComposerConversationIdAttribute"),
+            sendComposerEditorSelector = optionalString(selectorsJson, "sendComposerEditorSelector"),
+            sendButtonSelector = optionalString(selectorsJson, "sendButtonSelector"),
+            sendButtonLabelAttribute = optionalString(selectorsJson, "sendButtonLabelAttribute"),
+            sendButtonExactLabels = optionalStringList(selectorsJson, "sendButtonExactLabels"),
+            directMessagePeerRowSelector = optionalString(selectorsJson, "directMessagePeerRowSelector"),
+            directMessagePeerMemberSelector = optionalString(selectorsJson, "directMessagePeerMemberSelector"),
+            directMessagePeerMemberIdAttribute = optionalString(selectorsJson, "directMessagePeerMemberIdAttribute"),
         )
 
         return LoadedSlackSettings(

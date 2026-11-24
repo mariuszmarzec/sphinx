@@ -13,6 +13,9 @@ import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.manul.ManulPromptAdapter
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
+import dev.mariusz.sphinx.security.OutboundAllowlistConfig
+import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.ReloadResult
 import dev.mariusz.sphinx.mcp.LocalMcpHost
 import dev.mariusz.sphinx.mcp.McpHostConfig
 import dev.mariusz.sphinx.mcp.ProviderNeutralMcpServerFactory
@@ -28,6 +31,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
@@ -185,6 +189,27 @@ class SphinxDesktopRuntime private constructor(
                     onScanStarted = { healthTracker.scanStarted() },
                     onScanSucceeded = { cursorPersisted -> healthTracker.scanSucceeded(cursorPersisted) },
                 )
+                val allowlistConfigResult = runCatching { loadOutboundAllowlist(root) }
+                val allowlistConfig = allowlistConfigResult.getOrElse { OutboundAllowlistConfig.missing() }
+                val outboundPolicy = OutboundAuthorizationPolicy(allowlistConfig)
+                val allowlistValid = allowlistConfigResult.isSuccess &&
+                    allowlistConfig.rules.isNotEmpty() &&
+                    outboundPolicy.reload(allowlistConfig) is ReloadResult.Applied
+                val sendMessagesRequested = root["slack"]?.jsonObject
+                    ?.get("sendMessagesEnabled")?.jsonPrimitive?.booleanOrNull ?: false
+                val sendSelectors = loaded.browser.selectors
+                val sendSelectorsConfigured = sendSelectors.sendComposerRootSelector != null &&
+                    sendSelectors.sendComposerSelector != null &&
+                    sendSelectors.sendComposerConversationIdAttribute != null &&
+                    sendSelectors.sendComposerEditorSelector != null &&
+                    sendSelectors.sendButtonSelector != null &&
+                    sendSelectors.sendButtonLabelAttribute != null &&
+                    sendSelectors.sendButtonExactLabels.isNotEmpty() &&
+                    sendSelectors.directMessagePeerRowSelector != null &&
+                    sendSelectors.directMessagePeerMemberSelector != null &&
+                    sendSelectors.directMessagePeerMemberIdAttribute != null
+                val sendMessagesEnabled = sendMessagesRequested && allowlistValid && sendSelectorsConfigured
+
                 val slackConnector = SlackMessagingConnector(
                         source = source,
                         workspaceName = loaded.browser.workspaceName,
@@ -196,6 +221,10 @@ class SphinxDesktopRuntime private constructor(
                         threadContextSupported = loaded.browser.selectors.threadMessageContainers != null,
                         healthTracker = healthTracker,
                         maxFreshnessAgeMillis = loaded.browser.pollIntervalMillis * 2,
+                        sendMessagesEnabled = sendMessagesEnabled,
+                        outboundPolicy = outboundPolicy,
+                        outboundAuditRecorder = outboundAuditStore,
+                        outboundDenialNotifier = outboundAuditStore,
                     )
                 slackConnectorRef.set(slackConnector)
                 val manualSendConfirmationService = ManualSendConfirmationService(sender = slackConnector)
@@ -223,6 +252,8 @@ class SphinxDesktopRuntime private constructor(
                         append("Slack Playwright watcher configured.")
                         if (mcpHost != null) append(" Local MCP host is enabled and will bind to 127.0.0.1 when started.")
                         if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
+                        if (sendMessagesEnabled) append(" Manual Slack sending is enabled behind the outbound allowlist and explicit desktop confirmation.")
+                        else append(" Manual Slack sending remains disabled; it requires slack.sendMessagesEnabled=true, a valid non-empty outbound.allowlistRegex, and the complete captured composer/peer selector profile.")
                     },
                 )
             } catch (error: Exception) {
@@ -320,6 +351,19 @@ class SphinxDesktopRuntime private constructor(
             }
 
             override fun registerTools(server: Server) = Unit
+        }
+
+        private fun loadOutboundAllowlist(
+            root: kotlinx.serialization.json.JsonObject,
+        ): OutboundAllowlistConfig {
+            val value = root["outbound"]?.jsonObject?.get("allowlistRegex")
+                ?: return OutboundAllowlistConfig.missing()
+            val rules = value.jsonArray.map { element ->
+                val primitive = element.jsonPrimitive
+                require(primitive.isString) { "outbound.allowlistRegex entries must be strings" }
+                primitive.content
+            }
+            return OutboundAllowlistConfig(rules)
         }
 
         private fun defaultAppDataDirectory(): Path {
