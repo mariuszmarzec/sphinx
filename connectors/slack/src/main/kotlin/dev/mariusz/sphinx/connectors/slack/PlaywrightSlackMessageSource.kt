@@ -579,7 +579,7 @@ class PlaywrightSlackMessageSource(
                         return@withContext abortBeforeClick("SLACK_COMPOSER_BODY_MISMATCH")
                     }
                     if (!isSendButtonReady(sendButton)) {
-                        return@withContext abortBeforeClick("SLACK_SEND_CONTROL_DISABLED")
+                        return@withContext abortBeforeClick("SLACK_SEND_CONTROL_DISABLED", recheckedEditor)
                     }
 
                     // The shared outbound allowlist is checked again only after
