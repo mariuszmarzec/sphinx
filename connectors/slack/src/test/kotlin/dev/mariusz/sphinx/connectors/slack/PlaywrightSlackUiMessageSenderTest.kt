@@ -94,6 +94,48 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `does not click when aria-disabled is missing or unknown`() = runBlocking {
+        val session = session(ariaDisabled = null)
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(command()) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_SEND_CONTROL_DISABLED", error.code)
+            assertEquals(false, error.retryable)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `a final outbound denial prevents the only send click`() = runBlocking {
+        val session = session()
+        var authorizationChecks = 0
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(command()) {
+                authorizationChecks++
+                ConnectorError.OutboundDenied(
+                    canonicalAddress = "slack://TMOCK123/user/UTESTER01",
+                    reason = "NO_MATCH",
+                    policyVersion = 2,
+                )
+            }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
+            assertEquals("NO_MATCH", denied.reason)
+            assertEquals(1, authorizationChecks)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `refuses a direct message whose captured peer does not match the approved destination`() = runBlocking {
         val session = session(peerId = "UOTHER01")
         try {
@@ -183,7 +225,7 @@ class PlaywrightSlackUiMessageSenderTest {
     private fun session(
         conversationId: String = "DMOCK123",
         conversationKind: String = "im",
-        ariaDisabled: String = "false",
+        ariaDisabled: String? = "false",
         peerId: String = "UTESTER01",
         peerVisible: Boolean = true,
         initialDraft: String = "",
@@ -267,7 +309,7 @@ class PlaywrightSlackUiMessageSenderTest {
     private fun fixtureHtml(
         conversationId: String,
         conversationKind: String,
-        ariaDisabled: String,
+        ariaDisabled: String?,
         peerId: String,
         peerVisible: Boolean,
         initialDraft: String,
@@ -278,6 +320,7 @@ class PlaywrightSlackUiMessageSenderTest {
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
+        val ariaDisabledAttribute = ariaDisabled?.let { " aria-disabled=\"$it\"" }.orEmpty()
         val composer = """
             <div role="group" aria-label="Slack composer">
               <div data-buttons="true">
@@ -286,7 +329,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 </div>
               </div>
               <div role="toolbar">
-                <button type="button" aria-label="Send" aria-disabled="$ariaDisabled">Send</button>
+                <button type="button" aria-label="Send"$ariaDisabledAttribute>Send</button>
               </div>
             </div>
         """.trimIndent()
