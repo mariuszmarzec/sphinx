@@ -5,6 +5,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -20,7 +21,7 @@ class SphinxDesktopRuntimeManualSendGateTest {
             includeSendSelectors = false,
         )
         try {
-            assertFalse(missingSelectors.sendMessagesSupported)
+            assertFalse(missingSelectors.runtime.sendMessagesSupported)
         } finally {
             missingSelectors.close()
         }
@@ -31,7 +32,7 @@ class SphinxDesktopRuntimeManualSendGateTest {
             includeSendSelectors = true,
         )
         try {
-            assertFalse(missingAllowlist.sendMessagesSupported)
+            assertFalse(missingAllowlist.runtime.sendMessagesSupported)
         } finally {
             missingAllowlist.close()
         }
@@ -42,7 +43,7 @@ class SphinxDesktopRuntimeManualSendGateTest {
             includeSendSelectors = true,
         )
         try {
-            assertFalse(disabledByDefault.sendMessagesSupported)
+            assertFalse(disabledByDefault.runtime.sendMessagesSupported)
         } finally {
             disabledByDefault.close()
         }
@@ -53,7 +54,7 @@ class SphinxDesktopRuntimeManualSendGateTest {
             includeSendSelectors = true,
         )
         try {
-            assertFalse(invalidAllowlist.sendMessagesSupported)
+            assertFalse(invalidAllowlist.runtime.sendMessagesSupported)
         } finally {
             invalidAllowlist.close()
         }
@@ -64,7 +65,7 @@ class SphinxDesktopRuntimeManualSendGateTest {
             includeSendSelectors = true,
         )
         try {
-            assertTrue(explicitConfiguration.sendMessagesSupported)
+            assertTrue(explicitConfiguration.runtime.sendMessagesSupported)
         } finally {
             explicitConfiguration.close()
         }
@@ -133,6 +134,19 @@ class SphinxDesktopRuntimeManualSendGateTest {
             })
         }
         Files.writeString(appDirectory.resolve("sphinx.json"), root.toString())
-        return SphinxDesktopRuntime.create(appDirectory)
+        return RuntimeSession(SphinxDesktopRuntime.create(appDirectory), appDirectory)
+    }
+
+    private data class RuntimeSession(
+        val runtime: SphinxDesktopRuntime,
+        private val appDirectory: Path,
+    ) : AutoCloseable {
+        override fun close() {
+            try {
+                runtime.close()
+            } finally {
+                appDirectory.toFile().deleteRecursively()
+            }
+        }
     }
 }
