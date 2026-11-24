@@ -74,12 +74,17 @@ data class SlackDomSelectors(
         require(sendFields.all { it == null } || sendFields.all { !it.isNullOrBlank() }) {
             "Send composer selectors must be configured as a complete set"
         }
+        val normalizedSendButtonLabels = sendButtonExactLabels.map {
+            it.trim().lowercase().replace(Regex("\\s+"), " ")
+        }
+        val observedSendButtonLabels = setOf("send", "send message", "send now")
         require(
             sendFields.all { it == null } ||
-                (sendButtonExactLabels.isNotEmpty() && sendButtonExactLabels.all(String::isNotBlank) &&
-                    sendButtonExactLabels.distinct().size == sendButtonExactLabels.size),
+                (normalizedSendButtonLabels.isNotEmpty() &&
+                    normalizedSendButtonLabels.all { it in observedSendButtonLabels } &&
+                    normalizedSendButtonLabels.distinct().size == normalizedSendButtonLabels.size),
         ) {
-            "Send button exact labels must be non-blank, unique and configured with the send selectors"
+            "Send button labels must be unique observed send actions (Send, Send message, Send now)"
         }
         require(sendFields.all { it != null } || sendButtonExactLabels.isEmpty()) {
             "Send button labels require the complete send selector set"
