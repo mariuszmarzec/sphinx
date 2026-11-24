@@ -340,7 +340,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     fun `source reports AlreadyOpen without clicking when the global Threads view is already visible`() = runBlocking {
         val temporaryDirectory = Files.createTempDirectory("sphinx-threads-already-open-test")
         val fixture = temporaryDirectory.resolve("threads-already-open.html")
-        val html = navigationTabFixtureHtml()
+        val html = navigationFixtureHtml()
             .replace(
                 "<div id=\"main\"></div>",
                 """
