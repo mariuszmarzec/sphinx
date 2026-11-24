@@ -111,6 +111,22 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `does not click when an ancestor disables the send toolbar`() = runBlocking {
+        val session = session(parentAriaDisabled = "true")
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(command()) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_SEND_CONTROL_DISABLED", error.code)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `a final outbound denial prevents the only send click`() = runBlocking {
         val session = session()
         var authorizationChecks = 0
@@ -226,6 +242,7 @@ class PlaywrightSlackUiMessageSenderTest {
         conversationId: String = "DMOCK123",
         conversationKind: String = "im",
         ariaDisabled: String? = "false",
+        parentAriaDisabled: String? = null,
         peerId: String = "UTESTER01",
         peerVisible: Boolean = true,
         initialDraft: String = "",
@@ -240,6 +257,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 conversationId = conversationId,
                 conversationKind = conversationKind,
                 ariaDisabled = ariaDisabled,
+                parentAriaDisabled = parentAriaDisabled,
                 peerId = peerId,
                 peerVisible = peerVisible,
                 initialDraft = initialDraft,
@@ -310,6 +328,7 @@ class PlaywrightSlackUiMessageSenderTest {
         conversationId: String,
         conversationKind: String,
         ariaDisabled: String?,
+        parentAriaDisabled: String?,
         peerId: String,
         peerVisible: Boolean,
         initialDraft: String,
@@ -321,8 +340,9 @@ class PlaywrightSlackUiMessageSenderTest {
             .replace("<", "&lt;")
             .replace(">", "&gt;")
         val ariaDisabledAttribute = ariaDisabled?.let { " aria-disabled=\"$it\"" }.orEmpty()
+        val parentAriaDisabledAttribute = parentAriaDisabled?.let { " aria-disabled=\"$it\"" }.orEmpty()
         val composer = """
-            <div role="group" aria-label="Slack composer">
+            <div role="group" aria-label="Slack composer"$parentAriaDisabledAttribute>
               <div data-buttons="true">
                 <div data-qa="message_input" data-channel-id="$conversationId" data-message-input="true">
                   <div role="textbox" contenteditable="true">$draft</div>
