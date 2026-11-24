@@ -15,6 +15,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 
 class PlaywrightSlackUiMessageSenderTest {
@@ -146,6 +147,12 @@ class PlaywrightSlackUiMessageSenderTest {
             val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
             assertEquals("NO_MATCH", denied.reason)
             assertEquals(1, authorizationChecks)
+
+            val snapshotsAfterDeniedSend = session.source.readSnapshotsNow()
+            assertFalse(
+                snapshotsAfterDeniedSend.any { it.text == command().body },
+                "A final outbound denial must not create a Slack message",
+            )
         } finally {
             session.close()
         }
