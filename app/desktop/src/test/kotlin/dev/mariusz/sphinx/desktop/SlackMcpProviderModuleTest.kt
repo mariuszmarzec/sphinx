@@ -274,7 +274,7 @@ class SlackMcpProviderModuleTest {
 
     @Test
     fun `provider remains degraded when Slack connector is not configured`() = runBlocking {
-        val module = SlackMcpProviderModule { null }
+        val module = SlackMcpProviderModule(connectorProvider = { null })
         val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
         registry.start()
         assertEquals("FAILED", registry.diagnostics().single().state.name)
