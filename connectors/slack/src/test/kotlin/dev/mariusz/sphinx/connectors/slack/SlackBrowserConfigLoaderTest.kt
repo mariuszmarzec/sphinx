@@ -62,6 +62,15 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `unobserved destructive labels cannot be configured as the send control`() {
+        val selectors = loadSettings(null, includeSendSelectors = true).browser.selectors.copy(
+            sendButtonExactLabels = listOf("Delete"),
+        )
+
+        assertFailsWith<IllegalArgumentException> { selectors.validate() }
+    }
+
+    @Test
     fun `attachment ID selector is loaded from the Slack DOM profile`() {
         val settings = loadSettings(null)
         assertEquals("[data-file-id]", settings.browser.selectors.attachmentSelector)
