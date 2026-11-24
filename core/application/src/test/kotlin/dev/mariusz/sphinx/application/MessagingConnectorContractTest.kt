@@ -111,7 +111,9 @@ class MessagingConnectorContractTest {
             OutboundAllowlistConfig(listOf("fake-provider://tenant-1/user/U-1")),
         ),
         outboundAuditRecorder = auditRecorder,
-        outboundDenialNotifier = OutboundDenialNotifier.NoOp,
+        outboundDenialNotifier = OutboundDenialNotifier {
+            error("Denial notifications must not run while an allowed-audit write fails")
+        },
     ) {
         override suspend fun send(command: SendMessageCommand): ConnectorResult<dev.mariusz.sphinx.domain.SentMessage> {
             providerInvocations()

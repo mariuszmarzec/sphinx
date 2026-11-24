@@ -122,20 +122,29 @@ class GuardedMessageSenderTest {
     }
 
     @Test
-    fun auditFailureDoesNotAllowDenialToProceed() = runBlocking {
+    fun auditFailureSurfacesUnavailableAndNeverAllowsDeniedSendToProceed() = runBlocking {
         val policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing())
+        var providerInvocations = 0
         val delegate = FakeMessageSender { _ ->
-            fail("Provider must not be invoked on denial")
+            providerInvocations++
+            ConnectorResult.Success(makeSentMessage("MUST-NOT-SEND"))
         }
         val recorder = OutboundAuditRecorder { _ ->
             throw RuntimeException("audit storage down")
         }
-        val guard = GuardedMessageSender(delegate, policy, auditRecorder = recorder, denialNotifier = testDenialNotifier)
+        val guard = GuardedMessageSender(
+            delegate,
+            policy,
+            auditRecorder = recorder,
+            denialNotifier = testDenialNotifier,
+        )
 
-        val result = guard.sendMessage(sendCmd())
+        val error = assertFailsWith<OutboundAuditUnavailableException> {
+            guard.sendMessage(sendCmd())
+        }
 
-        assertTrue(result is ConnectorResult.Failure) { "Denial stands despite audit failure" }
-        assertTrue(result.error is ConnectorError.OutboundDenied)
+        assertEquals(OutboundOutcome.DENIED, error.outcome)
+        assertEquals(0, providerInvocations, "Provider send must never be invoked when denial audit fails")
     }
 
     @Test

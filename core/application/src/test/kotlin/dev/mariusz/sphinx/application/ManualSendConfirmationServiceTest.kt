@@ -59,6 +59,28 @@ class ManualSendConfirmationServiceTest {
     }
 
     @Test
+    fun `proposal channel address and fallback label use raw identifier values`() = runBlocking {
+        val service = service(sender = MessageSender {
+            error("Preparing a proposal must never invoke the provider")
+        })
+
+        val proposal = service.prepare(
+            SendMessageCommand(
+                destination = MessagingDestination.Channel(
+                    workspace,
+                    ConversationId("C-ROOM"),
+                ),
+                body = "Channel proposal",
+                requestId = "request-channel-1",
+            ),
+        )
+
+        assertEquals("Channel C-ROOM", proposal.destinationLabel)
+        assertEquals("slack://T-TEST/channel/C-ROOM", proposal.destinationAddress)
+        assertEquals(1, service.pendingProposals().size)
+    }
+
+    @Test
     fun `confirmation is single use even after successful provider send`() = runBlocking {
         var sends = 0
         val service = service(sender = MessageSender {
