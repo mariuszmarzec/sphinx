@@ -104,7 +104,7 @@ class SlackMessagingConnectorSendTest {
         val records = mutableListOf<OutboundAuditRecord>()
         val notifications = mutableListOf<OutboundAuditRecord>()
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("^slack://T-TEST/user/U-TESTER\\$")),
+            OutboundAllowlistConfig(listOf("^slack://T-TEST/user/U-TESTER\$")),
         )
         val source = FakeSendSource(
             beforeAuthorization = {
