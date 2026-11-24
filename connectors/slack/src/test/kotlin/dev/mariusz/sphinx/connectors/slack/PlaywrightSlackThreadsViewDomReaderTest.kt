@@ -68,7 +68,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 val page = browser.newPage()
                 page.setContent(
                     """
-                        <div role="group" aria-label="Threads"></div>
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
                         <div role="list">
                           <div role="listitem" data-qa="virtual-list-item">
                             <a href="/archives/C1234567/p1794935736924989">
@@ -121,7 +121,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 val page = browser.newPage()
                 page.setContent(
                     """
-                        <div role="group" aria-label="Threads"></div>
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
                         <div role="list">
                           <div role="listitem" data-qa="virtual-list-item">
                             <a href="/archives/C1234567/p1794935736924989">
@@ -345,7 +345,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 "<div id=\"main\"></div>",
                 """
                 <div id="main">
-                  <div role="group" aria-label="Threads"></div>
+                  <div role="group" aria-label="Threads"><h1>Threads</h1></div>
                   <div role="list">
                     <div role="listitem" data-qa="virtual-list-item">
                       <a href="/archives/C1234567/p1794935736924989">
@@ -599,7 +599,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
               document.querySelector("[role='treeitem'][aria-label='Threads']").addEventListener("click", function () {
                 ${if (showThreadsView) """
                 document.querySelector("#main").innerHTML =
-                  '<div role="group" aria-label="Threads"></div>' +
+                  '<div role="group" aria-label="Threads"><h1>Threads</h1></div>' +
                   '<div role="list"><div role="listitem" data-qa="virtual-list-item">' +
                   '<a href="/archives/C1234567/p1794935736924989">' +
                   '<span data-channel-id="C1234567">#general</span></a></div></div>';
