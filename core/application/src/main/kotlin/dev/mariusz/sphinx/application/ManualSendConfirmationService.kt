@@ -178,12 +178,12 @@ private fun MessagingDestination.toCanonicalAddress(): String {
     val provider = workspace.provider.id.value
     val workspaceId = workspace.id.value
     return when (this) {
-        is MessagingDestination.User -> "$provider://$workspaceId/user/$userId"
-        is MessagingDestination.Channel -> "$provider://$workspaceId/channel/$conversationId"
+        is MessagingDestination.User -> "$provider://$workspaceId/user/${userId.value}"
+        is MessagingDestination.Channel -> "$provider://$workspaceId/channel/${conversationId.value}"
     }
 }
 
 private fun MessagingDestination.toSafeDisplayLabel(): String = when (this) {
-    is MessagingDestination.User -> displayName?.takeIf(String::isNotBlank) ?: "User $userId"
-    is MessagingDestination.Channel -> displayName?.takeIf(String::isNotBlank) ?: "Channel $conversationId"
+    is MessagingDestination.User -> displayName?.takeIf(String::isNotBlank) ?: "User ${userId.value}"
+    is MessagingDestination.Channel -> displayName?.takeIf(String::isNotBlank) ?: "Channel ${conversationId.value}"
 }
