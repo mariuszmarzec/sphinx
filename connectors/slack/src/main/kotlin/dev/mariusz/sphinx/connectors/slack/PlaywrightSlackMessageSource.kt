@@ -527,8 +527,13 @@ class PlaywrightSlackMessageSource(
                         return@withContext sendFailure("SLACK_COMPOSER_BODY_MISMATCH")
                     }
 
-                    fun abortBeforeClick(code: String): ConnectorResult.Failure {
-                        clearExactDraft(editor, command.body)
+                    fun abortBeforeClick(
+                        code: String,
+                        editorWhoseExactDraftMayBeCleared: Locator? = null,
+                    ): ConnectorResult.Failure {
+                        editorWhoseExactDraftMayBeCleared?.let {
+                            clearExactDraft(it, command.body)
+                        }
                         return sendFailure(code)
                     }
 
@@ -554,9 +559,9 @@ class PlaywrightSlackMessageSource(
                     }
 
                     val sendButton = uniqueSendButton(recheckedRoot)
-                        ?: return@withContext abortBeforeClick("SLACK_SEND_CONTROL_NOT_UNIQUE")
+                        ?: return@withContext abortBeforeClick("SLACK_SEND_CONTROL_NOT_UNIQUE", recheckedEditor)
                     if (!isSendButtonReady(sendButton)) {
-                        return@withContext abortBeforeClick("SLACK_SEND_CONTROL_DISABLED")
+                        return@withContext abortBeforeClick("SLACK_SEND_CONTROL_DISABLED", recheckedEditor)
                     }
 
                     // Final destination/body/button check immediately before the
@@ -581,7 +586,12 @@ class PlaywrightSlackMessageSource(
                     // all UI/destination validation, immediately before the send side effect.
                     val finalAuthorizationError = authorizeImmediatelyBeforeClick()
                     if (finalAuthorizationError != null) {
-                        clearExactDraft(recheckedEditor, command.body)
+                        clearDraftIfStillTarget(
+                            page = activePage,
+                            command = command,
+                            expectedWorkspaceId = expectedWorkspaceId,
+                            target = target,
+                        )
                         return@withContext ConnectorResult.Failure(finalAuthorizationError)
                     }
 
@@ -595,24 +605,20 @@ class PlaywrightSlackMessageSource(
                         currentPageUrl = if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
                     )
                     if (postAuthorizationTarget != target) {
-                        clearExactDraft(recheckedEditor, command.body)
                         return@withContext sendFailure("SLACK_DESTINATION_CHANGED")
                     }
                     val postAuthorizationRoot = uniqueVisibleComposerRoot(activePage)
                     if (postAuthorizationRoot == null) {
-                        clearExactDraft(recheckedEditor, command.body)
                         return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
                     }
                     val postAuthorizationComposer = uniqueComposer(postAuthorizationRoot, target.conversationId)
                     if (postAuthorizationComposer == null) {
-                        clearExactDraft(recheckedEditor, command.body)
                         return@withContext sendFailure("SLACK_COMPOSER_DESTINATION_MISMATCH")
                     }
                     val postAuthorizationEditor = uniqueComposerEditor(postAuthorizationComposer)
                     if (postAuthorizationEditor == null ||
                         readEditorValue(postAuthorizationEditor) != command.body
                     ) {
-                        clearExactDraft(recheckedEditor, command.body)
                         return@withContext sendFailure("SLACK_COMPOSER_BODY_MISMATCH")
                     }
                     val postAuthorizationButton = uniqueSendButton(postAuthorizationRoot)
@@ -706,12 +712,21 @@ class PlaywrightSlackMessageSource(
 
         val conversationId = currentConversationIdForSend(page, expectedWorkspaceId, currentPageUrl)
             ?: return null
-        val rowSelector = config.selectors.conversationItems +
-            "[" + config.selectors.conversationIdAttribute + "='" + conversationId + "']"
-        val rows = page.locator(rowSelector)
-        if (rows.count() != 1) return null
-        val row = rows.first()
-        if (!runCatching { row.isVisible }.getOrDefault(false)) return null
+        // Compare the captured stable ID as an attribute value instead of interpolating
+        // it into a CSS selector. The route parser already validates the ID format; this
+        // also keeps the DOM query independent from selector escaping rules.
+        val navigationRows = page.locator(config.selectors.conversationItems)
+        val matchingRows = buildList {
+            for (index in 0 until navigationRows.count()) {
+                val row = navigationRows.nth(index)
+                if (row.getAttribute(config.selectors.conversationIdAttribute) == conversationId &&
+                    runCatching { row.isVisible }.getOrDefault(false)
+                ) {
+                    add(row)
+                }
+            }
+        }
+        val row = matchingRows.singleOrNull() ?: return null
         val kindText = row.getAttribute(config.selectors.conversationKindAttribute) ?: return null
         val kind = runCatching { parseConversationKind(kindText) }.getOrNull() ?: return null
 
@@ -813,6 +828,24 @@ class PlaywrightSlackMessageSource(
         val editors = composer.locator(selector)
         if (editors.count() != 1) return null
         return editors.first().takeIf { runCatching { it.isVisible }.getOrDefault(false) }
+    }
+
+    private fun clearDraftIfStillTarget(
+        page: Page,
+        command: SendMessageCommand,
+        expectedWorkspaceId: String,
+        target: SendTarget,
+    ): Boolean {
+        val currentUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
+        if (resolveSendTarget(page, command, expectedWorkspaceId, currentUrl) != target) return false
+        val root = uniqueVisibleComposerRoot(page) ?: return false
+        val composer = uniqueComposer(root, target.conversationId) ?: return false
+        val editor = uniqueComposerEditor(composer) ?: return false
+        if (readEditorValue(editor) != command.body) return false
+        return runCatching {
+            editor.fill("")
+            true
+        }.getOrDefault(false)
     }
 
     private fun clearExactDraft(editor: Locator, expectedBody: String) {
