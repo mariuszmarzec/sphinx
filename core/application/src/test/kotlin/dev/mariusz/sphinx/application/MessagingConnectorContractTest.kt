@@ -111,7 +111,7 @@ class MessagingConnectorContractTest {
             OutboundAllowlistConfig(listOf("fake-provider://tenant-1/user/U-1")),
         ),
         outboundAuditRecorder = auditRecorder,
-        outboundDenialNotifier = OutboundDenialNotifier.NoOp,
+        outboundDenialNotifier = OutboundDenialNotifier { },
     ) {
         override suspend fun send(command: SendMessageCommand): ConnectorResult<dev.mariusz.sphinx.domain.SentMessage> {
             providerInvocations()
