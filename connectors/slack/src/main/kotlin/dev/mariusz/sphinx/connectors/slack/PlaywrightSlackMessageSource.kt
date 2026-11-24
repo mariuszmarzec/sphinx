@@ -886,9 +886,24 @@ class PlaywrightSlackMessageSource(
     }
 
     private fun isSendButtonReady(button: Locator): Boolean = runCatching {
+        val noDisabledAriaAncestor = button.evaluate(
+            """
+                element => {
+                  let current = element;
+                  while (current) {
+                    if ((current.getAttribute('aria-disabled') || '').toLowerCase() === 'true') {
+                      return false;
+                    }
+                    current = current.parentElement;
+                  }
+                  return true;
+                }
+            """.trimIndent(),
+        ) as? Boolean == true
         button.isVisible &&
             button.isEnabled &&
-            button.getAttribute("aria-disabled")?.equals("false", ignoreCase = true) == true
+            button.getAttribute("aria-disabled")?.equals("false", ignoreCase = true) == true &&
+            noDisabledAriaAncestor
     }.getOrDefault(false)
 
     private fun visibleMessageIds(page: Page, conversationId: String): Set<String>? {
