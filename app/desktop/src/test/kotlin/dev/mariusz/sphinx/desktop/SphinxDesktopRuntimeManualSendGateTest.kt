@@ -75,7 +75,7 @@ class SphinxDesktopRuntimeManualSendGateTest {
         sendEnabled: Boolean,
         allowlist: List<String>,
         includeSendSelectors: Boolean,
-    ): SphinxDesktopRuntime {
+    ): RuntimeSession {
         val appDirectory = Files.createTempDirectory("sphinx-manual-send-gate")
         val profileDirectory = appDirectory.resolve("slack-profile")
         val root = buildJsonObject {
