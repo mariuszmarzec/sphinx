@@ -77,7 +77,7 @@ class ManualSendConfirmationServiceTest {
 
         assertEquals("Channel C-ROOM", proposal.destinationLabel)
         assertEquals("slack://T-TEST/channel/C-ROOM", proposal.destinationAddress)
-        assertEquals(0, service.pendingProposals().size - 1)
+        assertEquals(1, service.pendingProposals().size)
     }
 
     @Test
