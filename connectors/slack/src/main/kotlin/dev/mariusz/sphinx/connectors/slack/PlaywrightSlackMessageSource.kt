@@ -582,22 +582,7 @@ class PlaywrightSlackMessageSource(
                         return@withContext abortBeforeClick("SLACK_SEND_CONTROL_DISABLED", recheckedEditor)
                     }
 
-                    // The shared outbound allowlist is checked again only after
-                    // all UI/destination validation, immediately before the send side effect.
-                    val finalAuthorizationError = authorizeImmediatelyBeforeClick()
-                    if (finalAuthorizationError != null) {
-                        clearDraftIfStillTarget(
-                            page = activePage,
-                            command = command,
-                            expectedWorkspaceId = expectedWorkspaceId,
-                            target = target,
-                        )
-                        return@withContext ConnectorResult.Failure(finalAuthorizationError)
-                    }
-
-                    // The authorization callback may suspend for durable audit. Re-read
-                    // UI context after it returns, so an operator changing conversations
-                    // during that write cannot turn the earlier composer into a stale target.
+                    // Revalidate the active UI after the potentially suspending pre-click audit.
                     val postAuthorizationTarget = resolveSendTarget(
                         page = activePage,
                         command = command,
@@ -625,6 +610,20 @@ class PlaywrightSlackMessageSource(
                     if (postAuthorizationButton == null || !isSendButtonReady(postAuthorizationButton)) {
                         clearExactDraft(postAuthorizationEditor, command.body)
                         return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
+                    }
+
+                    // Final outbound policy check after every UI read, immediately before
+                    // the single click. ALLOW returns without suspending; DENY is audited and
+                    // notified, and the draft is cleared only after revalidating the same target.
+                    val finalAuthorizationError = authorizeImmediatelyBeforeClick()
+                    if (finalAuthorizationError != null) {
+                        clearDraftIfStillTarget(
+                            page = activePage,
+                            command = command,
+                            expectedWorkspaceId = expectedWorkspaceId,
+                            target = target,
+                        )
+                        return@withContext ConnectorResult.Failure(finalAuthorizationError)
                     }
 
                     // A click exception can happen after the browser dispatched the
