@@ -516,6 +516,16 @@ class PlaywrightSlackMessageSource(
                         return@withContext sendFailure("SLACK_COMPOSER_NOT_EMPTY")
                     }
 
+                    // Check the send control before touching the editor. A disabled
+                    // toolbar (including aria-disabled on any ancestor) means this
+                    // composer is not currently sendable; do not create a draft and
+                    // then misreport an editor-fill failure.
+                    val initialSendButton = uniqueSendButton(composerRoot)
+                        ?: return@withContext sendFailure("SLACK_SEND_CONTROL_NOT_UNIQUE")
+                    if (!isSendButtonReady(initialSendButton)) {
+                        return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
+                    }
+
                     try {
                         editor.fill(command.body)
                     } catch (_: Exception) {
