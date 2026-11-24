@@ -41,8 +41,9 @@ import kotlinx.serialization.json.put
 import java.time.Instant
 
 /**
- * Registers the Slack read-only MCP surface. The connector is supplied by the desktop runtime so
- * MCP reads share the exact same Playwright source/profile lock as the background watcher.
+ * Registers Slack MCP tools. Refreshing reads and proposal preparation share the exact same
+ * Playwright source/profile lock as the background watcher and may navigate the browser under
+ * the explicit read-state safety gate; the currently open Threads-view reader is passive.
  */
 class SlackMcpProviderModule(
     private val connectorProvider: () -> SlackMessagingConnector?,
@@ -74,17 +75,17 @@ class SlackMcpProviderModule(
         server.addTool(
             name = RECENT_MESSAGES_TOOL,
             title = "Recent messages addressed to the operator",
-            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. This tool never creates tasks or sends messages.",
+            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. This tool never creates tasks or sends messages. Its default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
             inputSchema = recentMessagesSchema(),
-            toolAnnotations = READ_ONLY_ANNOTATIONS,
+            toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callRecentMessages(connector, request) }
 
         server.addTool(
             name = CONVERSATION_HISTORY_TOOL,
             title = "Conversation history",
-            description = "Read a bounded page of provider-neutral messages and available thread context for one Slack conversation. This tool never sends or modifies messages.",
+            description = "Read a bounded page of provider-neutral messages and available thread context for one Slack conversation. This tool never sends or edits message content. Its default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
             inputSchema = conversationHistorySchema(),
-            toolAnnotations = READ_ONLY_ANNOTATIONS,
+            toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callConversationHistory(connector, request) }
 
         server.addTool(
@@ -100,25 +101,25 @@ class SlackMcpProviderModule(
             title = "Navigate to Slack global Threads view",
             description = "Explicitly navigate to the global Threads destination. Candidate labels are inspected only inside the app-shell tablist or workspace sidebar tree. A browser click may affect Slack read state, so navigation is blocked unless slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true is set after manually enabling the Slack preference; that preference is not a guarantee. Exact unique labels may be clicked; partial matches are not clicked.",
             inputSchema = globalThreadsViewSchema(),
-            toolAnnotations = NAVIGATION_ANNOTATIONS,
+            toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callNavigateGlobalThreadsView(connector, request) }
 
         manualSendConfirmationServiceProvider()?.let { confirmationService ->
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
                 title = "Prepare a Slack message for operator review",
-                description = "Create a short-lived proposal showing the exact recipient, canonical destination and exact message body in the Sphinx desktop review panel. This does not send, schedule or confirm a message. Only the desktop operator UI can confirm or cancel the proposal; no MCP confirmation action exists.",
+                description = "Create a short-lived proposal showing the exact recipient, canonical destination and exact message body in the Sphinx desktop review panel. This does not send, schedule or confirm a message. Only the desktop operator UI can confirm or cancel the proposal; no MCP confirmation action exists. Destination resolution refreshes Slack through the browser and may navigate between conversations, which can affect read state; the same explicit READ-state and leave-unseen preference gate applies, and Slack's preference is best-effort.",
                 inputSchema = prepareManualSendSchema(),
-                toolAnnotations = PREPARE_MANUAL_SEND_ANNOTATIONS,
+                toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(connector, confirmationService, request) }
         }
 
         server.addTool(
             name = RESOLVE_DESTINATION_TOOL,
             title = "Resolve a Slack recipient or channel",
-            description = "Resolve a workspace-scoped name or exact provider ID to zero, one or multiple candidate destinations. Ambiguous matches are returned as candidates and are never selected automatically.",
+            description = "Resolve a workspace-scoped name or exact provider ID to zero, one or multiple candidate destinations. Ambiguous matches are returned as candidates and are never selected automatically. The default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
             inputSchema = resolveDestinationSchema(),
-            toolAnnotations = READ_ONLY_ANNOTATIONS,
+            toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(connector, request) }
     }
 
@@ -587,7 +588,7 @@ class SlackMcpProviderModule(
             put("unreadOnly", booleanSchema("Require unread messages; only works when provider exposes validated unread state", false))
             put("conversationId", stringSchema("Optional exact conversation ID filter"))
             put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Optional conversation kind filter"))
-            put("refresh", booleanSchema("Refresh the Slack UI before reading; defaults to true", true))
+            put("refresh", booleanSchema("Refresh Slack through the browser before reading; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable.", true))
         },
     )
 
@@ -601,7 +602,7 @@ class SlackMcpProviderModule(
             put("limit", integerSchema("Page size from 1 to 100", 1, 100, 50))
             put("cursor", stringSchema("Opaque cursor returned by the previous page"))
             put("direction", enumSchema(PageDirection.entries.map { it.name }, "OLDER or NEWER"))
-            put("refresh", booleanSchema("Refresh the Slack UI before reading; defaults to true"))
+            put("refresh", booleanSchema("Refresh Slack through the browser before reading; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable."))
             put("includeThreadContext", booleanSchema("Include normalized thread replies; defaults to true", true))
         },
         required = listOf("conversationId", "conversationKind"),
@@ -633,7 +634,7 @@ class SlackMcpProviderModule(
             put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER or CHANNEL"))
             put("query", stringSchema("Exact provider ID or display-name search"))
             put("limit", integerSchema("Maximum candidates to return from 1 to 100", 1, 100, 20))
-            put("refresh", booleanSchema("Refresh the Slack UI before resolving; defaults to true"))
+            put("refresh", booleanSchema("Refresh Slack through the browser before resolving; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable."))
         },
         required = listOf("destinationKind", "query"),
     )
@@ -691,19 +692,12 @@ class SlackMcpProviderModule(
             openWorldHint = true,
         )
 
-        // A browser click may mark previously unseen Threads as read; advertise the state risk.
-        val NAVIGATION_ANNOTATIONS = ToolAnnotations(
+        // These tools may navigate the active Slack browser during a refresh. Even though
+        // navigation is gated, Slack's leave-unseen preference is only best-effort.
+        val LIVE_SCAN_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = false,
             destructiveHint = true,
             idempotentHint = false,
-            openWorldHint = true,
-        )
-
-        // Creates an in-memory review proposal but performs no provider side effect.
-        val PREPARE_MANUAL_SEND_ANNOTATIONS = ToolAnnotations(
-            readOnlyHint = false,
-            destructiveHint = false,
-            idempotentHint = true,
             openWorldHint = true,
         )
     }

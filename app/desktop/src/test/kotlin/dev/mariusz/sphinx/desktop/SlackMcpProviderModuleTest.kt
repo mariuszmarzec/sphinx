@@ -125,20 +125,32 @@ class SlackMcpProviderModuleTest {
                     ),
                     tools.map { it.name }.toSet(),
                 )
-                tools.filter {
-                    it.name.startsWith("sphinx_") &&
-                        it.name != "sphinx_providers_health" &&
-                        it.name != "sphinx_navigate_threads_view" &&
-                        it.name != "sphinx_prepare_manual_send"
-                }.forEach { assertEquals(true, it.annotations?.readOnlyHint) }
+                val liveScanToolNames = setOf(
+                    "sphinx_recent_messages",
+                    "sphinx_conversation_history",
+                    "sphinx_resolve_destination",
+                )
+                tools.filter { it.name in liveScanToolNames }.forEach { tool ->
+                    assertEquals(false, tool.annotations?.readOnlyHint, tool.name)
+                    assertEquals(true, tool.annotations?.destructiveHint, tool.name)
+                    assertEquals(false, tool.annotations?.idempotentHint, tool.name)
+                }
+                val passiveThreadsTool = tools.single { it.name == "sphinx_threads_view" }
+                assertEquals(true, passiveThreadsTool.annotations?.readOnlyHint)
+                assertEquals(false, passiveThreadsTool.annotations?.destructiveHint)
+                assertEquals(true, passiveThreadsTool.annotations?.idempotentHint)
+
                 val navigationTool = tools.single { it.name == "sphinx_navigate_threads_view" }
                 assertEquals(false, navigationTool.annotations?.readOnlyHint)
                 assertEquals(true, navigationTool.annotations?.destructiveHint)
                 assertEquals(false, navigationTool.annotations?.idempotentHint)
+
+                // Preparing a proposal also refreshes Slack's browser-backed destination
+                // list, so its tool metadata must disclose the same possible UI-state risk.
                 val prepareTool = tools.single { it.name == "sphinx_prepare_manual_send" }
                 assertEquals(false, prepareTool.annotations?.readOnlyHint)
-                assertEquals(false, prepareTool.annotations?.destructiveHint)
-                assertEquals(true, prepareTool.annotations?.idempotentHint)
+                assertEquals(true, prepareTool.annotations?.destructiveHint)
+                assertEquals(false, prepareTool.annotations?.idempotentHint)
 
                 val recent = client.callTool(
                     name = "sphinx_recent_messages",
