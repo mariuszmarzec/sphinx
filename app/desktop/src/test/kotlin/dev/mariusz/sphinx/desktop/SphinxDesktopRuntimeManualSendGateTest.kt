@@ -36,6 +36,28 @@ class SphinxDesktopRuntimeManualSendGateTest {
             missingAllowlist.close()
         }
 
+        val disabledByDefault = runtime(
+            sendEnabled = false,
+            allowlist = listOf(validRule),
+            includeSendSelectors = true,
+        )
+        try {
+            assertFalse(disabledByDefault.sendMessagesSupported)
+        } finally {
+            disabledByDefault.close()
+        }
+
+        val invalidAllowlist = runtime(
+            sendEnabled = true,
+            allowlist = listOf("["),
+            includeSendSelectors = true,
+        )
+        try {
+            assertFalse(invalidAllowlist.sendMessagesSupported)
+        } finally {
+            invalidAllowlist.close()
+        }
+
         val explicitConfiguration = runtime(
             sendEnabled = true,
             allowlist = listOf(validRule),
