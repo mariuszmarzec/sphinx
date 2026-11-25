@@ -6,7 +6,25 @@ import dev.mariusz.sphinx.application.IntakeLogRecord
 import dev.mariusz.sphinx.application.SlackEventTaskProcessor
 import dev.mariusz.sphinx.application.SlackIntakeOutcome
 import dev.mariusz.sphinx.application.SlackIntakeResult
+import dev.mariusz.sphinx.automation.AutomationDecision
+import dev.mariusz.sphinx.automation.AutomationService
+import dev.mariusz.sphinx.automation.AutomationType
+import dev.mariusz.sphinx.automation.DenialReason as AutomationDenialReason
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
+import dev.mariusz.sphinx.security.DenialReason
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.OutboundAuditRecord
+import dev.mariusz.sphinx.security.OutboundOperationType
+import dev.mariusz.sphinx.security.OutboundOutcome
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -21,6 +39,11 @@ class SlackIntakeService(
     private val inboxRepository: InboxRepository,
     private val taskProcessor: SlackEventTaskProcessor,
     private val eventLogger: IntakeEventLogger,
+    private val automationService: AutomationService? = null,
+    private val auditRecorder: OutboundAuditRecorder? = null,
+    private val denialNotifier: OutboundDenialNotifier? = null,
+    private val workspaceReference: WorkspaceReference,
+    private val scope: CoroutineScope,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val policy = SlackIntakePolicy(settings)
@@ -86,6 +109,25 @@ class SlackIntakeService(
         }
         if (logFailure != null) {
             result = result.copy(reason = listOfNotNull(result.reason, logFailure, "Original message is retained in the local Inbox database.").joinToString("; "))
+        }
+
+        // If Manul created a reply task, evaluate automation guardrails for automatic reply
+        if (result.replyTaskId != null && automationService != null) {
+            val destination = buildDestination(message)
+            val automationDecision = automationService.evaluate(
+                type = AutomationType.AUTOMATIC_REPLY,
+                destination = destination,
+                conversationId = message.conversationId,
+                messageBody = message.text,
+                triggerRuleId = "slack-trigger-${trigger.name}",
+                triggerRuleVersion = "1",
+            )
+            if (automationDecision is AutomationDecision.Denied) {
+                // Log denial and create audit record
+                recordAutomationDenial(automationDecision, destination, message, eventId)
+                // Note: Task processor still ran and created the Todo task; the actual send
+                // will be gated by GuardedMessageSender when the reply is attempted.
+            }
         }
 
         val resultJson = buildJsonObject {
@@ -183,5 +225,86 @@ class SlackIntakeService(
                 }
             }))
         })
+    }
+
+    private fun buildDestination(message: SlackMessageSnapshot): MessagingDestination {
+        return when (message.conversationKind) {
+            ConversationKind.DIRECT_MESSAGE,
+            ConversationKind.GROUP_DIRECT_MESSAGE ->
+                MessagingDestination.User(
+                    workspace = workspaceReference,
+                    userId = dev.mariusz.sphinx.domain.UserId(message.senderId),
+                    displayName = message.senderDisplayName,
+                )
+            ConversationKind.PUBLIC_CHANNEL,
+            ConversationKind.PRIVATE_CHANNEL ->
+                MessagingDestination.Channel(
+                    workspace = workspaceReference,
+                    conversationId = dev.mariusz.sphinx.domain.ConversationId(message.conversationId),
+                    displayName = message.conversationName,
+                )
+            else -> throw IllegalStateException("Unknown conversation kind: ${message.conversationKind}")
+        }
+    }
+
+    private fun recordAutomationDenial(
+        decision: AutomationDecision.Denied,
+        destination: MessagingDestination,
+        message: SlackMessageSnapshot,
+        eventId: String,
+    ) {
+        val auditRecorder = this.auditRecorder ?: return
+        val denialNotifier = this.denialNotifier ?: return
+
+        val operationType = OutboundOperationType.AUTOMATIC_REPLY
+
+        val record = OutboundAuditRecord(
+            occurredAt = clock.instant(),
+            correlationId = eventId,
+            provider = "slack",
+            workspaceId = workspaceReference.id.value,
+            destinationKind = when (destination) {
+                is MessagingDestination.User -> "user"
+                is MessagingDestination.Channel -> "channel"
+                else -> throw IllegalStateException("Unknown destination type: $destination")
+            },
+            destinationId = when (destination) {
+                is MessagingDestination.User -> destination.userId.value
+                is MessagingDestination.Channel -> destination.conversationId.value
+                else -> throw IllegalStateException("Unknown destination type: $destination")
+            },
+            operationType = operationType,
+            policyVersion = 0, // Automation doesn't have a policy version like allowlist
+            outcome = OutboundOutcome.DENIED,
+            reason = null, // Not an allowlist denial - use security.DenialReason for allowlist failures
+            matchedRuleIndex = null,
+            bodyDigest = computeBodyDigest(message.text),
+            bodyLength = message.text.length,
+            providerMessageId = null,
+            providerPermalink = null,
+            error = decision.reason.code, // Automation denial reason code as string
+            errorRetryable = null, // Retryable status not applicable to automation denials
+        )
+
+        // Fire and forget for audit and notification
+        scope.launch {
+            try {
+                auditRecorder.record(record)
+            } catch (_: Exception) {
+                // Audit failure shouldn't block
+            }
+            try {
+                denialNotifier.notify(record)
+            } catch (_: Exception) {
+                // Notification failure shouldn't block
+            }
+        }
+    }
+
+    private fun computeBodyDigest(body: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val bytes = body.toByteArray(StandardCharsets.UTF_8)
+        val hash = digest.digest(bytes)
+        return hash.joinToString("") { "%02x".format(it) }.substring(0, 16)
     }
 }

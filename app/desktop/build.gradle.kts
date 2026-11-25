@@ -8,6 +8,7 @@ dependencies {
     implementation(project(":core:domain"))
     implementation(project(":core:application"))
     implementation(project(":core:security"))
+    implementation(project(":core:automation"))
     implementation(project(":connectors:slack"))
     implementation(project(":infrastructure:sqlite"))
     implementation(project(":infrastructure:manul"))

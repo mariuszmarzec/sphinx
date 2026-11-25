@@ -10,6 +10,12 @@ import dev.mariusz.sphinx.domain.InboxItem
 import dev.mariusz.sphinx.domain.InboxItemId
 import dev.mariusz.sphinx.domain.InboxStatus
 import dev.mariusz.sphinx.domain.IncomingMessage
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -40,6 +46,11 @@ class SlackIntakeServiceTest {
             inboxRepository = repository,
             taskProcessor = processor,
             eventLogger = logger,
+            automationService = null,
+            auditRecorder = null,
+            denialNotifier = null,
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
         )
 
         val result = service.process(snapshot())
@@ -74,6 +85,11 @@ class SlackIntakeServiceTest {
                 )
             },
             eventLogger = logger,
+            automationService = null,
+            auditRecorder = null,
+            denialNotifier = null,
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
         )
 
         val result = service.process(snapshot())
@@ -99,6 +115,11 @@ class SlackIntakeServiceTest {
                 SlackIntakeResult(SlackIntakeOutcome.TODO_UNAVAILABLE)
             },
             eventLogger = logger,
+            automationService = null,
+            auditRecorder = null,
+            denialNotifier = null,
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
         )
 
         val result = service.process(snapshot())
@@ -120,6 +141,11 @@ class SlackIntakeServiceTest {
                 SlackIntakeResult(SlackIntakeOutcome.IGNORED, reason = "Broadcast only")
             },
             eventLogger = logger,
+            automationService = null,
+            auditRecorder = null,
+            denialNotifier = null,
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
         )
 
         val result = service.process(snapshot(hasHereMention = true, mentionedUserIds = emptySet()))
@@ -185,4 +211,9 @@ class SlackIntakeServiceTest {
             records += record
         }
     }
+
+    private val workspaceRef = WorkspaceReference(
+        provider = ProviderReference(id = ProviderId("slack")),
+        id = WorkspaceId("T-TEST"),
+    )
 }
