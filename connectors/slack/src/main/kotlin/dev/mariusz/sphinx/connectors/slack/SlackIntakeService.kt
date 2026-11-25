@@ -124,7 +124,14 @@ class SlackIntakeService(
             )
             if (automationDecision is AutomationDecision.Denied) {
                 // Log denial and create audit record
-                recordAutomationDenial(automationDecision, destination, message, eventId)
+                recordAutomationDenial(
+                    decision = automationDecision,
+                    destination = destination,
+                    message = message,
+                    eventId = eventId,
+                    triggerRuleId = "slack-trigger-${trigger.name}",
+                    triggerRuleVersion = "1",
+                )
                 // Note: Task processor still ran and created the Todo task; the actual send
                 // will be gated by GuardedMessageSender when the reply is attempted.
             }
@@ -252,6 +259,8 @@ class SlackIntakeService(
         destination: MessagingDestination,
         message: SlackMessageSnapshot,
         eventId: String,
+        triggerRuleId: String,
+        triggerRuleVersion: String,
     ) {
         val auditRecorder = this.auditRecorder ?: return
         val denialNotifier = this.denialNotifier ?: return
@@ -284,6 +293,8 @@ class SlackIntakeService(
             providerPermalink = null,
             error = decision.reason.code, // Automation denial reason code as string
             errorRetryable = null, // Retryable status not applicable to automation denials
+            triggerRuleId = triggerRuleId,
+            triggerRuleVersion = triggerRuleVersion,
         )
 
         // Fire and forget for audit and notification

@@ -269,6 +269,10 @@ data class OutboundAuditRecord(
     val error: String? = null,
     /** Retryability is retained only when the domain error defines it. */
     val errorRetryable: Boolean? = null,
+    /** Trigger/rule that caused this automation (for automated messaging only). */
+    val triggerRuleId: String? = null,
+    /** Version of the trigger/rule that caused this automation. */
+    val triggerRuleVersion: String? = null,
 ) {
     companion object {
         fun build(
