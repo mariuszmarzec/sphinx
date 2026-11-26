@@ -35,6 +35,7 @@ class FakeGuardrailStore(
 ) : GuardrailStore {
     private data class Window(var start: Long, var count: Int)
     private data class Trigger(
+        val eventId: String,
         val messageId: String,
         val authorId: String?,
         val timestamp: Long,
@@ -46,6 +47,7 @@ class FakeGuardrailStore(
     private val conversationWindows = mutableMapOf<String, Window>()
     private val idempotencyHashes = mutableMapOf<String, Long>()
     private val triggers = mutableMapOf<String, Trigger>()
+    private val triggerEventIds = mutableSetOf<String>()
     private val outboundMessages = mutableMapOf<String, Trigger>()
     private val mutex = Mutex()
 
@@ -60,7 +62,7 @@ class FakeGuardrailStore(
             ) {
                 return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.LOOP_DETECTED)
             }
-            if (triggers.containsKey(request.triggerEventId)) {
+            if (request.triggerEventId in triggerEventIds) {
                 return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.LOOP_DETECTED)
             }
 
@@ -90,10 +92,12 @@ class FakeGuardrailStore(
             idempotencyHashes[request.idempotencyHash] = now
             val reservationId = UUID.randomUUID().toString()
             triggers[reservationId] = Trigger(
+                eventId = request.triggerEventId,
                 messageId = request.triggerMessageId,
                 authorId = request.triggerAuthorId,
                 timestamp = now,
             )
+            triggerEventIds += request.triggerEventId
             GuardrailReservationResult.Reserved(reservationId)
         }
 
@@ -122,7 +126,10 @@ class FakeGuardrailStore(
         idempotencyHashes.entries.removeIf { it.value < idempotencyCutoff }
         val expired = triggers.filterValues { it.timestamp < loopCutoff }.keys
         expired.forEach { key ->
-            triggers.remove(key)?.outboundMessageId?.let(outboundMessages::remove)
+            triggers.remove(key)?.let { trigger ->
+                triggerEventIds.remove(trigger.eventId)
+                trigger.outboundMessageId?.let(outboundMessages::remove)
+            }
         }
     }
 

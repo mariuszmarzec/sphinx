@@ -4,6 +4,7 @@ import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.OutboundOperationType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -95,6 +96,8 @@ class AutomationOrchestrator(
 
         val reservation = try {
             guardrailStore.reserve(request)
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             return AutomationDecision.Denied(
                 DenialReason.GUARDRAIL_STATE_CORRUPT,

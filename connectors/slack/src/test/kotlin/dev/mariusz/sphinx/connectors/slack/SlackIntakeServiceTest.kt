@@ -79,6 +79,8 @@ class SlackIntakeServiceTest {
         assertEquals("U-SENDER", payload["message"]?.jsonObject?.get("sender")?.jsonObject?.get("userId")?.jsonPrimitive?.content)
         assertEquals("Please review this change", payload["message"]?.jsonObject?.get("text")?.jsonPrimitive?.content)
         assertEquals("C-TEST", payload["conversation"]?.jsonObject?.get("id")?.jsonPrimitive?.content)
+        assertFalse(payload["automation"]?.jsonObject?.get("automaticRepliesEnabled")?.jsonPrimitive?.content?.toBoolean() ?: true)
+        assertFalse(payload["automation"]?.jsonObject?.get("automaticMessagesEnabled")?.jsonPrimitive?.content?.toBoolean() ?: true)
         assertTrue(payload["message"]?.jsonObject?.get("threadMessages").toString().contains("Thread context"))
         assertTrue(payload["message"]?.jsonObject?.get("attachments").toString().contains("design.png"))
     }
@@ -150,8 +152,6 @@ class SlackIntakeServiceTest {
             },
             eventLogger = logger,
             automationService = null,
-            auditRecorder = null,
-            denialNotifier = null,
             workspaceReference = workspaceRef,
             scope = CoroutineScope(Dispatchers.Default),
         )
