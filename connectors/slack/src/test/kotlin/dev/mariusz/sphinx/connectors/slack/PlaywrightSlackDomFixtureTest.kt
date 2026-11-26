@@ -78,11 +78,14 @@ class PlaywrightSlackDomFixtureTest {
         )
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-session-reconnect-test")
         val scanResults = mutableListOf<Boolean>()
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
+        val diagnosticLogger = SlackDiagnosticLogger { diagnosticEvents += it }
         val firstScanMessages = mutableListOf<SlackMessageSnapshot>()
         val afterReconnectMessages = mutableListOf<SlackMessageSnapshot>()
         val source = PlaywrightSlackMessageSource(
             config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
             onScanSucceeded = { cursorPersisted -> scanResults += cursorPersisted },
+            diagnostics = diagnosticLogger,
         )
 
         try {
@@ -100,6 +103,14 @@ class PlaywrightSlackDomFixtureTest {
         assertTrue(
             afterReconnectMessages.isEmpty(),
             "Reopening the persistent browser profile must not replay messages already covered by the cursor",
+        )
+        assertTrue(
+            diagnosticEvents.any {
+                it.stage == "BROWSER_SESSION_CREATE" &&
+                    it.outcome == "SUCCEEDED" &&
+                    it.reasonCode == "RECONNECTED"
+            },
+            "A browser context recovery must be explicit in the diagnostic trace",
         )
     }
 
