@@ -3,6 +3,9 @@ package dev.mariusz.sphinx.connectors.slack
 import dev.mariusz.sphinx.application.InboxRepository
 import dev.mariusz.sphinx.application.IntakeEventLogger
 import dev.mariusz.sphinx.application.IntakeLogRecord
+import dev.mariusz.sphinx.application.NoOpSlackDiagnosticLogger
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import dev.mariusz.sphinx.application.SlackEventTaskProcessor
 import dev.mariusz.sphinx.application.SlackIntakeOutcome
 import dev.mariusz.sphinx.application.SlackIntakeResult
@@ -38,6 +41,7 @@ class SlackIntakeService(
     private val workspaceReference: WorkspaceReference,
     private val scope: CoroutineScope,
     private val clock: Clock = Clock.systemUTC(),
+    private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
 ) {
     private val policy = SlackIntakePolicy(settings)
     private val mapper = SlackMessageMapper(settings.currentUserId)
@@ -56,10 +60,30 @@ class SlackIntakeService(
     }
 
     suspend fun process(message: SlackMessageSnapshot): SlackIntakeResult? {
-        val trigger = policy.classify(message) ?: return null
         val eventId = stableEventId(message)
+        val traceId = message.traceId ?: eventId
+        val trigger = policy.classify(message)
+        if (trigger == null) {
+            diagnostic(
+                traceId = traceId,
+                stage = "INTAKE_DECISION",
+                outcome = "IGNORED",
+                conversationId = message.conversationId,
+                messageId = message.messageTs,
+                reasonCode = "NO_ELIGIBLE_TRIGGER",
+            )
+            return null
+        }
         val eventJson = buildPayload(eventId, trigger, message).toString()
         val incoming = mapper.map(message)
+        diagnostic(
+            traceId = traceId,
+            stage = "INTAKE_DECISION",
+            outcome = "ACCEPTED",
+            conversationId = message.conversationId,
+            messageId = message.messageTs,
+            reasonCode = trigger.name,
+        )
 
         if (!inboxRepository.addIncomingMessage(incoming)) {
             runCatching {
@@ -72,8 +96,23 @@ class SlackIntakeService(
                     ),
                 )
             }
+            diagnostic(
+                traceId = traceId,
+                stage = "INBOX_PERSISTENCE",
+                outcome = "DUPLICATE",
+                conversationId = message.conversationId,
+                messageId = message.messageTs,
+                reasonCode = "MESSAGE_ALREADY_EXISTS",
+            )
             return null
         }
+        diagnostic(
+            traceId = traceId,
+            stage = "INBOX_PERSISTENCE",
+            outcome = "SUCCEEDED",
+            conversationId = message.conversationId,
+            messageId = message.messageTs,
+        )
 
         // Persist the full message before calling Manul. If the log filesystem
         // is unavailable, the Inbox row remains the durable fallback and the
@@ -92,6 +131,14 @@ class SlackIntakeService(
             logFailure = "Intake log write failed: ${it.message ?: it::class.simpleName}"
         }
 
+        val taskStartedAt = System.nanoTime()
+        diagnostic(
+            traceId = traceId,
+            stage = "TASK_PROCESSOR",
+            outcome = "STARTED",
+            conversationId = message.conversationId,
+            messageId = message.messageTs,
+        )
         var result = try {
             taskProcessor.process(eventJson)
         } catch (error: CancellationException) {
@@ -102,6 +149,15 @@ class SlackIntakeService(
                 reason = error.message ?: error::class.simpleName ?: "Manul execution failed",
             )
         }
+        diagnostic(
+            traceId = traceId,
+            stage = "TASK_PROCESSOR",
+            outcome = result.outcome.name,
+            conversationId = message.conversationId,
+            messageId = message.messageTs,
+            reasonCode = if (result.outcome == SlackIntakeOutcome.TODO_UNAVAILABLE) "PROCESSOR_UNAVAILABLE" else null,
+            durationMillis = ((System.nanoTime() - taskStartedAt).coerceAtLeast(0L)) / 1_000_000L,
+        )
         if (logFailure != null) {
             result = result.copy(reason = listOfNotNull(result.reason, logFailure, "Original message is retained in the local Inbox database.").joinToString("; "))
         }
@@ -196,6 +252,14 @@ class SlackIntakeService(
                 reason = listOfNotNull(result.reason, "Result log write failed: ${it.message ?: it::class.simpleName}").joinToString("; "),
             )
         }
+        diagnostic(
+            traceId = traceId,
+            stage = "INTAKE_COMPLETED",
+            outcome = result.outcome.name,
+            conversationId = message.conversationId,
+            messageId = message.messageTs,
+            reasonCode = if (logFailure != null) "INTAKE_LOG_WRITE_FAILED" else null,
+        )
         return result
     }
 
@@ -269,6 +333,37 @@ class SlackIntakeService(
         is dev.mariusz.sphinx.domain.ConnectorError.AuthenticationRequired -> "AUTHENTICATION_REQUIRED"
         is dev.mariusz.sphinx.domain.ConnectorError.ProviderUnavailable -> "PROVIDER_UNAVAILABLE"
     }
+
+    private fun diagnostic(
+        traceId: String,
+        stage: String,
+        outcome: String,
+        conversationId: String? = null,
+        messageId: String? = null,
+        reasonCode: String? = null,
+        durationMillis: Long? = null,
+    ) {
+        runCatching {
+            diagnostics.record(
+                SlackDiagnosticEvent(
+                    occurredAt = clock.instant(),
+                    traceId = traceId,
+                    component = "SLACK_INTAKE",
+                    stage = stage,
+                    outcome = outcome,
+                    sourceMode = if (messageModeIsMock) "MOCK" else "LIVE",
+                    workspaceId = workspaceReference.id.value,
+                    conversationId = conversationId,
+                    messageId = messageId,
+                    reasonCode = reasonCode,
+                    durationMillis = durationMillis,
+                ),
+            )
+        }
+    }
+
+    private val messageModeIsMock: Boolean
+        get() = false
 
     private fun stableEventId(message: SlackMessageSnapshot): String {
         val source = "${message.workspaceUrl}|${message.conversationId}|${message.messageTs}"
