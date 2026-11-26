@@ -63,6 +63,18 @@ class SlackObservationIntakeIsolationTest {
         check(!readGroupRowAttributes.contains("href=")) {
             "The known-read group must exercise the same guarded mock navigation path"
         }
+        val unknownRowAttributes = fixtureMarkup
+            .substringAfter("""data-channel-id="U-MOCK-UNKNOWN"""")
+            .substringBefore(">")
+        check(!unknownRowAttributes.contains("href=")) {
+            "The UNKNOWN conversation must exercise the guarded no-href path"
+        }
+        check(!unknownRowAttributes.contains("data-unread=")) {
+            "The UNKNOWN conversation must not carry a fabricated read-state value"
+        }
+        check(fixtureMarkup.contains("""link.dataset.opened = "true"""")) {
+            "The fixture must make accidental navigation observable"
+        }
         check(fixtureMarkup.contains("""window.location.hash = "/client/TMOCK123456/" + link.dataset.channelId""")) {
             "The fixture must expose a mark-read-on-open side effect if the unread row is clicked"
         }
@@ -149,6 +161,10 @@ class SlackObservationIntakeIsolationTest {
                 recentPage.messages.any { it.reference.conversation.id.value == "G-MOCK-GROUP" },
                 "The known-read group DM proves the guarded mock navigation path is reachable",
             )
+            assertFalse(
+                recentPage.messages.any { it.reference.conversation.id.value == "U-MOCK-UNKNOWN" },
+                "A conversation with no independent read-state evidence must remain unopened",
+            )
 
             val channel = ScopedConversationReference(
                 workspace = connector.workspaceReference,
@@ -217,6 +233,15 @@ class SlackObservationIntakeIsolationTest {
                         it.reasonCode == "READ_STATE_UNREAD_OR_BADGE"
                 },
                 "The unread row must have an explicit diagnostic skip reason",
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.component == "SLACK_PLAYWRIGHT" &&
+                        it.stage == "CONVERSATION_NAVIGATION" &&
+                        it.conversationId == "U-MOCK-UNKNOWN" &&
+                        it.reasonCode == "READ_STATE_UNKNOWN"
+                },
+                "The UNKNOWN row must have a distinct diagnostic skip reason",
             )
             assertFalse(
                 diagnosticEvents.toString().contains("Please review the release note"),
