@@ -137,17 +137,29 @@ class SphinxDesktopRuntime private constructor(
             Files.createDirectories(appDirectory)
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
             val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
-            var guardrailStore: SqliteAutomationGuardrailStore? = null
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val configFile = appDirectory.resolve("sphinx.json")
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
             val healthTracker = ConnectorHealthTracker()
 
+            // Load automation config first (fail-closed defaults if config missing/malformed)
+            val automationConfig = if (Files.isRegularFile(configFile)) {
+                try {
+                    val root = Json.parseToJsonElement(configFile.toFile().readText()).jsonObject
+                    AutomationConfig.load(root)
+                } catch (_: Exception) {
+                    AutomationConfig() // fail-closed
+                }
+            } else {
+                AutomationConfig() // fail-closed: no config = disabled defaults
+            }
+            val guardrailStore = SqliteAutomationGuardrailStore(appDirectory.resolve("inbox.db"), automationConfig)
+
             if (!Files.isRegularFile(configFile)) {
                 return SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
-                    guardrailStore = null,
+                    guardrailStore = guardrailStore,
                     scope = scope,
                     source = null,
                     intakeService = null,
@@ -214,14 +226,11 @@ class SphinxDesktopRuntime private constructor(
                     allowlistConfig.rules.isNotEmpty() &&
                     outboundPolicy.reload(allowlistConfig) is ReloadResult.Applied
 
-                // Load automation config and create orchestrator
-                val automationConfig = AutomationConfig.load(root)
-                val activeGuardrailStore = SqliteAutomationGuardrailStore(appDirectory.resolve("inbox.db"), automationConfig)
-                guardrailStore = activeGuardrailStore
+                // Create orchestrator with already-loaded automation config
                 val automationOrchestrator = AutomationOrchestrator(
                     policy = outboundPolicy,
                     config = automationConfig,
-                    guardrailStore = activeGuardrailStore,
+                    guardrailStore = guardrailStore,
                     scope = scope,
                 )
                 val sendMessagesRequested = root["slack"]?.jsonObject
@@ -279,7 +288,7 @@ class SphinxDesktopRuntime private constructor(
                 SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
-                    guardrailStore = activeGuardrailStore,
+                    guardrailStore = guardrailStore,
                     scope = scope,
                     source = source,
                     intakeService = service,

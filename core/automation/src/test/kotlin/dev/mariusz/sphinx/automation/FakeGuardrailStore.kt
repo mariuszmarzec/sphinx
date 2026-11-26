@@ -31,15 +31,6 @@ class FakeGuardrailStore(
             val now = System.currentTimeMillis()
             cleanup(now)
 
-            val echo = outboundByMessageId[request.triggerMessageId]
-                ?: request.threadRootMessageId?.let(outboundByMessageId::get)
-            if (echo != null && (echo.outboundAuthorId == null || echo.outboundAuthorId == request.triggerAuthorId)) {
-                return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.LOOP_DETECTED)
-            }
-            if (triggers.containsKey(request.triggerEventId)) {
-                return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.LOOP_DETECTED)
-            }
-
             val destination = destinationWindows[request.destinationKey]
             val destinationStart = now - config.rateLimitPerDestination.windowMillis
             if (destination != null && destination.start >= destinationStart &&
@@ -58,6 +49,13 @@ class FakeGuardrailStore(
 
             if (idempotency.containsKey(request.idempotencyHash)) {
                 return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.IDEMPOTENCY_VIOLATION)
+            }
+
+            // Loop detection: check if trigger message ID or thread root correlates with an outbound
+            val echo = outboundByMessageId[request.triggerMessageId]
+                ?: request.threadRootMessageId?.let(outboundByMessageId::get)
+            if (echo != null && (echo.outboundAuthorId == null || echo.outboundAuthorId == request.triggerAuthorId)) {
+                return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.LOOP_DETECTED)
             }
 
             // Mutate state only after every check passes: fake mirrors SQLite rollback semantics.

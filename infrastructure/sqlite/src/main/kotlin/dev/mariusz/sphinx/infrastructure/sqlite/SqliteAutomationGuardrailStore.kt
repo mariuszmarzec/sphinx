@@ -40,7 +40,8 @@ class SqliteAutomationGuardrailStore(
             statement.execute("PRAGMA busy_timeout = 5000")
             statement.execute(CREATE_LOCK_TABLE_SQL)
             statement.execute("INSERT OR IGNORE INTO automation_guardrail_lock(id, version) VALUES (1, 0)")
-            statement.execute(CREATE_RATE_LIMIT_TABLE_SQL)
+            statement.execute(CREATE_DESTINATION_RATE_LIMIT_TABLE_SQL)
+            statement.execute(CREATE_CONVERSATION_RATE_LIMIT_TABLE_SQL)
             statement.execute(CREATE_IDEMPOTENCY_TABLE_SQL)
             statement.execute(CREATE_LOOP_DETECTION_TABLE_SQL)
             statement.execute(CREATE_RATE_LIMIT_INDEX_SQL)
@@ -292,17 +293,19 @@ class SqliteAutomationGuardrailStore(
                 version INTEGER NOT NULL
             )
         """
-        const val CREATE_RATE_LIMIT_TABLE_SQL = """
+        const val CREATE_DESTINATION_RATE_LIMIT_TABLE_SQL = """
             CREATE TABLE IF NOT EXISTS destination_rate_limits (
                 key TEXT PRIMARY KEY,
                 window_start INTEGER NOT NULL,
                 count INTEGER NOT NULL CHECK(count >= 0)
-            );
+            )
+        """
+        const val CREATE_CONVERSATION_RATE_LIMIT_TABLE_SQL = """
             CREATE TABLE IF NOT EXISTS conversation_rate_limits (
                 key TEXT PRIMARY KEY,
                 window_start INTEGER NOT NULL,
                 count INTEGER NOT NULL CHECK(count >= 0)
-            );
+            )
         """
         const val CREATE_IDEMPOTENCY_TABLE_SQL = """
             CREATE TABLE IF NOT EXISTS idempotency_hashes (

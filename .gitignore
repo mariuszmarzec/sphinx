@@ -11,3 +11,6 @@ local.properties
 *.db-wal
 .env
 .env.*
+gradlew
+gradlew.bat
+gradle/wrapper/

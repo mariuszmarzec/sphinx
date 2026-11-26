@@ -52,8 +52,6 @@ class SlackIntakeDurabilityTest {
             },
             eventLogger = firstLog,
             automationService = null,
-            auditRecorder = null,
-            denialNotifier = null,
             workspaceReference = workspaceRef,
             scope = CoroutineScope(Dispatchers.Default),
         )
@@ -87,8 +85,6 @@ class SlackIntakeDurabilityTest {
                 },
                 eventLogger = restartLog,
                 automationService = null,
-                auditRecorder = null,
-                denialNotifier = null,
                 workspaceReference = workspaceRef,
                 scope = CoroutineScope(Dispatchers.Default),
             )
@@ -125,8 +121,6 @@ class SlackIntakeDurabilityTest {
             },
             eventLogger = intakeLog,
             automationService = null,
-            auditRecorder = null,
-            denialNotifier = null,
             workspaceReference = workspaceRef,
             scope = CoroutineScope(Dispatchers.Default),
         )
