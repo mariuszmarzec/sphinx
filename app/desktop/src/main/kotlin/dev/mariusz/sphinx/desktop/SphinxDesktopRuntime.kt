@@ -116,8 +116,8 @@ class SphinxDesktopRuntime private constructor(
         attempt { healthTracker.markStopped() }
         attempt { repository.close() }
         attempt { outboundAuditStore.close() }
-        attempt { guardrailStore?.close() }
         attempt { automationOrchestrator?.shutdown() }
+        attempt { guardrailStore?.close() }
 
         if (failures.isNotEmpty()) {
             throw IllegalStateException(
@@ -137,7 +137,7 @@ class SphinxDesktopRuntime private constructor(
             Files.createDirectories(appDirectory)
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
             val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
-            val guardrailStore = SqliteAutomationGuardrailStore(appDirectory.resolve("inbox.db"), AutomationConfig())
+            var guardrailStore: SqliteAutomationGuardrailStore? = null
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val configFile = appDirectory.resolve("sphinx.json")
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
@@ -147,7 +147,7 @@ class SphinxDesktopRuntime private constructor(
                 return SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
-                    guardrailStore = guardrailStore,
+                    guardrailStore = activeGuardrailStore,
                     scope = scope,
                     source = null,
                     intakeService = null,
@@ -216,7 +216,8 @@ class SphinxDesktopRuntime private constructor(
 
                 // Load automation config and create orchestrator
                 val automationConfig = AutomationConfig.load(root)
-                val guardrailStore = SqliteAutomationGuardrailStore(appDirectory.resolve("inbox.db"), automationConfig)
+                val activeGuardrailStore = SqliteAutomationGuardrailStore(appDirectory.resolve("inbox.db"), automationConfig)
+                guardrailStore = activeGuardrailStore
                 val automationOrchestrator = AutomationOrchestrator(
                     policy = outboundPolicy,
                     config = automationConfig,
@@ -258,11 +259,7 @@ class SphinxDesktopRuntime private constructor(
                 val manualSendConfirmationService = ManualSendConfirmationService(sender = slackConnector)
                 manualSendServiceRef.set(manualSendConfirmationService)
 
-                // Create workspace reference for intake service
-                val workspaceReference = WorkspaceReference(
-                    id = WorkspaceId(loaded.browser.workspaceUrl),
-                    provider = ProviderReference(id = ProviderId("slack")),
-                )
+                val workspaceReference = slackConnector.workspaceReference
 
                 val service = SlackIntakeService(
                     settings = loaded.intake,
@@ -273,6 +270,9 @@ class SphinxDesktopRuntime private constructor(
                     ),
                     eventLogger = log,
                     automationService = automationOrchestrator,
+                    automaticMessageSender = { command, type, trigger ->
+                        slackConnector.sendAutomatedMessage(command, type, trigger, automationOrchestrator)
+                    },
                     auditRecorder = outboundAuditStore,
                     denialNotifier = outboundAuditStore,
                     workspaceReference = workspaceReference,
@@ -281,7 +281,7 @@ class SphinxDesktopRuntime private constructor(
                 SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
-                    guardrailStore = guardrailStore,
+                    guardrailStore = activeGuardrailStore,
                     scope = scope,
                     source = source,
                     intakeService = service,

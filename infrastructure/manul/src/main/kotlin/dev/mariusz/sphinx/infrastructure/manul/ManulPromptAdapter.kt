@@ -109,6 +109,12 @@ class ManulPromptAdapter(
 
         val rootTaskId = resultObject["rootTaskId"]?.jsonPrimitive?.intOrNull
         val replyTaskId = resultObject["replyTaskId"]?.jsonPrimitive?.intOrNull
+        val suggestedReply = resultObject["suggestedReply"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+        if (suggestedReply != null && suggestedReply.length > MAX_SUGGESTED_REPLY_LENGTH) {
+            return@withContext unavailable("Manul suggested reply exceeds the configured safe length.", output)
+        }
+
         val reason = resultObject["reason"]?.jsonPrimitive?.contentOrNull
 
         val resultIsConsistent = when (outcome) {
@@ -117,7 +123,7 @@ class ManulPromptAdapter(
             SlackIntakeOutcome.PARTIAL -> rootTaskId != null
             SlackIntakeOutcome.IGNORED,
             SlackIntakeOutcome.TODO_UNAVAILABLE -> true
-        }
+        } && (suggestedReply == null || replyTaskId != null)
         if (!resultIsConsistent) {
             return@withContext unavailable(
                 "Manul returned $outcome without the task IDs required by the result contract.",
@@ -131,7 +137,12 @@ class ManulPromptAdapter(
             replyTaskId = replyTaskId,
             reason = reason,
             rawResponse = output,
+            suggestedReply = suggestedReply,
         )
+    }
+
+    private companion object {
+        const val MAX_SUGGESTED_REPLY_LENGTH = 4_000
     }
 
     private fun findJsonEnvelope(stdout: String): JsonObject? =

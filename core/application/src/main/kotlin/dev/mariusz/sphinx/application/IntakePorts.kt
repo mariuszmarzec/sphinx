@@ -16,6 +16,8 @@ data class SlackIntakeResult(
     val replyTaskId: Int? = null,
     val reason: String? = null,
     val rawResponse: String? = null,
+    /** Optional reply text emitted by Manul for the configured automatic-reply path. */
+    val suggestedReply: String? = null,
 )
 
 /** The only Manul action exposed to Sphinx: create/reuse a review task tree in Todo Local. */
