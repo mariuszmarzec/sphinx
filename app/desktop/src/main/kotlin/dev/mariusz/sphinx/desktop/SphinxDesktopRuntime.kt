@@ -142,7 +142,14 @@ class SphinxDesktopRuntime private constructor(
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val configFile = appDirectory.resolve("sphinx.json")
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
-            val diagnostics = JsonlSlackDiagnosticLogger(appDirectory.resolve("logs/slack-diagnostics.jsonl"))
+            val diagnostics = JsonlSlackDiagnosticLogger(
+                logFile = appDirectory.resolve("logs/slack-diagnostics.jsonl"),
+                onWriteFailure = { error ->
+                    System.err.println(
+                        "Sphinx Slack diagnostic logging unavailable (${error::class.simpleName ?: "IO_ERROR"}); application flow continues.",
+                    )
+                },
+            )
             val healthTracker = ConnectorHealthTracker()
 
             if (!Files.isRegularFile(configFile)) {
