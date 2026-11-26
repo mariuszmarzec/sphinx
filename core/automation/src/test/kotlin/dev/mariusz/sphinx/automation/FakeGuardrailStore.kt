@@ -31,6 +31,10 @@ class FakeGuardrailStore(
             val now = System.currentTimeMillis()
             cleanup(now)
 
+            if (idempotency.containsKey(request.idempotencyHash)) {
+                return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.IDEMPOTENCY_VIOLATION)
+            }
+
             val echo = outboundByMessageId[request.triggerMessageId]
                 ?: request.threadRootMessageId?.let(outboundByMessageId::get)
             if (echo != null && (echo.outboundAuthorId == null || echo.outboundAuthorId == request.triggerAuthorId)) {
@@ -54,10 +58,6 @@ class FakeGuardrailStore(
                 conversation.count >= config.rateLimitPerConversation.maxRequests
             ) {
                 return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.RATE_LIMIT_EXCEEDED)
-            }
-
-            if (idempotency.containsKey(request.idempotencyHash)) {
-                return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.IDEMPOTENCY_VIOLATION)
             }
 
             // Mutate state only after every check passes: fake mirrors SQLite rollback semantics.
