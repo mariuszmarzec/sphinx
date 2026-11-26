@@ -52,6 +52,15 @@ class SlackObservationIntakeIsolationTest {
         check(!unreadRowAttributes.contains("href=")) {
             "The unread DM must take the guarded click path in the mock source"
         }
+        val readGroupRowAttributes = fixtureMarkup
+            .substringAfter("""data-channel-id="G-MOCK-GROUP"""")
+            .substringBefore(">")
+        check(readGroupRowAttributes.contains("""data-unread="false"""")) {
+            "The group conversation must be independently known READ"
+        }
+        check(!readGroupRowAttributes.contains("href=")) {
+            "The known-read group must exercise the same guarded mock navigation path"
+        }
         check(fixtureMarkup.contains("""window.location.hash = "/client/TMOCK123456/" + link.dataset.channelId""")) {
             "The fixture must expose a mark-read-on-open side effect if the unread row is clicked"
         }
@@ -129,6 +138,10 @@ class SlackObservationIntakeIsolationTest {
             assertTrue(
                 recentPage.messages.any { it.reference.conversation.id.value == "C-MOCK-CHANNEL" },
                 "A known-read conversation remains observable",
+            )
+            assertTrue(
+                recentPage.messages.any { it.reference.conversation.id.value == "G-MOCK-GROUP" },
+                "The known-read group DM proves the guarded mock navigation path is reachable",
             )
 
             val channel = ScopedConversationReference(
