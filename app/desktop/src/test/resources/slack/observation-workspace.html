@@ -17,6 +17,8 @@
     <a data-sphinx="conversation" data-channel-id="C-MOCK-FYI"
        data-channel-kind="channel" data-unread="false"
        href="/client/TMOCK123456/C-MOCK-FYI">#sphinx-fyi</a>
+    <a data-sphinx="conversation" data-channel-id="U-MOCK-UNKNOWN"
+       data-channel-kind="mpim">Mystery conversation</a>
   </nav>
 
   <h2 data-sphinx="conversation-title">#sphinx-playground</h2>
@@ -51,6 +53,15 @@
       <div data-sphinx="message-text">Group DM: can we review the launch checklist together?</div>
     </article>
 
+    <article data-sphinx="message" data-conversation-id="U-MOCK-UNKNOWN"
+             data-message-id="1794852380.000100">
+      <div data-sphinx="sender" data-user-id="U-PAT">
+        <span data-sphinx="sender-name">Pat Example</span>
+      </div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:08:00Z"></time>
+      <div data-sphinx="message-text">State is intentionally not known.</div>
+    </article>
+
     <article data-sphinx="message" data-conversation-id="C-MOCK-FYI"
              data-message-id="1794852350.000100">
       <div data-sphinx="sender" data-user-id="U-MARIUSZ">
@@ -65,6 +76,7 @@
     (() => {
       const links = [...document.querySelectorAll("[data-sphinx='conversation']")];
       links.forEach(link => link.addEventListener("click", event => {
+        link.dataset.opened = "true";
         if (link.dataset.unread === "true") link.dataset.unread = "false";
         window.location.hash = "/client/TMOCK123456/" + link.dataset.channelId;
         event.preventDefault();
