@@ -43,8 +43,14 @@ class SlackObservationIntakeIsolationTest {
         val fixtureMarkup = requireNotNull(
             javaClass.getResourceAsStream("/slack/observation-workspace.html"),
         ).bufferedReader().use { it.readText() }
-        check(fixtureMarkup.contains("""data-channel-id="D-MOCK-DM" data-channel-kind="im" data-unread="true"""")) {
-            "The fixture must include a known-unread DM without a direct href"
+        val unreadRowAttributes = fixtureMarkup
+            .substringAfter("""data-channel-id="D-MOCK-DM"""")
+            .substringBefore(">")
+        check(unreadRowAttributes.contains("""data-unread="true"""")) {
+            "The fixture must mark the DM as unread"
+        }
+        check(!unreadRowAttributes.contains("href=")) {
+            "The unread DM must take the guarded click path in the mock source"
         }
         check(fixtureMarkup.contains("""window.location.hash = "/client/T-MOCK/" + link.dataset.channelId""")) {
             "The fixture must expose a mark-read-on-open side effect if the unread row is clicked"
