@@ -52,7 +52,6 @@ data class SlackDiagnosticEvent(
     val occurredAt: Instant,
     val traceId: String,
     val component: String,
-    val operationName: String? = null,
     val stage: String,
     val outcome: String,
     val sourceMode: String? = null,
@@ -67,6 +66,7 @@ data class SlackDiagnosticEvent(
     val threadReplyCount: Int? = null,
     val attachmentCount: Int? = null,
     val cursorPersisted: Boolean? = null,
+    val operationName: String? = null,
 )
 
 /** Diagnostic failures must never change message delivery or cursor semantics. */
