@@ -159,13 +159,13 @@ class SlackMessagingConnectorTest {
         val destination = MessagingDestination.User(connector.workspaceReference, UserId("U-SENDER"), "Sender")
 
         val oversized = connector.sendAutomatedMessage(
-            command = SendMessageCommand(destination, "x".repeat(4_001), trigger.eventId),
+            command = SendMessageCommand(destination, "x".repeat(4_001), null, trigger.eventId),
             type = AutomationType.AUTOMATIC_REPLY,
             trigger = trigger,
             automationService = automation,
         )
         val mismatchedId = connector.sendAutomatedMessage(
-            command = SendMessageCommand(destination, "Safe body", "another-event"),
+            command = SendMessageCommand(destination, "Safe body", null, "another-event"),
             type = AutomationType.AUTOMATIC_REPLY,
             trigger = trigger,
             automationService = automation,
