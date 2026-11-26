@@ -87,7 +87,7 @@ class SlackObservationIntakeIsolationTest {
             workspaceName = "Sphinx Mock",
             workspaceUrl = "https://mock.invalid/client/T-MOCK",
             currentUserId = "U-MARIUSZ",
-            threadContextSupported = true,
+            threadContextSupported = false,
             maxFreshnessAgeMillis = 1_000,
             clock = connectorClock,
         )
@@ -142,6 +142,7 @@ class SlackObservationIntakeIsolationTest {
                         conversation = channel,
                         page = MessagePageRequest(limit = 100),
                         refresh = true,
+                        includeThreadContext = false,
                     ),
                 ),
             ).value
