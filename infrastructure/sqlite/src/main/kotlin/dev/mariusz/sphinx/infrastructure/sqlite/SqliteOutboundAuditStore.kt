@@ -46,10 +46,32 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             statement.execute("PRAGMA busy_timeout = 5000")
             statement.execute(CREATE_AUDIT_TABLE_SQL)
             statement.execute(CREATE_NOTIFICATION_TABLE_SQL)
+            // Migration: add trigger_rule_id and trigger_rule_version columns if they don't exist
+            migrateTriggerRuleColumns(connection)
             statement.execute(CREATE_AUDIT_INDEX_SQL)
             statement.execute(CREATE_NOTIFICATION_INDEX_SQL)
         }
         restrictFilePermissions(absolutePath)
+    }
+
+    private fun migrateTriggerRuleColumns(connection: Connection) {
+        // Check if trigger_rule_id column exists
+        val columns = connection.createStatement().executeQuery("PRAGMA table_info(outbound_audit_records)")
+        var hasTriggerRuleId = false
+        var hasTriggerRuleVersion = false
+        while (columns.next()) {
+            val columnName = columns.getString("name")
+            if (columnName == "trigger_rule_id") hasTriggerRuleId = true
+            if (columnName == "trigger_rule_version") hasTriggerRuleVersion = true
+        }
+        columns.close()
+
+        if (!hasTriggerRuleId) {
+            connection.createStatement().execute("ALTER TABLE outbound_audit_records ADD COLUMN trigger_rule_id TEXT")
+        }
+        if (!hasTriggerRuleVersion) {
+            connection.createStatement().execute("ALTER TABLE outbound_audit_records ADD COLUMN trigger_rule_version TEXT")
+        }
     }
 
     override suspend fun record(record: OutboundAuditRecord) = withContext(Dispatchers.IO) {
@@ -166,8 +188,9 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                 id, occurred_at, correlation_id_hash, provider, workspace_id,
                 destination_kind, destination_id, operation_type, policy_version,
                 outcome, reason, matched_rule_index, body_digest, body_length,
-                provider_message_id, provider_permalink, error_code, error_retryable
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                provider_message_id, provider_permalink, error_code, error_retryable,
+                trigger_rule_id, trigger_rule_version
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
         ).use { statement ->
             statement.setString(1, id)
@@ -192,6 +215,8 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             val errorRetryable = record.errorRetryable
             if (errorRetryable == null) statement.setNull(18, java.sql.Types.INTEGER)
             else statement.setInt(18, if (errorRetryable) 1 else 0)
+            statement.setString(19, record.triggerRuleId)
+            statement.setString(20, record.triggerRuleVersion)
             statement.executeUpdate()
         }
     }
@@ -214,6 +239,8 @@ class SqliteOutboundAuditStore(databasePath: Path) :
         providerPermalink = getString("provider_permalink"),
         error = getString("error_code"),
         errorRetryable = getInt("error_retryable").let { if (wasNull()) null else it == 1 },
+        triggerRuleId = getString("trigger_rule_id"),
+        triggerRuleVersion = getString("trigger_rule_version"),
     )
 
     private fun transaction(block: () -> Unit) {
@@ -243,6 +270,8 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             providerMessageId = providerMessageId?.takeIf { SAFE_OPAQUE_ID.matches(it) },
             providerPermalink = providerPermalink?.let(::safePermalink),
             error = error?.let { if (it in SAFE_ERROR_CODES) it else "PROVIDER_ERROR" },
+            triggerRuleId = triggerRuleId?.takeIf { it.isNotBlank() && it.length <= 256 },
+            triggerRuleVersion = triggerRuleVersion?.takeIf { it.isNotBlank() && it.length <= 256 },
         )
     }
 
@@ -333,7 +362,9 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                     'OUTBOUND_DENIED',
                     'PROVIDER_ERROR'
                 )),
-                error_retryable INTEGER CHECK(error_retryable IS NULL OR error_retryable IN (0, 1))
+                error_retryable INTEGER CHECK(error_retryable IS NULL OR error_retryable IN (0, 1)),
+                trigger_rule_id TEXT,
+                trigger_rule_version TEXT
             )
         """
 

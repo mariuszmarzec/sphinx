@@ -18,6 +18,7 @@ import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.manul.ManulPromptAdapter
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteAutomationGuardrailStore
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
@@ -57,6 +58,7 @@ import java.util.concurrent.atomic.AtomicReference
 class SphinxDesktopRuntime private constructor(
     val repository: SqliteInboxRepository,
     val outboundAuditStore: SqliteOutboundAuditStore,
+    private val guardrailStore: SqliteAutomationGuardrailStore?,
     private val scope: CoroutineScope,
     private val source: PlaywrightSlackMessageSource?,
     private val intakeService: SlackIntakeService?,
@@ -114,6 +116,7 @@ class SphinxDesktopRuntime private constructor(
         attempt { healthTracker.markStopped() }
         attempt { repository.close() }
         attempt { outboundAuditStore.close() }
+        attempt { guardrailStore?.close() }
         attempt { automationOrchestrator?.shutdown() }
 
         if (failures.isNotEmpty()) {
@@ -134,6 +137,7 @@ class SphinxDesktopRuntime private constructor(
             Files.createDirectories(appDirectory)
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
             val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
+            val guardrailStore = SqliteAutomationGuardrailStore(appDirectory.resolve("inbox.db"), AutomationConfig())
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val configFile = appDirectory.resolve("sphinx.json")
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
@@ -143,6 +147,7 @@ class SphinxDesktopRuntime private constructor(
                 return SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
+                    guardrailStore = guardrailStore,
                     scope = scope,
                     source = null,
                     intakeService = null,
@@ -210,10 +215,12 @@ class SphinxDesktopRuntime private constructor(
                     outboundPolicy.reload(allowlistConfig) is ReloadResult.Applied
 
                 // Load automation config and create orchestrator
-                val automationConfig = loadAutomationConfig(root)
+                val automationConfig = AutomationConfig.load(root)
+                val guardrailStore = SqliteAutomationGuardrailStore(appDirectory.resolve("inbox.db"), automationConfig)
                 val automationOrchestrator = AutomationOrchestrator(
                     policy = outboundPolicy,
                     config = automationConfig,
+                    guardrailStore = guardrailStore,
                     scope = scope,
                 )
                 val sendMessagesRequested = root["slack"]?.jsonObject
@@ -274,6 +281,7 @@ class SphinxDesktopRuntime private constructor(
                 SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
+                    guardrailStore = guardrailStore,
                     scope = scope,
                     source = source,
                     intakeService = service,
@@ -297,6 +305,7 @@ class SphinxDesktopRuntime private constructor(
                 SphinxDesktopRuntime(
                     repository = SqliteInboxRepository(appDirectory.resolve("inbox.db")),
                     outboundAuditStore = outboundAuditStore,
+                    guardrailStore = guardrailStore,
                     scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
                     source = null,
                     intakeService = null,
@@ -399,44 +408,6 @@ class SphinxDesktopRuntime private constructor(
                 primitive.content
             }
             return OutboundAllowlistConfig(rules)
-        }
-
-        private fun loadAutomationConfig(root: kotlinx.serialization.json.JsonObject): AutomationConfig {
-            val automationObj = root["outbound"]?.jsonObject?.get("automation")?.jsonObject
-                ?: return AutomationConfig() // disabled defaults
-
-            return try {
-                AutomationConfig(
-                    automaticMessages = AutomationConfig.FeatureToggle(
-                        automationObj["automaticMessages"]?.jsonObject?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: false
-                    ),
-                    automaticReplies = AutomationConfig.FeatureToggle(
-                        automationObj["automaticReplies"]?.jsonObject?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: false
-                    ),
-                    rateLimitPerDestination = kotlin.run {
-                        val obj = automationObj["rateLimitPerDestination"]?.jsonObject
-                        AutomationConfig.RateLimitConfig(
-                            maxRequests = obj?.get("maxRequests")?.jsonPrimitive?.intOrNull ?: 5,
-                            windowMillis = obj?.get("windowMillis")?.jsonPrimitive?.longOrNull ?: 60_000L,
-                        )
-                    },
-                    rateLimitPerConversation = kotlin.run {
-                        val obj = automationObj["rateLimitPerConversation"]?.jsonObject
-                        AutomationConfig.RateLimitConfig(
-                            maxRequests = obj?.get("maxRequests")?.jsonPrimitive?.intOrNull ?: 3,
-                            windowMillis = obj?.get("windowMillis")?.jsonPrimitive?.longOrNull ?: 60_000L,
-                        )
-                    },
-                    idempotencyWindowMillis = automationObj["idempotencyWindowMillis"]?.jsonPrimitive?.longOrNull
-                        .takeIf { it != null && it > 0 } ?: 5 * 60 * 1000L,
-                    loopDetectionWindowMillis = automationObj["loopDetectionWindowMillis"]?.jsonPrimitive?.longOrNull
-                        .takeIf { it != null && it > 0 } ?: 10 * 60 * 1000L,
-                    emergencyDisable = automationObj["emergencyDisable"]?.jsonPrimitive?.booleanOrNull ?: false,
-                )
-            } catch (_: Exception) {
-                // Fail-closed: any parse error → disabled defaults
-                AutomationConfig()
-            }
         }
 
         private fun defaultAppDataDirectory(): Path {

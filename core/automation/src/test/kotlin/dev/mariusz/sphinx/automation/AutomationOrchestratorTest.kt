@@ -40,7 +40,8 @@ class AutomationOrchestratorTest {
         val policy = OutboundAuthorizationPolicy(allowlistConfig).also {
             it.reload(allowlistConfig)
         }
-        return AutomationOrchestrator(policy, config, clock, CoroutineScope(Dispatchers.Default))
+        val guardrailStore = FakeGuardrailStore(config)
+        return AutomationOrchestrator(policy, config, guardrailStore, clock, CoroutineScope(Dispatchers.Default))
     }
 
     @Test

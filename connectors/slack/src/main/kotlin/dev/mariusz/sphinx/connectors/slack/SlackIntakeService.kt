@@ -16,12 +16,14 @@ import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
+import dev.mariusz.sphinx.application.OutboundAuditUnavailableException
 import dev.mariusz.sphinx.security.DenialReason
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -123,7 +125,7 @@ class SlackIntakeService(
                 triggerRuleVersion = "1",
             )
             if (automationDecision is AutomationDecision.Denied) {
-                // Log denial and create audit record
+                // Log denial and create audit record (suspend: awaits audit + notification)
                 recordAutomationDenial(
                     decision = automationDecision,
                     destination = destination,
@@ -254,7 +256,7 @@ class SlackIntakeService(
         }
     }
 
-    private fun recordAutomationDenial(
+    private suspend fun recordAutomationDenial(
         decision: AutomationDecision.Denied,
         destination: MessagingDestination,
         message: SlackMessageSnapshot,
@@ -292,23 +294,27 @@ class SlackIntakeService(
             providerMessageId = null,
             providerPermalink = null,
             error = decision.reason.code, // Automation denial reason code as string
-            errorRetryable = null, // Retryable status not applicable to automation denials
+            errorRetryable = null, // Retryability not applicable to automation denials
             triggerRuleId = triggerRuleId,
             triggerRuleVersion = triggerRuleVersion,
         )
 
-        // Fire and forget for audit and notification
-        scope.launch {
-            try {
-                auditRecorder.record(record)
-            } catch (_: Exception) {
-                // Audit failure shouldn't block
-            }
-            try {
-                denialNotifier.notify(record)
-            } catch (_: Exception) {
-                // Notification failure shouldn't block
-            }
+        // Await audit recording with fail-closed: denial evidence must be durable
+        try {
+            auditRecorder.record(record)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw OutboundAuditUnavailableException(OutboundOutcome.DENIED, e)
+        }
+
+        // Await notification; failure doesn't change denial outcome
+        try {
+            denialNotifier.notify(record)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Notification failure never changes the denial outcome
         }
     }
 
