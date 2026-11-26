@@ -12,9 +12,6 @@ import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -29,7 +26,6 @@ class AutomationOrchestratorTest {
     private fun createOrchestrator(
         config: AutomationConfig = AutomationConfig(),
         allowlist: List<String> = emptyList(),
-        clock: Clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC),
     ): AutomationOrchestrator {
         val allowlistConfig = if (allowlist.isEmpty()) {
             OutboundAllowlistConfig.missing()
@@ -40,7 +36,7 @@ class AutomationOrchestratorTest {
             it.reload(allowlistConfig)
         }
         val guardrailStore = FakeGuardrailStore(config)
-        return AutomationOrchestrator(policy, config, guardrailStore, clock, CoroutineScope(Dispatchers.Default))
+        return AutomationOrchestrator(policy, config, guardrailStore, CoroutineScope(Dispatchers.Default))
     }
 
     private fun trigger(

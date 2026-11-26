@@ -70,9 +70,10 @@ import java.util.Base64
  *
  * Reads are passive and never call SlackIntakeService or create Manul/Todo tasks. Every refresh
  * uses the same profile lock as the background watcher but does not advance the watcher's cursor.
- * Outbound sending remains disabled by default and is advertised only when the desktop config
- * explicitly enables it with complete captured selectors, a valid non-empty allowlist and durable
- * audit/denial sinks. The source sends only from the already-open, exactly verified conversation.
+ * Manual MCP SEND remains unadvertised unless the desktop config explicitly enables its Confirm
+ * flow with complete captured selectors, a valid non-empty allowlist and durable audit/denial sinks.
+ * The internal automatic-send path is separate, requires its own default-off automation switch and
+ * still uses the same selectors, allowlist, durable audit, and already-open exact conversation.
  * Unread state is not advertised until the real Slack DOM exposes a validated read-state signal.
  */
 class SlackMessagingConnector(
@@ -417,14 +418,17 @@ class SlackMessagingConnector(
             outboundAuditRecorder.record(record)
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            // The denial remains effective even when durable audit is unavailable.
-            runCatching { outboundDenialNotifier.notify(record) }
-            return ConnectorError.Failed(
-                code = "OUTBOUND_AUDIT_UNAVAILABLE",
-                detail = "Automated send was blocked because its denial could not be durably audited.",
-                retryable = false,
-            )
+        } catch (auditError: Exception) {
+            // Denial always stands. Still attempt the operator notification, but surface both
+            // sink failures rather than reporting a fully handled denial.
+            try {
+                outboundDenialNotifier.notify(record)
+            } catch (notificationError: CancellationException) {
+                throw notificationError
+            } catch (notificationError: Exception) {
+                auditError.addSuppressed(notificationError)
+            }
+            throw OutboundAuditUnavailableException(OutboundOutcome.DENIED, auditError)
         }
         try {
             outboundDenialNotifier.notify(record)

@@ -14,15 +14,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.time.Clock
-import java.time.Instant
 
 /** Enforces opt-in automation with restart-safe, atomic durable guardrails. */
 class AutomationOrchestrator(
     private val policy: OutboundAuthorizationPolicy,
     private val config: AutomationConfig,
     private val guardrailStore: GuardrailStore,
-    private val clock: Clock = Clock.systemUTC(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : AutomationService {
 

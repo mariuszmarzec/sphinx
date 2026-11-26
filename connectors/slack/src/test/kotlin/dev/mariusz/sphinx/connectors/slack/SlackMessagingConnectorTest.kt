@@ -12,7 +12,6 @@ import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
-import kotlinx.coroutines.CancellationException
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.ConversationId
@@ -24,15 +23,11 @@ import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessageReference
 import dev.mariusz.sphinx.domain.NormalizedMessage
-import dev.mariusz.sphinx.domain.ProviderId
-import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.UserReference
-import dev.mariusz.sphinx.domain.WorkspaceId
-import dev.mariusz.sphinx.domain.WorkspaceReference
 import kotlinx.coroutines.runBlocking
 import dev.mariusz.sphinx.domain.PageDirection
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
