@@ -48,6 +48,8 @@ data class SlackMessageSnapshot(
     val mentionedUserIds: Set<String>,
     val hasHereMention: Boolean,
     val attachments: List<SlackAttachmentSnapshot>,
+    /** Correlates this snapshot with the Playwright scan and downstream intake diagnostics. */
+    val traceId: String? = null,
 )
 
 class SlackMessageMapper(
