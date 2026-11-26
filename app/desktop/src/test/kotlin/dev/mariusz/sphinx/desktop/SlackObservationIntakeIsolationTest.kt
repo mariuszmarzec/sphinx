@@ -52,7 +52,7 @@ class SlackObservationIntakeIsolationTest {
         check(!unreadRowAttributes.contains("href=")) {
             "The unread DM must take the guarded click path in the mock source"
         }
-        check(fixtureMarkup.contains("""window.location.hash = "/client/T-MOCK/" + link.dataset.channelId""")) {
+        check(fixtureMarkup.contains("""window.location.hash = "/client/TMOCK123456/" + link.dataset.channelId""")) {
             "The fixture must expose a mark-read-on-open side effect if the unread row is clicked"
         }
         val fixture = temporaryDirectory.resolve("observation-workspace.html")
@@ -67,7 +67,7 @@ class SlackObservationIntakeIsolationTest {
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
                 workspaceName = "Sphinx Mock",
-                workspaceUrl = "https://mock.invalid/client/T-MOCK",
+                workspaceUrl = "https://mock.invalid/client/TMOCK123456",
                 currentUserId = "U-MARIUSZ",
                 profileDirectory = temporaryDirectory.resolve("browser-profile"),
                 cursorFile = cursorFile,
@@ -85,7 +85,7 @@ class SlackObservationIntakeIsolationTest {
         val connector = SlackMessagingConnector(
             source = source,
             workspaceName = "Sphinx Mock",
-            workspaceUrl = "https://mock.invalid/client/T-MOCK",
+            workspaceUrl = "https://mock.invalid/client/TMOCK123456",
             currentUserId = "U-MARIUSZ",
             threadContextSupported = false,
             maxFreshnessAgeMillis = 1_000,
