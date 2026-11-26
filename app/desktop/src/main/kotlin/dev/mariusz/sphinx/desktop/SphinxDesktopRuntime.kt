@@ -257,6 +257,7 @@ class SphinxDesktopRuntime private constructor(
                         outboundPolicy = outboundPolicy,
                         outboundAuditRecorder = outboundAuditStore,
                         outboundDenialNotifier = outboundAuditStore,
+                        diagnostics = diagnostics,
                     )
                 slackConnectorRef.set(slackConnector)
                 val manualSendConfirmationService = ManualSendConfirmationService(sender = slackConnector)
