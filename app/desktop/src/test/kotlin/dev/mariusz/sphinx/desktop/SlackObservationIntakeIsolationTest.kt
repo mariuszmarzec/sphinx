@@ -2,6 +2,8 @@ package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.application.IntakeEventLogger
 import dev.mariusz.sphinx.application.IntakeLogRecord
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import dev.mariusz.sphinx.application.SlackEventTaskProcessor
 import dev.mariusz.sphinx.application.SlackIntakeOutcome
 import dev.mariusz.sphinx.application.SlackIntakeResult
@@ -73,6 +75,8 @@ class SlackObservationIntakeIsolationTest {
 
         var scanStarts = 0
         val cursorPersistedResults = mutableListOf<Boolean>()
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
+        val diagnosticLogger = SlackDiagnosticLogger { diagnosticEvents += it }
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
                 workspaceName = "Sphinx Mock",
@@ -89,6 +93,7 @@ class SlackObservationIntakeIsolationTest {
             ),
             onScanStarted = { scanStarts++ },
             onScanSucceeded = { cursorPersistedResults += it },
+            diagnostics = diagnosticLogger,
         )
         val connectorClock = MutableClock(Instant.parse("2026-11-26T07:00:00Z"))
         val connector = SlackMessagingConnector(
@@ -115,6 +120,7 @@ class SlackObservationIntakeIsolationTest {
             eventLogger = IntakeEventLogger { intakeLog += it },
             workspaceReference = connector.workspaceReference,
             scope = intakeScope,
+            diagnostics = diagnosticLogger,
         )
 
         try {
@@ -171,6 +177,15 @@ class SlackObservationIntakeIsolationTest {
             assertTrue(inbox.getInboxItems().isEmpty(), "Observation must not persist Inbox rows")
             assertEquals(0, processorCalls.get(), "Observation must not dispatch Manul/Todo work")
             assertTrue(intakeLog.isEmpty(), "Observation must not append intake events")
+            assertTrue(diagnosticEvents.isNotEmpty(), "Observation emits source diagnostics")
+            assertTrue(diagnosticEvents.all { it.component == "SLACK_PLAYWRIGHT" }) {
+                "Connector observation must not emit intake or task-processor events"
+            }
+            assertEquals(2, diagnosticEvents.filter { it.stage == "OBSERVATION_SCAN_STARTED" }.map { it.traceId }.distinct().size)
+            assertFalse(
+                diagnosticEvents.toString().contains("Please review the release note"),
+                "Diagnostic events must not contain Slack message text",
+            )
 
             // Cached reads must not rescan the browser; freshness must age from the
             // original observation rather than being refreshed by refresh=false.
@@ -218,6 +233,26 @@ class SlackObservationIntakeIsolationTest {
             assertTrue(intakeLog.isNotEmpty(), "Only the explicit intake path writes intake events")
             assertTrue(cursorPersistedResults.last(), "Only the explicit intake path persists the watcher cursor")
             assertTrue(Files.readString(cursorFile) != cursorBaseline)
+            val watcherTraceIds = diagnosticEvents
+                .filter { it.component == "SLACK_PLAYWRIGHT" && it.stage == "WATCHER_SCAN_STARTED" }
+                .map { it.traceId }
+                .toSet()
+            val intakeTraceIds = diagnosticEvents
+                .filter { it.component == "SLACK_INTAKE" }
+                .map { it.traceId }
+                .toSet()
+            assertTrue(watcherTraceIds.isNotEmpty(), "The explicit watcher emits a trace")
+            assertTrue(intakeTraceIds.isNotEmpty(), "Explicit intake emits diagnostic events")
+            assertTrue(
+                intakeTraceIds.all { it in watcherTraceIds },
+                "Every intake event must correlate with the watcher scan that delivered it",
+            )
+            assertTrue(diagnosticEvents.any { it.stage == "TASK_PROCESSOR" && it.outcome == "TASK_CREATED" })
+            assertTrue(diagnosticEvents.any { it.stage == "INTAKE_COMPLETED" && it.outcome == "TASK_CREATED" })
+            assertFalse(
+                diagnosticEvents.toString().contains("Please review the release note"),
+                "Correlated diagnostics must not leak message content",
+            )
         } finally {
             source.close()
             intakeScope.cancel()
