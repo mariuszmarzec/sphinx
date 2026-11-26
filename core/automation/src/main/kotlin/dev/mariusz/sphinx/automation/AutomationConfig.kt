@@ -1,24 +1,19 @@
 package dev.mariusz.sphinx.automation
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Configuration for autonomous messaging automation.
  *
  * All features are disabled by default (fail-closed). Missing or malformed
  * configuration under `outbound.automation` results in disabled defaults.
+ *
+ * @see load for the single-source fail-closed parser.
  */
 data class AutomationConfig(
     val automaticMessages: FeatureToggle = FeatureToggle.DISABLED,
@@ -54,8 +49,11 @@ data class AutomationConfig(
     companion object {
         /**
          * Parses automation configuration from the root JSON config object.
+         *
          * Fail-closed: any missing, malformed, or invalid config results in
-         * disabled defaults.
+         * disabled defaults. Present-but-wrong-type values throw and cause
+         * the entire config to fall back to [AutomationConfig]() so that a
+         * single malformed field cannot silently enable automation.
          */
         fun load(root: JsonObject): AutomationConfig {
             val outboundObj = root["outbound"]?.jsonObject ?: return AutomationConfig()
@@ -69,11 +67,11 @@ data class AutomationConfig(
                 AutomationConfig(
                     automaticMessages = parseFeatureToggle(automationObj, "automaticMessages"),
                     automaticReplies = parseFeatureToggle(automationObj, "automaticReplies"),
-                    rateLimitPerDestination = parseRateLimit(automationObj, "rateLimitPerDestination"),
-                    rateLimitPerConversation = parseRateLimit(automationObj, "rateLimitPerConversation"),
+                    rateLimitPerDestination = parseRateLimit(automationObj, "rateLimitPerDestination", defaultMax = 5),
+                    rateLimitPerConversation = parseRateLimit(automationObj, "rateLimitPerConversation", defaultMax = 3),
                     idempotencyWindowMillis = parsePositiveLong(automationObj, "idempotencyWindowMillis", 5 * 60 * 1000),
                     loopDetectionWindowMillis = parsePositiveLong(automationObj, "loopDetectionWindowMillis", 10 * 60 * 1000),
-                    emergencyDisable = automationObj["emergencyDisable"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    emergencyDisable = parseEmergencyDisable(automationObj),
                 )
             } catch (_: Exception) {
                 // Fail-closed: any parse error → disabled defaults
@@ -81,25 +79,71 @@ data class AutomationConfig(
             }
         }
 
+        /**
+         * Parses a feature toggle section. Absent → disabled. Present but
+         * malformed → throws so the outer caller returns disabled defaults.
+         */
         private fun parseFeatureToggle(obj: JsonObject, key: String): FeatureToggle {
-            val enabled = obj[key]?.jsonObject?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: false
+            val element = obj[key] ?: return FeatureToggle.DISABLED
+            val featureObj = element as? JsonObject
+                ?: throw IllegalArgumentException("$key must be an object, got ${element::class.simpleName}")
+            val enabledElement = featureObj["enabled"] ?: return FeatureToggle.DISABLED
+            val enabled = (enabledElement as? JsonPrimitive)?.booleanOrNull
+                ?: throw IllegalArgumentException("$key.enabled must be a boolean, got ${enabledElement::class.simpleName}")
             return if (enabled) FeatureToggle.ENABLED else FeatureToggle.DISABLED
         }
 
-        private fun parseRateLimit(obj: JsonObject, key: String): RateLimitConfig {
-            val rateLimitObj = obj[key]?.jsonObject
-                ?: return when (key) {
-                    "rateLimitPerDestination" -> RateLimitConfig(5, 60_000)
-                    "rateLimitPerConversation" -> RateLimitConfig(3, 60_000)
-                    else -> RateLimitConfig(5, 60_000)
-                }
-            val maxRequests = rateLimitObj["maxRequests"]?.jsonPrimitive?.intOrNull ?: 5
-            val windowMillis = rateLimitObj["windowMillis"]?.jsonPrimitive?.longOrNull ?: 60_000
+        /**
+         * Parses a rate limit section. Absent → key-specific defaults. Present
+         * but malformed → throws so the outer caller returns disabled defaults.
+         */
+        private fun parseRateLimit(obj: JsonObject, key: String, defaultMax: Int): RateLimitConfig {
+            val element = obj[key]
+            if (element == null) {
+                return RateLimitConfig(defaultMax, 60_000)
+            }
+            val rateLimitObj = element as? JsonObject
+                ?: throw IllegalArgumentException("$key must be an object, got ${element::class.simpleName}")
+            val maxRequestsElement = rateLimitObj["maxRequests"]
+            val windowMillisElement = rateLimitObj["windowMillis"]
+            val maxRequests = when {
+                maxRequestsElement == null -> defaultMax
+                else -> (maxRequestsElement as? JsonPrimitive)?.intOrNull
+                    ?: throw IllegalArgumentException("$key.maxRequests must be an integer, got ${maxRequestsElement::class.simpleName}")
+            }
+            val windowMillis = when {
+                windowMillisElement == null -> 60_000L
+                else -> (windowMillisElement as? JsonPrimitive)?.longOrNull
+                    ?: throw IllegalArgumentException("$key.windowMillis must be a long integer, got ${windowMillisElement::class.simpleName}")
+            }
             return RateLimitConfig(maxRequests, windowMillis)
         }
 
+        /**
+         * Parses a positive long value. Absent → default. Present but
+         * non-positive or non-numeric → throws so the outer caller returns
+         * disabled defaults.
+         */
         private fun parsePositiveLong(obj: JsonObject, key: String, default: Long): Long {
-            return obj[key]?.jsonPrimitive?.longOrNull?.takeIf { it > 0 } ?: default
+            val element = obj[key] ?: return default
+            val value = (element as? JsonPrimitive)?.longOrNull
+                ?: throw IllegalArgumentException("$key must be a positive long integer, got ${element::class.simpleName}")
+            if (value <= 0) {
+                throw IllegalArgumentException("$key must be positive, got $value")
+            }
+            return value
+        }
+
+        /**
+         * Parses the emergency-disable kill switch. Absent → false (no
+         * emergency disable active). Present but not a boolean → throws so
+         * the outer caller returns disabled defaults (fail-closed).
+         */
+        private fun parseEmergencyDisable(obj: JsonObject): Boolean {
+            val element = obj["emergencyDisable"] ?: return false
+            val value = (element as? JsonPrimitive)?.booleanOrNull
+                ?: throw IllegalArgumentException("emergencyDisable must be a boolean, got ${element::class.simpleName}")
+            return value
         }
     }
 }
