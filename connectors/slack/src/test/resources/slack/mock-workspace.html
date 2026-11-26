@@ -246,7 +246,7 @@
           burstId = 0;
           composer.value = "";
           requestIdInput.value = "mock-request-1";
-          links.forEach(link => link.removeAttribute("data-unread"));
+          links.forEach(link => { link.dataset.unread = "false"; });
           threadPane.hidden = true;
           selectConversation(links[0]);
           title.textContent = initialTitle;
