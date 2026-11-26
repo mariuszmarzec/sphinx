@@ -15,7 +15,43 @@ Sphinx is a local-first Slack communication triage assistant built with Kotlin/J
 7. With OpenCode and Manul's Todo Local MCP available, a dedicated Manul Slack-intake agent creates one review task and a child task containing a proposed reply. For @here, Manul decides whether the message actually expects every notified person to contribute.
 8. If Todo Local is unavailable, Manul cannot start, or the action fails, the event remains in SQLite and the JSONL log records the fallback result.
 
-Automatic replies and proactive messages are implemented as separate capabilities, but both are **disabled by default**. They run only when the corresponding `outbound.automation.automaticReplies.enabled` or `automaticMessages.enabled` switch is explicitly set to `true`, the shared non-empty `outbound.allowlistRegex` matches, and durable rate-limit, idempotency, loop-correlation and audit guardrails pass. Manul can suggest reply/message text but cannot choose the recipient or change settings: the application pins the destination to the current Slack conversation. Automatic replies are limited to 1:1 DMs; proactive messages are limited to the current 1:1 DM or channel. Group DMs and thread sends remain unsupported. The separate manual MCP sender remains operator-confirmed and disabled by default.
+## Outbound messaging
+
+### Automatic replies and proactive messages
+
+Automatic replies and proactive messages are implemented as two independent, **default-off** capabilities. They do not use the per-message desktop Confirm flow: when explicitly enabled, an eligible Manul text suggestion may be sent automatically. The application—not Manul—derives the recipient from the triggering Slack event. Manul cannot choose a destination or change configuration.
+
+Enable only the capability that has been deliberately approved:
+
+- `outbound.automation.automaticReplies.enabled` — replies only to an incoming non-thread 1:1 DM.
+- `outbound.automation.automaticMessages.enabled` — proactive text only in the current non-thread 1:1 DM or channel.
+
+Both require a matching, non-empty shared `outbound.allowlistRegex`, durable audit and denial-notification sinks, a complete capture-backed Playwright composer/send/peer selector profile, and persistent atomic guardrails. The default guardrails are 5 sends per destination per 60 seconds, 3 per conversation per 60 seconds, a 5-minute idempotency window and a 10-minute inbound/outbound echo-correlation window. Set `outbound.automation.emergencyDisable=true` to deny both automation types. Configuration is loaded at desktop runtime startup; restart Sphinx after changing these settings.
+
+Group DMs and thread sends are not supported. `slack.sendMessagesEnabled` is a separate switch for manual sends; it does not enable or disable the automatic-reply/message switches. The checked-in example keeps both automatic switches `false`, manual sending `false`, and the shared allowlist empty.
+
+### Manual send with desktop confirmation
+
+`sphinx_prepare_manual_send` creates a short-lived `PENDING_REVIEW` proposal only. It never sends or exposes the UI-only confirmation ID; only the Sphinx desktop Inbox Confirm action can consume that single-use approval. Manual sending requires `slack.sendMessagesEnabled=true`, the shared non-empty allowlist and the complete capture-backed selector profile. It is limited to the already-open exact channel or 1:1 DM; group DMs and thread replies are rejected. The automatic-send switches do not enable this manual path.
+
+### Canonical allowlist addresses
+
+The shared policy matches the full canonical address, not a display name: `slack://<workspace-id>/user/<user-id>` or `slack://<workspace-id>/channel/<channel-id>`. Rules use RE2/J regular expressions and must match the entire address. These examples use **illustrative IDs only**; replace them with exact IDs from the approved test workspace:
+
+```json
+{
+  "allowlistRegex": [
+    "^slack://T0123456789/user/U0123456789$",
+    "^slack://T0123456789/channel/C0123456789$"
+  ]
+}
+```
+
+Prefer exact recipient/channel rules. An empty or invalid ruleset denies every send. Do not use a broad workspace-wide expression for production. The checked-in `config/sphinx.example.json` intentionally keeps `allowlistRegex` empty; the illustrative rules above are not a recommended production configuration.
+
+### Verification boundary
+
+The merged implementation has offline regression evidence (196/196 focused tests passed, and `check assemble` / `build` succeeded on the exact tested PR head). That evidence is not a live Slack send test. No live automatic or manual message send has been performed as part of this delivery. Keep all sending switches off and the allowlist empty until the isolated Sphinx Lab validation in #10/#12/#13 has been separately approved and completed.
 
 ## Automated Slack UI inventory (Sphinx Lab)
 
@@ -95,7 +131,7 @@ Manual Slack sending is an optional, operator-confirmed UI capability and remain
 ## Requirements and setup
 
 - JDK 21
-- Gradle 9.7.0
+- Gradle 8.10 (the distribution used for the exact-head local verification)
 - Playwright Chromium browser
 - Manul installed and available through a login Zsh session
 - Manul configured with automation.agentRuntime=opencode
@@ -131,11 +167,11 @@ The desktop app refreshes the Inbox periodically. The detailed recovery log is s
 
 ## Important limitations before the Slack Lab validation
 
-- Slack's real DOM/selectors have not yet been inspected in a test workspace. A selector profile must be validated against a real UI before the collector can be considered operational.
+- Sanitized Sphinx Lab UI captures and offline Playwright fixtures exist, but broader live DOM, navigation, history, mention, thread and read-state scenarios remain pending under #12/#13/#59/#60. Keep unread state `UNKNOWN` until an independently known READ/UNREAD pair validates a signal.
 - Only conversations exposed by the configured conversation-list selector and messages rendered in the DOM are scanned. Slack virtualisation, collapsed navigation groups and scroll/pagination behavior need validation in Sphinx Lab.
 - Thread context is captured only when the configured thread-context selector exposes it inside the message row. Full thread-pane navigation needs UI-specific selectors and validation.
 - On first observation of each conversation, existing history is baselined rather than sent to Manul. Later new messages are cursor-tracked. Messages that disappear from Slack's loaded DOM before a scan cannot be recovered by this UI-only collector.
-- Automatic replies and proactive messages require their independent default-off switches, a non-empty shared allowlist, durable audit and guardrail stores, and a verified Playwright send-selector profile; no live automatic sends are authorized by this repository's tests.
+- Automatic replies and proactive messages are implemented behind separate default-off switches and require the shared allowlist, durable audit/guardrails and a complete Playwright selector profile. The 196 passing offline tests do not verify live Slack sending; no live automatic send is claimed or authorized by repository tests.
 
 ## Local data and privacy
 

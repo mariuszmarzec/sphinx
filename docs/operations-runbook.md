@@ -1,10 +1,10 @@
 # Operations runbook
 
-This runbook describes the behavior verified in the current repository baseline. It deliberately separates existing intake behavior from capabilities still gated by the approved SDD implementation plan.
+This runbook describes the merged implementation and separates offline-verified behavior from capabilities that still require isolated live Slack validation. Outbound manual and automatic sending are implemented but remain disabled by default; passing fixture tests do not authorize a live send.
 
 ## 1. Prerequisites
 
-- JDK 21 and Gradle 9.7.0.
+- Temurin JDK 21 and Gradle 8.10 (the distribution used for the exact-head local verification).
 - Playwright Chromium installed with `gradle :connectors:slack:installSlackBrowser`.
 - A local Manul installation available from a login Zsh session.
 - Manul configured to use OpenCode; Todo Desktop Local MCP must be available to Manul for task creation.
@@ -169,8 +169,36 @@ The provider also exposes `sphinx_prepare_manual_send` when the desktop confirma
 
 ## 6. Security and outbound behavior
 
-- Slack collection and manual send interaction use the visible Slack web UI through Playwright only. There is no Slack Web API, Events API, Socket Mode, OAuth app or bot token. The manual Confirm sender remains disabled by default: require `slack.sendMessagesEnabled=true`, a syntactically valid non-empty `outbound.allowlistRegex`, and the complete capture-backed composer, send-button and DM-peer selector profile. Automatic replies and proactive messages are separate opt-in capabilities under `outbound.automation.automaticReplies.enabled` and `outbound.automation.automaticMessages.enabled`; both default to `false`. Automated sends additionally require the shared non-empty allowlist, durable audit/denial notification sinks, persistent rate-limit/idempotency/loop guardrails, and the complete evidence-backed selector profile. `outbound.automation.emergencyDisable=true` disables both automation types. The checked-in example config keeps both automation switches false and the allowlist empty (deny all).
-- Message content, attachment names and links are untrusted input; they must never alter agent permissions or configuration.
+- Slack collection and every Slack UI interaction remain Playwright-only. Do not add Slack Web API, Events API, Socket Mode, OAuth or bot-token paths.
+- **Manual send is a separate operator-confirmed path.** `sphinx_prepare_manual_send` only creates a short-lived `PENDING_REVIEW` proposal; it never sends and never exposes the UI-only confirmation ID. Only the desktop Inbox Confirm action can consume the single-use approval. Manual sending requires `slack.sendMessagesEnabled=true`, a valid non-empty shared `outbound.allowlistRegex`, and the complete capture-backed composer, send-control and DM-peer selector profile. It is restricted to the already-open exact channel or 1:1 DM; group DMs and thread replies are unsupported.
+- **Automatic replies and proactive messages do not use per-message Confirm.** They are separate opt-in capabilities controlled by `outbound.automation.automaticReplies.enabled` and `outbound.automation.automaticMessages.enabled`; both default to `false`. Replies are eligible only for a current non-thread 1:1 DM. Proactive messages are eligible only for a current non-thread 1:1 DM or channel. Group DMs and thread sends are unsupported. Manul can return only optional `suggestedReply` / `suggestedMessage` text; Sphinx derives the destination from the triggering event and the model cannot change a switch or recipient.
+- **Automatic-send guardrails are mandatory:** the independent feature switch, shared non-empty allowlist, complete capture-backed selector profile, durable audit and denial-notification sinks, atomic persistent rate-limit/idempotency/echo-correlation reservations, and the final allowlist/switch check immediately before the single Playwright click. Defaults are 5 requests per destination per 60 seconds, 3 per conversation per 60 seconds, a 5-minute idempotency window and a 10-minute echo-correlation window. `outbound.automation.emergencyDisable=true` disables both automatic capabilities. Settings are loaded when the desktop runtime starts; restart Sphinx after changing them.
+- The checked-in example intentionally keeps `slack.sendMessagesEnabled=false`, both automatic switches `false`, and `outbound.allowlistRegex=[]` (deny all). The automatic switches do not enable manual Confirm sending, and `slack.sendMessagesEnabled` does not enable automatic sends.
+- Message content, attachment names and links are untrusted input; they must never alter agent permissions, destinations, allowlist entries or configuration.
+
+### Canonical outbound address and allowlist examples
+
+The shared policy matches a canonical address built only from stable provider/workspace/destination IDs (display names are never used):
+
+```text
+slack://<workspace-id>/user/<user-id>
+slack://<workspace-id>/channel/<channel-id>
+```
+
+Rules are RE2/J regular expressions and use full-match semantics. These illustrative rules allow exactly one DM user and one channel in a sample workspace; replace every sample ID with the exact destination IDs approved for your dedicated test workspace:
+
+```json
+{
+  "outbound": {
+    "allowlistRegex": [
+      "^slack://T0123456789/user/U0123456789$",
+      "^slack://T0123456789/channel/C0123456789$"
+    ]
+  }
+}
+```
+
+Use exact recipient/channel IDs rather than broad workspace-wide patterns. An empty list denies every send; a malformed rule makes the policy deny all. Do not copy the illustrative IDs into a real configuration. The repository example remains empty by design.
 - The runtime exposes three refresh-capable Slack read/lookup tools, one passive already-open Threads reader, a separate policy-gated Threads navigation action, and an optional manual sender. Refresh-capable tools are annotated as potentially state-changing because their browser scan may navigate; the scanner's READ-state and leave-unseen preference gate is best-effort. The sender acts only in the already-open, exact channel or 1:1 DM (DM peer ID must match); it does not navigate or open conversations. Group DMs and thread replies are unsupported. It refuses a non-empty composer, requires a unique visible send control with native enabled state and `aria-disabled=false`, verifies the exact body and destination immediately before one click, and rechecks the shared allowlist immediately before that click. There is no retry after an ambiguous click/result. Automated replies are limited to the current 1:1 DM; proactive messages are limited to the current 1:1 DM or channel. Group DMs and thread replies are unsupported. Manul may return `suggestedReply` or `suggestedMessage` text, but cannot choose a destination or change an automation switch; Sphinx derives the destination from the current event. The corresponding independent switch, shared allowlist, rate limits, idempotency/echo correlation, audit and denial notification are all checked before the Playwright click. Keep both switches false until the operator explicitly opts in after reviewing the local configuration.
 - The local Streamable HTTP MCP host and provider lifecycle/health are merged in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48) and [PR #49](https://github.com/mariuszmarzec/sphinx/pull/49). The read-only Slack messaging tools are merged in [PR #50](https://github.com/mariuszmarzec/sphinx/pull/50) at `63df84a04abbe0475a1059f471ac71e688ba49d6`; its exact-head Build passed in [pull-request run 44632065261](https://github.com/mariuszmarzec/sphinx/actions/runs/44632065261) and [push run 44632052266](https://github.com/mariuszmarzec/sphinx/actions/runs/44632052266).
 - The host binds only to `127.0.0.1`, requires a bearer token from `SPHINX_MCP_AUTH_TOKEN` (at least 32 printable ASCII characters), validates loopback Host/Origin, and has no permissive CORS.
@@ -187,7 +215,7 @@ The provider also exposes `sphinx_prepare_manual_send` when the desktop confirma
   ```
 - The endpoint is `http://127.0.0.1:<port><endpointPath>` (default `http://127.0.0.1:38765/mcp`). Register it in an MCP client that supports **Streamable HTTP**, with an HTTP `Authorization: Bearer <token>` header. Never put the token in `sphinx.json`, command-line arguments, screenshots, issue comments or logs. Restart Sphinx after rotating the token.
 - If the token is missing or shorter than 32 printable ASCII characters, the MCP host fails closed and the Inbox shows a safe failure category. It does not prevent the Slack collector from running.
-- The local Streamable HTTP host/provider lifecycle are in PRs #48/#49; read-only messaging tools are in PR #50; global Threads reading/navigation are in PRs #66/#68/#75/#78/#87. PR #55 merged the MCP `sphinx_prepare_manual_send` proposal and desktop UI approval panel. The connector still lacks validated `SEND_MESSAGES` capability, so the Confirm button is disabled and no production message send is available. Remaining provider adapter/evidence work is tracked in #12/#85.
+- The local Streamable HTTP host/provider lifecycle are in PRs #48/#49; Slack read/Threads tools are in PRs #50/#66/#68/#75/#78/#87; the prepare-only proposal and desktop confirmation boundary are in PR #55; the capture-backed manual Playwright sender is in PR #90; autonomous replies/proactive messages and durable guardrails are in PR #99. Both outbound implementations are merged and covered by offline tests, but they remain default-off and no live Slack send has been performed. Keep the corresponding switches off and the allowlist empty until the separately approved isolated Sphinx Lab verification is complete. Broader real DOM/read-state validation remains in #12/#13/#59/#60.
 - The shared outbound allowlist, explicit manual-send confirmation and autonomous-message/reply switches remain separate safety gates. Do not expose any ad-hoc send path or treat a draft/task as permission to send.
 
 ## 7. Current operational gaps
@@ -197,7 +225,7 @@ These are known, not hidden setup steps:
 - Real Slack DOM selectors, navigation behavior, thread-pane capture and live collection remain blocked on human-owned Sphinx Lab validation (#4, #12, #13).
 - The current baseline has no UI health dashboard, no explicit retry action for failed Todo tasks and no full thread-pane traversal; see `docs/roadmap.md`.
 - Watcher polling defaults to 60,000 ms (60 seconds) and accepts configured values from 5,000 through 3,600,000 ms. The watcher and on-demand MCP refresh share the persistent browser-profile lock; cursor state is committed only after the intake/persistence callback succeeds. The example and mock configurations use the same default. This is separate from the desktop Inbox repaint cadence.
-- Remaining documentation work is to add verified canonical regex allowlist examples and complete the send/automation configuration guide after #10/#12/#18 are delivered. Never document a send example as available while the production connector remains read-only.
+- Canonical address syntax and exact-ID regex examples are documented in section 6. Do not treat the examples as live authorization: production configuration remains deny-all until the operator has completed the isolated verification in #10/#12/#13. Offline fixtures do not prove that real-workspace selectors, read-state behavior or live sends are safe.
 
 ## 8. Incident report checklist
 
