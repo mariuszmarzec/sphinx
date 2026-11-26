@@ -85,8 +85,6 @@ class SlackIntakeDurabilityTest {
                 },
                 eventLogger = restartLog,
                 automationService = null,
-                auditRecorder = null,
-                denialNotifier = null,
                 workspaceReference = workspaceRef,
                 scope = CoroutineScope(Dispatchers.Default),
             )
