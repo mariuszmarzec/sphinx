@@ -127,8 +127,6 @@ class SqliteOutboundAuditStoreTest {
                             'PROVIDER_ERROR'
                         )),
                         error_retryable INTEGER CHECK(error_retryable IS NULL OR error_retryable IN (0, 1)),
-                        trigger_rule_id TEXT,
-                        trigger_rule_version TEXT
                     )
                     """.trimIndent(),
                 )
@@ -151,6 +149,8 @@ class SqliteOutboundAuditStoreTest {
             store.record(legacyAudit)
             val stored = store.listAuditRecords().single()
             assertEquals("LOOP_DETECTED", stored.automationDenialReason)
+            assertEquals("slack-trigger-DIRECT_MESSAGE", stored.triggerRuleId)
+            assertEquals("1", stored.triggerRuleVersion)
         } finally {
             store.close()
             directory.toFile().deleteRecursively()
