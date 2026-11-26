@@ -147,7 +147,7 @@ class SphinxDesktopRuntime private constructor(
                 return SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
-                    guardrailStore = activeGuardrailStore,
+                    guardrailStore = null,
                     scope = scope,
                     source = null,
                     intakeService = null,
@@ -221,7 +221,7 @@ class SphinxDesktopRuntime private constructor(
                 val automationOrchestrator = AutomationOrchestrator(
                     policy = outboundPolicy,
                     config = automationConfig,
-                    guardrailStore = guardrailStore,
+                    guardrailStore = activeGuardrailStore,
                     scope = scope,
                 )
                 val sendMessagesRequested = root["slack"]?.jsonObject

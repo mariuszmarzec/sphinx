@@ -3,6 +3,9 @@ package dev.mariusz.sphinx.desktop
 import dev.mariusz.sphinx.automation.AutomationConfig
 import dev.mariusz.sphinx.automation.AutomationService
 import dev.mariusz.sphinx.automation.GuardrailStore
+import dev.mariusz.sphinx.automation.GuardrailReservationRequest
+import dev.mariusz.sphinx.automation.GuardrailReservationResult
+import dev.mariusz.sphinx.automation.GuardrailDenialReason
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.WorkspaceId
@@ -21,111 +24,120 @@ import java.nio.file.Files
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
-import java.util.concurrent.ConcurrentHashMap
+import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** In-memory fake implementation of [GuardrailStore] for testing. */
+/** In-memory fake preserving SQLite's atomic reservation semantics for runtime tests. */
 class FakeGuardrailStore(
     private val config: AutomationConfig = AutomationConfig(),
 ) : GuardrailStore {
+    private data class Window(var start: Long, var count: Int)
+    private data class Trigger(
+        val messageId: String,
+        val authorId: String?,
+        val timestamp: Long,
+        var outboundMessageId: String? = null,
+        var outboundAuthorId: String? = null,
+    )
 
-    private val rateLimits = ConcurrentHashMap<String, RateLimitEntry>()
-    private val idempotencyHashes = ConcurrentHashMap<String, Long>()
-    private val loopDetection = ConcurrentHashMap<String, Long>()
+    private val destinationWindows = mutableMapOf<String, Window>()
+    private val conversationWindows = mutableMapOf<String, Window>()
+    private val idempotencyHashes = mutableMapOf<String, Long>()
+    private val triggers = mutableMapOf<String, Trigger>()
+    private val outboundMessages = mutableMapOf<String, Trigger>()
     private val mutex = Mutex()
 
-    data class RateLimitEntry(val windowStart: Long, var count: Int)
+    override suspend fun reserve(request: GuardrailReservationRequest): GuardrailReservationResult =
+        mutex.withLock {
+            val now = System.currentTimeMillis()
+            cleanup(now)
 
-    override suspend fun checkAndReserveRateLimit(
-        destinationKey: String,
-        conversationId: String,
-    ): Boolean = mutex.withLock {
-        val now = System.currentTimeMillis()
-        val destWindowStart = now - config.rateLimitPerDestination.windowMillis
-        val convWindowStart = now - config.rateLimitPerConversation.windowMillis
+            val previous = outboundMessages[request.triggerMessageId]
+            if (previous != null &&
+                (previous.outboundAuthorId == null || previous.outboundAuthorId == request.triggerAuthorId)
+            ) {
+                return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.LOOP_DETECTED)
+            }
+            if (triggers.containsKey(request.triggerEventId)) {
+                return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.LOOP_DETECTED)
+            }
 
-        val destEntry = rateLimits[destinationKey]
-        val destMaxRequests = config.rateLimitPerDestination.maxRequests
-        val destAllowed = when {
-            destEntry == null || destEntry.windowStart < destWindowStart -> true
-            destEntry.count >= destMaxRequests -> false
-            else -> true
-        }
+            val destinationCutoff = now - config.rateLimitPerDestination.windowMillis
+            val destination = destinationWindows[request.destinationKey]
+            if (destination != null && destination.start >= destinationCutoff &&
+                destination.count >= config.rateLimitPerDestination.maxRequests
+            ) {
+                return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.RATE_LIMIT_EXCEEDED)
+            }
 
-        val convEntry = rateLimits[conversationId]
-        val convMaxRequests = config.rateLimitPerConversation.maxRequests
-        val convAllowed = when {
-            convEntry == null || convEntry.windowStart < convWindowStart -> true
-            convEntry.count >= convMaxRequests -> false
-            else -> true
-        }
+            val conversationCutoff = now - config.rateLimitPerConversation.windowMillis
+            val conversation = conversationWindows[request.conversationId]
+            if (conversation != null && conversation.start >= conversationCutoff &&
+                conversation.count >= config.rateLimitPerConversation.maxRequests
+            ) {
+                return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.RATE_LIMIT_EXCEEDED)
+            }
 
-        if (destAllowed && convAllowed) {
-            rateLimits[destinationKey] = RateLimitEntry(
-                windowStart = if (destEntry == null || destEntry.windowStart < destWindowStart) now else destEntry.windowStart,
-                count = if (destEntry == null || destEntry.windowStart < destWindowStart) 1 else destEntry.count + 1
+            if (idempotencyHashes.containsKey(request.idempotencyHash)) {
+                return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.IDEMPOTENCY_VIOLATION)
+            }
+
+            // Commit the in-memory state only once every check has passed.
+            updateWindow(destinationWindows, request.destinationKey, now, destinationCutoff)
+            updateWindow(conversationWindows, request.conversationId, now, conversationCutoff)
+            idempotencyHashes[request.idempotencyHash] = now
+            val reservationId = UUID.randomUUID().toString()
+            triggers[reservationId] = Trigger(
+                messageId = request.triggerMessageId,
+                authorId = request.triggerAuthorId,
+                timestamp = now,
             )
-            rateLimits[conversationId] = RateLimitEntry(
-                windowStart = if (convEntry == null || convEntry.windowStart < convWindowStart) now else convEntry.windowStart,
-                count = if (convEntry == null || convEntry.windowStart < convWindowStart) 1 else convEntry.count + 1
-            )
-            true
-        } else {
-            false
+            GuardrailReservationResult.Reserved(reservationId)
         }
+
+    override suspend fun recordOutbound(
+        reservationId: String,
+        outboundMessageId: String,
+        outboundAuthorId: String,
+    ) = mutex.withLock {
+        val trigger = triggers[reservationId] ?: error("Automation reservation not found")
+        trigger.outboundMessageId = outboundMessageId
+        trigger.outboundAuthorId = outboundAuthorId
+        outboundMessages[outboundMessageId] = trigger
     }
-
-    override suspend fun checkAndReserveIdempotency(idempotencyHash: String): Boolean = mutex.withLock {
-        val now = System.currentTimeMillis()
-        val cutoff = now - config.idempotencyWindowMillis
-
-        idempotencyHashes.entries.removeIf { it.value < cutoff }
-
-        if (idempotencyHashes.containsKey(idempotencyHash)) {
-            false
-        } else {
-            idempotencyHashes[idempotencyHash] = now
-            true
-        }
-    }
-
-    override suspend fun checkAndReserveLoopDetection(loopKey: String): Boolean = mutex.withLock {
-        val now = System.currentTimeMillis()
-        val cutoff = now - config.loopDetectionWindowMillis
-
-        loopDetection.entries.removeIf { it.value < cutoff }
-
-        if (loopDetection.containsKey(loopKey)) {
-            false
-        } else {
-            loopDetection[loopKey] = now
-            true
-        }
-    }
-
-    override suspend fun recordSend(
-        destinationKey: String,
-        conversationId: String,
-        idempotencyHash: String,
-        loopKey: String,
-    ) {}
 
     override suspend fun cleanupExpired() = mutex.withLock {
-        val now = System.currentTimeMillis()
-        val destCutoff = now - config.rateLimitPerDestination.windowMillis
-        val convCutoff = now - config.rateLimitPerConversation.windowMillis
-        val idempotencyCutoff = now - config.idempotencyWindowMillis
-        val loopCutoff = now - config.loopDetectionWindowMillis
-
-        rateLimits.entries.removeIf { it.value.windowStart < destCutoff || it.value.windowStart < convCutoff }
-        idempotencyHashes.entries.removeIf { it.value < idempotencyCutoff }
-        loopDetection.entries.removeIf { it.value < loopCutoff }
-        Unit
+        cleanup(System.currentTimeMillis())
     }
 
-    override fun close() {}
+    private fun cleanup(now: Long) {
+        val destinationCutoff = now - config.rateLimitPerDestination.windowMillis
+        val conversationCutoff = now - config.rateLimitPerConversation.windowMillis
+        val idempotencyCutoff = now - config.idempotencyWindowMillis
+        val loopCutoff = now - config.loopDetectionWindowMillis
+        destinationWindows.entries.removeIf { it.value.start < destinationCutoff }
+        conversationWindows.entries.removeIf { it.value.start < conversationCutoff }
+        idempotencyHashes.entries.removeIf { it.value < idempotencyCutoff }
+        val expired = triggers.filterValues { it.timestamp < loopCutoff }.keys
+        expired.forEach { key ->
+            triggers.remove(key)?.outboundMessageId?.let(outboundMessages::remove)
+        }
+    }
+
+    private fun updateWindow(
+        windows: MutableMap<String, Window>,
+        key: String,
+        now: Long,
+        cutoff: Long,
+    ) {
+        val current = windows[key]
+        if (current == null || current.start < cutoff) windows[key] = Window(now, 1)
+        else current.count += 1
+    }
+
+    override fun close() = Unit
 }
 
 class SphinxDesktopRuntimeAutomationTest {

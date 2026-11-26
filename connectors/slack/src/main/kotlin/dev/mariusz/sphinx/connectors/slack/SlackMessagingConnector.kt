@@ -15,6 +15,7 @@ import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.OutboundOutcome
 import dev.mariusz.sphinx.domain.AttachmentMetadata
 import dev.mariusz.sphinx.domain.AttachmentId
 import dev.mariusz.sphinx.domain.ConnectorCapabilities
