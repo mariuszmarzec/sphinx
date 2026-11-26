@@ -52,6 +52,7 @@ data class SlackDiagnosticEvent(
     val occurredAt: Instant,
     val traceId: String,
     val component: String,
+    val operationName: String? = null,
     val stage: String,
     val outcome: String,
     val sourceMode: String? = null,
