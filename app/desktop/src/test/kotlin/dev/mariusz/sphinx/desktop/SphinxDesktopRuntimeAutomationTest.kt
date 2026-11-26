@@ -39,6 +39,7 @@ class FakeGuardrailStore(
         val messageId: String,
         val authorId: String?,
         val timestamp: Long,
+        val threadRootMessageId: String?,
         var outboundMessageId: String? = null,
         var outboundAuthorId: String? = null,
     )
@@ -57,6 +58,7 @@ class FakeGuardrailStore(
             cleanup(now)
 
             val previous = outboundMessages[request.triggerMessageId]
+                ?: request.threadRootMessageId?.let(outboundMessages::get)
             if (previous != null &&
                 (previous.outboundAuthorId == null || previous.outboundAuthorId == request.triggerAuthorId)
             ) {
@@ -96,6 +98,7 @@ class FakeGuardrailStore(
                 messageId = request.triggerMessageId,
                 authorId = request.triggerAuthorId,
                 timestamp = now,
+                threadRootMessageId = request.threadRootMessageId,
             )
             triggerEventIds += request.triggerEventId
             GuardrailReservationResult.Reserved(reservationId)

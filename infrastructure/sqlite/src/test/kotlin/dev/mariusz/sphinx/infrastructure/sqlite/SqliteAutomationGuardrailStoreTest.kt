@@ -18,6 +18,7 @@ class SqliteAutomationGuardrailStoreTest {
         messageId: String = "in-$eventId",
         authorId: String? = "U-SENDER",
         hash: String = "hash-$eventId",
+        threadRootMessageId: String? = null,
     ) = GuardrailReservationRequest(
         destinationKey = "user:T-TEST:U-SENDER",
         conversationId = "C-TEST",
@@ -25,6 +26,7 @@ class SqliteAutomationGuardrailStoreTest {
         triggerEventId = eventId,
         triggerMessageId = messageId,
         triggerAuthorId = authorId,
+        threadRootMessageId = threadRootMessageId,
     )
 
     @Test
@@ -44,7 +46,7 @@ class SqliteAutomationGuardrailStoreTest {
             )
             assertEquals(
                 GuardrailDenialReason.LOOP_DETECTED,
-                (reopened.reserve(request("event-echo", messageId = "outbound-1", authorId = "U-BOT")) as GuardrailReservationResult.Denied).reason,
+                (reopened.reserve(request("event-echo", messageId = "reply-2", authorId = "U-BOT", threadRootMessageId = "outbound-1")) as GuardrailReservationResult.Denied).reason,
             )
         } finally {
             reopened.close()

@@ -48,6 +48,7 @@ class AutomationOrchestratorTest {
         messageId: String = "1712345678.000100",
         authorId: String? = "U-SENDER",
         operatorUserId: String? = "U-CURRENT",
+        threadRootMessageId: String? = null,
     ) = AutomationTriggerContext(
         eventId = eventId,
         messageId = messageId,
@@ -56,6 +57,7 @@ class AutomationOrchestratorTest {
         conversationId = "C-TEST",
         ruleId = "test-trigger",
         ruleVersion = "1",
+        threadRootMessageId = threadRootMessageId,
     )
 
     private fun destination(userId: String = "U-SENDER") =
@@ -144,7 +146,7 @@ class AutomationOrchestratorTest {
         orchestrator.recordSend(allowed.reservationId, "outbound-1", "U-CURRENT")
         val echo = orchestrator.evaluate(
             AutomationType.AUTOMATIC_REPLY, destination(), "different body",
-            trigger(eventId="event-echo", messageId="outbound-1", authorId="U-CURRENT"),
+            trigger(eventId="event-echo", messageId="reply-2", authorId="U-CURRENT", threadRootMessageId="outbound-1"),
         )
         assertEquals(DenialReason.LOOP_DETECTED, (echo as AutomationDecision.Denied).reason)
     }

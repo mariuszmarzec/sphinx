@@ -123,6 +123,7 @@ class SlackIntakeService(
                         messageId = message.messageTs,
                         authorId = message.senderId,
                         operatorUserId = settings.currentUserId,
+                        threadRootMessageId = message.threadRootTs,
                         conversationId = message.conversationId,
                         ruleId = ruleId,
                         ruleVersion = "1",

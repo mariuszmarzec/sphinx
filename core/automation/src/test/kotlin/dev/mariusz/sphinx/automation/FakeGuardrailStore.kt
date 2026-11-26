@@ -13,6 +13,7 @@ class FakeGuardrailStore(
         val eventId: String,
         val messageId: String,
         val authorId: String?,
+        val threadRootMessageId: String?,
         val timestamp: Long,
         var outboundMessageId: String? = null,
         var outboundAuthorId: String? = null,
@@ -31,6 +32,7 @@ class FakeGuardrailStore(
             cleanup(now)
 
             val echo = outboundByMessageId[request.triggerMessageId]
+                ?: request.threadRootMessageId?.let(outboundByMessageId::get)
             if (echo != null && (echo.outboundAuthorId == null || echo.outboundAuthorId == request.triggerAuthorId)) {
                 return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.LOOP_DETECTED)
             }
@@ -67,6 +69,7 @@ class FakeGuardrailStore(
                 eventId = request.triggerEventId,
                 messageId = request.triggerMessageId,
                 authorId = request.triggerAuthorId,
+                threadRootMessageId = request.threadRootMessageId,
                 timestamp = now,
             ).also { it.outboundMessageId = "reservation:$reservationId" }
             GuardrailReservationResult.Reserved(reservationId)
