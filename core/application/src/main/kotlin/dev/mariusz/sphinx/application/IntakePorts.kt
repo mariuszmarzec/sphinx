@@ -40,3 +40,39 @@ data class IntakeLogRecord(
 fun interface IntakeEventLogger {
     suspend fun append(record: IntakeLogRecord)
 }
+
+
+/**
+ * Safe, structured diagnostics for tracing the Slack pipeline.
+ *
+ * Deliberately contains no message body, raw DOM, URL, credentials or session data.
+ * Identifiers and counters are enough to correlate a scan with the resulting intake.
+ */
+data class SlackDiagnosticEvent(
+    val occurredAt: Instant,
+    val traceId: String,
+    val component: String,
+    val stage: String,
+    val outcome: String,
+    val sourceMode: String? = null,
+    val workspaceId: String? = null,
+    val conversationId: String? = null,
+    val messageId: String? = null,
+    val reasonCode: String? = null,
+    val durationMillis: Long? = null,
+    val conversationCount: Int? = null,
+    val messageCount: Int? = null,
+    val mentionCount: Int? = null,
+    val threadReplyCount: Int? = null,
+    val attachmentCount: Int? = null,
+    val cursorPersisted: Boolean? = null,
+)
+
+/** Diagnostic failures must never change message delivery or cursor semantics. */
+fun interface SlackDiagnosticLogger {
+    fun record(event: SlackDiagnosticEvent)
+}
+
+object NoOpSlackDiagnosticLogger : SlackDiagnosticLogger {
+    override fun record(event: SlackDiagnosticEvent) = Unit
+}
