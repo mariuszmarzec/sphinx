@@ -178,10 +178,42 @@ class SlackObservationIntakeIsolationTest {
             assertEquals(0, processorCalls.get(), "Observation must not dispatch Manul/Todo work")
             assertTrue(intakeLog.isEmpty(), "Observation must not append intake events")
             assertTrue(diagnosticEvents.isNotEmpty(), "Observation emits source diagnostics")
-            assertTrue(diagnosticEvents.all { it.component == "SLACK_PLAYWRIGHT" }) {
-                "Connector observation must not emit intake or task-processor events"
-            }
-            assertEquals(2, diagnosticEvents.filter { it.stage == "OBSERVATION_SCAN_STARTED" }.map { it.traceId }.distinct().size)
+            assertFalse(
+                diagnosticEvents.any { it.component == "SLACK_INTAKE" },
+                "Connector observation must not emit intake or task-processor events",
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.component == "SLACK_CONNECTOR" &&
+                        it.operationName == "sphinx_recent_messages" &&
+                        it.outcome == "SUCCEEDED"
+                },
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.component == "SLACK_CONNECTOR" &&
+                        it.operationName == "sphinx_conversation_history" &&
+                        it.outcome == "SUCCEEDED"
+                },
+            )
+            val observationTraceIds = diagnosticEvents
+                .filter { it.component == "SLACK_PLAYWRIGHT" && it.stage == "OBSERVATION_SCAN_STARTED" }
+                .map { it.traceId }
+                .toSet()
+            val connectorRefreshTraceIds = diagnosticEvents
+                .filter { it.component == "SLACK_CONNECTOR" && it.outcome == "SUCCEEDED" }
+                .map { it.traceId }
+                .toSet()
+            assertEquals(2, observationTraceIds.size)
+            assertEquals(observationTraceIds, connectorRefreshTraceIds)
+            assertTrue(
+                diagnosticEvents.any {
+                    it.component == "SLACK_PLAYWRIGHT" &&
+                        it.stage == "CONVERSATION_NAVIGATION" &&
+                        it.reasonCode == "READ_STATE_UNREAD_OR_BADGE"
+                },
+                "The unread row must have an explicit diagnostic skip reason",
+            )
             assertFalse(
                 diagnosticEvents.toString().contains("Please review the release note"),
                 "Diagnostic events must not contain Slack message text",
@@ -215,6 +247,15 @@ class SlackObservationIntakeIsolationTest {
             assertEquals(2, scanStarts, "refresh=false must not invoke Playwright again")
             assertEquals(listOf(false, false), cursorPersistedResults)
             assertEquals(cursorBaseline, Files.readString(cursorFile))
+            val cachedOperationTraceIds = diagnosticEvents
+                .filter { it.component == "SLACK_CONNECTOR" && it.outcome == "SUCCEEDED" }
+                .map { it.traceId }
+                .toSet() - observationTraceIds
+            assertEquals(2, cachedOperationTraceIds.size, "Cached reads receive their own operation trace without rescanning")
+            assertTrue(
+                diagnosticEvents.none { it.component == "SLACK_PLAYWRIGHT" && it.traceId in cachedOperationTraceIds },
+                "Cached MCP reads must not create a Playwright scan trace",
+            )
             assertTrue(inbox.getInboxItems().isEmpty())
             assertEquals(0, processorCalls.get())
             assertTrue(intakeLog.isEmpty())
