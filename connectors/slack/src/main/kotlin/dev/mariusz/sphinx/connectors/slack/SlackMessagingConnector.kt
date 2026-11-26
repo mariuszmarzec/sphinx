@@ -2,6 +2,12 @@ package dev.mariusz.sphinx.connectors.slack
 
 import dev.mariusz.sphinx.application.CapabilityAwareMessagingConnector
 import dev.mariusz.sphinx.application.ConnectorHealthTracker
+import dev.mariusz.sphinx.application.OutboundAuditUnavailableException
+import dev.mariusz.sphinx.automation.AutomationDecision
+import dev.mariusz.sphinx.automation.AutomationService
+import dev.mariusz.sphinx.automation.AutomationTriggerContext
+import dev.mariusz.sphinx.automation.AutomationType
+import dev.mariusz.sphinx.automation.DenialReason as AutomationDenialReason
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.security.OutboundAuditRecord
@@ -9,6 +15,8 @@ import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.OutboundOutcome
+import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.domain.AttachmentMetadata
 import dev.mariusz.sphinx.domain.AttachmentId
 import dev.mariusz.sphinx.domain.ConnectorCapabilities
@@ -63,9 +71,10 @@ import java.util.Base64
  *
  * Reads are passive and never call SlackIntakeService or create Manul/Todo tasks. Every refresh
  * uses the same profile lock as the background watcher but does not advance the watcher's cursor.
- * Outbound sending remains disabled by default and is advertised only when the desktop config
- * explicitly enables it with complete captured selectors, a valid non-empty allowlist and durable
- * audit/denial sinks. The source sends only from the already-open, exactly verified conversation.
+ * Manual MCP SEND remains unadvertised unless the desktop config explicitly enables its Confirm
+ * flow with complete captured selectors, a valid non-empty allowlist and durable audit/denial sinks.
+ * The internal automatic-send path is separate, requires its own default-off automation switch and
+ * still uses the same selectors, allowlist, durable audit, and already-open exact conversation.
  * Unread state is not advertised until the real Slack DOM exposes a validated read-state signal.
  */
 class SlackMessagingConnector(
@@ -104,7 +113,6 @@ class SlackMessagingConnector(
     private val threadsViewReader = source as? SlackThreadsViewReader
     private val threadsNavigationReader = source as? SlackThreadsNavigationReader
     private val uiMessageSender = source as? SlackUiMessageSender
-
     /** True only when the configured Playwright source supports passive global Threads reads. */
     val supportsGlobalThreadsView: Boolean get() = threadsViewReader != null
 
@@ -222,6 +230,256 @@ class SlackMessagingConnector(
             DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
         }
         return ConnectorResult.Success(DestinationResolution(candidates.take(query.limit)))
+    }
+
+    /**
+     * Sends an opt-in automated message/reply through the already-open Playwright UI.
+     * This path is distinct from manual MCP sending: it never uses the desktop Confirm flow,
+     * but still enforces the shared allowlist, durable audit, and automation reservation.
+     */
+    suspend fun sendAutomatedMessage(
+        command: SendMessageCommand,
+        type: AutomationType,
+        trigger: AutomationTriggerContext,
+        automationService: AutomationService,
+    ): ConnectorResult<SentMessage> {
+        if (command.destination.workspace != workspace) {
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "AUTOMATION_WORKSPACE_MISMATCH",
+                    detail = "Automated sends are restricted to the connector's configured workspace.",
+                    retryable = false,
+                ),
+            )
+        }
+        if (command.requestId != trigger.eventId) {
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "AUTOMATION_TRIGGER_MISMATCH",
+                    detail = "Automated send request identity must match its trigger event.",
+                    retryable = false,
+                ),
+            )
+        }
+        if (command.body.isBlank() || command.body.length > MAX_AUTOMATION_BODY_LENGTH) {
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = if (command.body.isBlank()) "AUTOMATION_MESSAGE_EMPTY" else "AUTOMATION_MESSAGE_TOO_LONG",
+                    detail = "Automated message body must contain between 1 and $MAX_AUTOMATION_BODY_LENGTH characters.",
+                    retryable = false,
+                ),
+            )
+        }
+        if (command.thread != null) {
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "THREAD_SEND_NOT_SUPPORTED",
+                    detail = "The active Slack UI sender cannot safely target a thread composer.",
+                    retryable = false,
+                ),
+            )
+        }
+        // This property means the captured composer/peer selectors are complete; it does not
+        // enable or advertise manual MCP SEND. The automatic feature switch is checked below.
+        val uiSender = uiMessageSender?.takeIf { it.supportsManualSend }
+            ?: return ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
+            )
+        if (outboundAuditRecorder === OutboundAuditRecorder.NoOp ||
+            outboundDenialNotifier === OutboundDenialNotifier.NoOp
+        ) {
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "OUTBOUND_AUDIT_UNAVAILABLE",
+                    detail = "Automated sending requires durable audit and denial notification sinks.",
+                    retryable = false,
+                ),
+            )
+        }
+
+        val operationType = when (type) {
+            AutomationType.AUTOMATIC_MESSAGE -> OutboundOperationType.AUTOMATIC_MESSAGE
+            AutomationType.AUTOMATIC_REPLY -> OutboundOperationType.AUTOMATIC_REPLY
+        }
+        val automationDecision = automationService.evaluate(type, command.destination, command.body, trigger)
+        if (automationDecision is AutomationDecision.Denied) {
+            return ConnectorResult.Failure(
+                recordAutomationDenial(command, trigger, operationType, automationDecision),
+            )
+        }
+        val allowed = automationDecision as AutomationDecision.Allowed
+
+        val initialPolicyDecision = outboundPolicy.evaluate(command)
+        if (initialPolicyDecision is OutboundDecision.Denied) {
+            val denial = AutomationDecision.Denied(
+                AutomationDenialReason.ALLOWLIST_DENIED,
+                initialPolicyDecision.reason.code,
+            )
+            return ConnectorResult.Failure(
+                recordAutomationDenial(command, trigger, operationType, denial),
+            )
+        }
+
+        val allowedRecord = OutboundAuditRecord.build(
+            command = command,
+            decision = initialPolicyDecision,
+            operationType = operationType,
+        ).copy(
+            triggerRuleId = trigger.ruleId,
+            triggerRuleVersion = trigger.ruleVersion,
+        )
+        try {
+            outboundAuditRecorder.record(allowedRecord)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw OutboundAuditUnavailableException(OutboundOutcome.ALLOWED, error)
+        }
+
+        var deniedAtFinalBoundary = false
+        val result = uiSender.sendFromActiveConversation(
+            command = command,
+            authorizeImmediatelyBeforeClick = {
+                if (!automationService.isEnabled(type)) {
+                    deniedAtFinalBoundary = true
+                    recordAutomationDenial(
+                        command,
+                        trigger,
+                        operationType,
+                        AutomationDecision.Denied(AutomationDenialReason.AUTOMATION_DISABLED),
+                    )
+                } else {
+                    when (val finalPolicyDecision = outboundPolicy.evaluate(command)) {
+                        is OutboundDecision.Allowed -> null
+                        is OutboundDecision.Denied -> {
+                            deniedAtFinalBoundary = true
+                            recordAutomationDenial(
+                                command,
+                                trigger,
+                                operationType,
+                                AutomationDecision.Denied(
+                                    AutomationDenialReason.ALLOWLIST_DENIED,
+                                    finalPolicyDecision.reason.code,
+                                ),
+                            )
+                        }
+                    }
+                }
+            },
+            onMessageConfirmed = { sent ->
+                try {
+                    automationService.recordSend(
+                        reservationId = allowed.reservationId,
+                        outboundMessageId = sent.message.reference.id.value,
+                        outboundAuthorId = sent.message.author.id.value,
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    // The provider has already sent. Fail the result and never retry; importantly,
+                    // this callback runs before the watcher can acquire the browser-profile lock.
+                    throw OutboundAuditUnavailableException(OutboundOutcome.SENT, error)
+                }
+            },
+        )
+
+        when (result) {
+            is ConnectorResult.Success -> {
+                try {
+                    outboundAuditRecorder.record(
+                        allowedRecord.copy(
+                            outcome = OutboundOutcome.SENT,
+                            providerMessageId = result.value.message.reference.id.value,
+                            providerPermalink = result.value.message.permalink,
+                        ),
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    throw OutboundAuditUnavailableException(OutboundOutcome.SENT, error)
+                }
+            }
+            is ConnectorResult.Failure -> {
+                if (!deniedAtFinalBoundary) {
+                    val errorCode = when (val error = result.error) {
+                        is ConnectorError.AuthenticationRequired -> "AUTHENTICATION_REQUIRED"
+                        is ConnectorError.ProviderUnavailable -> "PROVIDER_UNAVAILABLE"
+                        is ConnectorError.Failed -> error.code.take(128)
+                        is ConnectorError.UnsupportedCapability -> "UNSUPPORTED_CAPABILITY"
+                        is ConnectorError.OutboundDenied -> "OUTBOUND_DENIED"
+                    }
+                    try {
+                        outboundAuditRecorder.record(
+                            allowedRecord.copy(
+                                outcome = OutboundOutcome.FAILURE,
+                                error = errorCode,
+                            ),
+                        )
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        throw OutboundAuditUnavailableException(OutboundOutcome.FAILURE, error)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private suspend fun recordAutomationDenial(
+        command: SendMessageCommand,
+        trigger: AutomationTriggerContext,
+        operationType: OutboundOperationType,
+        denial: AutomationDecision.Denied,
+    ): ConnectorError {
+        val policyDecision = outboundPolicy.evaluate(command)
+        val record = OutboundAuditRecord.build(
+            command = command,
+            decision = policyDecision,
+            operationType = operationType,
+        ).copy(
+            outcome = OutboundOutcome.DENIED,
+            error = "OUTBOUND_DENIED",
+            triggerRuleId = trigger.ruleId,
+            triggerRuleVersion = trigger.ruleVersion,
+            automationDenialReason = denial.reason.code,
+        )
+        try {
+            outboundAuditRecorder.record(record)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (auditError: Exception) {
+            // Denial always stands. Still attempt the operator notification, but surface both
+            // sink failures rather than reporting a fully handled denial.
+            try {
+                outboundDenialNotifier.notify(record)
+            } catch (notificationError: CancellationException) {
+                throw notificationError
+            } catch (notificationError: Exception) {
+                auditError.addSuppressed(notificationError)
+            }
+            throw OutboundAuditUnavailableException(OutboundOutcome.DENIED, auditError)
+        }
+        try {
+            outboundDenialNotifier.notify(record)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // Keep the send denied and surface the failed operator notification to the caller.
+            throw OutboundAuditUnavailableException(OutboundOutcome.DENIED, error)
+        }
+        return when (policyDecision) {
+            is OutboundDecision.Denied -> ConnectorError.OutboundDenied(
+                canonicalAddress = policyDecision.canonicalAddress,
+                reason = policyDecision.reason.code,
+                policyVersion = policyDecision.policyVersion,
+            )
+            is OutboundDecision.Allowed -> ConnectorError.Failed(
+                code = "AUTOMATION_DENIED",
+                detail = denial.reason.code,
+                retryable = false,
+            )
+        }
     }
 
     override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> =
@@ -580,6 +838,8 @@ class SlackMessagingConnector(
     }
 
     private companion object {
+        const val MAX_AUTOMATION_BODY_LENGTH = 4_000
+
         val newestFirst = compareByDescending<NormalizedMessage> { it.sentAt }
             .thenByDescending { it.reference.id.value }
             .thenByDescending { it.reference.conversation.id.value }

@@ -12,6 +12,12 @@ import dev.mariusz.sphinx.connectors.slack.SlackMessageSnapshot
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.IncomingMessage
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.time.Instant
@@ -22,6 +28,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SlackIntakeDurabilityTest {
+    private val workspaceRef = WorkspaceReference(
+        provider = ProviderReference(id = ProviderId("slack")),
+        id = WorkspaceId("T-TEST"),
+    )
+
     @Test
     fun `Todo outage keeps the real Inbox row and restart does not dispatch the same message twice`() = runBlocking {
         val database = Files.createTempDirectory("sphinx-intake-recovery").resolve("inbox.db")
@@ -40,6 +51,9 @@ class SlackIntakeDurabilityTest {
                 )
             },
             eventLogger = firstLog,
+            automationService = null,
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
         )
 
         try {
@@ -70,6 +84,9 @@ class SlackIntakeDurabilityTest {
                     SlackIntakeResult(SlackIntakeOutcome.TASK_CREATED)
                 },
                 eventLogger = restartLog,
+                automationService = null,
+                workspaceReference = workspaceRef,
+                scope = CoroutineScope(Dispatchers.Default),
             )
 
             val duplicateResult = restartedService.process(message())
@@ -103,6 +120,9 @@ class SlackIntakeDurabilityTest {
                 SlackIntakeResult(SlackIntakeOutcome.TASK_CREATED, rootTaskId = 42)
             },
             eventLogger = intakeLog,
+            automationService = null,
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
         )
 
         try {

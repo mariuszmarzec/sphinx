@@ -20,6 +20,7 @@ include(
     ":core:domain",
     ":core:security",
     ":core:application",
+    ":core:automation",
     ":connectors:slack",
     ":infrastructure:sqlite",
     ":infrastructure:manul",

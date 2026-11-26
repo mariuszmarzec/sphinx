@@ -46,10 +46,48 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             statement.execute("PRAGMA busy_timeout = 5000")
             statement.execute(CREATE_AUDIT_TABLE_SQL)
             statement.execute(CREATE_NOTIFICATION_TABLE_SQL)
+            // Migration: add trigger_rule_id and trigger_rule_version columns if they don't exist
+            migrateTriggerRuleColumns(connection)
+            migrateAutomationDenialReasonColumn(connection)
             statement.execute(CREATE_AUDIT_INDEX_SQL)
             statement.execute(CREATE_NOTIFICATION_INDEX_SQL)
         }
         restrictFilePermissions(absolutePath)
+    }
+
+    private fun migrateTriggerRuleColumns(connection: Connection) {
+        // Check if trigger_rule_id column exists
+        val columns = connection.createStatement().executeQuery("PRAGMA table_info(outbound_audit_records)")
+        var hasTriggerRuleId = false
+        var hasTriggerRuleVersion = false
+        while (columns.next()) {
+            val columnName = columns.getString("name")
+            if (columnName == "trigger_rule_id") hasTriggerRuleId = true
+            if (columnName == "trigger_rule_version") hasTriggerRuleVersion = true
+        }
+        columns.close()
+
+        if (!hasTriggerRuleId) {
+            connection.createStatement().execute("ALTER TABLE outbound_audit_records ADD COLUMN trigger_rule_id TEXT")
+        }
+        if (!hasTriggerRuleVersion) {
+            connection.createStatement().execute("ALTER TABLE outbound_audit_records ADD COLUMN trigger_rule_version TEXT")
+        }
+    }
+
+    private fun migrateAutomationDenialReasonColumn(connection: Connection) {
+        val columns = connection.createStatement().executeQuery("PRAGMA table_info(outbound_audit_records)")
+        var hasColumn = false
+        while (columns.next()) {
+            if (columns.getString("name") == "automation_denial_reason") hasColumn = true
+        }
+        columns.close()
+
+        if (!hasColumn) {
+            connection.createStatement().execute(
+                "ALTER TABLE outbound_audit_records ADD COLUMN automation_denial_reason TEXT",
+            )
+        }
     }
 
     override suspend fun record(record: OutboundAuditRecord) = withContext(Dispatchers.IO) {
@@ -166,8 +204,9 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                 id, occurred_at, correlation_id_hash, provider, workspace_id,
                 destination_kind, destination_id, operation_type, policy_version,
                 outcome, reason, matched_rule_index, body_digest, body_length,
-                provider_message_id, provider_permalink, error_code, error_retryable
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                provider_message_id, provider_permalink, error_code, error_retryable,
+                trigger_rule_id, trigger_rule_version, automation_denial_reason
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
         ).use { statement ->
             statement.setString(1, id)
@@ -192,6 +231,9 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             val errorRetryable = record.errorRetryable
             if (errorRetryable == null) statement.setNull(18, java.sql.Types.INTEGER)
             else statement.setInt(18, if (errorRetryable) 1 else 0)
+            statement.setString(19, record.triggerRuleId)
+            statement.setString(20, record.triggerRuleVersion)
+            statement.setString(21, record.automationDenialReason)
             statement.executeUpdate()
         }
     }
@@ -214,6 +256,9 @@ class SqliteOutboundAuditStore(databasePath: Path) :
         providerPermalink = getString("provider_permalink"),
         error = getString("error_code"),
         errorRetryable = getInt("error_retryable").let { if (wasNull()) null else it == 1 },
+        triggerRuleId = getString("trigger_rule_id"),
+        triggerRuleVersion = getString("trigger_rule_version"),
+        automationDenialReason = getString("automation_denial_reason"),
     )
 
     private fun transaction(block: () -> Unit) {
@@ -243,6 +288,9 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             providerMessageId = providerMessageId?.takeIf { SAFE_OPAQUE_ID.matches(it) },
             providerPermalink = providerPermalink?.let(::safePermalink),
             error = error?.let { if (it in SAFE_ERROR_CODES) it else "PROVIDER_ERROR" },
+            triggerRuleId = triggerRuleId?.takeIf { it.isNotBlank() && it.length <= 256 },
+            triggerRuleVersion = triggerRuleVersion?.takeIf { it.isNotBlank() && it.length <= 256 },
+            automationDenialReason = automationDenialReason?.takeIf { it in SAFE_AUTOMATION_DENIAL_REASONS },
         )
     }
 
@@ -261,6 +309,10 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                 reason,
                 matchedRuleIndex,
                 bodyDigest,
+                error,
+                triggerRuleId,
+                triggerRuleVersion,
+                automationDenialReason,
             ).joinToString("|"),
         )
 
@@ -299,6 +351,15 @@ class SqliteOutboundAuditStore(databasePath: Path) :
         val HEX_DIGEST = Regex("[0-9a-f]{16}")
         val BODY_DIGEST_WITH_LENGTH = Regex("^([0-9a-f]{16}) \\(\\d+ chars\\)$")
         val SAFE_OPAQUE_ID = Regex("[A-Za-z0-9._:-]{1,256}")
+        val SAFE_AUTOMATION_DENIAL_REASONS = setOf(
+            "AUTOMATION_DISABLED",
+            "RATE_LIMIT_EXCEEDED",
+            "IDEMPOTENCY_VIOLATION",
+            "LOOP_DETECTED",
+            "EMERGENCY_DISABLED",
+            "ALLOWLIST_DENIED",
+            "GUARDRAIL_STATE_CORRUPT",
+        )
         val SAFE_ERROR_CODES = setOf(
             "AUTHENTICATION_REQUIRED",
             "PROVIDER_UNAVAILABLE",
@@ -333,7 +394,10 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                     'OUTBOUND_DENIED',
                     'PROVIDER_ERROR'
                 )),
-                error_retryable INTEGER CHECK(error_retryable IS NULL OR error_retryable IN (0, 1))
+                error_retryable INTEGER CHECK(error_retryable IS NULL OR error_retryable IN (0, 1)),
+                trigger_rule_id TEXT,
+                trigger_rule_version TEXT,
+                automation_denial_reason TEXT
             )
         """
 

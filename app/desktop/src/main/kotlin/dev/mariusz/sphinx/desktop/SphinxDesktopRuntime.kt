@@ -4,17 +4,27 @@ import dev.mariusz.sphinx.application.ConnectorHealthTracker
 import dev.mariusz.sphinx.application.IntakeLogRecord
 import dev.mariusz.sphinx.application.InboxService
 import dev.mariusz.sphinx.application.ManualSendConfirmationService
+import dev.mariusz.sphinx.automation.AutomationConfig
+import dev.mariusz.sphinx.automation.AutomationOrchestrator
+import dev.mariusz.sphinx.automation.AutomationService
 import dev.mariusz.sphinx.domain.ConnectorCapability
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource
 import dev.mariusz.sphinx.connectors.slack.SlackBrowserConfigLoader
 import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.manul.ManulPromptAdapter
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteAutomationGuardrailStore
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.ReloadResult
 import dev.mariusz.sphinx.mcp.LocalMcpHost
 import dev.mariusz.sphinx.mcp.McpHostConfig
@@ -39,6 +49,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Instant
 import java.util.ServiceLoader
 import java.util.concurrent.atomic.AtomicBoolean
@@ -47,6 +58,7 @@ import java.util.concurrent.atomic.AtomicReference
 class SphinxDesktopRuntime private constructor(
     val repository: SqliteInboxRepository,
     val outboundAuditStore: SqliteOutboundAuditStore,
+    private val guardrailStore: SqliteAutomationGuardrailStore?,
     private val scope: CoroutineScope,
     private val source: PlaywrightSlackMessageSource?,
     private val intakeService: SlackIntakeService?,
@@ -55,6 +67,7 @@ class SphinxDesktopRuntime private constructor(
     val manualSendConfirmationService: ManualSendConfirmationService?,
     val sendMessagesSupported: Boolean,
     val startupMessage: String?,
+    private val automationOrchestrator: AutomationOrchestrator?,
 ) : AutoCloseable {
     private var collectorJob: Job? = null
     private var mcpStartJob: Job? = null
@@ -103,6 +116,8 @@ class SphinxDesktopRuntime private constructor(
         attempt { healthTracker.markStopped() }
         attempt { repository.close() }
         attempt { outboundAuditStore.close() }
+        attempt { automationOrchestrator?.shutdown() }
+        attempt { guardrailStore?.close() }
 
         if (failures.isNotEmpty()) {
             throw IllegalStateException(
@@ -122,6 +137,7 @@ class SphinxDesktopRuntime private constructor(
             Files.createDirectories(appDirectory)
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
             val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
+            var guardrailStore: SqliteAutomationGuardrailStore? = null
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val configFile = appDirectory.resolve("sphinx.json")
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
@@ -131,6 +147,7 @@ class SphinxDesktopRuntime private constructor(
                 return SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
+                    guardrailStore = null,
                     scope = scope,
                     source = null,
                     intakeService = null,
@@ -139,6 +156,7 @@ class SphinxDesktopRuntime private constructor(
                     manualSendConfirmationService = null,
                     sendMessagesSupported = false,
                     startupMessage = "Slack watcher is not configured. Create $configFile using config/sphinx.example.json; no Slack session is started.",
+                    automationOrchestrator = null,
                 )
             }
 
@@ -195,6 +213,17 @@ class SphinxDesktopRuntime private constructor(
                 val allowlistValid = allowlistConfigResult.isSuccess &&
                     allowlistConfig.rules.isNotEmpty() &&
                     outboundPolicy.reload(allowlistConfig) is ReloadResult.Applied
+
+                // Load automation config and create orchestrator
+                val automationConfig = AutomationConfig.load(root)
+                val activeGuardrailStore = SqliteAutomationGuardrailStore(appDirectory.resolve("inbox.db"), automationConfig)
+                guardrailStore = activeGuardrailStore
+                val automationOrchestrator = AutomationOrchestrator(
+                    policy = outboundPolicy,
+                    config = automationConfig,
+                    guardrailStore = activeGuardrailStore,
+                    scope = scope,
+                )
                 val sendMessagesRequested = root["slack"]?.jsonObject
                     ?.get("sendMessagesEnabled")?.jsonPrimitive?.booleanOrNull ?: false
                 val sendSelectors = loaded.browser.selectors
@@ -229,6 +258,9 @@ class SphinxDesktopRuntime private constructor(
                 slackConnectorRef.set(slackConnector)
                 val manualSendConfirmationService = ManualSendConfirmationService(sender = slackConnector)
                 manualSendServiceRef.set(manualSendConfirmationService)
+
+                val workspaceReference = slackConnector.workspaceReference
+
                 val service = SlackIntakeService(
                     settings = loaded.intake,
                     inboxRepository = repository,
@@ -237,10 +269,17 @@ class SphinxDesktopRuntime private constructor(
                         shellCommand = shellCommand,
                     ),
                     eventLogger = log,
+                    automationService = automationOrchestrator,
+                    automaticMessageSender = { command, type, trigger ->
+                        slackConnector.sendAutomatedMessage(command, type, trigger, automationOrchestrator)
+                    },
+                    workspaceReference = workspaceReference,
+                    scope = scope,
                 )
                 SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
+                    guardrailStore = activeGuardrailStore,
                     scope = scope,
                     source = source,
                     intakeService = service,
@@ -255,6 +294,7 @@ class SphinxDesktopRuntime private constructor(
                         if (sendMessagesEnabled) append(" Manual Slack sending is enabled behind the outbound allowlist and explicit desktop confirmation.")
                         else append(" Manual Slack sending remains disabled; it requires slack.sendMessagesEnabled=true, a valid non-empty outbound.allowlistRegex, and the complete captured composer/peer selector profile.")
                     },
+                    automationOrchestrator = automationOrchestrator,
                 )
             } catch (error: Exception) {
                 healthTracker.scanFailed(error)
@@ -263,6 +303,7 @@ class SphinxDesktopRuntime private constructor(
                 SphinxDesktopRuntime(
                     repository = SqliteInboxRepository(appDirectory.resolve("inbox.db")),
                     outboundAuditStore = outboundAuditStore,
+                    guardrailStore = guardrailStore,
                     scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
                     source = null,
                     intakeService = null,
@@ -275,6 +316,7 @@ class SphinxDesktopRuntime private constructor(
                         if (mcpHost != null) append(" Local MCP remains independently enabled on loopback.")
                         if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
                     },
+                    automationOrchestrator = null,
                 )
             }
         }

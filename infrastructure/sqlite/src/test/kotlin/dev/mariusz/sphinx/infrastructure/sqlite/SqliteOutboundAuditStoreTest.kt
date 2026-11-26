@@ -94,6 +94,125 @@ class SqliteOutboundAuditStoreTest {
     }
 
     @Test
+    fun `migrates all automation audit metadata columns from a legacy database`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-audit-legacy-denial-column")
+        val database = directory.resolve("inbox.db")
+        DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    """
+                    CREATE TABLE outbound_audit_records (
+                        id TEXT PRIMARY KEY,
+                        occurred_at TEXT NOT NULL,
+                        correlation_id_hash TEXT NOT NULL,
+                        provider TEXT NOT NULL,
+                        workspace_id TEXT NOT NULL,
+                        destination_kind TEXT NOT NULL,
+                        destination_id TEXT NOT NULL,
+                        operation_type TEXT NOT NULL,
+                        policy_version INTEGER NOT NULL,
+                        outcome TEXT NOT NULL,
+                        reason TEXT,
+                        matched_rule_index INTEGER,
+                        body_digest TEXT NOT NULL CHECK(length(body_digest) = 16),
+                        body_length INTEGER NOT NULL CHECK(body_length >= 0),
+                        provider_message_id TEXT,
+                        provider_permalink TEXT,
+                        error_code TEXT CHECK(error_code IS NULL OR error_code IN (
+                            'AUTHENTICATION_REQUIRED',
+                            'PROVIDER_UNAVAILABLE',
+                            'PROVIDER_FAILED',
+                            'UNSUPPORTED_CAPABILITY',
+                            'OUTBOUND_DENIED',
+                            'PROVIDER_ERROR'
+                        )),
+                        error_retryable INTEGER CHECK(error_retryable IS NULL OR error_retryable IN (0, 1))
+                    )
+                    """.trimIndent(),
+                )
+                statement.execute(
+                    """
+                    INSERT INTO outbound_audit_records(
+                        id, occurred_at, correlation_id_hash, provider, workspace_id,
+                        destination_kind, destination_id, operation_type, policy_version,
+                        outcome, body_digest, body_length, error_code
+                    ) VALUES (
+                        'legacy-record', '2026-11-25T00:00:00Z',
+                        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                        'slack', 'T-LEGACY', 'channel', 'C-LEGACY', 'MANUAL', 1,
+                        'DENIED', '0123456789abcdef', 5, 'OUTBOUND_DENIED'
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val store = SqliteOutboundAuditStore(database)
+        try {
+            val legacyAudit = record(
+                occurredAt = Instant.parse("2026-11-26T12:05:00Z"),
+                outcome = OutboundOutcome.DENIED,
+                reason = null,
+            ).copy(
+                operationType = OutboundOperationType.AUTOMATIC_REPLY,
+                error = "OUTBOUND_DENIED",
+                triggerRuleId = "slack-trigger-DIRECT_MESSAGE",
+                triggerRuleVersion = "1",
+                automationDenialReason = "LOOP_DETECTED",
+            )
+            store.record(legacyAudit)
+            val storedRecords = store.listAuditRecords()
+            assertEquals(2, storedRecords.size)
+            val legacyRecord = storedRecords.single { it.destinationId == "C-LEGACY" }
+            assertEquals("OUTBOUND_DENIED", legacyRecord.error)
+            assertNull(legacyRecord.automationDenialReason)
+            val automationRecord = storedRecords.single { it.automationDenialReason == "LOOP_DETECTED" }
+            assertEquals("slack-trigger-DIRECT_MESSAGE", automationRecord.triggerRuleId)
+            assertEquals("1", automationRecord.triggerRuleVersion)
+        } finally {
+            store.close()
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `automation denial reason and trigger metadata survive a database reopen`() = runBlocking {
+        val database = Files.createTempDirectory("sphinx-automation-denial-audit").resolve("inbox.db")
+        val denial = record(
+            occurredAt = Instant.parse("2026-11-26T12:00:00Z"),
+            outcome = OutboundOutcome.DENIED,
+            reason = null,
+        ).copy(
+            operationType = OutboundOperationType.AUTOMATIC_REPLY,
+            error = "OUTBOUND_DENIED",
+            triggerRuleId = "slack-trigger-DIRECT_MESSAGE",
+            triggerRuleVersion = "1",
+            automationDenialReason = "RATE_LIMIT_EXCEEDED",
+        )
+
+        val first = SqliteOutboundAuditStore(database)
+        try {
+            first.record(denial)
+            first.notify(denial)
+        } finally {
+            first.close()
+        }
+
+        val reopened = SqliteOutboundAuditStore(database)
+        try {
+            val stored = reopened.listAuditRecords().single()
+            assertEquals("OUTBOUND_DENIED", stored.error)
+            assertEquals("RATE_LIMIT_EXCEEDED", stored.automationDenialReason)
+            assertEquals("slack-trigger-DIRECT_MESSAGE", stored.triggerRuleId)
+            assertEquals("1", stored.triggerRuleVersion)
+            val notification = reopened.listNotifications(unreadOnly = true).single()
+            assertEquals("RATE_LIMIT_EXCEEDED", notification.record.automationDenialReason)
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
     fun `storage hashes correlation IDs and never persists message body or raw provider error`() = runBlocking {
         val database = Files.createTempDirectory("sphinx-outbound-audit-redaction").resolve("inbox.db")
         val bodySecret = "message-body-secret-do-not-store"

@@ -1,6 +1,17 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.automation.AutomationDecision
+import dev.mariusz.sphinx.automation.AutomationService
+import dev.mariusz.sphinx.automation.AutomationTriggerContext
+import dev.mariusz.sphinx.automation.AutomationType
+import dev.mariusz.sphinx.security.OutboundAllowlistConfig
+import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.OutboundAuditRecord
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.OutboundOperationType
+import dev.mariusz.sphinx.security.OutboundOutcome
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.ConversationId
@@ -9,18 +20,257 @@ import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.MessagePageRequest
 import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.NormalizedMessage
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.domain.UserId
+import dev.mariusz.sphinx.domain.UserReference
 import kotlinx.coroutines.runBlocking
 import dev.mariusz.sphinx.domain.PageDirection
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SlackMessagingConnectorTest {
+    @Test
+    fun `automatic reply sends through the UI without enabling the manual MCP send capability`() = runBlocking {
+        val source = AutomatedFakeSource()
+        val audit = mutableListOf<OutboundAuditRecord>()
+        val notifications = mutableListOf<OutboundAuditRecord>()
+        val recorded = mutableListOf<Triple<String, String, String>>()
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("slack://T-TEST/user/U-SENDER$")),
+        )
+        val automation = object : AutomationService {
+            override suspend fun evaluate(
+                type: AutomationType,
+                destination: MessagingDestination,
+                messageBody: String,
+                trigger: AutomationTriggerContext,
+            ): AutomationDecision = AutomationDecision.Allowed(
+                operationType = OutboundOperationType.AUTOMATIC_REPLY,
+                triggerRuleId = trigger.ruleId,
+                triggerRuleVersion = trigger.ruleVersion,
+                reservationId = "reservation-1",
+            )
+
+            override suspend fun recordSend(
+                reservationId: String,
+                outboundMessageId: String,
+                outboundAuthorId: String,
+            ) {
+                recorded += Triple(reservationId, outboundMessageId, outboundAuthorId)
+            }
+
+            override fun isEnabled(type: AutomationType): Boolean = true
+        }
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            sendMessagesEnabled = false,
+            outboundPolicy = policy,
+            outboundAuditRecorder = OutboundAuditRecorder { audit += it },
+            outboundDenialNotifier = OutboundDenialNotifier { notifications += it },
+        )
+        val command = SendMessageCommand(
+            destination = MessagingDestination.User(
+                connector.workspaceReference,
+                UserId("U-SENDER"),
+                "Sender",
+            ),
+            body = "A suggested reply",
+            requestId = "event-1:automatic-reply",
+        )
+        val trigger = AutomationTriggerContext(
+            eventId = "event-1:automatic-reply",
+            messageId = "1712345678.000100",
+            authorId = "U-SENDER",
+            operatorUserId = "U-OPERATOR",
+            conversationId = "D-SENDER",
+            ruleId = "slack-trigger-DIRECT_MESSAGE",
+            ruleVersion = "1",
+        )
+
+        val result = connector.sendAutomatedMessage(
+            command = command,
+            type = AutomationType.AUTOMATIC_REPLY,
+            trigger = trigger,
+            automationService = automation,
+        )
+
+        assertIs<ConnectorResult.Success<SentMessage>>(result)
+        assertFalse(connector.descriptor.capabilities.supports(dev.mariusz.sphinx.domain.ConnectorCapability.SEND_MESSAGES))
+        assertEquals(1, source.sendCount)
+        assertEquals(listOf(Triple("reservation-1", "outbound-1", "U-OPERATOR")), recorded)
+        assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT), audit.map { it.outcome })
+        assertEquals("slack-trigger-DIRECT_MESSAGE", audit.last().triggerRuleId)
+        assertEquals("1", audit.last().triggerRuleVersion)
+        assertTrue(notifications.isEmpty())
+    }
+
+    @Test
+    fun `rejects oversized or mismatched automated input before the provider call`() = runBlocking {
+        val source = AutomatedFakeSource()
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            sendMessagesEnabled = false,
+            outboundPolicy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(listOf("slack://T-TEST/user/U-SENDER$")),
+            ),
+            outboundAuditRecorder = OutboundAuditRecorder { },
+            outboundDenialNotifier = OutboundDenialNotifier { },
+        )
+        val automation = object : AutomationService {
+            override suspend fun evaluate(
+                type: AutomationType,
+                destination: MessagingDestination,
+                messageBody: String,
+                trigger: AutomationTriggerContext,
+            ): AutomationDecision = error("Invalid input must be rejected before guardrail evaluation")
+
+            override suspend fun recordSend(reservationId: String, outboundMessageId: String, outboundAuthorId: String) =
+                error("No provider send should occur")
+
+            override fun isEnabled(type: AutomationType): Boolean = true
+        }
+        val trigger = AutomationTriggerContext(
+            eventId = "event-1:automatic-reply",
+            messageId = "1712345678.000100",
+            authorId = "U-SENDER",
+            operatorUserId = "U-OPERATOR",
+            conversationId = "D-SENDER",
+            ruleId = "slack-trigger-DIRECT_MESSAGE",
+            ruleVersion = "1",
+        )
+        val destination = MessagingDestination.User(connector.workspaceReference, UserId("U-SENDER"), "Sender")
+
+        val oversized = connector.sendAutomatedMessage(
+            command = SendMessageCommand(destination, "x".repeat(4_001), null, trigger.eventId),
+            type = AutomationType.AUTOMATIC_REPLY,
+            trigger = trigger,
+            automationService = automation,
+        )
+        val mismatchedId = connector.sendAutomatedMessage(
+            command = SendMessageCommand(destination, "Safe body", null, "another-event"),
+            type = AutomationType.AUTOMATIC_REPLY,
+            trigger = trigger,
+            automationService = automation,
+        )
+
+        assertEquals(0, source.sendCount)
+        assertIs<ConnectorResult.Failure>(oversized)
+        assertIs<ConnectorResult.Failure>(mismatchedId)
+    }
+
+    @Test
+    fun `automatic send denial is audited and notified without calling the provider`() = runBlocking {
+        val source = AutomatedFakeSource()
+        val audit = mutableListOf<OutboundAuditRecord>()
+        val notifications = mutableListOf<OutboundAuditRecord>()
+        val policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing())
+        val automation = object : AutomationService {
+            override suspend fun evaluate(
+                type: AutomationType,
+                destination: MessagingDestination,
+                messageBody: String,
+                trigger: AutomationTriggerContext,
+            ): AutomationDecision = AutomationDecision.Allowed(
+                OutboundOperationType.AUTOMATIC_REPLY,
+                trigger.ruleId,
+                trigger.ruleVersion,
+                "reservation-denied",
+            )
+
+            override suspend fun recordSend(reservationId: String, outboundMessageId: String, outboundAuthorId: String) =
+                error("Denied sends must never persist a provider message")
+
+            override fun isEnabled(type: AutomationType): Boolean = true
+        }
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            sendMessagesEnabled = false,
+            outboundPolicy = policy,
+            outboundAuditRecorder = OutboundAuditRecorder { audit += it },
+            outboundDenialNotifier = OutboundDenialNotifier { notifications += it },
+        )
+        val command = SendMessageCommand(
+            destination = MessagingDestination.User(connector.workspaceReference, UserId("U-SENDER"), "Sender"),
+            body = "Must be denied",
+            requestId = "event-denied:automatic-reply",
+        )
+        val trigger = AutomationTriggerContext(
+            eventId = "event-denied:automatic-reply",
+            messageId = "1712345678.000200",
+            authorId = "U-SENDER",
+            operatorUserId = "U-OPERATOR",
+            conversationId = "D-SENDER",
+            ruleId = "slack-trigger-DIRECT_MESSAGE",
+            ruleVersion = "1",
+        )
+
+        val result = connector.sendAutomatedMessage(
+            command = command,
+            type = AutomationType.AUTOMATIC_REPLY,
+            trigger = trigger,
+            automationService = automation,
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertIs<ConnectorError.OutboundDenied>(failure.error)
+        assertEquals(0, source.sendCount)
+        assertEquals(listOf(OutboundOutcome.DENIED), audit.map { it.outcome })
+        assertEquals(1, notifications.size)
+    }
+
+    private class AutomatedFakeSource : SlackSnapshotReader, SlackUiMessageSender {
+        override val supportsManualSend: Boolean = true
+        var sendCount: Int = 0
+            private set
+
+        override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = emptyList()
+
+        override suspend fun sendFromActiveConversation(
+            command: SendMessageCommand,
+            authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+        ): ConnectorResult<SentMessage> {
+            authorizeImmediatelyBeforeClick()?.let { return ConnectorResult.Failure(it) }
+            sendCount += 1
+            val conversation = ScopedConversationReference(
+                workspace = command.destination.workspace,
+                id = ConversationId("D-SENDER"),
+                kind = ConversationKind.DIRECT_MESSAGE,
+                displayName = "Sender",
+            )
+            return ConnectorResult.Success(
+                SentMessage(
+                    NormalizedMessage(
+                        reference = MessageReference(conversation, MessageId("outbound-1")),
+                        author = UserReference(command.destination.workspace, UserId("U-OPERATOR")),
+                        sentAt = Instant.parse("2026-11-26T12:00:00Z"),
+                        body = command.body,
+                    ),
+                ),
+            )
+        }
+    }
+
     @Test
     fun `recent messages include direct group mention and here candidates but exclude own and ordinary messages`() = runBlocking {
         val source = FakeReader(
