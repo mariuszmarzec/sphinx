@@ -187,8 +187,10 @@ The provider also exposes `sphinx_prepare_manual_send` when the desktop confirma
   ```
 - The endpoint is `http://127.0.0.1:<port><endpointPath>` (default `http://127.0.0.1:38765/mcp`). Register it in an MCP client that supports **Streamable HTTP**, with an HTTP `Authorization: Bearer <token>` header. Never put the token in `sphinx.json`, command-line arguments, screenshots, issue comments or logs. Restart Sphinx after rotating the token.
 - If the token is missing or shorter than 32 printable ASCII characters, the MCP host fails closed and the Inbox shows a safe failure category. It does not prevent the Slack collector from running.
-- The local Streamable HTTP host/provider lifecycle are in PRs #48/#49; read-only messaging tools are in PR #50; global Threads reading/navigation are in PRs #66/#68/#75/#78/#87. PR #55 merged the MCP `sphinx_prepare_manual_send` proposal and desktop UI approval panel. The connector still lacks validated `SEND_MESSAGES` capability, so the Confirm button is disabled and no production message send is available. Remaining provider adapter/evidence work is tracked in #12/#85.
-- The shared outbound allowlist, explicit manual-send confirmation and autonomous-message/reply switches remain separate safety gates. Do not expose any ad-hoc send path or treat a draft/task as permission to send.
+- The local Streamable HTTP host/provider lifecycle are in PRs #48/#49; Slack observation tools are in PR #50; global Threads reading/navigation are in PRs #66/#68/#75/#78/#87. PR #55 added the prepare-only manual-send proposal and desktop approval panel; [PR #90](https://github.com/mariuszmarzec/sphinx/pull/90) added the capture-backed Playwright sender for an already-open exact channel or 1:1 DM. The sender is a production capability, but remains disabled by default and is advertised only when the runtime has the required configuration, selectors and authorization dependencies. It does not navigate/open a destination, refuses a pre-existing draft, verifies the exact destination/body and enabled send control immediately before one click, rechecks the shared allowlist, and does not retry an ambiguous result. Group DMs and thread replies are unsupported. No live send has been performed; #85 remains open for one separately approved isolated Sphinx Lab send. Broader real-DOM validation remains in #12.
+- [PR #99](https://github.com/mariuszmarzec/sphinx/pull/99) implements REQ-AUTO-001/002 and is squash-merged at `70e510f3c863da0b137f862e5254d33d6190ab4d`. Exact tested PR head `9075fd46e27c909127d4ea4e7064392ab9b39080` passed the focused automation/SQLite/Slack/desktop suites (196/196), `check assemble` and `build` with Temurin 21.0.13 / Gradle 8.10; see #18 comments 7195515893 and 7195748219. This is offline/fixture verification, not live Slack acceptance. Automatic replies and proactive messages use independent default-off switches, the same shared allowlist, durable audit/denial notification and persistent rate/idempotency/echo guardrails. Manul supplies text only; Sphinx pins the destination to the triggering event. Automatic replies are restricted to the current 1:1 DM; proactive messages to the current 1:1 DM or channel. Group DMs and thread replies are unsupported. The emergency-disable flag disables both automation types.
+
+The shared outbound allowlist, explicit manual-send confirmation and autonomous-message/reply switches remain separate safety gates. Do not expose any ad-hoc send path or treat a draft/task as permission to send.
 
 ## 7. Current operational gaps
 
@@ -197,7 +199,22 @@ These are known, not hidden setup steps:
 - Real Slack DOM selectors, navigation behavior, thread-pane capture and live collection remain blocked on human-owned Sphinx Lab validation (#4, #12, #13).
 - The current baseline has no UI health dashboard, no explicit retry action for failed Todo tasks and no full thread-pane traversal; see `docs/roadmap.md`.
 - Watcher polling defaults to 60,000 ms (60 seconds) and accepts configured values from 5,000 through 3,600,000 ms. The watcher and on-demand MCP refresh share the persistent browser-profile lock; cursor state is committed only after the intake/persistence callback succeeds. The example and mock configurations use the same default. This is separate from the desktop Inbox repaint cadence.
-- Remaining documentation work is to add verified canonical regex allowlist examples and complete the send/automation configuration guide after #10/#12/#18 are delivered. Never document a send example as available while the production connector remains read-only.
+- The checked-in `config/sphinx.example.json` intentionally keeps `outbound.allowlistRegex=[]` (deny all), `slack.sendMessagesEnabled=false`, and both automation switches false. Do not replace these safe defaults with a usable destination rule. The canonical address evaluated by the policy is `slack://<workspace-id>/user/<member-id>` or `slack://<workspace-id>/channel/<channel-id>`; RE2/J regex rules use full-match semantics, not substring search. Missing/empty rules deny all, and invalid configuration fails closed.
+
+For an operator-created, isolated test configuration only, the following are deliberately non-matching templates until the placeholders are replaced with the exact IDs from the resolved destination. Do not commit a populated allowlist or copy these placeholders as a live rule:
+
+```json
+{
+  "outbound": {
+    "allowlistRegex": [
+      "^slack://<workspace-id>/user/<member-id>$",
+      "^slack://<workspace-id>/channel/<channel-id>$"
+    ]
+  }
+}
+```
+
+Use one exact destination rule for a controlled test; avoid display names and broad wildcards. Keep the allowlist empty outside the separately approved Sphinx Lab send procedure. Manual send still requires `slack.sendMessagesEnabled=true`, the complete capture-backed selector profile and desktop Confirm. Automatic messages/replies require their own independent switch plus the shared non-empty allowlist and all durable guardrails. #10/#85 still require explicit operator approval for one isolated test send; #12/#13/#4/#59/#60 retain their separate live DOM, runner, scenario and READ/UNREAD acceptance gates.
 
 ## 8. Incident report checklist
 
