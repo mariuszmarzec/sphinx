@@ -6,16 +6,30 @@ import dev.mariusz.sphinx.application.IntakeLogRecord
 import dev.mariusz.sphinx.application.SlackEventTaskProcessor
 import dev.mariusz.sphinx.application.SlackIntakeOutcome
 import dev.mariusz.sphinx.application.SlackIntakeResult
+import dev.mariusz.sphinx.automation.AutomationDecision
+import dev.mariusz.sphinx.automation.AutomationService
+import dev.mariusz.sphinx.automation.AutomationTriggerContext
+import dev.mariusz.sphinx.automation.AutomationType
+import dev.mariusz.sphinx.automation.DenialReason
 import dev.mariusz.sphinx.domain.InboxItem
 import dev.mariusz.sphinx.domain.InboxItemId
 import dev.mariusz.sphinx.domain.InboxStatus
 import dev.mariusz.sphinx.domain.IncomingMessage
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -84,8 +98,6 @@ class SlackIntakeServiceTest {
             },
             eventLogger = logger,
             automationService = null,
-            auditRecorder = null,
-            denialNotifier = null,
             workspaceReference = workspaceRef,
             scope = CoroutineScope(Dispatchers.Default),
         )
@@ -152,15 +164,155 @@ class SlackIntakeServiceTest {
         assertEquals("HERE_MENTION", Json.parseToJsonElement(requireNotNull(payload)).jsonObject["triggerType"]?.jsonPrimitive?.content)
     }
 
+    @Test
+    fun `enabled automatic reply schedules only the explicit Manul reply draft`() = runBlocking {
+        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
+                    replyTaskId = 42,
+                    suggestedReply = "Thanks, I will review this.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { command, type, trigger ->
+                send.complete(Triple(command, type, trigger))
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = scope,
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.DIRECT_MESSAGE,
+                threadRootTs = null,
+                mentionedUserIds = emptySet(),
+            ),
+        )
+
+        val (command, type, trigger) = withTimeout(2_000) { send.await() }
+        assertEquals(AutomationType.AUTOMATIC_REPLY, type)
+        assertEquals("Thanks, I will review this.", command.body)
+        assertTrue(command.destination is MessagingDestination.User)
+        assertTrue(trigger.eventId.endsWith(":automatic-reply"))
+        assertEquals("1712345678.000100", trigger.messageId)
+        assertEquals("U-CURRENT", trigger.operatorUserId)
+    }
+
+    @Test
+    fun `enabled autonomous message schedules only explicit Manul message for current channel`() = runBlocking {
+        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
+                    replyTaskId = 42,
+                    suggestedMessage = "The review is complete.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_MESSAGE),
+            automaticMessageSender = { command, type, trigger ->
+                send.complete(Triple(command, type, trigger))
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = scope,
+        )
+
+        service.process(snapshot(threadRootTs = null))
+
+        val (command, type, trigger) = withTimeout(2_000) { send.await() }
+        assertEquals(AutomationType.AUTOMATIC_MESSAGE, type)
+        assertEquals("The review is complete.", command.body)
+        assertTrue(command.destination is MessagingDestination.Channel)
+        assertTrue(trigger.eventId.endsWith(":automatic-message"))
+    }
+
+    @Test
+    fun `default-off automatic reply never invokes the sender even when Manul returns a draft`() = runBlocking {
+        var sendCount = 0
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
+                    replyTaskId = 42,
+                    suggestedReply = "Do not send this by default.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(),
+            automaticMessageSender = { _, _, _ ->
+                sendCount += 1
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("UNEXPECTED_SEND", "Should not be invoked.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.DIRECT_MESSAGE,
+                threadRootTs = null,
+                mentionedUserIds = emptySet(),
+            ),
+        )
+        kotlinx.coroutines.delay(50)
+
+        assertEquals(0, sendCount)
+    }
+
+    private fun enabledAutomation(vararg enabled: AutomationType): AutomationService =
+        object : AutomationService {
+            private val enabledTypes = enabled.toSet()
+
+            override suspend fun evaluate(
+                type: AutomationType,
+                destination: MessagingDestination,
+                messageBody: String,
+                trigger: AutomationTriggerContext,
+            ): AutomationDecision = AutomationDecision.Denied(DenialReason.AUTOMATION_DISABLED)
+
+            override suspend fun recordSend(
+                reservationId: String,
+                outboundMessageId: String,
+                outboundAuthorId: String,
+            ) = Unit
+
+            override fun isEnabled(type: AutomationType): Boolean = type in enabledTypes
+        }
+
     private fun snapshot(
         hasHereMention: Boolean = false,
         mentionedUserIds: Set<String> = setOf("U-CURRENT"),
+        conversationKind: ConversationKind = ConversationKind.PUBLIC_CHANNEL,
+        threadRootTs: String? = "1712345600.000100",
     ) = SlackMessageSnapshot(
         workspaceName = "Sphinx Lab",
         workspaceUrl = "https://app.slack.com/client/T-TEST",
         conversationId = "C-TEST",
         conversationName = "project-x",
-        conversationKind = dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
+        conversationKind = conversationKind,
         messageTs = "1712345678.000100",
         senderId = "U-SENDER",
         senderDisplayName = "Alex",
@@ -169,7 +321,7 @@ class SlackIntakeServiceTest {
         sentAt = Instant.parse("2026-04-05T12:34:38Z"),
         collectedAt = Instant.parse("2026-04-05T12:34:40Z"),
         permalink = "https://app.slack.com/client/T-TEST/C-TEST/p1712345678000100",
-        threadRootTs = "1712345600.000100",
+        threadRootTs = threadRootTs,
         threadContextText = "Thread context",
         threadMessages = listOf(
             SlackThreadMessageSnapshot(
