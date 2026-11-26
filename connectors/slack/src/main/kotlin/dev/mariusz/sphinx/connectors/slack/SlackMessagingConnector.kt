@@ -430,8 +430,9 @@ class SlackMessagingConnector(
             outboundDenialNotifier.notify(record)
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            // Notification is best-effort; the durable denial record remains authoritative.
+        } catch (error: Exception) {
+            // Keep the send denied and surface the failed operator notification to the caller.
+            throw OutboundAuditUnavailableException(OutboundOutcome.DENIED, error)
         }
         return when (policyDecision) {
             is OutboundDecision.Denied -> ConnectorError.OutboundDenied(
