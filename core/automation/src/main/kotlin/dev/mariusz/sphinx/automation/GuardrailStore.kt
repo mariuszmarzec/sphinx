@@ -1,54 +1,52 @@
 package dev.mariusz.sphinx.automation
 
-import dev.mariusz.sphinx.domain.MessagingDestination
+/**
+ * Atomic request to reserve all durable automation guardrails for one outbound operation.
+ * The event/message identifiers are provider-issued opaque IDs; message bodies are never stored.
+ */
+data class GuardrailReservationRequest(
+    val destinationKey: String,
+    val conversationId: String,
+    val idempotencyHash: String,
+    val triggerEventId: String,
+    val triggerMessageId: String,
+    val triggerAuthorId: String?,
+) {
+    init {
+        require(destinationKey.isNotBlank())
+        require(conversationId.isNotBlank())
+        require(idempotencyHash.isNotBlank())
+        require(triggerEventId.isNotBlank())
+        require(triggerMessageId.isNotBlank())
+    }
+}
+
+enum class GuardrailDenialReason {
+    RATE_LIMIT_EXCEEDED,
+    IDEMPOTENCY_VIOLATION,
+    LOOP_DETECTED,
+}
+
+sealed interface GuardrailReservationResult {
+    data class Reserved(val reservationId: String) : GuardrailReservationResult
+    data class Denied(val reason: GuardrailDenialReason) : GuardrailReservationResult
+}
 
 /**
- * Port for persistent automation guardrail state.
+ * Port for durable automation guardrail state.
  *
- * Provides durable, restart-safe storage for rate limits, idempotency hashes,
- * and loop detection keys. All operations are atomic and use transactions
- * to prevent TOCTOU races between check and reserve.
+ * reserve() is one indivisible operation: rate limits, idempotency, duplicate-trigger and
+ * outbound-echo checks must either all commit or all roll back.
  */
 interface GuardrailStore : AutoCloseable {
+    suspend fun reserve(request: GuardrailReservationRequest): GuardrailReservationResult
 
-    /**
-     * Atomically checks rate limit and reserves a slot if allowed.
-     * Returns true if the request is allowed (slot reserved), false if rate limited.
-     */
-    suspend fun checkAndReserveRateLimit(
-        destinationKey: String,
-        conversationId: String,
-    ): Boolean
-
-    /**
-     * Atomically checks idempotency and reserves a slot if allowed.
-     * Returns true if the request is allowed (not a duplicate), false if duplicate detected.
-     */
-    suspend fun checkAndReserveIdempotency(
-        idempotencyHash: String,
-    ): Boolean
-
-    /**
-     * Atomically checks loop detection and reserves a slot if allowed.
-     * Returns true if the request is allowed (no loop), false if loop detected.
-     */
-    suspend fun checkAndReserveLoopDetection(
-        loopKey: String,
-    ): Boolean
-
-    /**
-     * Records a successful send to update guardrail state.
-     * Called after the send completes successfully.
-     */
-    suspend fun recordSend(
-        destinationKey: String,
-        conversationId: String,
-        idempotencyHash: String,
-        loopKey: String,
+    /** Associates the successful provider message with the inbound trigger for future echo checks. */
+    suspend fun recordOutbound(
+        reservationId: String,
+        outboundMessageId: String,
+        outboundAuthorId: String,
     )
 
-    /**
-     * Cleans up expired entries across all guardrail tables.
-     */
     suspend fun cleanupExpired()
 }

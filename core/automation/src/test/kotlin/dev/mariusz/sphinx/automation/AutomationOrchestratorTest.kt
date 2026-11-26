@@ -9,7 +9,6 @@ import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
-import dev.mariusz.sphinx.security.OutboundDecision
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -44,398 +43,111 @@ class AutomationOrchestratorTest {
         return AutomationOrchestrator(policy, config, guardrailStore, clock, CoroutineScope(Dispatchers.Default))
     }
 
+    private fun trigger(
+        eventId: String = "event-1",
+        messageId: String = "1712345678.000100",
+        authorId: String? = "U-SENDER",
+        operatorUserId: String? = "U-CURRENT",
+    ) = AutomationTriggerContext(
+        eventId = eventId,
+        messageId = messageId,
+        authorId = authorId,
+        operatorUserId = operatorUserId,
+        conversationId = "C-TEST",
+        ruleId = "test-trigger",
+        ruleVersion = "1",
+    )
+
+    private fun destination(userId: String = "U-SENDER") =
+        MessagingDestination.User(workspace, UserId(userId), "Sender")
+
     @Test
-    fun `disabled automation denies all requests`() = runBlocking {
-        val config = AutomationConfig(
-            automaticReplies = AutomationConfig.FeatureToggle.DISABLED,
+    fun `missing and disabled switches deny automated operations`() = runBlocking {
+        val orchestrator = createOrchestrator(
+            config = AutomationConfig(automaticReplies = AutomationConfig.FeatureToggle.DISABLED),
+            allowlist = listOf("slack://T-TEST/user/U-SENDER$")
         )
-        val orchestrator = createOrchestrator(config = config)
-
-        val destination = MessagingDestination.User(
-            workspace = workspace,
-            userId = UserId("U-SENDER"),
-            displayName = "Sender",
-        )
-
-        val decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-
+        val decision = orchestrator.evaluate(AutomationType.AUTOMATIC_REPLY, destination(), "hello", trigger())
         assertTrue(decision is AutomationDecision.Denied)
         assertEquals(DenialReason.AUTOMATION_DISABLED, (decision as AutomationDecision.Denied).reason)
     }
 
     @Test
-    fun `enabled automation bypasses feature toggle check`() = runBlocking {
-        val config = AutomationConfig(
-            automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
-        )
+    fun `emergency disable overrides enabled feature switch`() = runBlocking {
         val orchestrator = createOrchestrator(
-            config = config,
-            allowlist = listOf("slack://T-TEST/user/U-SENDER$"),
+            config = AutomationConfig(
+                automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
+                emergencyDisable = true,
+            ),
+            allowlist = listOf("slack://T-TEST/user/U-SENDER$")
         )
-
-        val destination = MessagingDestination.User(
-            workspace = workspace,
-            userId = UserId("U-SENDER"),
-            displayName = "Sender",
-        )
-
-        val decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-
-        assertTrue(decision is AutomationDecision.Allowed)
-    }
-
-    @Test
-    fun `emergency disable overrides all other settings`() = runBlocking {
-        val config = AutomationConfig(
-            automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
-            emergencyDisable = true,
-        )
-        val orchestrator = createOrchestrator(config = config)
-
-        val destination = MessagingDestination.User(
-            workspace = workspace,
-            userId = UserId("U-SENDER"),
-            displayName = "Sender",
-        )
-
-        val decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-
-        assertTrue(decision is AutomationDecision.Denied)
+        val decision = orchestrator.evaluate(AutomationType.AUTOMATIC_REPLY, destination(), "hello", trigger())
         assertEquals(DenialReason.EMERGENCY_DISABLED, (decision as AutomationDecision.Denied).reason)
     }
 
     @Test
-    fun `allowlist denial returns correct denial reason`() = runBlocking {
-        val config = AutomationConfig(
-            automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
+    fun `allowlist is mandatory for automatic sends`() = runBlocking {
+        val orchestrator = createOrchestrator(
+            config = AutomationConfig(automaticReplies = AutomationConfig.FeatureToggle.ENABLED),
         )
-        val orchestrator = createOrchestrator(config = config)
-
-        val destination = MessagingDestination.User(
-            workspace = workspace,
-            userId = UserId("U-UNKNOWN"),
-            displayName = "Unknown",
-        )
-
-        val decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-
-        assertTrue(decision is AutomationDecision.Denied)
+        val decision = orchestrator.evaluate(AutomationType.AUTOMATIC_REPLY, destination(), "hello", trigger())
         assertEquals(DenialReason.ALLOWLIST_DENIED, (decision as AutomationDecision.Denied).reason)
     }
 
     @Test
-    fun `rate limit exceeded returns rate limit denial`() = runBlocking {
-        val config = AutomationConfig(
-            automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
-            rateLimitPerDestination = AutomationConfig.RateLimitConfig(2, 60_000),
-        )
+    fun `operator-authored trigger is denied as a loop`() = runBlocking {
         val orchestrator = createOrchestrator(
-            config = config,
-            allowlist = listOf("slack://T-TEST/user/U-SENDER$"),
+            config = AutomationConfig(automaticReplies = AutomationConfig.FeatureToggle.ENABLED),
+            allowlist = listOf("slack://T-TEST/user/U-SENDER$")
         )
-
-        val destination = MessagingDestination.User(
-            workspace = workspace,
-            userId = UserId("U-SENDER"),
-            displayName = "Sender",
-        )
-
-        // First request should succeed
-        var decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message 1",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-        assertTrue(decision is AutomationDecision.Allowed)
-
-        // Record the send
-        orchestrator.recordSend(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message 1",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-
-        // Second request should succeed
-        decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message 2",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-        assertTrue(decision is AutomationDecision.Allowed)
-
-        // Record the send
-        orchestrator.recordSend(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message 2",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-
-        // Third request should be rate limited
-        decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message 3",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-        assertTrue(decision is AutomationDecision.Denied)
-        assertEquals(DenialReason.RATE_LIMIT_EXCEEDED, (decision as AutomationDecision.Denied).reason)
-    }
-
-    @Test
-    fun `idempotency prevents duplicate sends within window`() = runBlocking {
-        val config = AutomationConfig(
-            automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
-            idempotencyWindowMillis = 300_000, // 5 minutes
-        )
-        val orchestrator = createOrchestrator(
-            config = config,
-            allowlist = listOf("slack://T-TEST/user/U-SENDER$"),
-        )
-
-        val destination = MessagingDestination.User(
-            workspace = workspace,
-            userId = UserId("U-SENDER"),
-            displayName = "Sender",
-        )
-
-        // First request should succeed
-        var decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-        assertTrue(decision is AutomationDecision.Allowed)
-
-        // Record the send (this is done after successful send)
-        orchestrator.recordSend(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-
-        // Same message should be rejected due to idempotency
-        decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-        assertTrue(decision is AutomationDecision.Denied)
-        assertEquals(DenialReason.IDEMPOTENCY_VIOLATION, (decision as AutomationDecision.Denied).reason)
-    }
-
-    @Test
-    fun `different messages bypass idempotency check`() = runBlocking {
-        val config = AutomationConfig(
-            automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
-        )
-        val orchestrator = createOrchestrator(
-            config = config,
-            allowlist = listOf("slack://T-TEST/user/U-SENDER$"),
-        )
-
-        val destination = MessagingDestination.User(
-            workspace = workspace,
-            userId = UserId("U-SENDER"),
-            displayName = "Sender",
-        )
-
-        // First message
-        var decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "First message",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-        assertTrue(decision is AutomationDecision.Allowed)
-        orchestrator.recordSend(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "First message",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-
-        // Different message should be allowed
-        decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Second message",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-        assertTrue(decision is AutomationDecision.Allowed)
-    }
-
-    @Test
-    fun `isEnabled returns correct status for each automation type`() {
-        val config = AutomationConfig(
-            automaticMessages = AutomationConfig.FeatureToggle.ENABLED,
-            automaticReplies = AutomationConfig.FeatureToggle.DISABLED,
-        )
-        val orchestrator = createOrchestrator(config = config)
-
-        assertTrue(orchestrator.isEnabled(AutomationType.AUTOMATIC_MESSAGE))
-        assertFalse(orchestrator.isEnabled(AutomationType.AUTOMATIC_REPLY))
-    }
-
-    @Test
-    fun `isEnabled returns false when emergency disable is active`() {
-        val config = AutomationConfig(
-            automaticMessages = AutomationConfig.FeatureToggle.ENABLED,
-            automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
-            emergencyDisable = true,
-        )
-        val orchestrator = createOrchestrator(config = config)
-
-        assertFalse(orchestrator.isEnabled(AutomationType.AUTOMATIC_MESSAGE))
-        assertFalse(orchestrator.isEnabled(AutomationType.AUTOMATIC_REPLY))
-    }
-
-    @Test
-    fun `allowed decision includes trigger and version info`() = runBlocking {
-        val config = AutomationConfig(
-            automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
-        )
-        val orchestrator = createOrchestrator(
-            config = config,
-            allowlist = listOf("slack://T-TEST/user/U-SENDER$"),
-        )
-
-        val destination = MessagingDestination.User(
-            workspace = workspace,
-            userId = UserId("U-SENDER"),
-            displayName = "Sender",
-        )
-
         val decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = destination,
-            conversationId = "C-TEST",
-            messageBody = "Test message",
-            triggerRuleId = "slack-trigger-reaction_added",
-            triggerRuleVersion = "2",
+            AutomationType.AUTOMATIC_REPLY,
+            destination(),
+            "hello",
+            trigger(authorId = "U-CURRENT"),
         )
-
-        assertTrue(decision is AutomationDecision.Allowed)
-        val allowed = decision as AutomationDecision.Allowed
-        assertEquals("slack-trigger-reaction_added", allowed.triggerRuleId)
-        assertEquals("2", allowed.triggerRuleVersion)
+        assertEquals(DenialReason.LOOP_DETECTED, (decision as AutomationDecision.Denied).reason)
     }
 
     @Test
-    fun `conversation rate limit enforces total messages per conversation`() = runBlocking {
-        val config = AutomationConfig(
-            automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
-            rateLimitPerConversation = AutomationConfig.RateLimitConfig(2, 60_000),
-        )
+    fun `rate limit and idempotency are reserved in one store operation`() = runBlocking {
         val orchestrator = createOrchestrator(
-            config = config,
-            allowlist = listOf("slack://T-TEST/user/U-SENDER$", "slack://T-TEST/channel/C-TEST$", "slack://T-TEST/user/U-OTHER$"),
+            config = AutomationConfig(
+                automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
+                rateLimitPerDestination = AutomationConfig.RateLimitConfig(2, 60_000),
+            ),
+            allowlist = listOf("slack://T-TEST/user/U-SENDER$")
         )
-
-        // Message to user - allowed
-        var decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = MessagingDestination.User(workspace, UserId("U-SENDER"), "Sender"),
-            conversationId = "C-TEST",
-            messageBody = "Msg 1",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
+        assertTrue(orchestrator.evaluate(AutomationType.AUTOMATIC_REPLY, destination(), "first", trigger()).isAllowed())
+        assertEquals(
+            DenialReason.IDEMPOTENCY_VIOLATION,
+            (orchestrator.evaluate(AutomationType.AUTOMATIC_REPLY, destination(), "first", trigger()) as AutomationDecision.Denied).reason,
         )
-        assertTrue(decision is AutomationDecision.Allowed)
-        orchestrator.recordSend(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = MessagingDestination.User(workspace, UserId("U-SENDER"), "Sender"),
-            conversationId = "C-TEST",
-            messageBody = "Msg 1",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
+        assertTrue(orchestrator.evaluate(
+            AutomationType.AUTOMATIC_REPLY, destination(), "second", trigger(eventId="event-2", messageId="1712345678.000200")
+        ).isAllowed())
+        assertEquals(
+            DenialReason.RATE_LIMIT_EXCEEDED,
+            (orchestrator.evaluate(
+                AutomationType.AUTOMATIC_REPLY, destination(), "third", trigger(eventId="event-3", messageId="1712345678.000300")
+            ) as AutomationDecision.Denied).reason,
         )
-
-        // Message to channel in same conversation - allowed (count: 2)
-        decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = MessagingDestination.Channel(workspace, ConversationId("C-TEST"), "Channel"),
-            conversationId = "C-TEST",
-            messageBody = "Msg 2",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-        assertTrue(decision is AutomationDecision.Allowed)
-        orchestrator.recordSend(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = MessagingDestination.Channel(workspace, ConversationId("C-TEST"), "Channel"),
-            conversationId = "C-TEST",
-            messageBody = "Msg 2",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-
-        // Third message in same conversation should be rate limited
-        decision = orchestrator.evaluate(
-            type = AutomationType.AUTOMATIC_REPLY,
-            destination = MessagingDestination.User(workspace, UserId("U-OTHER"), "Other"),
-            conversationId = "C-TEST",
-            messageBody = "Msg 3",
-            triggerRuleId = "test-trigger",
-            triggerRuleVersion = "1",
-        )
-        assertTrue(decision is AutomationDecision.Denied)
-        assertEquals(DenialReason.RATE_LIMIT_EXCEEDED, (decision as AutomationDecision.Denied).reason)
     }
+
+    @Test
+    fun `recorded outbound message is correlated and later echo is denied`() = runBlocking {
+        val orchestrator = createOrchestrator(
+            config = AutomationConfig(automaticReplies = AutomationConfig.FeatureToggle.ENABLED),
+            allowlist = listOf("slack://T-TEST/user/U-SENDER$")
+        )
+        val allowed = orchestrator.evaluate(AutomationType.AUTOMATIC_REPLY, destination(), "reply", trigger()) as AutomationDecision.Allowed
+        orchestrator.recordSend(allowed.reservationId, "outbound-1", "U-CURRENT")
+        val echo = orchestrator.evaluate(
+            AutomationType.AUTOMATIC_REPLY, destination(), "different body",
+            trigger(eventId="event-echo", messageId="outbound-1", authorId="U-CURRENT"),
+        )
+        assertEquals(DenialReason.LOOP_DETECTED, (echo as AutomationDecision.Denied).reason)
+    }
+
+    private fun AutomationDecision.isAllowed() = this is AutomationDecision.Allowed
 }

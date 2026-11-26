@@ -1,30 +1,29 @@
 package dev.mariusz.sphinx.infrastructure.sqlite
 
 import dev.mariusz.sphinx.automation.AutomationConfig
+import dev.mariusz.sphinx.automation.GuardrailDenialReason
+import dev.mariusz.sphinx.automation.GuardrailReservationRequest
+import dev.mariusz.sphinx.automation.GuardrailReservationResult
 import dev.mariusz.sphinx.automation.GuardrailStore
-import dev.mariusz.sphinx.domain.MessagingDestination
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.sql.Connection
 import java.sql.DriverManager
-import java.sql.ResultSet
 import java.time.Instant
+import java.util.UUID
 
 /**
- * SQLite-backed persistent guardrail state for automation orchestrator.
- *
- * Provides durable, restart-safe storage for:
- * - Rate limit windows (per-destination and per-conversation)
- * - Idempotency hashes
- * - Loop detection keys
- *
- * All operations are atomic and use SQLite transactions to prevent TOCTOU races
- * between check (evaluate) and reserve (recordSend).
+ * SQLite-backed durable automation state. A single IMMEDIATE-style write transaction covers
+ * both rate limits, idempotency and inbound/outbound loop correlation. A process-local mutex
+ * protects the JDBC connection; a lock-row write serializes independent connections/processes.
  */
 class SqliteAutomationGuardrailStore(
-    databasePath: java.nio.file.Path,
+    databasePath: Path,
     private val config: AutomationConfig,
 ) : GuardrailStore {
 
@@ -39,6 +38,8 @@ class SqliteAutomationGuardrailStore(
             statement.execute("PRAGMA foreign_keys = ON")
             statement.execute("PRAGMA journal_mode = WAL")
             statement.execute("PRAGMA busy_timeout = 5000")
+            statement.execute(CREATE_LOCK_TABLE_SQL)
+            statement.execute("INSERT OR IGNORE INTO automation_guardrail_lock(id, version) VALUES (1, 0)")
             statement.execute(CREATE_RATE_LIMIT_TABLE_SQL)
             statement.execute(CREATE_IDEMPOTENCY_TABLE_SQL)
             statement.execute(CREATE_LOOP_DETECTION_TABLE_SQL)
@@ -49,147 +50,96 @@ class SqliteAutomationGuardrailStore(
         restrictFilePermissions(absolutePath)
     }
 
-    /**
-     * Atomically checks rate limit and reserves a slot if allowed.
-     * Returns true if the request is allowed (slot reserved), false if rate limited.
-     * This combines the evaluate check and recordSend reservation into a single atomic operation.
-     */
-    override suspend fun checkAndReserveRateLimit(
-        destinationKey: String,
-        conversationId: String,
-    ): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun reserve(
+        request: GuardrailReservationRequest,
+    ): GuardrailReservationResult = withContext(Dispatchers.IO) {
         mutex.withLock {
             val now = Instant.now().toEpochMilli()
-            val destWindowStart = now - config.rateLimitPerDestination.windowMillis
-            val convWindowStart = now - config.rateLimitPerConversation.windowMillis
+            val reservationId = UUID.randomUUID().toString()
+            val destinationWindowStart = now - config.rateLimitPerDestination.windowMillis
+            val conversationWindowStart = now - config.rateLimitPerConversation.windowMillis
 
             connection.autoCommit = false
             try {
-                // Check and reserve destination rate limit
-                val destAllowed = checkAndReserveRateLimitInternal(
+                // Acquire the SQLite writer lock before reading counters. This serializes
+                // check-and-reserve even when more than one Sphinx process opens the database.
+                connection.prepareStatement(
+                    "UPDATE automation_guardrail_lock SET version = version + 1 WHERE id = 1",
+                ).use { it.executeUpdate() }
+
+                deleteExpired(now)
+
+                val destinationAllowed = checkAndReserveRateLimitInternal(
                     table = "destination_rate_limits",
-                    key = destinationKey,
+                    key = request.destinationKey,
                     now = now,
-                    windowStart = destWindowStart,
+                    windowStart = destinationWindowStart,
                     maxRequests = config.rateLimitPerDestination.maxRequests,
                 )
-
-                // Check and reserve conversation rate limit
-                val convAllowed = checkAndReserveRateLimitInternal(
+                val conversationAllowed = checkAndReserveRateLimitInternal(
                     table = "conversation_rate_limits",
-                    key = conversationId,
+                    key = request.conversationId,
                     now = now,
-                    windowStart = convWindowStart,
+                    windowStart = conversationWindowStart,
                     maxRequests = config.rateLimitPerConversation.maxRequests,
                 )
-
-                if (destAllowed && convAllowed) {
-                    connection.commit()
-                    true
-                } else {
+                if (!destinationAllowed || !conversationAllowed) {
                     connection.rollback()
-                    false
-                }
-            } catch (error: Throwable) {
-                runCatching { connection.rollback() }
-                throw error
-            } finally {
-                connection.autoCommit = true
-            }
-        }
-    }
-
-    /**
-     * Atomically checks idempotency and reserves a slot if allowed.
-     * Returns true if the request is allowed (not a duplicate), false if duplicate detected.
-     */
-    override suspend fun checkAndReserveIdempotency(
-        idempotencyHash: String,
-    ): Boolean = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val now = Instant.now().toEpochMilli()
-            val cutoff = now - config.idempotencyWindowMillis
-
-            connection.autoCommit = false
-            try {
-                // Delete expired entries first
-                connection.prepareStatement(
-                    "DELETE FROM idempotency_hashes WHERE timestamp < ?"
-                ).use { stmt ->
-                    stmt.setLong(1, cutoff)
-                    stmt.executeUpdate()
+                    return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.RATE_LIMIT_EXCEEDED)
                 }
 
-                // Try to insert the new hash (IGNORE means duplicate returns false)
-                val inserted = connection.prepareStatement(
-                    "INSERT OR IGNORE INTO idempotency_hashes (hash, timestamp) VALUES (?, ?)"
-                ).use { stmt ->
-                    stmt.setString(1, idempotencyHash)
-                    stmt.setLong(2, now)
-                    stmt.executeUpdate() == 1
+                val idempotencyInserted = connection.prepareStatement(
+                    "INSERT OR IGNORE INTO idempotency_hashes(hash, timestamp) VALUES (?, ?)",
+                ).use { statement ->
+                    statement.setString(1, request.idempotencyHash)
+                    statement.setLong(2, now)
+                    statement.executeUpdate() == 1
                 }
-
-                if (inserted) {
-                    connection.commit()
-                    true
-                } else {
+                if (!idempotencyInserted) {
                     connection.rollback()
-                    false
-                }
-            } catch (error: Throwable) {
-                runCatching { connection.rollback() }
-                throw error
-            } finally {
-                connection.autoCommit = true
-            }
-        }
-    }
-
-    /**
-     * Atomically checks loop detection and reserves a slot if allowed.
-     * Returns true if the request is allowed (no loop), false if loop detected.
-     */
-    override suspend fun checkAndReserveLoopDetection(
-        loopKey: String,
-    ): Boolean = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val now = Instant.now().toEpochMilli()
-            val cutoff = now - config.loopDetectionWindowMillis
-
-            connection.autoCommit = false
-            try {
-                // Delete expired entries first
-                connection.prepareStatement(
-                    "DELETE FROM loop_detection WHERE timestamp < ?"
-                ).use { stmt ->
-                    stmt.setLong(1, cutoff)
-                    stmt.executeUpdate()
+                    return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.IDEMPOTENCY_VIOLATION)
                 }
 
-                // Check if key already exists (loop detected)
-                val exists = connection.prepareStatement(
-                    "SELECT 1 FROM loop_detection WHERE loop_key = ?"
-                ).use { stmt ->
-                    stmt.setString(1, loopKey)
-                    stmt.executeQuery().use { rs -> rs.next() }
+                val isEcho = connection.prepareStatement(
+                    """
+                    SELECT 1 FROM loop_detection
+                    WHERE outbound_message_id = ?
+                      AND (outbound_author_id IS NULL OR outbound_author_id = ?)
+                    LIMIT 1
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setString(1, request.triggerMessageId)
+                    statement.setString(2, request.triggerAuthorId)
+                    statement.executeQuery().use { it.next() }
                 }
-
-                if (exists) {
+                if (isEcho) {
                     connection.rollback()
-                    return@withLock false
+                    return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.LOOP_DETECTED)
                 }
 
-                // Insert the new loop key
-                connection.prepareStatement(
-                    "INSERT INTO loop_detection (loop_key, timestamp) VALUES (?, ?)"
-                ).use { stmt ->
-                    stmt.setString(1, loopKey)
-                    stmt.setLong(2, now)
-                    stmt.executeUpdate()
+                val insertedTrigger = connection.prepareStatement(
+                    """
+                    INSERT OR IGNORE INTO loop_detection(
+                        reservation_id, trigger_event_id, trigger_message_id,
+                        trigger_author_id, destination_key, timestamp
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setString(1, reservationId)
+                    statement.setString(2, request.triggerEventId)
+                    statement.setString(3, request.triggerMessageId)
+                    statement.setString(4, request.triggerAuthorId)
+                    statement.setString(5, request.destinationKey)
+                    statement.setLong(6, now)
+                    statement.executeUpdate() == 1
+                }
+                if (!insertedTrigger) {
+                    connection.rollback()
+                    return@withLock GuardrailReservationResult.Denied(GuardrailDenialReason.LOOP_DETECTED)
                 }
 
                 connection.commit()
-                true
+                GuardrailReservationResult.Reserved(reservationId)
             } catch (error: Throwable) {
                 runCatching { connection.rollback() }
                 throw error
@@ -199,66 +149,56 @@ class SqliteAutomationGuardrailStore(
         }
     }
 
-    /**
-     * Records a successful send by updating rate limit counters.
-     * This is called after the send completes successfully.
-     * Note: The atomic check-and-reserve already reserved the slots, so this
-     * just ensures the counters are correctly maintained for future windows.
-     */
-    override suspend fun recordSend(
-        destinationKey: String,
-        conversationId: String,
-        idempotencyHash: String,
-        loopKey: String,
+    override suspend fun recordOutbound(
+        reservationId: String,
+        outboundMessageId: String,
+        outboundAuthorId: String,
     ) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val now = Instant.now().toEpochMilli()
-
-            // The checkAndReserve functions already handle insertion/updates atomically.
-            // This function is kept for API compatibility but the actual persistence
-            // happens in checkAndReserve*. For idempotency and loop detection,
-            // the keys are already inserted. For rate limits, the counters are incremented.
-            // We just need to ensure the rate limit counters are correctly set for
-            // the current window (they were already incremented in checkAndReserve).
+            connection.autoCommit = false
+            try {
+                connection.prepareStatement(
+                    "UPDATE automation_guardrail_lock SET version = version + 1 WHERE id = 1",
+                ).use { it.executeUpdate() }
+                val updated = connection.prepareStatement(
+                    """
+                    UPDATE loop_detection
+                    SET outbound_message_id = ?, outbound_author_id = ?
+                    WHERE reservation_id = ?
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setString(1, outboundMessageId)
+                    statement.setString(2, outboundAuthorId)
+                    statement.setString(3, reservationId)
+                    statement.executeUpdate()
+                }
+                check(updated == 1) { "Automation reservation was not found" }
+                connection.commit()
+            } catch (error: Throwable) {
+                runCatching { connection.rollback() }
+                throw error
+            } finally {
+                connection.autoCommit = true
+            }
         }
     }
 
-    /**
-     * Cleans up expired entries across all tables.
-     */
     override suspend fun cleanupExpired() = withContext(Dispatchers.IO) {
         mutex.withLock {
             val now = Instant.now().toEpochMilli()
-            val destCutoff = now - config.rateLimitPerDestination.windowMillis
-            val convCutoff = now - config.rateLimitPerConversation.windowMillis
-            val idempotencyCutoff = now - config.idempotencyWindowMillis
-            val loopCutoff = now - config.loopDetectionWindowMillis
-
-            connection.prepareStatement(
-                "DELETE FROM destination_rate_limits WHERE window_start < ?"
-            ).use { stmt ->
-                stmt.setLong(1, destCutoff)
-                stmt.executeUpdate()
+            connection.autoCommit = false
+            try {
+                connection.prepareStatement(
+                    "UPDATE automation_guardrail_lock SET version = version + 1 WHERE id = 1",
+                ).use { it.executeUpdate() }
+                deleteExpired(now)
+                connection.commit()
+            } catch (error: Throwable) {
+                runCatching { connection.rollback() }
+                throw error
+            } finally {
+                connection.autoCommit = true
             }
-            connection.prepareStatement(
-                "DELETE FROM conversation_rate_limits WHERE window_start < ?"
-            ).use { stmt ->
-                stmt.setLong(1, convCutoff)
-                stmt.executeUpdate()
-            }
-            connection.prepareStatement(
-                "DELETE FROM idempotency_hashes WHERE timestamp < ?"
-            ).use { stmt ->
-                stmt.setLong(1, idempotencyCutoff)
-                stmt.executeUpdate()
-            }
-            connection.prepareStatement(
-                "DELETE FROM loop_detection WHERE timestamp < ?"
-            ).use { stmt ->
-                stmt.setLong(1, loopCutoff)
-                stmt.executeUpdate()
-            }
-            Unit
         }
     }
 
@@ -266,9 +206,25 @@ class SqliteAutomationGuardrailStore(
         connection.close()
     }
 
-    // -------------------------------------------------------------------------
-    // Private helpers
-    // -------------------------------------------------------------------------
+    private fun deleteExpired(now: Long) {
+        val destinationCutoff = now - config.rateLimitPerDestination.windowMillis
+        val conversationCutoff = now - config.rateLimitPerConversation.windowMillis
+        val idempotencyCutoff = now - config.idempotencyWindowMillis
+        val loopCutoff = now - config.loopDetectionWindowMillis
+
+        connection.prepareStatement(
+            "DELETE FROM destination_rate_limits WHERE window_start < ?",
+        ).use { it.setLong(1, destinationCutoff); it.executeUpdate() }
+        connection.prepareStatement(
+            "DELETE FROM conversation_rate_limits WHERE window_start < ?",
+        ).use { it.setLong(1, conversationCutoff); it.executeUpdate() }
+        connection.prepareStatement(
+            "DELETE FROM idempotency_hashes WHERE timestamp < ?",
+        ).use { it.setLong(1, idempotencyCutoff); it.executeUpdate() }
+        connection.prepareStatement(
+            "DELETE FROM loop_detection WHERE timestamp < ?",
+        ).use { it.setLong(1, loopCutoff); it.executeUpdate() }
+    }
 
     private fun checkAndReserveRateLimitInternal(
         table: String,
@@ -277,69 +233,63 @@ class SqliteAutomationGuardrailStore(
         windowStart: Long,
         maxRequests: Int,
     ): Boolean {
-        // Get current window for this key
         val currentWindow = connection.prepareStatement(
-            "SELECT window_start, count FROM $table WHERE key = ?"
-        ).use { stmt ->
-            stmt.setString(1, key)
-            stmt.executeQuery().use { rs ->
-                if (rs.next()) {
-                    RateLimitWindow(rs.getLong("window_start"), rs.getInt("count"))
-                } else null
+            "SELECT window_start, count FROM $table WHERE key = ?",
+        ).use { statement ->
+            statement.setString(1, key)
+            statement.executeQuery().use { result ->
+                if (result.next()) RateLimitWindow(result.getLong("window_start"), result.getInt("count")) else null
             }
         }
 
         val (newWindowStart, newCount) = when {
-            currentWindow == null || currentWindow.windowStart < windowStart -> {
-                // New window
-                now to 1
-            }
-            currentWindow.count >= maxRequests -> {
-                // Rate limit exceeded
-                return false
-            }
-            else -> {
-                // Same window, increment count
-                currentWindow.windowStart to (currentWindow.count + 1)
-            }
+            currentWindow == null || currentWindow.windowStart < windowStart -> now to 1
+            currentWindow.count >= maxRequests -> return false
+            else -> currentWindow.windowStart to currentWindow.count + 1
         }
 
-        // Upsert the new window
         connection.prepareStatement(
             """
-            INSERT INTO $table (key, window_start, count) VALUES (?, ?, ?)
-            ON CONFLICT(key) DO UPDATE SET window_start = excluded.window_start, count = excluded.count
+            INSERT INTO $table(key, window_start, count) VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                window_start = excluded.window_start,
+                count = excluded.count
             """.trimIndent(),
-        ).use { stmt ->
-            stmt.setString(1, key)
-            stmt.setLong(2, newWindowStart)
-            stmt.setInt(3, newCount)
-            stmt.executeUpdate()
+        ).use { statement ->
+            statement.setString(1, key)
+            statement.setLong(2, newWindowStart)
+            statement.setInt(3, newCount)
+            statement.executeUpdate()
         }
-
         return true
     }
 
     private data class RateLimitWindow(val windowStart: Long, val count: Int)
 
-    private fun createPrivateDirectory(path: java.nio.file.Path) {
-        java.nio.file.Files.createDirectories(path)
+    private fun createPrivateDirectory(path: Path) {
+        Files.createDirectories(path)
         try {
-            java.nio.file.Files.setPosixFilePermissions(path, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
         } catch (_: UnsupportedOperationException) {
-            // Windows filesystems use ACLs rather than POSIX permissions.
+            // Windows filesystems use ACLs.
         }
     }
 
-    private fun restrictFilePermissions(path: java.nio.file.Path) {
+    private fun restrictFilePermissions(path: Path) {
         try {
-            java.nio.file.Files.setPosixFilePermissions(path, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
         } catch (_: UnsupportedOperationException) {
-            // Windows filesystems use ACLs rather than POSIX permissions.
+            // Windows filesystems use ACLs.
         }
     }
 
     companion object {
+        const val CREATE_LOCK_TABLE_SQL = """
+            CREATE TABLE IF NOT EXISTS automation_guardrail_lock (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                version INTEGER NOT NULL
+            )
+        """
         const val CREATE_RATE_LIMIT_TABLE_SQL = """
             CREATE TABLE IF NOT EXISTS destination_rate_limits (
                 key TEXT PRIMARY KEY,
@@ -352,36 +302,36 @@ class SqliteAutomationGuardrailStore(
                 count INTEGER NOT NULL CHECK(count >= 0)
             );
         """
-
         const val CREATE_IDEMPOTENCY_TABLE_SQL = """
             CREATE TABLE IF NOT EXISTS idempotency_hashes (
                 hash TEXT PRIMARY KEY,
                 timestamp INTEGER NOT NULL
-            );
+            )
         """
-
         const val CREATE_LOOP_DETECTION_TABLE_SQL = """
             CREATE TABLE IF NOT EXISTS loop_detection (
-                loop_key TEXT PRIMARY KEY,
+                reservation_id TEXT PRIMARY KEY,
+                trigger_event_id TEXT NOT NULL UNIQUE,
+                trigger_message_id TEXT NOT NULL,
+                trigger_author_id TEXT,
+                destination_key TEXT NOT NULL,
+                outbound_message_id TEXT UNIQUE,
+                outbound_author_id TEXT,
                 timestamp INTEGER NOT NULL
-            );
+            )
         """
-
         const val CREATE_RATE_LIMIT_INDEX_SQL = """
             CREATE INDEX IF NOT EXISTS idx_destination_rate_limits_window
             ON destination_rate_limits(window_start);
             CREATE INDEX IF NOT EXISTS idx_conversation_rate_limits_window
-            ON conversation_rate_limits(window_start);
+            ON conversation_rate_limits(window_start)
         """
-
         const val CREATE_IDEMPOTENCY_INDEX_SQL = """
-            CREATE INDEX IF NOT EXISTS idx_idempotency_timestamp
-            ON idempotency_hashes(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_idempotency_timestamp ON idempotency_hashes(timestamp)
         """
-
         const val CREATE_LOOP_DETECTION_INDEX_SQL = """
-            CREATE INDEX IF NOT EXISTS idx_loop_detection_timestamp
-            ON loop_detection(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_loop_detection_timestamp ON loop_detection(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_loop_detection_outbound ON loop_detection(outbound_message_id)
         """
     }
 }
