@@ -40,35 +40,17 @@ class SlackObservationIntakeIsolationTest {
     @Test
     fun `refreshed and cached connector reads do not dispatch intake or advance the watcher cursor`() = kotlinx.coroutines.runBlocking {
         val temporaryDirectory = Files.createTempDirectory("sphinx-refreshed-observation-no-intake")
-        val originalFixture = requireNotNull(
-            javaClass.getResourceAsStream("/slack/mock-workspace.html"),
+        val fixtureMarkup = requireNotNull(
+            javaClass.getResourceAsStream("/slack/observation-workspace.html"),
         ).bufferedReader().use { it.readText() }
-
-        // Model Slack's behavior that opening an unread conversation marks it read.
-        // The production safety gate must refuse to click this row, so no message from
-        // the unread DM may enter the refreshed snapshot.
-        val unreadFixture = Regex("""(data-channel-id="D-MOCK-DM"[^>]*data-unread=")false(")""")
-            .replace(originalFixture) { match ->
-                "${match.groupValues[1]}true${match.groupValues[2]}"
-            }
-        check(unreadFixture != originalFixture) { "The fixture must contain the expected 1:1 DM row" }
-        val unreadWithoutHref = unreadFixture.replace(
-            """ href="/client/T-MOCK/D-MOCK-DM"""",
-            "",
-        )
-        check(unreadWithoutHref != unreadFixture) { "The unread DM must take the guarded click path in the mock source" }
-        val markReadOnOpen = unreadWithoutHref.replace(
-            """links.forEach(link => link.addEventListener("click", event => {
-        event.preventDefault();""",
-            """links.forEach(link => link.addEventListener("click", event => {
-        if (link.dataset.unread === "true") link.dataset.unread = "false";
-        window.location.hash = "/client/T-MOCK/" + link.dataset.channelId;
-        event.preventDefault();""",
-        )
-        check(markReadOnOpen != unreadWithoutHref) { "The fixture click handler must simulate mark-read-on-open and route change" }
-
-        val fixture = temporaryDirectory.resolve("mock-workspace-unread.html")
-        Files.writeString(fixture, markReadOnOpen)
+        check(fixtureMarkup.contains("""data-channel-id="D-MOCK-DM" data-channel-kind="im" data-unread="true"""")) {
+            "The fixture must include a known-unread DM without a direct href"
+        }
+        check(fixtureMarkup.contains("""window.location.hash = "/client/T-MOCK/" + link.dataset.channelId""")) {
+            "The fixture must expose a mark-read-on-open side effect if the unread row is clicked"
+        }
+        val fixture = temporaryDirectory.resolve("observation-workspace.html")
+        Files.writeString(fixture, fixtureMarkup)
 
         val cursorFile = temporaryDirectory.resolve("watcher-cursor.json")
         val cursorBaseline = """{"C-MOCK-CHANNEL":["seeded-known-message"]}"""
