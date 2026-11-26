@@ -21,9 +21,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -347,7 +344,6 @@ class SphinxDesktopRuntimeAutomationTest {
                         policy = policy,
                         config = automationConfig,
                         guardrailStore = guardrailStore,
-                        clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC),
                         scope = CoroutineScope(Dispatchers.Default),
                     ),
                 )
