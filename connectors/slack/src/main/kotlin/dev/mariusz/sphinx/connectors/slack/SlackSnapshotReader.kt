@@ -8,6 +8,9 @@ package dev.mariusz.sphinx.connectors.slack
  */
 fun interface SlackSnapshotReader {
     suspend fun readSnapshotsNow(): List<SlackMessageSnapshot>
+
+    /** Optional correlation hook; readers that do not support it keep their original behavior. */
+    suspend fun readSnapshotsNow(traceId: String): List<SlackMessageSnapshot> = readSnapshotsNow()
 }
 
 /**
