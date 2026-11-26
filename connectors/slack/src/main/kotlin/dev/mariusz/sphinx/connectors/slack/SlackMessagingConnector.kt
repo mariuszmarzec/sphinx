@@ -412,9 +412,10 @@ class SlackMessagingConnector(
             operationType = operationType,
         ).copy(
             outcome = OutboundOutcome.DENIED,
-            error = denial.reason.code,
+            error = "OUTBOUND_DENIED",
             triggerRuleId = trigger.ruleId,
             triggerRuleVersion = trigger.ruleVersion,
+            automationDenialReason = denial.reason.code,
         )
         try {
             outboundAuditRecorder.record(record)

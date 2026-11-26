@@ -273,6 +273,8 @@ data class OutboundAuditRecord(
     val triggerRuleId: String? = null,
     /** Version of the trigger/rule that caused this automation. */
     val triggerRuleVersion: String? = null,
+    /** Stable automation-specific denial code; never contains provider text or message content. */
+    val automationDenialReason: String? = null,
 ) {
     companion object {
         fun build(

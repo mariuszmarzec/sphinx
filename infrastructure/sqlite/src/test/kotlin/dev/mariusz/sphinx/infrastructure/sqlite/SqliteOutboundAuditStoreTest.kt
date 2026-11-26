@@ -94,6 +94,43 @@ class SqliteOutboundAuditStoreTest {
     }
 
     @Test
+    fun `automation denial reason and trigger metadata survive a database reopen`() = runBlocking {
+        val database = Files.createTempDirectory("sphinx-automation-denial-audit").resolve("inbox.db")
+        val denial = record(
+            occurredAt = Instant.parse("2026-11-26T12:00:00Z"),
+            outcome = OutboundOutcome.DENIED,
+            reason = null,
+        ).copy(
+            operationType = OutboundOperationType.AUTOMATIC_REPLY,
+            error = "OUTBOUND_DENIED",
+            triggerRuleId = "slack-trigger-DIRECT_MESSAGE",
+            triggerRuleVersion = "1",
+            automationDenialReason = "RATE_LIMIT_EXCEEDED",
+        )
+
+        val first = SqliteOutboundAuditStore(database)
+        try {
+            first.record(denial)
+            first.notify(denial)
+        } finally {
+            first.close()
+        }
+
+        val reopened = SqliteOutboundAuditStore(database)
+        try {
+            val stored = reopened.listAuditRecords().single()
+            assertEquals("OUTBOUND_DENIED", stored.error)
+            assertEquals("RATE_LIMIT_EXCEEDED", stored.automationDenialReason)
+            assertEquals("slack-trigger-DIRECT_MESSAGE", stored.triggerRuleId)
+            assertEquals("1", stored.triggerRuleVersion)
+            val notification = reopened.listNotifications(unreadOnly = true).single()
+            assertEquals("RATE_LIMIT_EXCEEDED", notification.record.automationDenialReason)
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
     fun `storage hashes correlation IDs and never persists message body or raw provider error`() = runBlocking {
         val database = Files.createTempDirectory("sphinx-outbound-audit-redaction").resolve("inbox.db")
         val bodySecret = "message-body-secret-do-not-store"
