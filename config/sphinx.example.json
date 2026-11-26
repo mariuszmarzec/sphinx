@@ -82,7 +82,18 @@
       },
       "automaticReplies": {
         "enabled": false
-      }
+      },
+      "rateLimitPerDestination": {
+        "maxRequests": 5,
+        "windowMillis": 60000
+      },
+      "rateLimitPerConversation": {
+        "maxRequests": 3,
+        "windowMillis": 60000
+      },
+      "idempotencyWindowMillis": 300000,
+      "loopDetectionWindowMillis": 600000,
+      "emergencyDisable": false
     }
   }
 }

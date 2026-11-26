@@ -84,7 +84,7 @@ class AutomationOrchestrator(
         )
         val request = GuardrailReservationRequest(
             destinationKey = destinationKey,
-            conversationId = trigger.conversationId,
+            conversationId = "${destination.workspace.id.value}:${trigger.conversationId}",
             idempotencyHash = idempotencyHash,
             triggerEventId = trigger.eventId,
             triggerMessageId = trigger.messageId,
