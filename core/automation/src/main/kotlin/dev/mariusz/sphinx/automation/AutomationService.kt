@@ -12,6 +12,7 @@ data class AutomationTriggerContext(
     val conversationId: String,
     val ruleId: String,
     val ruleVersion: String,
+    val threadRootMessageId: String? = null,
 ) {
     init {
         require(eventId.isNotBlank())
@@ -19,6 +20,7 @@ data class AutomationTriggerContext(
         require(conversationId.isNotBlank())
         require(ruleId.isNotBlank())
         require(ruleVersion.isNotBlank())
+        require(threadRootMessageId == null || threadRootMessageId.isNotBlank())
     }
 }
 

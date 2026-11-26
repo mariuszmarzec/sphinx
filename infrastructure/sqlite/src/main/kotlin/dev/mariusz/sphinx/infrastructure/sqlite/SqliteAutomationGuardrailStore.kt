@@ -102,14 +102,15 @@ class SqliteAutomationGuardrailStore(
 
                 val isEcho = connection.prepareStatement(
                     """
-                    SELECT 1 FROM loop_detection
-                    WHERE outbound_message_id = ?
+                    SELECT 1 FROM automation_loop_correlations
+                    WHERE outbound_message_id IN (?, ?)
                       AND (outbound_author_id IS NULL OR outbound_author_id = ?)
                     LIMIT 1
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setString(1, request.triggerMessageId)
-                    statement.setString(2, request.triggerAuthorId)
+                    statement.setString(2, request.threadRootMessageId ?: "")
+                    statement.setString(3, request.triggerAuthorId)
                     statement.executeQuery().use { it.next() }
                 }
                 if (isEcho) {
@@ -119,18 +120,19 @@ class SqliteAutomationGuardrailStore(
 
                 val insertedTrigger = connection.prepareStatement(
                     """
-                    INSERT OR IGNORE INTO loop_detection(
+                    INSERT OR IGNORE INTO automation_loop_correlations(
                         reservation_id, trigger_event_id, trigger_message_id,
-                        trigger_author_id, destination_key, timestamp
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                        trigger_thread_root_id, trigger_author_id, destination_key, timestamp
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setString(1, reservationId)
                     statement.setString(2, request.triggerEventId)
                     statement.setString(3, request.triggerMessageId)
-                    statement.setString(4, request.triggerAuthorId)
-                    statement.setString(5, request.destinationKey)
-                    statement.setLong(6, now)
+                    statement.setString(4, request.threadRootMessageId)
+                    statement.setString(5, request.triggerAuthorId)
+                    statement.setString(6, request.destinationKey)
+                    statement.setLong(7, now)
                     statement.executeUpdate() == 1
                 }
                 if (!insertedTrigger) {
@@ -162,7 +164,7 @@ class SqliteAutomationGuardrailStore(
                 ).use { it.executeUpdate() }
                 val updated = connection.prepareStatement(
                     """
-                    UPDATE loop_detection
+                    UPDATE automation_loop_correlations
                     SET outbound_message_id = ?, outbound_author_id = ?
                     WHERE reservation_id = ?
                     """.trimIndent(),
@@ -222,7 +224,7 @@ class SqliteAutomationGuardrailStore(
             "DELETE FROM idempotency_hashes WHERE timestamp < ?",
         ).use { it.setLong(1, idempotencyCutoff); it.executeUpdate() }
         connection.prepareStatement(
-            "DELETE FROM loop_detection WHERE timestamp < ?",
+            "DELETE FROM automation_loop_correlations WHERE timestamp < ?",
         ).use { it.setLong(1, loopCutoff); it.executeUpdate() }
     }
 
@@ -309,10 +311,11 @@ class SqliteAutomationGuardrailStore(
             )
         """
         const val CREATE_LOOP_DETECTION_TABLE_SQL = """
-            CREATE TABLE IF NOT EXISTS loop_detection (
+            CREATE TABLE IF NOT EXISTS automation_loop_correlations (
                 reservation_id TEXT PRIMARY KEY,
                 trigger_event_id TEXT NOT NULL UNIQUE,
                 trigger_message_id TEXT NOT NULL,
+                trigger_thread_root_id TEXT,
                 trigger_author_id TEXT,
                 destination_key TEXT NOT NULL,
                 outbound_message_id TEXT UNIQUE,
@@ -330,8 +333,10 @@ class SqliteAutomationGuardrailStore(
             CREATE INDEX IF NOT EXISTS idx_idempotency_timestamp ON idempotency_hashes(timestamp)
         """
         const val CREATE_LOOP_DETECTION_INDEX_SQL = """
-            CREATE INDEX IF NOT EXISTS idx_loop_detection_timestamp ON loop_detection(timestamp);
-            CREATE INDEX IF NOT EXISTS idx_loop_detection_outbound ON loop_detection(outbound_message_id)
+            CREATE INDEX IF NOT EXISTS idx_automation_loop_correlations_timestamp
+            ON automation_loop_correlations(timestamp);
+            CREATE INDEX IF NOT EXISTS idx_automation_loop_correlations_outbound
+            ON automation_loop_correlations(outbound_message_id)
         """
     }
 }

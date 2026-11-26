@@ -92,6 +92,7 @@ class AutomationOrchestrator(
             triggerEventId = trigger.eventId,
             triggerMessageId = trigger.messageId,
             triggerAuthorId = trigger.authorId,
+            threadRootMessageId = trigger.threadRootMessageId,
         )
 
         val reservation = try {

@@ -11,6 +11,7 @@ data class GuardrailReservationRequest(
     val triggerEventId: String,
     val triggerMessageId: String,
     val triggerAuthorId: String?,
+    val threadRootMessageId: String? = null,
 ) {
     init {
         require(destinationKey.isNotBlank())
@@ -18,6 +19,7 @@ data class GuardrailReservationRequest(
         require(idempotencyHash.isNotBlank())
         require(triggerEventId.isNotBlank())
         require(triggerMessageId.isNotBlank())
+        require(threadRootMessageId == null || threadRootMessageId.isNotBlank())
     }
 }
 
