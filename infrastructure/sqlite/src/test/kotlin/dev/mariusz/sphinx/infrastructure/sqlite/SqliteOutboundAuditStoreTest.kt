@@ -94,7 +94,7 @@ class SqliteOutboundAuditStoreTest {
     }
 
     @Test
-    fun `adds the automation denial column to an existing audit database`() = runBlocking {
+    fun `migrates all automation audit metadata columns from a legacy database`() = runBlocking {
         val directory = Files.createTempDirectory("sphinx-audit-legacy-denial-column")
         val database = directory.resolve("inbox.db")
         DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
@@ -126,7 +126,7 @@ class SqliteOutboundAuditStoreTest {
                             'OUTBOUND_DENIED',
                             'PROVIDER_ERROR'
                         )),
-                        error_retryable INTEGER CHECK(error_retryable IS NULL OR error_retryable IN (0, 1)),
+                        error_retryable INTEGER CHECK(error_retryable IS NULL OR error_retryable IN (0, 1))
                     )
                     """.trimIndent(),
                 )
