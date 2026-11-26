@@ -14,6 +14,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.sql.Connection
 import java.sql.DriverManager
+import java.sql.Statement
 import java.time.Instant
 import java.util.UUID
 
@@ -38,14 +39,14 @@ class SqliteAutomationGuardrailStore(
             statement.execute("PRAGMA foreign_keys = ON")
             statement.execute("PRAGMA journal_mode = WAL")
             statement.execute("PRAGMA busy_timeout = 5000")
-            statement.execute(CREATE_LOCK_TABLE_SQL)
+            executeStatements(statement, CREATE_LOCK_TABLE_SQL)
             statement.execute("INSERT OR IGNORE INTO automation_guardrail_lock(id, version) VALUES (1, 0)")
-            statement.execute(CREATE_RATE_LIMIT_TABLE_SQL)
-            statement.execute(CREATE_IDEMPOTENCY_TABLE_SQL)
-            statement.execute(CREATE_LOOP_DETECTION_TABLE_SQL)
-            statement.execute(CREATE_RATE_LIMIT_INDEX_SQL)
-            statement.execute(CREATE_IDEMPOTENCY_INDEX_SQL)
-            statement.execute(CREATE_LOOP_DETECTION_INDEX_SQL)
+            executeStatements(statement, CREATE_RATE_LIMIT_TABLE_SQL)
+            executeStatements(statement, CREATE_IDEMPOTENCY_TABLE_SQL)
+            executeStatements(statement, CREATE_LOOP_DETECTION_TABLE_SQL)
+            executeStatements(statement, CREATE_RATE_LIMIT_INDEX_SQL)
+            executeStatements(statement, CREATE_IDEMPOTENCY_INDEX_SQL)
+            executeStatements(statement, CREATE_LOOP_DETECTION_INDEX_SQL)
         }
         restrictFilePermissions(absolutePath)
     }
@@ -267,6 +268,13 @@ class SqliteAutomationGuardrailStore(
     }
 
     private data class RateLimitWindow(val windowStart: Long, val count: Int)
+
+    private fun executeStatements(statement: Statement, sql: String) {
+        sql.split(';')
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .forEach { statement.execute(it) }
+    }
 
     private fun createPrivateDirectory(path: Path) {
         Files.createDirectories(path)
