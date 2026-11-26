@@ -11,13 +11,12 @@ import dev.mariusz.sphinx.automation.AutomationTriggerContext
 import dev.mariusz.sphinx.automation.AutomationType
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.MessagingDestination
-import dev.mariusz.sphinx.domain.ProviderId
-import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.ConnectorResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -26,6 +25,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.time.Clock
 
 class SlackIntakeService(
@@ -35,8 +36,6 @@ class SlackIntakeService(
     private val eventLogger: IntakeEventLogger,
     private val automationService: AutomationService? = null,
     private val automaticMessageSender: (suspend (SendMessageCommand, AutomationType, AutomationTriggerContext) -> ConnectorResult<SentMessage>)? = null,
-    private val auditRecorder: OutboundAuditRecorder? = null,
-    private val denialNotifier: OutboundDenialNotifier? = null,
     private val workspaceReference: WorkspaceReference,
     private val scope: CoroutineScope,
     private val clock: Clock = Clock.systemUTC(),
@@ -106,54 +105,64 @@ class SlackIntakeService(
             result = result.copy(reason = listOfNotNull(result.reason, logFailure, "Original message is retained in the local Inbox database.").joinToString("; "))
         }
 
-        // Only a bounded Manul reply draft plus explicit operator opt-in may enter the
-        // automatic-send path. Until thread-composer evidence exists, only plain 1:1 DMs are
-        // eligible; channel/group/thread replies remain drafts and never fall back to a channel send.
-        val suggestedReply = result.suggestedReply?.trim()?.takeIf(String::isNotEmpty)
-        if (
-            result.replyTaskId != null &&
-            suggestedReply != null &&
-            message.conversationKind == ConversationKind.DIRECT_MESSAGE &&
-            message.threadRootTs == null &&
-            automationService?.isEnabled(AutomationType.AUTOMATIC_REPLY) == true
-        ) {
-            val sender = automaticMessageSender
-            if (sender != null) {
-                val ruleId = "slack-trigger-${trigger.name}"
-                val automationTrigger = AutomationTriggerContext(
+        // Manul may return two distinct, bounded outputs. They are never inferred from
+        // inbound text. Each capability is independently opt-in and each sender applies the
+        // shared allowlist + durable guardrails immediately before the provider click.
+        val sender = automaticMessageSender
+        if (sender != null && result.replyTaskId != null && message.threadRootTs == null) {
+            val ruleId = "slack-trigger-${trigger.name}"
+            val canSendReply = message.conversationKind == ConversationKind.DIRECT_MESSAGE &&
+                result.suggestedReply?.isNotBlank() == true &&
+                automationService?.isEnabled(AutomationType.AUTOMATIC_REPLY) == true
+            if (canSendReply) {
+                queueAutomaticSend(
                     eventId = eventId,
+                    message = message,
+                    trigger = AutomationTriggerContext(
+                        eventId = "$eventId:automatic-reply",
+                        messageId = message.messageTs,
+                        authorId = message.senderId,
+                        operatorUserId = settings.currentUserId,
+                        conversationId = message.conversationId,
+                        ruleId = ruleId,
+                        ruleVersion = "1",
+                    ),
+                    body = requireNotNull(result.suggestedReply).trim(),
+                    type = AutomationType.AUTOMATIC_REPLY,
+                    sender = sender,
+                )
+            }
+        }
+
+        val supportsCurrentConversationSend = message.threadRootTs == null && when (message.conversationKind) {
+            ConversationKind.DIRECT_MESSAGE,
+            ConversationKind.PUBLIC_CHANNEL,
+            ConversationKind.PRIVATE_CHANNEL -> true
+            ConversationKind.GROUP_DIRECT_MESSAGE -> false
+        }
+        if (
+            sender != null &&
+            result.rootTaskId != null &&
+            supportsCurrentConversationSend &&
+            result.suggestedMessage?.isNotBlank() == true &&
+            automationService?.isEnabled(AutomationType.AUTOMATIC_MESSAGE) == true
+        ) {
+            queueAutomaticSend(
+                eventId = eventId,
+                message = message,
+                trigger = AutomationTriggerContext(
+                    eventId = "$eventId:automatic-message",
                     messageId = message.messageTs,
                     authorId = message.senderId,
                     operatorUserId = settings.currentUserId,
                     conversationId = message.conversationId,
                     ruleId = ruleId,
                     ruleVersion = "1",
-                )
-                val command = SendMessageCommand(
-                    destination = buildDestination(message),
-                    body = suggestedReply,
-                    requestId = "$eventId:automatic-reply",
-                )
-                when (val sendResult = sender(command, AutomationType.AUTOMATIC_REPLY, automationTrigger)) {
-                    is ConnectorResult.Success -> Unit
-                    is ConnectorResult.Failure -> {
-                        val safeReason = when (val error = sendResult.error) {
-                            is dev.mariusz.sphinx.domain.ConnectorError.Failed -> error.code
-                            is dev.mariusz.sphinx.domain.ConnectorError.OutboundDenied -> error.reason
-                            is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability -> "UNSUPPORTED_CAPABILITY"
-                            is dev.mariusz.sphinx.domain.ConnectorError.AuthenticationRequired -> "AUTHENTICATION_REQUIRED"
-                            is dev.mariusz.sphinx.domain.ConnectorError.ProviderUnavailable -> "PROVIDER_UNAVAILABLE"
-                        }
-                        result = result.copy(
-                            reason = listOfNotNull(result.reason, "AUTOMATIC_REPLY_NOT_SENT:$safeReason").joinToString("; "),
-                        )
-                    }
-                }
-            } else {
-                result = result.copy(
-                    reason = listOfNotNull(result.reason, "AUTOMATIC_REPLY_NOT_SENT:SENDER_UNAVAILABLE").joinToString("; "),
-                )
-            }
+                ),
+                body = requireNotNull(result.suggestedMessage).trim(),
+                type = AutomationType.AUTOMATIC_MESSAGE,
+                sender = sender,
+            )
         }
 
         val resultJson = buildJsonObject {
@@ -186,6 +195,77 @@ class SlackIntakeService(
             )
         }
         return result
+    }
+
+    /**
+     * Schedules a send in a separate coroutine. Intake is invoked while the Playwright
+     * scanner owns the shared profile mutex; launching here lets process() return and the
+     * scan release that mutex before sendFromActiveConversation tries to acquire it.
+     * The inbound event has already been persisted in SQLite before this method is reached.
+     */
+    private fun queueAutomaticSend(
+        eventId: String,
+        message: SlackMessageSnapshot,
+        trigger: AutomationTriggerContext,
+        body: String,
+        type: AutomationType,
+        sender: suspend (SendMessageCommand, AutomationType, AutomationTriggerContext) -> ConnectorResult<SentMessage>,
+    ) {
+        scope.launch {
+            val operation = when (type) {
+                AutomationType.AUTOMATIC_MESSAGE -> "AUTOMATIC_MESSAGE"
+                AutomationType.AUTOMATIC_REPLY -> "AUTOMATIC_REPLY"
+            }
+            val sendEventId = trigger.eventId
+            val command = SendMessageCommand(
+                destination = buildDestination(message),
+                body = body,
+                requestId = sendEventId,
+            )
+            val (stage, resultJson) = try {
+                when (val result = sender(command, type, trigger)) {
+                    is ConnectorResult.Success -> operation + "_SENT" to buildJsonObject {
+                        put("outcome", "SENT")
+                        put("providerMessageId", result.value.message.reference.id.value)
+                    }.toString()
+                    is ConnectorResult.Failure -> operation + "_FAILED" to buildJsonObject {
+                        put("outcome", "FAILED")
+                        put("reason", safeSendErrorCode(result.error))
+                    }.toString()
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                operation + "_FAILED" to buildJsonObject {
+                    put("outcome", "FAILED")
+                    put("reason", "AUTOMATION_SEND_RUNTIME_FAILURE")
+                }.toString()
+            }
+
+            runCatching {
+                eventLogger.append(
+                    IntakeLogRecord(
+                        occurredAt = clock.instant(),
+                        eventId = sendEventId,
+                        stage = stage,
+                        eventJson = buildJsonObject {
+                            put("sourceEventId", eventId)
+                            put("providerMessageId", message.messageTs)
+                            put("operation", operation)
+                        }.toString(),
+                        resultJson = resultJson,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun safeSendErrorCode(error: dev.mariusz.sphinx.domain.ConnectorError): String = when (error) {
+        is dev.mariusz.sphinx.domain.ConnectorError.Failed -> error.code.take(128)
+        is dev.mariusz.sphinx.domain.ConnectorError.OutboundDenied -> error.reason.take(128)
+        is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability -> "UNSUPPORTED_CAPABILITY"
+        is dev.mariusz.sphinx.domain.ConnectorError.AuthenticationRequired -> "AUTHENTICATION_REQUIRED"
+        is dev.mariusz.sphinx.domain.ConnectorError.ProviderUnavailable -> "PROVIDER_UNAVAILABLE"
     }
 
     private fun stableEventId(message: SlackMessageSnapshot): String {

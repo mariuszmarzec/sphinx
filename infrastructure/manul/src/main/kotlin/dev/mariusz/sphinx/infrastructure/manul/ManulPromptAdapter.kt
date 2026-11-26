@@ -109,10 +109,24 @@ class ManulPromptAdapter(
 
         val rootTaskId = resultObject["rootTaskId"]?.jsonPrimitive?.intOrNull
         val replyTaskId = resultObject["replyTaskId"]?.jsonPrimitive?.intOrNull
-        val suggestedReply = resultObject["suggestedReply"]?.jsonPrimitive?.contentOrNull
-            ?.takeIf { it.isNotBlank() }
-        if (suggestedReply != null && suggestedReply.length > MAX_SUGGESTED_REPLY_LENGTH) {
+        val suggestedReplyElement = resultObject["suggestedReply"]
+        val suggestedReply = runCatching { suggestedReplyElement?.jsonPrimitive?.contentOrNull }
+            .getOrNull()?.takeIf(String::isNotBlank)
+        if (suggestedReplyElement != null && suggestedReply == null) {
+            return@withContext unavailable("Manul suggestedReply must be a string.", output)
+        }
+
+        val suggestedMessageElement = resultObject["suggestedMessage"]
+        val suggestedMessage = runCatching { suggestedMessageElement?.jsonPrimitive?.contentOrNull }
+            .getOrNull()?.takeIf(String::isNotBlank)
+        if (suggestedMessageElement != null && suggestedMessage == null) {
+            return@withContext unavailable("Manul suggestedMessage must be a string.", output)
+        }
+        if (suggestedReply != null && suggestedReply.length > MAX_AUTOMATION_MESSAGE_LENGTH) {
             return@withContext unavailable("Manul suggested reply exceeds the configured safe length.", output)
+        }
+        if (suggestedMessage != null && suggestedMessage.length > MAX_AUTOMATION_MESSAGE_LENGTH) {
+            return@withContext unavailable("Manul suggested message exceeds the configured safe length.", output)
         }
 
         val reason = resultObject["reason"]?.jsonPrimitive?.contentOrNull
@@ -123,7 +137,7 @@ class ManulPromptAdapter(
             SlackIntakeOutcome.PARTIAL -> rootTaskId != null
             SlackIntakeOutcome.IGNORED,
             SlackIntakeOutcome.TODO_UNAVAILABLE -> true
-        } && (suggestedReply == null || replyTaskId != null)
+        } && (suggestedReply == null || replyTaskId != null) && (suggestedMessage == null || rootTaskId != null)
         if (!resultIsConsistent) {
             return@withContext unavailable(
                 "Manul returned $outcome without the task IDs required by the result contract.",
@@ -138,11 +152,12 @@ class ManulPromptAdapter(
             reason = reason,
             rawResponse = output,
             suggestedReply = suggestedReply,
+            suggestedMessage = suggestedMessage,
         )
     }
 
     private companion object {
-        const val MAX_SUGGESTED_REPLY_LENGTH = 4_000
+        const val MAX_AUTOMATION_MESSAGE_LENGTH = 4_000
     }
 
     private fun findJsonEnvelope(stdout: String): JsonObject? =

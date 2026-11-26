@@ -273,8 +273,6 @@ class SphinxDesktopRuntime private constructor(
                     automaticMessageSender = { command, type, trigger ->
                         slackConnector.sendAutomatedMessage(command, type, trigger, automationOrchestrator)
                     },
-                    auditRecorder = outboundAuditStore,
-                    denialNotifier = outboundAuditStore,
                     workspaceReference = workspaceReference,
                     scope = scope,
                 )
