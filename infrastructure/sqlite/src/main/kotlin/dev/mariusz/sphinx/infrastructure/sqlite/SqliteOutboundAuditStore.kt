@@ -309,6 +309,10 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                 reason,
                 matchedRuleIndex,
                 bodyDigest,
+                error,
+                triggerRuleId,
+                triggerRuleVersion,
+                automationDenialReason,
             ).joinToString("|"),
         )
 
