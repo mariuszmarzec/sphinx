@@ -130,6 +130,20 @@ class SqliteOutboundAuditStoreTest {
                     )
                     """.trimIndent(),
                 )
+                statement.execute(
+                    """
+                    INSERT INTO outbound_audit_records(
+                        id, occurred_at, correlation_id_hash, provider, workspace_id,
+                        destination_kind, destination_id, operation_type, policy_version,
+                        outcome, body_digest, body_length, error_code
+                    ) VALUES (
+                        'legacy-record', '2026-11-25T00:00:00Z',
+                        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                        'slack', 'T-LEGACY', 'channel', 'C-LEGACY', 'MANUAL', 1,
+                        'DENIED', '0123456789abcdef', 5, 'OUTBOUND_DENIED'
+                    )
+                    """.trimIndent(),
+                )
             }
         }
 
@@ -147,10 +161,14 @@ class SqliteOutboundAuditStoreTest {
                 automationDenialReason = "LOOP_DETECTED",
             )
             store.record(legacyAudit)
-            val stored = store.listAuditRecords().single()
-            assertEquals("LOOP_DETECTED", stored.automationDenialReason)
-            assertEquals("slack-trigger-DIRECT_MESSAGE", stored.triggerRuleId)
-            assertEquals("1", stored.triggerRuleVersion)
+            val storedRecords = store.listAuditRecords()
+            assertEquals(2, storedRecords.size)
+            val legacyRecord = storedRecords.single { it.destinationId == "C-LEGACY" }
+            assertEquals("OUTBOUND_DENIED", legacyRecord.error)
+            assertNull(legacyRecord.automationDenialReason)
+            val automationRecord = storedRecords.single { it.automationDenialReason == "LOOP_DETECTED" }
+            assertEquals("slack-trigger-DIRECT_MESSAGE", automationRecord.triggerRuleId)
+            assertEquals("1", automationRecord.triggerRuleVersion)
         } finally {
             store.close()
             directory.toFile().deleteRecursively()
