@@ -182,8 +182,11 @@ class PlaywrightSlackMessageSource(
      * This path deliberately does not modify the durable watcher cursor and does not call
      * SlackIntakeService/Manul. The same profile mutex prevents concurrent Playwright navigation.
      */
-    override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> {
-        val traceId = UUID.randomUUID().toString()
+    override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> =
+        readSnapshotsNow(UUID.randomUUID().toString())
+
+    override suspend fun readSnapshotsNow(traceId: String): List<SlackMessageSnapshot> {
+        require(traceId.isNotBlank()) { "traceId must not be blank" }
         val startedAt = System.nanoTime()
         reportScanStarted()
         emitDiagnostic(traceId, "OBSERVATION_SCAN_STARTED", "STARTED")
