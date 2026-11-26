@@ -29,6 +29,7 @@ class SlackDiagnosticLoggerTest {
         assertEquals("trace-one", first.getValue("traceId").jsonPrimitive.content)
         assertEquals("SLACK_PLAYWRIGHT", first.getValue("component").jsonPrimitive.content)
         assertEquals("sphinx_recent_messages", first.getValue("operationName").jsonPrimitive.content)
+        assertEquals("source-trace", first.getValue("sourceTraceId").jsonPrimitive.content)
         assertEquals("MOCK", first.getValue("sourceMode").jsonPrimitive.content)
         assertEquals("MESSAGE_PARSED", first.getValue("stage").jsonPrimitive.content)
         assertEquals("C-MOCK-CHANNEL", first.getValue("conversationId").jsonPrimitive.content)
@@ -68,6 +69,7 @@ class SlackDiagnosticLoggerTest {
         traceId = traceId,
         component = "SLACK_PLAYWRIGHT",
         operationName = "sphinx_recent_messages",
+        sourceTraceId = "source-trace",
         stage = "MESSAGE_PARSED",
         outcome = "SUCCEEDED",
         sourceMode = "MOCK",
