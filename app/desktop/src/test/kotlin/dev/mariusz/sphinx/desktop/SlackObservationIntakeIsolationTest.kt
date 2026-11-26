@@ -261,6 +261,11 @@ class SlackObservationIntakeIsolationTest {
                     .all { it.reasonCode == "CACHE_HIT" },
             )
             assertTrue(
+                diagnosticEvents.filter { it.component == "SLACK_CONNECTOR" && it.traceId in cachedOperationTraceIds }
+                    .all { !it.sourceTraceId.isNullOrBlank() },
+                "A cache-hit trace must point to the source scan that populated the cache",
+            )
+            assertTrue(
                 diagnosticEvents.none { it.component == "SLACK_PLAYWRIGHT" && it.traceId in cachedOperationTraceIds },
                 "Cached MCP reads must not create a Playwright scan trace",
             )
