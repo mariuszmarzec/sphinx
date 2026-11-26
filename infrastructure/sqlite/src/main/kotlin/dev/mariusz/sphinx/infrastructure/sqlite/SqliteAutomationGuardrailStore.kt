@@ -271,8 +271,8 @@ class SqliteAutomationGuardrailStore(
 
     private fun executeStatements(statement: Statement, sql: String) {
         sql.split(';')
-            .map(String::trim)
-            .filter(String::isNotEmpty)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
             .forEach { statement.execute(it) }
     }
 
