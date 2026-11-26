@@ -55,6 +55,27 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `runs the confirmed-message callback once with the provider message identity`() = runBlocking {
+        val session = session()
+        try {
+            session.source.readSnapshotsNow()
+            var confirmed: dev.mariusz.sphinx.domain.SentMessage? = null
+
+            val result = session.source.sendFromActiveConversation(
+                command(),
+                authorizeImmediatelyBeforeClick = { null },
+                onMessageConfirmed = { sent -> confirmed = sent },
+            )
+
+            val success = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(success.value.message.reference.id, confirmed?.message?.reference?.id)
+            assertEquals(success.value.message.author.id, confirmed?.message?.author?.id)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `sends from the already open channel only when the route and composer match`() = runBlocking {
         val session = session(conversationId = "CMOCK123", conversationKind = "channel")
         try {

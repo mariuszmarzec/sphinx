@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
+import java.sql.DriverManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -50,6 +51,50 @@ class SqliteAutomationGuardrailStoreTest {
             )
         } finally {
             reopened.close()
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `initializes beside the legacy loop detection table without altering its data`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-guardrail-legacy")
+        val database = directory.resolve("guardrails.db")
+        DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    "CREATE TABLE loop_detection (loop_key TEXT PRIMARY KEY, timestamp INTEGER NOT NULL)",
+                )
+            }
+            connection.prepareStatement(
+                "INSERT INTO loop_detection(loop_key, timestamp) VALUES (?, ?)",
+            ).use { statement ->
+                statement.setString(1, "legacy-loop-key")
+                statement.setLong(2, 123L)
+                statement.executeUpdate()
+            }
+        }
+
+        val store = SqliteAutomationGuardrailStore(database, AutomationConfig())
+        try {
+            assertIs<GuardrailReservationResult.Reserved>(store.reserve(request("fresh-event")))
+            DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.executeQuery(
+                        "SELECT timestamp FROM loop_detection WHERE loop_key = 'legacy-loop-key'",
+                    ).use { result ->
+                        assertTrue(result.next())
+                        assertEquals(123L, result.getLong("timestamp"))
+                    }
+                    statement.executeQuery(
+                        "SELECT COUNT(*) FROM automation_loop_correlations",
+                    ).use { result ->
+                        assertTrue(result.next())
+                        assertEquals(1, result.getInt(1))
+                    }
+                }
+            }
+        } finally {
+            store.close()
             directory.toFile().deleteRecursively()
         }
     }
