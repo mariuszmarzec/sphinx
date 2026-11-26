@@ -205,6 +205,7 @@ class SlackMessagingConnector(
             operation = operation,
             outcome = "SUCCEEDED",
             sourceMode = loaded.snapshots.firstOrNull()?.sourceMode ?: "UNKNOWN",
+            reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
             conversationCount = relevant.map { it.reference.conversation.id.value }.distinct().size,
             messageCount = relevant.size,
             durationMillis = elapsedMillis(startedAt),
@@ -252,6 +253,7 @@ class SlackMessagingConnector(
             operation = operation,
             outcome = "SUCCEEDED",
             sourceMode = loaded.snapshots.firstOrNull()?.sourceMode ?: "UNKNOWN",
+            reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
             conversationCount = if (history.isEmpty()) 0 else 1,
             messageCount = history.size,
             durationMillis = elapsedMillis(startedAt),
@@ -287,6 +289,7 @@ class SlackMessagingConnector(
             operation = operation,
             outcome = "SUCCEEDED",
             sourceMode = loaded.snapshots.firstOrNull()?.sourceMode ?: "UNKNOWN",
+            reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
             conversationCount = candidates.size,
             durationMillis = elapsedMillis(startedAt),
         )
