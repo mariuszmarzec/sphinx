@@ -69,7 +69,7 @@ jq -s --arg trace '<TRACE_ID>' '[.[] | select(.traceId == $trace)]' \
   <APP_DATA_DIR>/logs/slack-diagnostics.jsonl
 ```
 
-Expected scan and intake stage names include `WATCHER_SCAN_STARTED`, `BROWSER_SESSION_CREATE`, `CONVERSATION_NAVIGATION`, `MESSAGE_PARSED`, `WATCHER_MESSAGE_DELIVERY`, `WATCHER_CURSOR_PERSISTED`, `INTAKE_DECISION`, `INBOX_PERSISTENCE`, `TASK_PROCESSOR` and `INTAKE_COMPLETED`.
+Expected connector/source/intake stage names include `MCP_OPERATION`, `OBSERVATION_SCAN_STARTED`, `WATCHER_SCAN_STARTED`, `BROWSER_SESSION_CREATE`, `CONVERSATION_CANDIDATES_DISCOVERED`, `CONVERSATION_CANDIDATE_SKIPPED`, `CONVERSATION_NAVIGATION`, `MESSAGE_PARSED`, `WATCHER_MESSAGE_DELIVERY`, `WATCHER_CURSOR_PERSISTED`, `INTAKE_DECISION`, `INBOX_PERSISTENCE`, `TASK_PROCESSOR` and `INTAKE_COMPLETED`.
 
 For an observation-only read, expect `OBSERVATION_SCAN_*` and no `SLACK_INTAKE` events with that trace ID. For a watcher delivery, the source events and intake events must share one trace ID.
 
