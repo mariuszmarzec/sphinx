@@ -79,6 +79,7 @@ class SlackIntakeService(
         val incoming = mapper.map(message)
         diagnostic(
             traceId = traceId,
+            sourceMode = message.sourceMode,
             stage = "INTAKE_DECISION",
             outcome = "ACCEPTED",
             conversationId = message.conversationId,
@@ -99,6 +100,7 @@ class SlackIntakeService(
             }
             diagnostic(
                 traceId = traceId,
+                sourceMode = message.sourceMode,
                 stage = "INBOX_PERSISTENCE",
                 outcome = "DUPLICATE",
                 conversationId = message.conversationId,
@@ -109,6 +111,7 @@ class SlackIntakeService(
         }
         diagnostic(
             traceId = traceId,
+            sourceMode = message.sourceMode,
             stage = "INBOX_PERSISTENCE",
             outcome = "SUCCEEDED",
             conversationId = message.conversationId,
@@ -135,6 +138,7 @@ class SlackIntakeService(
         val taskStartedAt = System.nanoTime()
         diagnostic(
             traceId = traceId,
+            sourceMode = message.sourceMode,
             stage = "TASK_PROCESSOR",
             outcome = "STARTED",
             conversationId = message.conversationId,
@@ -152,6 +156,7 @@ class SlackIntakeService(
         }
         diagnostic(
             traceId = traceId,
+            sourceMode = message.sourceMode,
             stage = "TASK_PROCESSOR",
             outcome = result.outcome.name,
             conversationId = message.conversationId,
@@ -255,6 +260,7 @@ class SlackIntakeService(
         }
         diagnostic(
             traceId = traceId,
+            sourceMode = message.sourceMode,
             stage = "INTAKE_COMPLETED",
             outcome = result.outcome.name,
             conversationId = message.conversationId,
