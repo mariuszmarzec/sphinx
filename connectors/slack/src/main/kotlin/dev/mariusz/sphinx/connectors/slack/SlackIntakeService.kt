@@ -66,6 +66,7 @@ class SlackIntakeService(
         if (trigger == null) {
             diagnostic(
                 traceId = traceId,
+                sourceMode = message.sourceMode,
                 stage = "INTAKE_DECISION",
                 outcome = "IGNORED",
                 conversationId = message.conversationId,
@@ -336,6 +337,7 @@ class SlackIntakeService(
 
     private fun diagnostic(
         traceId: String,
+        sourceMode: String,
         stage: String,
         outcome: String,
         conversationId: String? = null,
@@ -351,7 +353,7 @@ class SlackIntakeService(
                     component = "SLACK_INTAKE",
                     stage = stage,
                     outcome = outcome,
-                    sourceMode = message.sourceMode,
+                    sourceMode = sourceMode,
                     workspaceId = workspaceReference.id.value,
                     conversationId = conversationId,
                     messageId = messageId,
