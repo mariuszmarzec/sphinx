@@ -92,6 +92,8 @@ class SlackIntakeService(
 
         var result = try {
             taskProcessor.process(eventJson)
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             SlackIntakeResult(
                 outcome = SlackIntakeOutcome.TODO_UNAVAILABLE,
