@@ -11,7 +11,6 @@ import dev.mariusz.sphinx.automation.AutomationTriggerContext
 import dev.mariusz.sphinx.automation.AutomationType
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.MessagingDestination
-import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
@@ -25,8 +24,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.time.Clock
 
 class SlackIntakeService(

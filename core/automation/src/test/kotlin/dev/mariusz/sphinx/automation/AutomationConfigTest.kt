@@ -31,6 +31,19 @@ class AutomationConfigTest {
     }
 
     @Test
+    fun `malformed outbound root section returns disabled defaults without throwing`() {
+        val root = buildJsonObject {
+            put("outbound", "not an object")
+        }
+
+        val config = AutomationConfig.load(root)
+
+        assertFalse(config.automaticMessages.enabled)
+        assertFalse(config.automaticReplies.enabled)
+        assertFalse(config.emergencyDisable)
+    }
+
+    @Test
     fun `malformed automation section returns disabled defaults`() {
         val root = buildJsonObject {
             put("outbound", buildJsonObject {

@@ -2,7 +2,6 @@ package dev.mariusz.sphinx.automation
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
@@ -55,28 +54,26 @@ data class AutomationConfig(
          * the entire config to fall back to [AutomationConfig]() so that a
          * single malformed field cannot silently enable automation.
          */
-        fun load(root: JsonObject): AutomationConfig {
-            val outboundObj = root["outbound"]?.jsonObject ?: return AutomationConfig()
+        fun load(root: JsonObject): AutomationConfig = try {
+            val outboundElement = root["outbound"]
+                ?: return AutomationConfig() // missing section = disabled defaults
+            val outboundObj = outboundElement as? JsonObject ?: return AutomationConfig()
             val automationElement = outboundObj["automation"]
                 ?: return AutomationConfig() // missing section = disabled defaults
-
-            // Fail-closed: if automation is not an object, return disabled defaults
             val automationObj = automationElement as? JsonObject ?: return AutomationConfig()
 
-            return try {
-                AutomationConfig(
-                    automaticMessages = parseFeatureToggle(automationObj, "automaticMessages"),
-                    automaticReplies = parseFeatureToggle(automationObj, "automaticReplies"),
-                    rateLimitPerDestination = parseRateLimit(automationObj, "rateLimitPerDestination", defaultMax = 5),
-                    rateLimitPerConversation = parseRateLimit(automationObj, "rateLimitPerConversation", defaultMax = 3),
-                    idempotencyWindowMillis = parsePositiveLong(automationObj, "idempotencyWindowMillis", 5 * 60 * 1000),
-                    loopDetectionWindowMillis = parsePositiveLong(automationObj, "loopDetectionWindowMillis", 10 * 60 * 1000),
-                    emergencyDisable = parseEmergencyDisable(automationObj),
-                )
-            } catch (_: Exception) {
-                // Fail-closed: any parse error → disabled defaults
-                AutomationConfig()
-            }
+            AutomationConfig(
+                automaticMessages = parseFeatureToggle(automationObj, "automaticMessages"),
+                automaticReplies = parseFeatureToggle(automationObj, "automaticReplies"),
+                rateLimitPerDestination = parseRateLimit(automationObj, "rateLimitPerDestination", defaultMax = 5),
+                rateLimitPerConversation = parseRateLimit(automationObj, "rateLimitPerConversation", defaultMax = 3),
+                idempotencyWindowMillis = parsePositiveLong(automationObj, "idempotencyWindowMillis", 5 * 60 * 1000),
+                loopDetectionWindowMillis = parsePositiveLong(automationObj, "loopDetectionWindowMillis", 10 * 60 * 1000),
+                emergencyDisable = parseEmergencyDisable(automationObj),
+            )
+        } catch (_: Exception) {
+            // Fail-closed: any parse error (including malformed root sections) disables both features.
+            AutomationConfig()
         }
 
         /**
