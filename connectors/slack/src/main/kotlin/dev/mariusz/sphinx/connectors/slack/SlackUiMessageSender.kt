@@ -20,4 +20,19 @@ fun interface SlackUiMessageSender {
         command: SendMessageCommand,
         authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
     ): ConnectorResult<SentMessage>
+
+    /**
+     * Invoked after a unique provider message is confirmed but before the UI sender releases
+     * its browser-profile lock. Implementations should persist echo/idempotency correlation here.
+     * The default supports test/fake senders; Playwright overrides it to run under the lock.
+     */
+    suspend fun sendFromActiveConversation(
+        command: SendMessageCommand,
+        authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+        onMessageConfirmed: suspend (SentMessage) -> Unit,
+    ): ConnectorResult<SentMessage> {
+        val result = sendFromActiveConversation(command, authorizeImmediatelyBeforeClick)
+        if (result is ConnectorResult.Success) onMessageConfirmed(result.value)
+        return result
+    }
 }

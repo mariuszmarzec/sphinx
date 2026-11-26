@@ -109,8 +109,8 @@ class SlackIntakeService(
         // inbound text. Each capability is independently opt-in and each sender applies the
         // shared allowlist + durable guardrails immediately before the provider click.
         val sender = automaticMessageSender
+        val ruleId = "slack-trigger-${trigger.name}"
         if (sender != null && result.replyTaskId != null && message.threadRootTs == null) {
-            val ruleId = "slack-trigger-${trigger.name}"
             val canSendReply = message.conversationKind == ConversationKind.DIRECT_MESSAGE &&
                 result.suggestedReply?.isNotBlank() == true &&
                 automationService?.isEnabled(AutomationType.AUTOMATIC_REPLY) == true

@@ -307,48 +307,54 @@ class SlackMessagingConnector(
         }
 
         var deniedAtFinalBoundary = false
-        val result = uiSender.sendFromActiveConversation(command) {
-            if (!automationService.isEnabled(type)) {
-                deniedAtFinalBoundary = true
-                recordAutomationDenial(
-                    command,
-                    trigger,
-                    operationType,
-                    AutomationDecision.Denied(AutomationDenialReason.AUTOMATION_DISABLED),
-                )
-            } else {
-                when (val finalPolicyDecision = outboundPolicy.evaluate(command)) {
-                    is OutboundDecision.Allowed -> null
-                    is OutboundDecision.Denied -> {
-                        deniedAtFinalBoundary = true
-                        recordAutomationDenial(
-                            command,
-                            trigger,
-                            operationType,
-                            AutomationDecision.Denied(
-                                AutomationDenialReason.ALLOWLIST_DENIED,
-                                finalPolicyDecision.reason.code,
-                            ),
-                        )
+        val result = uiSender.sendFromActiveConversation(
+            command = command,
+            authorizeImmediatelyBeforeClick = {
+                if (!automationService.isEnabled(type)) {
+                    deniedAtFinalBoundary = true
+                    recordAutomationDenial(
+                        command,
+                        trigger,
+                        operationType,
+                        AutomationDecision.Denied(AutomationDenialReason.AUTOMATION_DISABLED),
+                    )
+                } else {
+                    when (val finalPolicyDecision = outboundPolicy.evaluate(command)) {
+                        is OutboundDecision.Allowed -> null
+                        is OutboundDecision.Denied -> {
+                            deniedAtFinalBoundary = true
+                            recordAutomationDenial(
+                                command,
+                                trigger,
+                                operationType,
+                                AutomationDecision.Denied(
+                                    AutomationDenialReason.ALLOWLIST_DENIED,
+                                    finalPolicyDecision.reason.code,
+                                ),
+                            )
+                        }
                     }
                 }
-            }
-        }
-
-        when (result) {
-            is ConnectorResult.Success -> {
+            },
+            onMessageConfirmed = { sent ->
                 try {
                     automationService.recordSend(
                         reservationId = allowed.reservationId,
-                        outboundMessageId = result.value.message.reference.id.value,
-                        outboundAuthorId = result.value.message.author.id.value,
+                        outboundMessageId = sent.message.reference.id.value,
+                        outboundAuthorId = sent.message.author.id.value,
                     )
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    // The provider has already sent; do not retry after a failed correlation write.
+                    // The provider has already sent. Fail the result and never retry; importantly,
+                    // this callback runs before the watcher can acquire the browser-profile lock.
                     throw OutboundAuditUnavailableException(OutboundOutcome.SENT, error)
                 }
+            },
+        )
+
+        when (result) {
+            is ConnectorResult.Success -> {
                 try {
                     outboundAuditRecorder.record(
                         allowedRecord.copy(

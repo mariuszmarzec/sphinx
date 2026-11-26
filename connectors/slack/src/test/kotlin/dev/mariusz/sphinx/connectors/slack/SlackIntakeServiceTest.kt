@@ -126,8 +126,6 @@ class SlackIntakeServiceTest {
             },
             eventLogger = logger,
             automationService = null,
-            auditRecorder = null,
-            denialNotifier = null,
             workspaceReference = workspaceRef,
             scope = CoroutineScope(Dispatchers.Default),
         )

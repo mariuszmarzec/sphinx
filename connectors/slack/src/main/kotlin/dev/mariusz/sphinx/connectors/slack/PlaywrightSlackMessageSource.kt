@@ -474,6 +474,13 @@ class PlaywrightSlackMessageSource(
     override suspend fun sendFromActiveConversation(
         command: SendMessageCommand,
         authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+    ): ConnectorResult<SentMessage> =
+        sendFromActiveConversation(command, authorizeImmediatelyBeforeClick) { }
+
+    override suspend fun sendFromActiveConversation(
+        command: SendMessageCommand,
+        authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+        onMessageConfirmed: suspend (SentMessage) -> Unit,
     ): ConnectorResult<SentMessage> {
         if (command.body.isBlank()) return sendFailure("EMPTY_MESSAGE")
         if (command.thread != null) return sendFailure("THREAD_SEND_NOT_SUPPORTED")
@@ -684,20 +691,22 @@ class PlaywrightSlackMessageSource(
                         displayName = command.destination.displayName,
                         permalink = message.permalink,
                     )
-                    ConnectorResult.Success(
-                        SentMessage(
-                            NormalizedMessage(
-                                reference = MessageReference(conversation, MessageId(message.messageId)),
-                                author = UserReference(
-                                    conversation.workspace,
-                                    UserId(config.currentUserId),
-                                ),
-                                sentAt = message.sentAt,
-                                body = command.body,
-                                permalink = message.permalink,
+                    val sentMessage = SentMessage(
+                        NormalizedMessage(
+                            reference = MessageReference(conversation, MessageId(message.messageId)),
+                            author = UserReference(
+                                conversation.workspace,
+                                UserId(config.currentUserId),
                             ),
+                            sentAt = message.sentAt,
+                            body = command.body,
+                            permalink = message.permalink,
                         ),
                     )
+                    // Persist inbound/outbound correlation while the browser-profile lock is
+                    // still held. The watcher cannot consume this echo before the row exists.
+                    onMessageConfirmed(sentMessage)
+                    ConnectorResult.Success(sentMessage)
                 }
             }
         } catch (error: CancellationException) {
