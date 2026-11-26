@@ -28,6 +28,7 @@ class SlackDiagnosticLoggerTest {
         val first = Json.parseToJsonElement(lines.first()).jsonObject
         assertEquals("trace-one", first.getValue("traceId").jsonPrimitive.content)
         assertEquals("SLACK_PLAYWRIGHT", first.getValue("component").jsonPrimitive.content)
+        assertEquals("sphinx_recent_messages", first.getValue("operationName").jsonPrimitive.content)
         assertEquals("MOCK", first.getValue("sourceMode").jsonPrimitive.content)
         assertEquals("MESSAGE_PARSED", first.getValue("stage").jsonPrimitive.content)
         assertEquals("C-MOCK-CHANNEL", first.getValue("conversationId").jsonPrimitive.content)
@@ -66,6 +67,7 @@ class SlackDiagnosticLoggerTest {
         occurredAt = Instant.parse("2026-11-26T20:00:00Z"),
         traceId = traceId,
         component = "SLACK_PLAYWRIGHT",
+        operationName = "sphinx_recent_messages",
         stage = "MESSAGE_PARSED",
         outcome = "SUCCEEDED",
         sourceMode = "MOCK",
