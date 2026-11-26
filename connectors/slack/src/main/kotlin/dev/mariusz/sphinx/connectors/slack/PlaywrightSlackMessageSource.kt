@@ -1236,7 +1236,7 @@ class PlaywrightSlackMessageSource(
 
     private fun scanOnce(traceId: String): SlackScanResult {
         val scanStartedAt = System.nanoTime()
-        val activePage = ensureBrowser()
+        val activePage = ensureBrowser(traceId)
         emitDiagnostic(traceId, "BROWSER_READY", "SUCCEEDED")
         val selectors = config.selectors
         config.mockFixturePath?.let { fixture ->
@@ -1598,31 +1598,62 @@ class PlaywrightSlackMessageSource(
         }
     }
 
-    private fun ensureBrowser(): Page {
+    private fun ensureBrowser(traceId: String? = null): Page {
         val existingPage = page
         if (existingPage != null && runCatching { !existingPage.isClosed }.getOrDefault(false)) {
+            traceId?.let { emitDiagnostic(it, "BROWSER_SESSION_REUSED", "SUCCEEDED") }
             return existingPage
         }
 
         // A persistent context can disappear when Chromium exits or the user
         // closes the browser window. Do not keep returning its stale Page;
         // release the dead Playwright connection and create a fresh session.
+        val recovering = existingPage != null || context != null || playwright != null
+        traceId?.let {
+            emitDiagnostic(
+                traceId = it,
+                stage = "BROWSER_SESSION_CREATE",
+                outcome = "STARTED",
+                reasonCode = if (recovering) "STALE_SESSION_RECOVERY" else "INITIAL_SESSION",
+            )
+        }
         closeBrowserSession()
 
         Files.createDirectories(config.profileDirectory)
         val pw = Playwright.create()
-        val options = com.microsoft.playwright.BrowserType.LaunchPersistentContextOptions()
-            .setHeadless(config.headless)
-            .setArgs(listOf("--start-maximized"))
-        val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
-        val activePage = browserContext.pages().firstOrNull() ?: browserContext.newPage()
-        activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
-        if (config.mockFixturePath == null) activePage.navigate(config.workspaceUrl)
+        try {
+            val options = com.microsoft.playwright.BrowserType.LaunchPersistentContextOptions()
+                .setHeadless(config.headless)
+                .setArgs(listOf("--start-maximized"))
+            val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
+            val activePage = browserContext.pages().firstOrNull() ?: browserContext.newPage()
+            activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
+            if (config.mockFixturePath == null) activePage.navigate(config.workspaceUrl)
 
-        playwright = pw
-        context = browserContext
-        page = activePage
-        return activePage
+            playwright = pw
+            context = browserContext
+            page = activePage
+            traceId?.let {
+                emitDiagnostic(
+                    traceId = it,
+                    stage = "BROWSER_SESSION_CREATE",
+                    outcome = "SUCCEEDED",
+                    reasonCode = if (recovering) "RECONNECTED" else "INITIALIZED",
+                )
+            }
+            return activePage
+        } catch (error: Exception) {
+            runCatching { pw.close() }
+            traceId?.let {
+                emitDiagnostic(
+                    traceId = it,
+                    stage = "BROWSER_SESSION_CREATE",
+                    outcome = "FAILED",
+                    reasonCode = error::class.simpleName ?: "BROWSER_CREATE_FAILED",
+                )
+            }
+            throw error
+        }
     }
 
     /**
