@@ -351,7 +351,7 @@ class SlackIntakeService(
                     component = "SLACK_INTAKE",
                     stage = stage,
                     outcome = outcome,
-                    sourceMode = if (messageModeIsMock) "MOCK" else "LIVE",
+                    sourceMode = message.sourceMode,
                     workspaceId = workspaceReference.id.value,
                     conversationId = conversationId,
                     messageId = messageId,
@@ -362,8 +362,6 @@ class SlackIntakeService(
         }
     }
 
-    private val messageModeIsMock: Boolean
-        get() = false
 
     private fun stableEventId(message: SlackMessageSnapshot): String {
         val source = "${message.workspaceUrl}|${message.conversationId}|${message.messageTs}"
