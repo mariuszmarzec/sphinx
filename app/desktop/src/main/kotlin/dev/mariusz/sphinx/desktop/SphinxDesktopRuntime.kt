@@ -17,6 +17,7 @@ import dev.mariusz.sphinx.connectors.slack.SlackBrowserConfigLoader
 import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
+import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
 import dev.mariusz.sphinx.infrastructure.manul.ManulPromptAdapter
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteAutomationGuardrailStore
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
@@ -141,6 +142,7 @@ class SphinxDesktopRuntime private constructor(
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val configFile = appDirectory.resolve("sphinx.json")
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
+            val diagnostics = JsonlSlackDiagnosticLogger(appDirectory.resolve("logs/slack-diagnostics.jsonl"))
             val healthTracker = ConnectorHealthTracker()
 
             if (!Files.isRegularFile(configFile)) {
@@ -206,6 +208,7 @@ class SphinxDesktopRuntime private constructor(
                     },
                     onScanStarted = { healthTracker.scanStarted() },
                     onScanSucceeded = { cursorPersisted -> healthTracker.scanSucceeded(cursorPersisted) },
+                    diagnostics = diagnostics,
                 )
                 val allowlistConfigResult = runCatching { loadOutboundAllowlist(root) }
                 val allowlistConfig = allowlistConfigResult.getOrElse { OutboundAllowlistConfig.missing() }
@@ -275,6 +278,7 @@ class SphinxDesktopRuntime private constructor(
                     },
                     workspaceReference = workspaceReference,
                     scope = scope,
+                    diagnostics = diagnostics,
                 )
                 SphinxDesktopRuntime(
                     repository = repository,
