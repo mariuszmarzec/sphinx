@@ -206,6 +206,10 @@ class SlackObservationIntakeIsolationTest {
                 .toSet()
             assertEquals(2, observationTraceIds.size)
             assertEquals(observationTraceIds, connectorRefreshTraceIds)
+            assertEquals(
+                setOf("REFRESHED"),
+                diagnosticEvents.filter { it.component == "SLACK_CONNECTOR" }.mapNotNull { it.reasonCode }.toSet(),
+            )
             assertTrue(
                 diagnosticEvents.any {
                     it.component == "SLACK_PLAYWRIGHT" &&
@@ -252,6 +256,10 @@ class SlackObservationIntakeIsolationTest {
                 .map { it.traceId }
                 .toSet() - observationTraceIds
             assertEquals(2, cachedOperationTraceIds.size, "Cached reads receive their own operation trace without rescanning")
+            assertTrue(
+                diagnosticEvents.filter { it.component == "SLACK_CONNECTOR" && it.traceId in cachedOperationTraceIds }
+                    .all { it.reasonCode == "CACHE_HIT" },
+            )
             assertTrue(
                 diagnosticEvents.none { it.component == "SLACK_PLAYWRIGHT" && it.traceId in cachedOperationTraceIds },
                 "Cached MCP reads must not create a Playwright scan trace",
