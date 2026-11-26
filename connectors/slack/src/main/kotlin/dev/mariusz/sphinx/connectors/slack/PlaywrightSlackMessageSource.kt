@@ -1462,6 +1462,7 @@ class PlaywrightSlackMessageSource(
                     hasHereMention = HERE_MENTION.containsMatchIn(text),
                     attachments = attachments,
                     traceId = traceId,
+                    sourceMode = if (config.mockFixturePath != null) "MOCK" else "LIVE",
                 )
                 collected += rootSnapshot
                 emitDiagnostic(
