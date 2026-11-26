@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sphinx observation boundary fixture</title>
+</head>
+<body>
+  <nav aria-label="Conversations">
+    <a data-sphinx="conversation" data-channel-id="C-MOCK-CHANNEL"
+       data-channel-kind="channel" data-unread="false"
+       href="/client/TMOCK123456/C-MOCK-CHANNEL">#sphinx-playground</a>
+    <a data-sphinx="conversation" data-channel-id="D-MOCK-DM"
+       data-channel-kind="im" data-unread="true">Alex Example</a>
+    <a data-sphinx="conversation" data-channel-id="G-MOCK-GROUP"
+       data-channel-kind="mpim" data-unread="false"
+       >Alex and Sam</a>
+    <a data-sphinx="conversation" data-channel-id="C-MOCK-FYI"
+       data-channel-kind="channel" data-unread="false"
+       href="/client/TMOCK123456/C-MOCK-FYI">#sphinx-fyi</a>
+  </nav>
+
+  <h2 data-sphinx="conversation-title">#sphinx-playground</h2>
+  <section aria-label="Messages" data-sphinx="message-pane">
+    <article data-sphinx="message" data-conversation-id="C-MOCK-CHANNEL"
+             data-message-id="1794852000.000100">
+      <div data-sphinx="sender" data-user-id="U-ALICE">
+        <span data-sphinx="sender-name">Alice Example</span>
+      </div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:00:00Z"></time>
+      <div data-sphinx="message-text">
+        Please review the release note.
+        <a data-sphinx="mention" data-user-id="U-MARIUSZ">@Mariusz</a>
+      </div>
+    </article>
+
+    <article data-sphinx="message" data-conversation-id="D-MOCK-DM"
+             data-message-id="1794852200.000100">
+      <div data-sphinx="sender" data-user-id="U-ALEX">
+        <span data-sphinx="sender-name">Alex Example</span>
+      </div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:03:20Z"></time>
+      <div data-sphinx="message-text">Could you review the API migration plan?</div>
+    </article>
+
+    <article data-sphinx="message" data-conversation-id="G-MOCK-GROUP"
+             data-message-id="1794852300.000100">
+      <div data-sphinx="sender" data-user-id="U-SAM">
+        <span data-sphinx="sender-name">Sam Example</span>
+      </div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:05:00Z"></time>
+      <div data-sphinx="message-text">Group DM: can we review the launch checklist together?</div>
+    </article>
+
+    <article data-sphinx="message" data-conversation-id="C-MOCK-FYI"
+             data-message-id="1794852350.000100">
+      <div data-sphinx="sender" data-user-id="U-MARIUSZ">
+        <span data-sphinx="sender-name">Mariusz Example</span>
+      </div>
+      <time data-sphinx="timestamp" datetime="2026-11-16T18:07:00Z"></time>
+      <div data-sphinx="message-text">FYI, no action needed.</div>
+    </article>
+  </section>
+
+  <script>
+    (() => {
+      const links = [...document.querySelectorAll("[data-sphinx='conversation']")];
+      links.forEach(link => link.addEventListener("click", event => {
+        if (link.dataset.unread === "true") link.dataset.unread = "false";
+        window.location.hash = "/client/TMOCK123456/" + link.dataset.channelId;
+        event.preventDefault();
+      }));
+    })();
+  </script>
+</body>
+</html>
