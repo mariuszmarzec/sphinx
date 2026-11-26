@@ -1027,125 +1027,149 @@ class PlaywrightSlackMessageSource(
     private suspend fun scanAndEmit(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
+        var cursorPersisted = false
+        var scannedConversationCount = 0
+        var trackedMessageCount = 0
         reportScanStarted()
         emitDiagnostic(traceId, "WATCHER_SCAN_STARTED", "STARTED")
-        var cursorPersisted = false
-        profileScanMutex.withLock {
-            // Reload while holding the profile lock so another source instance
-            // cannot make this instance work from a stale in-memory cursor.
-            val cursor = withContext(browserDispatcher) { loadCursor() }
-            emitDiagnostic(
-                traceId = traceId,
-                stage = "WATCHER_CURSOR_LOADED",
-                outcome = "SUCCEEDED",
-                conversationCount = cursor.size,
-                messageCount = cursor.values.sumOf { it.size },
-            )
-            val scan = withContext(browserDispatcher) { scanOnce(traceId) }
-            for (conversationId in scan.conversationIds) {
-                val messages = scan.messages
-                    .asSequence()
-                    .filter { it.conversationId == conversationId }
-                    .sortedBy { it.sentAt }
-                    .toList()
-                val knownIds = cursor[conversationId]
-                if (knownIds == null) {
-                    // First observation establishes a baseline. Historical
-                    // messages are not replayed unless fixture mode explicitly
-                    // asks for it; messages newer than process start are emitted.
-                    val baselineIds = if (config.emitExistingMessagesOnFirstScan) {
-                        linkedSetOf()
+        try {
+            profileScanMutex.withLock {
+                // Reload while holding the profile lock so another source instance
+                // cannot make this instance work from a stale in-memory cursor.
+                val cursor = withContext(browserDispatcher) { loadCursor() }
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "WATCHER_CURSOR_LOADED",
+                    outcome = "SUCCEEDED",
+                    conversationCount = cursor.size,
+                    messageCount = cursor.values.sumOf { it.size },
+                )
+                val scan = withContext(browserDispatcher) { scanOnce(traceId) }
+                scannedConversationCount = scan.conversationIds.size
+                for (conversationId in scan.conversationIds) {
+                    val messages = scan.messages
+                        .asSequence()
+                        .filter { it.conversationId == conversationId }
+                        .sortedBy { it.sentAt }
+                        .toList()
+                    val knownIds = cursor[conversationId]
+                    if (knownIds == null) {
+                        // First observation establishes a baseline. Historical
+                        // messages are not replayed unless fixture mode explicitly
+                        // asks for it; messages newer than process start are emitted.
+                        val baselineIds = if (config.emitExistingMessagesOnFirstScan) {
+                            linkedSetOf()
+                        } else {
+                            messages
+                                .filter { it.sentAt.isBefore(watcherStartedAt) }
+                                .takeLast(config.maxTrackedMessageIdsPerConversation)
+                                .mapTo(linkedSetOf()) { it.messageTs }
+                        }
+                        cursor[conversationId] = baselineIds
+                        withContext(browserDispatcher) { persistCursor(cursor) }
+                        cursorPersisted = true
+                    }
+
+                    val seen = cursor.getValue(conversationId)
+                    val eligible = if (knownIds == null) {
+                        if (config.emitExistingMessagesOnFirstScan) messages
+                        else messages.filter { !it.sentAt.isBefore(watcherStartedAt) }
                     } else {
                         messages
-                            .filter { it.sentAt.isBefore(watcherStartedAt) }
-                            .takeLast(config.maxTrackedMessageIdsPerConversation)
-                            .mapTo(linkedSetOf()) { it.messageTs }
                     }
-                    cursor[conversationId] = baselineIds
-                    withContext(browserDispatcher) { persistCursor(cursor) }
-                    cursorPersisted = true
-                }
 
-                val seen = cursor.getValue(conversationId)
-                val eligible = if (knownIds == null) {
-                    if (config.emitExistingMessagesOnFirstScan) messages
-                    else messages.filter { !it.sentAt.isBefore(watcherStartedAt) }
-                } else {
-                    messages
-                }
-
-                for (message in eligible) {
-                    if (message.messageTs in seen) {
-                        emitDiagnostic(
-                            traceId = traceId,
-                            stage = "WATCHER_MESSAGE_SKIPPED",
-                            outcome = "SKIPPED",
-                            conversationId = conversationId,
-                            messageId = message.messageTs,
-                            reasonCode = "ALREADY_IN_CURSOR",
-                        )
-                        continue
-                    }
-                    // The callback is the persistence/processing boundary. A
-                    // failed callback leaves this message absent from the cursor
-                    // so the next scan retries it rather than losing it.
-                    emitDiagnostic(
-                        traceId = traceId,
-                        stage = "WATCHER_MESSAGE_DELIVERY",
-                        outcome = "STARTED",
-                        conversationId = conversationId,
-                        messageId = message.messageTs,
-                    )
-                    try {
-                        onMessage(message.copy(traceId = traceId))
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
+                    for (message in eligible) {
+                        if (message.messageTs in seen) {
+                            emitDiagnostic(
+                                traceId = traceId,
+                                stage = "WATCHER_MESSAGE_SKIPPED",
+                                outcome = "SKIPPED",
+                                conversationId = conversationId,
+                                messageId = message.messageTs,
+                                reasonCode = "ALREADY_IN_CURSOR",
+                            )
+                            continue
+                        }
+                        // The callback is the persistence/processing boundary. A
+                        // failed callback leaves this message absent from the cursor
+                        // so the next scan retries it rather than losing it.
                         emitDiagnostic(
                             traceId = traceId,
                             stage = "WATCHER_MESSAGE_DELIVERY",
-                            outcome = "FAILED",
+                            outcome = "STARTED",
                             conversationId = conversationId,
                             messageId = message.messageTs,
-                            reasonCode = error::class.simpleName ?: "CALLBACK_FAILED",
                         )
-                        throw error
+                        try {
+                            onMessage(message.copy(traceId = traceId))
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            emitDiagnostic(
+                                traceId = traceId,
+                                stage = "WATCHER_MESSAGE_DELIVERY",
+                                outcome = "FAILED",
+                                conversationId = conversationId,
+                                messageId = message.messageTs,
+                                reasonCode = error::class.simpleName ?: "CALLBACK_FAILED",
+                            )
+                            throw error
+                        }
+                        emitDiagnostic(
+                            traceId = traceId,
+                            stage = "WATCHER_MESSAGE_DELIVERY",
+                            outcome = "SUCCEEDED",
+                            conversationId = conversationId,
+                            messageId = message.messageTs,
+                        )
+                        seen += message.messageTs
+                        while (seen.size > config.maxTrackedMessageIdsPerConversation) {
+                            seen.remove(seen.first())
+                        }
+                        withContext(browserDispatcher) { persistCursor(cursor) }
+                        cursorPersisted = true
+                        emitDiagnostic(
+                            traceId = traceId,
+                            stage = "WATCHER_CURSOR_PERSISTED",
+                            outcome = "SUCCEEDED",
+                            conversationId = conversationId,
+                            messageId = message.messageTs,
+                            cursorPersisted = true,
+                            messageCount = seen.size,
+                        )
                     }
-                    emitDiagnostic(
-                        traceId = traceId,
-                        stage = "WATCHER_MESSAGE_DELIVERY",
-                        outcome = "SUCCEEDED",
-                        conversationId = conversationId,
-                        messageId = message.messageTs,
-                    )
-                    seen += message.messageTs
-                    while (seen.size > config.maxTrackedMessageIdsPerConversation) {
-                        seen.remove(seen.first())
-                    }
-                    withContext(browserDispatcher) { persistCursor(cursor) }
-                    cursorPersisted = true
-                    emitDiagnostic(
-                        traceId = traceId,
-                        stage = "WATCHER_CURSOR_PERSISTED",
-                        outcome = "SUCCEEDED",
-                        conversationId = conversationId,
-                        messageId = message.messageTs,
-                        cursorPersisted = true,
-                        messageCount = seen.size,
-                    )
                 }
+                trackedMessageCount = cursor.values.sumOf { it.size }
             }
+            reportScanSucceeded(cursorPersisted)
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_SCAN_COMPLETED",
+                outcome = "SUCCEEDED",
+                conversationCount = scannedConversationCount,
+                messageCount = trackedMessageCount,
+                cursorPersisted = cursorPersisted,
+                durationMillis = elapsedMillis(startedAt),
+            )
+        } catch (error: CancellationException) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_SCAN_CANCELLED",
+                outcome = "CANCELLED",
+                durationMillis = elapsedMillis(startedAt),
+            )
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_SCAN_FAILED",
+                outcome = "FAILED",
+                reasonCode = error::class.simpleName ?: "SCAN_FAILED",
+                durationMillis = elapsedMillis(startedAt),
+                cursorPersisted = cursorPersisted,
+            )
+            throw error
         }
-        reportScanSucceeded(cursorPersisted)
-        emitDiagnostic(
-            traceId = traceId,
-            stage = "WATCHER_SCAN_COMPLETED",
-            outcome = "SUCCEEDED",
-            conversationCount = cursor.size,
-            messageCount = cursor.values.sumOf { it.size },
-            cursorPersisted = cursorPersisted,
-            durationMillis = elapsedMillis(startedAt),
-        )
     }
 
     private fun emitDiagnostic(
