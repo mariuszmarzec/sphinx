@@ -412,6 +412,10 @@ private fun OutboundDenialNotificationPanel(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(notifications, key = { it.id }) { notification ->
+                        val denialReason = notification.record.reason?.code
+                            ?: notification.record.automationDenialReason
+                            ?: notification.record.error
+                            ?: "OUTBOUND_DENIED"
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -427,7 +431,7 @@ private fun OutboundDenialNotificationPanel(
                                     fontWeight = FontWeight.Medium,
                                 )
                                 Text(
-                                    "${notification.record.reason?.code ?: "OUTBOUND_DENIED"} · ${notification.createdAt}",
+                                    "$denialReason · ${notification.createdAt}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
