@@ -42,6 +42,7 @@ class JsonlSlackDiagnosticLogger(
                     put("traceId", event.traceId)
                     put("component", event.component)
                     put("operationName", event.operationName?.let(::JsonPrimitive) ?: JsonNull)
+                    put("sourceTraceId", event.sourceTraceId?.let(::JsonPrimitive) ?: JsonNull)
                     put("stage", event.stage)
                     put("outcome", event.outcome)
                     put("sourceMode", event.sourceMode?.let(::JsonPrimitive) ?: JsonNull)
