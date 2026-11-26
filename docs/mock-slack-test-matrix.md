@@ -35,6 +35,7 @@ GitHub Actions remain disabled. Run the suite locally or through a bounded exact
 | Reaction, edit, delete and reply UI | `PlaywrightSlackDomFixtureTest.offline mock supports group DM navigation reactions threads edits and deletion` | Mutations are synthetic fixture actions only; they do not call a live provider. |
 | Older history, burst, duplicate request and reset | `PlaywrightSlackDomFixtureTest.offline mock supports history paging burst deduplication and reset` | History is deterministic, request IDs deduplicate, and reset restores the fixture baseline. |
 | Sidebar div navigation, read/unread guard and workspace route | `PlaywrightSlackDomFixtureTest.source clicks real Slack sidebar divs and only reads verified same-workspace routes`; `SlackObservationIntakeIsolationTest` | A known READ row may be observed; UNREAD and UNKNOWN are not opened; a same-workspace wrong route and cross-workspace route are rejected. |
+| MCP operation names, outcomes and cache/source trace linkage | `SlackObservationIntakeIsolationTest` | `sphinx_recent_messages` and `sphinx_conversation_history` have explicit result records; a refreshed operation passes its trace ID into Playwright; a cache hit has its own operation trace and points to the source trace that populated the cache. |
 | Refreshed/cached observation vs watcher intake | `SlackObservationIntakeIsolationTest.refreshed and cached connector reads do not dispatch intake or advance the watcher cursor` | MCP-style reads never write Inbox/cursor or invoke Manul/Todo; only explicit watcher intake may do so. |
 | Duplicate intake / retry after persistence failure | `SlackIntakeServiceTest`; `PlaywrightSlackDomFixtureTest.failed intake is retried and successful cursor survives source restart` | Existing messages are not dispatched twice; failed intake does not advance the cursor and can be retried. |
 | Empty/recent/history paging, freshness, unsupported unread | `SlackMessagingConnectorTest` | Stable cursor/freshness semantics; unsupported READ/UNREAD remains typed unsupported rather than guessed. |
@@ -49,7 +50,7 @@ The names above are the canonical suite. This matrix is deliberately explicit ab
 
 The application writes two separate JSONL streams below its application data directory:
 
-- `logs/slack-diagnostics.jsonl`: privacy-safe operational traces. It contains timestamp, trace ID, component, stage, outcome, source mode, bounded workspace/conversation/message identifiers, reason codes, elapsed milliseconds and counts.
+- `logs/slack-diagnostics.jsonl`: privacy-safe operational traces. It contains timestamp, trace ID, component, operation name, related source trace ID for cache hits, stage, outcome, source mode, bounded workspace/conversation/message identifiers, reason codes, elapsed milliseconds and counts.
 - `logs/slack-intake.jsonl`: existing durable recovery log. It can contain the full inbound event payload so a failed Manul/Todo call can be recovered. Treat it as private user data; do not paste it into issues or chat without redaction.
 
 The diagnostic stream must never contain message text, thread text, sender display names, raw DOM, full URLs/query strings, draft/suggested outbound body, email, password, cookies, local/session storage, access tokens or browser-profile data.
