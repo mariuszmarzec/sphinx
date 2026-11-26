@@ -112,10 +112,6 @@ class SlackMessagingConnector(
     private val threadsViewReader = source as? SlackThreadsViewReader
     private val threadsNavigationReader = source as? SlackThreadsNavigationReader
     private val uiMessageSender = source as? SlackUiMessageSender
-    private companion object {
-        const val MAX_AUTOMATION_BODY_LENGTH = 4_000
-    }
-
     /** True only when the configured Playwright source supports passive global Threads reads. */
     val supportsGlobalThreadsView: Boolean get() = threadsViewReader != null
 
@@ -841,6 +837,8 @@ class SlackMessagingConnector(
     }
 
     private companion object {
+        const val MAX_AUTOMATION_BODY_LENGTH = 4_000
+
         val newestFirst = compareByDescending<NormalizedMessage> { it.sentAt }
             .thenByDescending { it.reference.id.value }
             .thenByDescending { it.reference.conversation.id.value }
