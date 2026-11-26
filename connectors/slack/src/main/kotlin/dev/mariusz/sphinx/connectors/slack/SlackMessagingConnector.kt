@@ -125,15 +125,40 @@ class SlackMessagingConnector(
      * Reads the currently open global Threads view without navigating or changing read state.
      * Returns null when Threads is not currently open or the DOM cannot be identified safely.
      */
-    suspend fun readGlobalThreadsViewNow(): SlackThreadsViewSnapshot? =
-        threadsViewReader?.readThreadsViewNow()
+    suspend fun readGlobalThreadsViewNow(): SlackThreadsViewSnapshot? {
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val snapshot = threadsViewReader?.readThreadsViewNow()
+        diagnosticRead(
+            traceId = traceId,
+            operation = "sphinx_threads_view",
+            outcome = if (snapshot == null) "EMPTY" else "SUCCEEDED",
+            reasonCode = if (snapshot == null) "THREADS_VIEW_NOT_OPEN_OR_UNAVAILABLE" else null,
+            conversationCount = snapshot?.entries?.size,
+            messageCount = snapshot?.entries?.sumOf { if (it.latestReply == null) 1 else 2 },
+            durationMillis = elapsedMillis(startedAt),
+        )
+        return snapshot
+    }
 
     /** True only when this source implements explicit sidebar navigation and post-click verification. */
     val supportsGlobalThreadsNavigation: Boolean get() = threadsNavigationReader != null
 
     /** Explicit navigation; never invoked implicitly by the passive read tool. */
-    suspend fun navigateGlobalThreadsViewNow(): SlackThreadsNavigationResult? =
-        threadsNavigationReader?.navigateToThreadsViewNow()
+    suspend fun navigateGlobalThreadsViewNow(): SlackThreadsNavigationResult? {
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val result = threadsNavigationReader?.navigateToThreadsViewNow()
+        diagnosticRead(
+            traceId = traceId,
+            operation = "sphinx_navigate_threads_view",
+            outcome = result?.status?.name ?: "UNAVAILABLE",
+            reasonCode = result?.status?.name ?: "NAVIGATION_NOT_SUPPORTED",
+            conversationCount = result?.candidateCount,
+            durationMillis = elapsedMillis(startedAt),
+        )
+        return result
+    }
 
     val providerReference: ProviderReference get() = provider
     val workspaceReference: WorkspaceReference get() = workspace
