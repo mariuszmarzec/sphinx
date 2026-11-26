@@ -1,6 +1,8 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -600,6 +602,49 @@ class PlaywrightSlackDomFixtureTest {
 
         assertTrue(snapshots.isEmpty(), "Navigation must remain disabled without explicit preference confirmation")
         assertFalse(Files.exists(config.cursorFile), "A passive MCP read must not advance the watcher cursor")
+    }
+
+    @Test
+    fun `mock Playwright scan emits one privacy-safe correlated diagnostic trace`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-diagnostic-trace-test")
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertTrue(snapshots.isNotEmpty())
+        assertEquals(setOf("MOCK"), snapshots.map { it.sourceMode }.toSet())
+        val traceIds = snapshots.mapNotNull { it.traceId }.toSet()
+        assertEquals(1, traceIds.size, "All messages from one scan share one trace id")
+        val traceId = traceIds.single()
+        val traceEvents = events.filter { it.traceId == traceId }
+        assertTrue(traceEvents.isNotEmpty())
+        assertTrue(traceEvents.any { it.stage == "OBSERVATION_SCAN_STARTED" })
+        assertTrue(traceEvents.any { it.stage == "MOCK_FIXTURE_LOADED" })
+        assertTrue(traceEvents.any { it.stage == "CONVERSATION_CANDIDATES_DISCOVERED" })
+        assertTrue(traceEvents.any { it.stage == "CONVERSATION_NAVIGATION" && it.outcome == "SUCCEEDED" })
+        assertTrue(traceEvents.any { it.stage == "MESSAGE_PARSED" })
+        assertTrue(traceEvents.any { it.stage == "SCAN_DOM_PARSED" })
+        assertTrue(traceEvents.any { it.stage == "OBSERVATION_SCAN_COMPLETED" })
+        assertTrue(traceEvents.all { it.sourceMode == "MOCK" })
+        assertFalse(
+            traceEvents.toString().contains("Please review the release plan"),
+            "Diagnostics must not contain the message body",
+        )
+        assertFalse(
+            traceEvents.toString().contains("Alice Example"),
+            "Diagnostics must not contain sender display names",
+        )
     }
 
     private fun fixtureConfig(
