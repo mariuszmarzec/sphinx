@@ -173,7 +173,11 @@ class SlackObservationIntakeIsolationTest {
             ).value
             val cachedHistory = assertIs<ConnectorResult.Success<MessagePage>>(
                 connector.getConversationHistory(
-                    ConversationHistoryQuery(conversation = channel, refresh = false),
+                    ConversationHistoryQuery(
+                    conversation = channel,
+                    refresh = false,
+                    includeThreadContext = false,
+                ),
                 ),
             ).value
             assertTrue(cachedRecent.freshness?.stale == true)
