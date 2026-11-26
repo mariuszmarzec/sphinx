@@ -25,7 +25,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import java.nio.file.Files
-import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -53,14 +52,20 @@ class SlackObservationIntakeIsolationTest {
                 "${match.groupValues[1]}true${match.groupValues[2]}"
             }
         check(unreadFixture != originalFixture) { "The fixture must contain the expected 1:1 DM row" }
-        val markReadOnOpen = unreadFixture.replace(
+        val unreadWithoutHref = unreadFixture.replace(
+            """ href="/client/T-MOCK/D-MOCK-DM"""",
+            "",
+        )
+        check(unreadWithoutHref != unreadFixture) { "The unread DM must take the guarded click path in the mock source" }
+        val markReadOnOpen = unreadWithoutHref.replace(
             """links.forEach(link => link.addEventListener("click", event => {
         event.preventDefault();""",
             """links.forEach(link => link.addEventListener("click", event => {
         if (link.dataset.unread === "true") link.dataset.unread = "false";
+        window.location.hash = "/client/T-MOCK/" + link.dataset.channelId;
         event.preventDefault();""",
         )
-        check(markReadOnOpen != unreadFixture) { "The fixture click handler must simulate mark-read-on-open" }
+        check(markReadOnOpen != unreadWithoutHref) { "The fixture click handler must simulate mark-read-on-open and route change" }
 
         val fixture = temporaryDirectory.resolve("mock-workspace-unread.html")
         Files.writeString(fixture, markReadOnOpen)
