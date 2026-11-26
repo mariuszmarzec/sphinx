@@ -252,6 +252,8 @@ class SlackMessagingConnector(
                 ),
             )
         }
+        // This property means the captured composer/peer selectors are complete; it does not
+        // enable or advertise manual MCP SEND. The automatic feature switch is checked below.
         val uiSender = uiMessageSender?.takeIf { it.supportsManualSend }
             ?: return ConnectorResult.Failure(
                 ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
