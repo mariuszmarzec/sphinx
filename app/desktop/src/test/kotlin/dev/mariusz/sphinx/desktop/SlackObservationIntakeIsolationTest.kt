@@ -1,0 +1,260 @@
+package dev.mariusz.sphinx.desktop
+
+import dev.mariusz.sphinx.application.IntakeEventLogger
+import dev.mariusz.sphinx.application.IntakeLogRecord
+import dev.mariusz.sphinx.application.SlackEventTaskProcessor
+import dev.mariusz.sphinx.application.SlackIntakeOutcome
+import dev.mariusz.sphinx.application.SlackIntakeResult
+import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackConfig
+import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource
+import dev.mariusz.sphinx.connectors.slack.SlackDomSelectors
+import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
+import dev.mariusz.sphinx.connectors.slack.SlackIntakeSettings
+import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationHistoryQuery
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.MessagePage
+import dev.mariusz.sphinx.domain.MessagePageRequest
+import dev.mariusz.sphinx.domain.RecentMessagesQuery
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class SlackObservationIntakeIsolationTest {
+    @Test
+    fun `refreshed and cached connector reads do not dispatch intake or advance the watcher cursor`() = kotlinx.coroutines.runBlocking {
+        val temporaryDirectory = Files.createTempDirectory("sphinx-refreshed-observation-no-intake")
+        val originalFixture = requireNotNull(
+            javaClass.getResourceAsStream("/slack/mock-workspace.html"),
+        ).bufferedReader().use { it.readText() }
+
+        // Model Slack's behavior that opening an unread conversation marks it read.
+        // The production safety gate must refuse to click this row, so no message from
+        // the unread DM may enter the refreshed snapshot.
+        val unreadFixture = Regex("""(data-channel-id="D-MOCK-DM"[^>]*data-unread=")false(")""")
+            .replace(originalFixture) { match ->
+                "${match.groupValues[1]}true${match.groupValues[2]}"
+            }
+        check(unreadFixture != originalFixture) { "The fixture must contain the expected 1:1 DM row" }
+        val markReadOnOpen = unreadFixture.replace(
+            """links.forEach(link => link.addEventListener("click", event => {
+        event.preventDefault();""",
+            """links.forEach(link => link.addEventListener("click", event => {
+        if (link.dataset.unread === "true") link.dataset.unread = "false";
+        event.preventDefault();""",
+        )
+        check(markReadOnOpen != unreadFixture) { "The fixture click handler must simulate mark-read-on-open" }
+
+        val fixture = temporaryDirectory.resolve("mock-workspace-unread.html")
+        Files.writeString(fixture, markReadOnOpen)
+
+        val cursorFile = temporaryDirectory.resolve("watcher-cursor.json")
+        val cursorBaseline = """{"C-MOCK-CHANNEL":["seeded-known-message"]}"""
+        Files.writeString(cursorFile, cursorBaseline)
+
+        var scanStarts = 0
+        val cursorPersistedResults = mutableListOf<Boolean>()
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://mock.invalid/client/T-MOCK",
+                currentUserId = "U-MARIUSZ",
+                profileDirectory = temporaryDirectory.resolve("browser-profile"),
+                cursorFile = cursorFile,
+                selectors = fixtureSelectors(),
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
+                mockFixturePath = fixture,
+                emitExistingMessagesOnFirstScan = true,
+                pollIntervalMillis = 60_000,
+                headless = true,
+            ),
+            onScanStarted = { scanStarts++ },
+            onScanSucceeded = { cursorPersistedResults += it },
+        )
+        val connectorClock = MutableClock(Instant.parse("2026-11-26T07:00:00Z"))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Mock",
+            workspaceUrl = "https://mock.invalid/client/T-MOCK",
+            currentUserId = "U-MARIUSZ",
+            threadContextSupported = true,
+            maxFreshnessAgeMillis = 1_000,
+            clock = connectorClock,
+        )
+
+        val inbox = SqliteInboxRepository(temporaryDirectory.resolve("inbox.db"))
+        val processorCalls = AtomicInteger()
+        val intakeLog = mutableListOf<IntakeLogRecord>()
+        val intakeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val intakeService = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-MARIUSZ"),
+            inboxRepository = inbox,
+            taskProcessor = SlackEventTaskProcessor {
+                processorCalls.incrementAndGet()
+                SlackIntakeResult(SlackIntakeOutcome.TASK_CREATED)
+            },
+            eventLogger = IntakeEventLogger { intakeLog += it },
+            workspaceReference = connector.workspaceReference,
+            scope = intakeScope,
+        )
+
+        try {
+            assertTrue(inbox.getInboxItems().isEmpty(), "The durable Inbox starts empty")
+
+            val recentPage = assertIs<ConnectorResult.Success<MessagePage>>(
+                connector.getRecentMessages(
+                    RecentMessagesQuery(
+                        workspace = connector.workspaceReference,
+                        refresh = true,
+                        page = MessagePageRequest(limit = 100),
+                    ),
+                ),
+            ).value
+            assertTrue(recentPage.messages.isNotEmpty(), "The refreshed read returns the expected addressed messages")
+            assertFalse(recentPage.freshness?.stale ?: true)
+            assertFalse(
+                recentPage.messages.any { it.reference.conversation.id.value == "D-MOCK-DM" },
+                "The known-unread DM must not be opened or included in the observation",
+            )
+            assertTrue(
+                recentPage.messages.any { it.reference.conversation.id.value == "C-MOCK-CHANNEL" },
+                "A known-read conversation remains observable",
+            )
+
+            val channel = ScopedConversationReference(
+                workspace = connector.workspaceReference,
+                id = ConversationId("C-MOCK-CHANNEL"),
+                kind = ConversationKind.PUBLIC_CHANNEL,
+            )
+            val historyPage = assertIs<ConnectorResult.Success<MessagePage>>(
+                connector.getConversationHistory(
+                    ConversationHistoryQuery(
+                        conversation = channel,
+                        page = MessagePageRequest(limit = 100),
+                        refresh = true,
+                    ),
+                ),
+            ).value
+            assertTrue(historyPage.messages.isNotEmpty(), "Refreshed conversation history returns fixture messages")
+            val firstRefreshTimestamp = requireNotNull(historyPage.freshness?.refreshedAt)
+
+            // Both refresh=true calls went through SlackMessagingConnector and the real
+            // Playwright source. They must remain on the observation-only side of the
+            // explicit watcher/intake boundary.
+            assertEquals(2, scanStarts)
+            assertEquals(listOf(false, false), cursorPersistedResults)
+            assertEquals(cursorBaseline, Files.readString(cursorFile), "Observation must not read-modify-write the watcher cursor")
+            assertTrue(inbox.getInboxItems().isEmpty(), "Observation must not persist Inbox rows")
+            assertEquals(0, processorCalls.get(), "Observation must not dispatch Manul/Todo work")
+            assertTrue(intakeLog.isEmpty(), "Observation must not append intake events")
+
+            // Cached reads must not rescan the browser; freshness must age from the
+            // original observation rather than being refreshed by refresh=false.
+            connectorClock.current = connectorClock.current.plusSeconds(2)
+            val cachedRecent = assertIs<ConnectorResult.Success<MessagePage>>(
+                connector.getRecentMessages(
+                    RecentMessagesQuery(
+                        workspace = connector.workspaceReference,
+                        refresh = false,
+                        page = MessagePageRequest(limit = 100),
+                    ),
+                ),
+            ).value
+            val cachedHistory = assertIs<ConnectorResult.Success<MessagePage>>(
+                connector.getConversationHistory(
+                    ConversationHistoryQuery(conversation = channel, refresh = false),
+                ),
+            ).value
+            assertTrue(cachedRecent.freshness?.stale == true)
+            assertTrue(cachedHistory.freshness?.stale == true)
+            assertEquals(firstRefreshTimestamp, cachedRecent.freshness?.refreshedAt)
+            assertEquals(firstRefreshTimestamp, cachedHistory.freshness?.refreshedAt)
+            assertEquals(2, scanStarts, "refresh=false must not invoke Playwright again")
+            assertEquals(listOf(false, false), cursorPersistedResults)
+            assertEquals(cursorBaseline, Files.readString(cursorFile))
+            assertTrue(inbox.getInboxItems().isEmpty())
+            assertEquals(0, processorCalls.get())
+            assertTrue(intakeLog.isEmpty())
+
+            // Positive control: only the explicit watcher path enters SlackIntakeService.
+            // It advances the cursor, stores eligible fixture messages, and invokes the
+            // Manul/Todo task processor. The unread DM remains excluded by the same gate.
+            intakeService.refreshNow(source)
+            assertTrue(processorCalls.get() > 0, "The explicit intake path reaches the task processor")
+            val persistedInboxItems = inbox.getInboxItems()
+            assertTrue(persistedInboxItems.isNotEmpty(), "The explicit intake path persists eligible messages")
+            assertFalse(
+                persistedInboxItems.any { it.message.conversation.id.value == "D-MOCK-DM" },
+                "The unread DM must remain unopened even on the watcher path",
+            )
+            assertTrue(intakeLog.isNotEmpty(), "Only the explicit intake path writes intake events")
+            assertTrue(cursorPersistedResults.last(), "Only the explicit intake path persists the watcher cursor")
+            assertTrue(Files.readString(cursorFile) != cursorBaseline)
+        } finally {
+            source.close()
+            intakeScope.cancel()
+            inbox.close()
+        }
+    }
+
+    private class MutableClock(var current: Instant) : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
+
+        override fun instant(): Instant = current
+    }
+
+    private fun fixtureSelectors() = SlackDomSelectors(
+        conversationItems = "[data-sphinx='conversation']",
+        conversationIdAttribute = "data-channel-id",
+        conversationKindAttribute = "data-channel-kind",
+        conversationTitle = "[data-sphinx='conversation-title']",
+        messageContainers = "[data-sphinx='message']",
+        messageIdAttribute = "data-message-id",
+        messageConversationIdAttribute = "data-conversation-id",
+        messageText = "[data-sphinx='message-text']",
+        senderName = "[data-sphinx='sender-name']",
+        senderIdSelector = "[data-sphinx='sender']",
+        senderIdAttribute = "data-user-id",
+        timestampSelector = "[data-sphinx='timestamp']",
+        timestampAttribute = "datetime",
+        permalinkSelector = "[data-sphinx='permalink']",
+        threadRootAttribute = "data-thread-root",
+        threadContextSelector = "[data-sphinx='thread-context']",
+        threadMessageContainers = "[data-sphinx='thread-message']",
+        threadMessageIdAttribute = "data-thread-message-id",
+        threadMessageSenderIdSelector = "[data-sphinx='thread-sender']",
+        threadMessageSenderIdAttribute = "data-user-id",
+        threadMessageSenderNameSelector = "[data-sphinx='thread-sender-name']",
+        threadMessageTimestampSelector = "[data-sphinx='thread-timestamp']",
+        threadMessageTimestampAttribute = "datetime",
+        threadMessageTextSelector = "[data-sphinx='thread-text']",
+        threadMessagePermalinkSelector = "[data-sphinx='thread-permalink']",
+        mentionTargetSelector = "[data-sphinx='mention']",
+        mentionTargetAttribute = "data-user-id",
+        attachmentSelector = "[data-sphinx='attachment']",
+        attachmentNameSelector = "[data-sphinx='attachment-name']",
+        attachmentIdAttribute = "data-file-id",
+        conversationReadStateAttribute = "data-unread",
+        conversationReadValue = "false",
+        conversationUnreadValue = "true",
+    )
+}
