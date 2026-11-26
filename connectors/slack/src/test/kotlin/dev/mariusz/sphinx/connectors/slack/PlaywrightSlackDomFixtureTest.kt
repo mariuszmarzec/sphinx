@@ -503,7 +503,22 @@ class PlaywrightSlackDomFixtureTest {
                 page.locator("[data-sphinx='burst']").click()
                 assertEquals(3, page.locator("[data-sphinx='message'][data-request-id^='burst-']").count())
 
+                page.locator("[data-sphinx='mark-unread']").click()
+                assertEquals(
+                    "true",
+                    page.locator("[data-sphinx='conversation'][data-channel-id='C-MOCK-CHANNEL']").getAttribute("data-unread"),
+                )
                 page.locator("[data-sphinx='reset']").click()
+                assertEquals(
+                    setOf("false"),
+                    buildSet {
+                        val links = page.locator("[data-sphinx='conversation']")
+                        repeat(links.count()) {
+                            add(requireNotNull(links.nth(it).getAttribute("data-unread")))
+                        }
+                    },
+                    "Reset must restore a deterministic READ baseline for every mock conversation",
+                )
                 assertEquals(initialCount, page.locator(messageSelector).count())
                 assertEquals(0, page.locator("[data-sphinx='message'][data-request-id]").count())
                 assertEquals(0, page.locator("[data-sphinx='message'][data-page='older']").count())
