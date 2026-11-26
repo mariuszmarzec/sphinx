@@ -112,6 +112,9 @@ class SlackMessagingConnector(
     private val threadsViewReader = source as? SlackThreadsViewReader
     private val threadsNavigationReader = source as? SlackThreadsNavigationReader
     private val uiMessageSender = source as? SlackUiMessageSender
+    private companion object {
+        const val MAX_AUTOMATION_BODY_LENGTH = 4_000
+    }
 
     /** True only when the configured Playwright source supports passive global Threads reads. */
     val supportsGlobalThreadsView: Boolean get() = threadsViewReader != null
@@ -243,6 +246,33 @@ class SlackMessagingConnector(
         trigger: AutomationTriggerContext,
         automationService: AutomationService,
     ): ConnectorResult<SentMessage> {
+        if (command.destination.workspace != workspace) {
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "AUTOMATION_WORKSPACE_MISMATCH",
+                    detail = "Automated sends are restricted to the connector's configured workspace.",
+                    retryable = false,
+                ),
+            )
+        }
+        if (command.requestId != trigger.eventId) {
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "AUTOMATION_TRIGGER_MISMATCH",
+                    detail = "Automated send request identity must match its trigger event.",
+                    retryable = false,
+                ),
+            )
+        }
+        if (command.body.isBlank() || command.body.length > MAX_AUTOMATION_BODY_LENGTH) {
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = if (command.body.isBlank()) "AUTOMATION_MESSAGE_EMPTY" else "AUTOMATION_MESSAGE_TOO_LONG",
+                    detail = "Automated message body must contain between 1 and $MAX_AUTOMATION_BODY_LENGTH characters.",
+                    retryable = false,
+                ),
+            )
+        }
         if (command.thread != null) {
             return ConnectorResult.Failure(
                 ConnectorError.Failed(

@@ -120,6 +120,63 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `rejects oversized or mismatched automated input before the provider call`() = runBlocking {
+        val source = AutomatedFakeSource()
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            sendMessagesEnabled = false,
+            outboundPolicy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(listOf("slack://T-TEST/user/U-SENDER$")),
+            ),
+            outboundAuditRecorder = OutboundAuditRecorder { },
+            outboundDenialNotifier = OutboundDenialNotifier { },
+        )
+        val automation = object : AutomationService {
+            override suspend fun evaluate(
+                type: AutomationType,
+                destination: MessagingDestination,
+                messageBody: String,
+                trigger: AutomationTriggerContext,
+            ): AutomationDecision = error("Invalid input must be rejected before guardrail evaluation")
+
+            override suspend fun recordSend(reservationId: String, outboundMessageId: String, outboundAuthorId: String) =
+                error("No provider send should occur")
+
+            override fun isEnabled(type: AutomationType): Boolean = true
+        }
+        val trigger = AutomationTriggerContext(
+            eventId = "event-1:automatic-reply",
+            messageId = "1712345678.000100",
+            authorId = "U-SENDER",
+            operatorUserId = "U-OPERATOR",
+            conversationId = "D-SENDER",
+            ruleId = "slack-trigger-DIRECT_MESSAGE",
+            ruleVersion = "1",
+        )
+        val destination = MessagingDestination.User(connector.workspaceReference, UserId("U-SENDER"), "Sender")
+
+        val oversized = connector.sendAutomatedMessage(
+            command = SendMessageCommand(destination, "x".repeat(4_001), trigger.eventId),
+            type = AutomationType.AUTOMATIC_REPLY,
+            trigger = trigger,
+            automationService = automation,
+        )
+        val mismatchedId = connector.sendAutomatedMessage(
+            command = SendMessageCommand(destination, "Safe body", "another-event"),
+            type = AutomationType.AUTOMATIC_REPLY,
+            trigger = trigger,
+            automationService = automation,
+        )
+
+        assertEquals(0, source.sendCount)
+        assertIs<ConnectorResult.Failure>(oversized)
+        assertIs<ConnectorResult.Failure>(mismatchedId)
+    }
+
+    @Test
     fun `automatic send denial is audited and notified without calling the provider`() = runBlocking {
         val source = AutomatedFakeSource()
         val audit = mutableListOf<OutboundAuditRecord>()
