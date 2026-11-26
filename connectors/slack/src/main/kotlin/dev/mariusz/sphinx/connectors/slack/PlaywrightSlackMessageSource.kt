@@ -1336,12 +1336,22 @@ class PlaywrightSlackMessageSource(
                 else -> activateLiveConversation(activePage, item, target, expectedWorkspaceId)
             }
             if (!navigationSucceeded) {
+                val readState = item?.let { conversationReadState(it, selectors) }
+                val reasonCode = when {
+                    item == null -> "NAVIGATION_ITEM_NOT_FOUND"
+                    readState == SlackConversationReadState.UNREAD -> "READ_STATE_UNREAD_OR_BADGE"
+                    readState == SlackConversationReadState.UNKNOWN -> "READ_STATE_UNKNOWN"
+                    !config.leaveUnseenMessagesUnreadPreferenceConfirmed -> "LEAVE_UNSEEN_PREFERENCE_UNCONFIRMED"
+                    config.mockFixturePath == null &&
+                        extractSlackWorkspaceId(activePage.url()) != expectedWorkspaceId -> "ROUTE_WORKSPACE_MISMATCH"
+                    else -> "ROUTE_NOT_VERIFIED_OR_CLICK_FAILED"
+                }
                 emitDiagnostic(
                     traceId = traceId,
                     stage = "CONVERSATION_NAVIGATION",
                     outcome = "BLOCKED",
                     conversationId = target.id,
-                    reasonCode = if (item == null) "NAVIGATION_ITEM_NOT_FOUND" else "ROUTE_NOT_VERIFIED",
+                    reasonCode = reasonCode,
                 )
                 continue
             }
