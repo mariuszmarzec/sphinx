@@ -473,6 +473,7 @@ class SlackMessagingConnectorTest {
             ),
         )
         assertEquals(listOf("200"), second.messages.map { it.reference.id.value })
+        assertNull(second.nextCursor, "The final page must be explicitly exhausted")
         val context = assertNotNull(second.messages.single().threadContext)
         assertEquals(1, context.replies.size)
         assertEquals("201", context.replies.single().messageId?.value)
