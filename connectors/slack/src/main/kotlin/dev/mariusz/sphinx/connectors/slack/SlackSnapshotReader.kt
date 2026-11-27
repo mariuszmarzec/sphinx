@@ -25,4 +25,8 @@ fun interface SlackSnapshotReader {
  */
 fun interface SlackThreadsNavigationReader {
     suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult
+
+    /** Optional correlation hook for connector → Playwright diagnostics. */
+    suspend fun navigateToThreadsViewNow(traceId: String): SlackThreadsNavigationResult =
+        navigateToThreadsViewNow()
 }
