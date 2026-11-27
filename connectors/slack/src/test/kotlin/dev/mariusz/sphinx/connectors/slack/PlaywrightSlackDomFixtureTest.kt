@@ -881,8 +881,8 @@ class PlaywrightSlackDomFixtureTest {
 
         val textLikeConversationId = "Alice Example - confidential message body"
         val textLikeConversationFixture = original.replace(
-            """data-channel-id="C-MOCK-CHANNEL"""",
-            """data-channel-id="$textLikeConversationId"""",
+            "data-channel-id=\"C-MOCK-CHANNEL\"",
+            "data-channel-id=\"$textLikeConversationId\"",
         )
         assertTrue(textLikeConversationFixture != original)
         val textLikeConversationEvents = scan(textLikeConversationFixture)
@@ -891,8 +891,8 @@ class PlaywrightSlackDomFixtureTest {
 
         val overlongConversationId = "C" + "A".repeat(40)
         val overlongConversationFixture = original.replace(
-            """data-channel-id="C-MOCK-CHANNEL"""",
-            """data-channel-id="$overlongConversationId"""",
+            "data-channel-id=\"C-MOCK-CHANNEL\"",
+            "data-channel-id=\"$overlongConversationId\"",
         )
         val overlongConversationEvents = scan(overlongConversationFixture)
         assertTrue(overlongConversationEvents.any { it.reasonCode == "INVALID_CONVERSATION_ID" })
@@ -900,8 +900,8 @@ class PlaywrightSlackDomFixtureTest {
 
         val textLikeMessageId = "Alice Example: confidential message body"
         val textLikeMessageFixture = original.replace(
-            """data-message-id="1794852000.000100"""",
-            """data-message-id="$textLikeMessageId"""",
+            "data-message-id=\"1794852000.000100\"",
+            "data-message-id=\"$textLikeMessageId\"",
         )
         val textLikeMessageEvents = scan(textLikeMessageFixture)
         assertTrue(textLikeMessageEvents.any { it.reasonCode == "INVALID_MESSAGE_ID" })
@@ -909,8 +909,8 @@ class PlaywrightSlackDomFixtureTest {
 
         val overlongMessageId = "1794852000." + "0".repeat(100)
         val overlongMessageFixture = original.replace(
-            """data-message-id="1794852000.000100"""",
-            """data-message-id="$overlongMessageId"""",
+            "data-message-id=\"1794852000.000100\"",
+            "data-message-id=\"$overlongMessageId\"",
         )
         val overlongMessageEvents = scan(overlongMessageFixture)
         assertTrue(overlongMessageEvents.any { it.reasonCode == "INVALID_MESSAGE_ID" })
