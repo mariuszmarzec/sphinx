@@ -490,6 +490,78 @@ class SlackIntakeServiceTest {
         )
     }
 
+    @Test
+    fun `diagnostic sanitizes overlong message ID`() = runBlocking {
+        val diagnostics = object : SlackDiagnosticLogger {
+            val events = mutableListOf<SlackDiagnosticEvent>()
+            override fun record(event: SlackDiagnosticEvent) {
+                events += event
+            }
+        }
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { SlackIntakeResult(SlackIntakeOutcome.IGNORED) },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = diagnostics,
+        )
+
+        val overlongMessageTs = "1712345678." + "0".repeat(64) // exceeds 6-digit microseconds bound
+        service.process(
+            snapshot(
+                conversationId = "C024BE91L",
+                messageTs = overlongMessageTs,
+            ),
+        )
+
+        assertTrue(
+            diagnostics.events.any { it.reasonCode == "INVALID_MESSAGE_ID" && it.messageId == null },
+            "Expected INVALID_MESSAGE_ID reason code with null messageId for overlong messageTs",
+        )
+        assertTrue(
+            diagnostics.events.all { it.conversationId != null || it.reasonCode != "INVALID_CONVERSATION_ID" },
+            "Conversation ID should be preserved when only messageId is invalid",
+        )
+    }
+
+    @Test
+    fun `diagnostic sanitizes overlong conversation ID`() = runBlocking {
+        val diagnostics = object : SlackDiagnosticLogger {
+            val events = mutableListOf<SlackDiagnosticEvent>()
+            override fun record(event: SlackDiagnosticEvent) {
+                events += event
+            }
+        }
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { SlackIntakeResult(SlackIntakeOutcome.IGNORED) },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = diagnostics,
+        )
+
+        val overlongConversationId = "C" + "A".repeat(64) // exceeds 30-char alphanumeric bound
+        service.process(
+            snapshot(
+                conversationId = overlongConversationId,
+                messageTs = "1712345678.000100",
+            ),
+        )
+
+        assertTrue(
+            diagnostics.events.any { it.reasonCode == "INVALID_CONVERSATION_ID" && it.conversationId == null },
+            "Expected INVALID_CONVERSATION_ID reason code with null conversationId for overlong conversationId",
+        )
+        assertTrue(
+            diagnostics.events.all { it.messageId != null || it.reasonCode != "INVALID_MESSAGE_ID" },
+            "Message ID should be preserved when only conversationId is invalid",
+        )
+    }
+
     private fun snapshot(
         hasHereMention: Boolean = false,
         mentionedUserIds: Set<String> = setOf("U-CURRENT"),

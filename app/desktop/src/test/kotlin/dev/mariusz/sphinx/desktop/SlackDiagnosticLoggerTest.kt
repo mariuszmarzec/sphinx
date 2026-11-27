@@ -1,10 +1,34 @@
 package dev.mariusz.sphinx.desktop
 
+import dev.mariusz.sphinx.application.InboxRepository
+import dev.mariusz.sphinx.application.IntakeEventLogger
+import dev.mariusz.sphinx.application.IntakeLogRecord
 import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
+import dev.mariusz.sphinx.application.SlackEventTaskProcessor
+import dev.mariusz.sphinx.application.SlackIntakeOutcome
+import dev.mariusz.sphinx.application.SlackIntakeResult
 import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackConfig
 import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource
 import dev.mariusz.sphinx.connectors.slack.SlackDomSelectors
+import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
+import dev.mariusz.sphinx.connectors.slack.SlackIntakeSettings
+import dev.mariusz.sphinx.connectors.slack.SlackMessageSnapshot
+import dev.mariusz.sphinx.connectors.slack.SlackThreadMessageSnapshot
+import dev.mariusz.sphinx.connectors.slack.SlackAttachmentSnapshot
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.InboxItem
+import dev.mariusz.sphinx.domain.InboxItemId
+import dev.mariusz.sphinx.domain.InboxStatus
+import dev.mariusz.sphinx.domain.IncomingMessage
+import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -234,5 +258,182 @@ class SlackDiagnosticLoggerTest {
         actualWorkspaceId = "TMOCK123456",
         expectedConversationId = "C-MOCK-CHANNEL",
         actualConversationId = "C-MOCK-CHANNEL",
+    )
+
+    @Test
+    fun `intake diagnostic sanitizes malformed IDs in production JSONL logger`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-slack-intake-jsonl-invalid-id")
+        val diagnosticsFile = directory.resolve("logs/slack-diagnostics.jsonl")
+
+        val logger = JsonlSlackDiagnosticLogger(diagnosticsFile)
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { SlackIntakeResult(SlackIntakeOutcome.IGNORED) },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = logger,
+        )
+
+        // Test with text-like conversation ID (invalid format)
+        val textLikeConversationId = "channel with spaces and punctuation!"
+        val validMessageTs = "1712345678.000100"
+
+        val snapshotConversationInvalid = SlackMessageSnapshot(
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            conversationId = textLikeConversationId,
+            conversationName = "test-channel",
+            conversationKind = ConversationKind.PUBLIC_CHANNEL,
+            messageTs = validMessageTs,
+            senderId = "U-SENDER",
+            senderDisplayName = "Test User",
+            senderUsername = "testuser",
+            text = "Test message",
+            sentAt = Instant.parse("2026-04-05T12:34:38Z"),
+            collectedAt = Instant.parse("2026-04-05T12:34:40Z"),
+            permalink = "https://app.slack.com/client/T-TEST/C024BE91L/p1712345678000100",
+            threadRootTs = null,
+            threadContextText = null,
+            threadMessages = emptyList(),
+            mentionedUserIds = setOf("U-CURRENT"),
+            hasHereMention = false,
+            attachments = emptyList(),
+        )
+
+        service.process(snapshotConversationInvalid)
+
+        assertTrue(Files.isRegularFile(diagnosticsFile), "Diagnostics file must be created")
+        var jsonl = Files.readString(diagnosticsFile)
+
+        // Raw injected identifiers must never appear in JSONL
+        assertFalse(jsonl.contains(textLikeConversationId), "Text-like conversation ID must not appear in JSONL")
+
+        // INVALID_CONVERSATION_ID reason code must appear
+        assertTrue(jsonl.contains("INVALID_CONVERSATION_ID"), "INVALID_CONVERSATION_ID reason code must appear in JSONL")
+        // messageId should be preserved when conversationId is invalid
+        assertTrue(jsonl.contains(validMessageTs), "Valid messageId must appear in JSONL when only conversationId is invalid")
+
+        // Clear the file for next test
+        Files.writeString(diagnosticsFile, "")
+
+        // Test with overlong messageTs (invalid format)
+        val overlongMessageTs = "1712345678." + "0".repeat(64)
+
+        val snapshotMessageInvalid = SlackMessageSnapshot(
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            conversationId = "C024BE91L",
+            conversationName = "test-channel",
+            conversationKind = ConversationKind.PUBLIC_CHANNEL,
+            messageTs = overlongMessageTs,
+            senderId = "U-SENDER",
+            senderDisplayName = "Test User",
+            senderUsername = "testuser",
+            text = "Test message",
+            sentAt = Instant.parse("2026-04-05T12:34:38Z"),
+            collectedAt = Instant.parse("2026-04-05T12:34:40Z"),
+            permalink = "https://app.slack.com/client/T-TEST/C024BE91L/p1712345678000100",
+            threadRootTs = null,
+            threadContextText = null,
+            threadMessages = emptyList(),
+            mentionedUserIds = setOf("U-CURRENT"),
+            hasHereMention = false,
+            attachments = emptyList(),
+        )
+
+        service.process(snapshotMessageInvalid)
+
+        jsonl = Files.readString(diagnosticsFile)
+
+        // Raw injected identifiers must never appear in JSONL
+        assertFalse(jsonl.contains(overlongMessageTs), "Overlong messageTs must not appear in JSONL")
+
+        // INVALID_MESSAGE_ID reason code must appear
+        assertTrue(jsonl.contains("INVALID_MESSAGE_ID"), "INVALID_MESSAGE_ID reason code must appear in JSONL")
+        // conversationId should be preserved when messageId is invalid
+        assertTrue(jsonl.contains("C024BE91L"), "Valid conversationId must appear in JSONL when only messageId is invalid")
+    }
+
+    @Test
+    fun `intake diagnostic preserves valid IDs in production JSONL logger`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-slack-intake-jsonl-valid-id")
+        val diagnosticsFile = directory.resolve("logs/slack-diagnostics.jsonl")
+
+        val logger = JsonlSlackDiagnosticLogger(diagnosticsFile)
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { SlackIntakeResult(SlackIntakeOutcome.IGNORED) },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = logger,
+        )
+
+        val validConversationId = "C024BE91L"
+        val validMessageTs = "1712345678.000100"
+
+        val snapshot = SlackMessageSnapshot(
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = "https://app.slack.com/client/T024BE91L",
+            conversationId = validConversationId,
+            conversationName = "test-channel",
+            conversationKind = ConversationKind.PUBLIC_CHANNEL,
+            messageTs = validMessageTs,
+            senderId = "U-SENDER",
+            senderDisplayName = "Test User",
+            senderUsername = "testuser",
+            text = "Test message",
+            sentAt = Instant.parse("2026-04-05T12:34:38Z"),
+            collectedAt = Instant.parse("2026-04-05T12:34:40Z"),
+            permalink = "https://app.slack.com/client/T024BE91L/C024BE91L/p1712345678000100",
+            threadRootTs = null,
+            threadContextText = null,
+            threadMessages = emptyList(),
+            mentionedUserIds = setOf("U-CURRENT"),
+            hasHereMention = false,
+            attachments = emptyList(),
+        )
+
+        service.process(snapshot)
+
+        assertTrue(Files.isRegularFile(diagnosticsFile), "Diagnostics file must be created")
+        val jsonl = Files.readString(diagnosticsFile)
+
+        // Valid IDs must be preserved
+        assertTrue(jsonl.contains(validConversationId), "Valid conversation ID must appear in JSONL")
+        assertTrue(jsonl.contains(validMessageTs), "Valid messageTs must appear in JSONL")
+
+        // No invalid reason codes for valid IDs
+        assertFalse(jsonl.contains("INVALID_CONVERSATION_ID"), "INVALID_CONVERSATION_ID must not appear for valid IDs")
+        assertFalse(jsonl.contains("INVALID_MESSAGE_ID"), "INVALID_MESSAGE_ID must not appear for valid IDs")
+    }
+
+    private class RecordingInboxRepository : InboxRepository {
+        val messages = mutableListOf<IncomingMessage>()
+
+        override suspend fun addIncomingMessage(message: IncomingMessage): Boolean {
+            messages += message
+            return true
+        }
+
+        override suspend fun getInboxItems(): List<InboxItem> = emptyList()
+        override suspend fun updateStatus(id: InboxItemId, status: InboxStatus) = Unit
+        override suspend fun saveSuggestedReply(id: InboxItemId, reply: String?) = Unit
+    }
+
+    private class RecordingIntakeLogger : IntakeEventLogger {
+        val records = mutableListOf<IntakeLogRecord>()
+
+        override suspend fun append(record: IntakeLogRecord) {
+            records += record
+        }
+    }
+
+    private val workspaceRef = WorkspaceReference(
+        provider = ProviderReference(id = ProviderId("slack")),
+        id = WorkspaceId("T024BE91L"),
     )
 }
