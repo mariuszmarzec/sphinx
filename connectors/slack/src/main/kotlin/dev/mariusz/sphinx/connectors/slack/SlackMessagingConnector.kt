@@ -128,11 +128,26 @@ class SlackMessagingConnector(
     suspend fun readGlobalThreadsViewNow(): SlackThreadsViewSnapshot? {
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
-        val snapshot = threadsViewReader?.readThreadsViewNow()
+        val snapshot = try {
+            threadsViewReader?.readThreadsViewNow(traceId)
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diagnosticRead(
+                traceId = traceId,
+                operation = "sphinx_threads_view",
+                outcome = "FAILED",
+                sourceMode = source.sourceMode,
+                reasonCode = error::class.simpleName ?: "SOURCE_ERROR",
+                durationMillis = elapsedMillis(startedAt),
+            )
+            throw error
+        }
         diagnosticRead(
             traceId = traceId,
             operation = "sphinx_threads_view",
             outcome = if (snapshot == null) "EMPTY" else "SUCCEEDED",
+            sourceMode = source.sourceMode,
             reasonCode = if (snapshot == null) "THREADS_VIEW_NOT_OPEN_OR_UNAVAILABLE" else null,
             conversationCount = snapshot?.entries?.size,
             messageCount = snapshot?.entries?.sumOf { if (it.latestReply == null) 1 else 2 },
@@ -148,11 +163,26 @@ class SlackMessagingConnector(
     suspend fun navigateGlobalThreadsViewNow(): SlackThreadsNavigationResult? {
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
-        val result = threadsNavigationReader?.navigateToThreadsViewNow()
+        val result = try {
+            threadsNavigationReader?.navigateToThreadsViewNow(traceId)
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diagnosticRead(
+                traceId = traceId,
+                operation = "sphinx_navigate_threads_view",
+                outcome = "FAILED",
+                sourceMode = source.sourceMode,
+                reasonCode = error::class.simpleName ?: "SOURCE_ERROR",
+                durationMillis = elapsedMillis(startedAt),
+            )
+            throw error
+        }
         diagnosticRead(
             traceId = traceId,
             operation = "sphinx_navigate_threads_view",
             outcome = result?.status?.name ?: "UNAVAILABLE",
+            sourceMode = source.sourceMode,
             reasonCode = result?.status?.name ?: "NAVIGATION_NOT_SUPPORTED",
             conversationCount = result?.candidateCount,
             durationMillis = elapsedMillis(startedAt),
