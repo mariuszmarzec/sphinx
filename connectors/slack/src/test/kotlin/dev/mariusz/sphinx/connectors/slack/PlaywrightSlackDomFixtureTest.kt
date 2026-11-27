@@ -687,11 +687,15 @@ class PlaywrightSlackDomFixtureTest {
             diagnostics = SlackDiagnosticLogger { events += it },
         )
 
+        var failed = false
         try {
-            assertFailsWith<IllegalStateException> { source.readSnapshotsNow() }
+            source.readSnapshotsNow()
+        } catch (_: IllegalStateException) {
+            failed = true
         } finally {
             source.close()
         }
+        assertTrue(failed, "A missing configured selector must fail the scan")
 
         assertTrue(
             events.any {
