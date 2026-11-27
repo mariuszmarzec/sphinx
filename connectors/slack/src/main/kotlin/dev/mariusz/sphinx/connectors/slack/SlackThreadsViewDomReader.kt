@@ -59,6 +59,9 @@ fun interface SlackThreadsViewReader {
      * structure cannot be identified unambiguously. No navigation is attempted.
      */
     suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot?
+
+    /** Optional correlation hook for connector → Playwright diagnostics. */
+    suspend fun readThreadsViewNow(traceId: String): SlackThreadsViewSnapshot? = readThreadsViewNow()
 }
 
 /**
