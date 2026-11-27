@@ -928,8 +928,14 @@ class PlaywrightSlackDomFixtureTest {
         val textLikeThreadReplyEvents = scan(textLikeThreadReplyFixture)
         // Text-like thread reply IDs should be skipped silently (not in diagnostics)
         assertFalse(textLikeThreadReplyEvents.toString().contains(textLikeThreadReplyId))
-        // Root message should still be processed (diagnostic for root message)
-        assertTrue(textLikeThreadReplyEvents.any { it.reasonCode != "INVALID_MESSAGE_ID" || it.messageId == "1794852000.000100" })
+        // The valid root message must still produce its exact MESSAGE_PARSED diagnostic
+        // and no diagnostic may carry the injected (invalid) reply ID.
+        assertTrue(
+            textLikeThreadReplyEvents.any {
+                it.stage == "MESSAGE_PARSED" && it.messageId == "1794852000.000100"
+            },
+        )
+        assertTrue(textLikeThreadReplyEvents.none { it.messageId == textLikeThreadReplyId })
 
         val overlongThreadReplyId = "1794852050." + "0".repeat(100)
         val overlongThreadReplyFixture = original.replace(
@@ -938,7 +944,14 @@ class PlaywrightSlackDomFixtureTest {
         )
         val overlongThreadReplyEvents = scan(overlongThreadReplyFixture)
         assertFalse(overlongThreadReplyEvents.toString().contains(overlongThreadReplyId))
-        assertTrue(overlongThreadReplyEvents.any { it.reasonCode != "INVALID_MESSAGE_ID" || it.messageId == "1794852000.000100" })
+        // The valid root message must still produce its exact MESSAGE_PARSED diagnostic
+        // and no diagnostic may carry the injected (invalid) reply ID.
+        assertTrue(
+            overlongThreadReplyEvents.any {
+                it.stage == "MESSAGE_PARSED" && it.messageId == "1794852000.000100"
+            },
+        )
+        assertTrue(overlongThreadReplyEvents.none { it.messageId == overlongThreadReplyId })
 
         // Verify thread replies are correctly filtered in snapshots (not just diagnostics)
         suspend fun scanSnapshots(fixtureHtml: String): List<SlackMessageSnapshot> {

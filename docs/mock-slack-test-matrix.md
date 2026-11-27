@@ -26,7 +26,7 @@ Run focused tests:
 "$GRADLE_8_10" :app:desktop:test --tests 'dev.mariusz.sphinx.desktop.SlackDiagnosticLoggerTest' --no-daemon --stacktrace
 ```
 
-GitHub Actions remain disabled. ChatGPT owns source, test and documentation changes plus independent review. When local machine access or exact-SHA Gradle execution is needed, delegate one bounded verification-only task to Manul; it must not write source or Git state.
+GitHub Actions remain disabled. Manul implements source, test and documentation changes and commits and pushes them on the task branch; ChatGPT independently reviews the PR and merges only after acceptance. All verification runs locally against exact SHA with installed Gradle 8.10; no GitHub Actions, no live Slack, no browser profile reuse, no outbound network calls.
 
 ## Scenario → executable test → invariant
 
