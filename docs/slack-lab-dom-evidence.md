@@ -226,3 +226,97 @@ Branch `feat/global-slack-threads-read` adds an evidence-backed passive reader:
 - `PlaywrightSlackThreadsViewDomReaderTest` adds deterministic DOM fixture coverage for multiple groups, latest reply extraction, mention fields, root-only entries, permalink validation and a non-Threads page.
 
 This completes the global-view capture and structural extraction evidence. Automated navigation to the Threads sidebar item, unread classification and isolated live E2E remain separate follow-ups.
+
+---
+
+## Selector Implementation Summary — requirement #12
+
+The evidence above establishes the following Playwright selectors in `SlackThreadsDomSelectors` (defined in `SlackThreadsViewDomReader.kt`):
+
+| Selector Field | CSS Selector | Evidence Source | Validated By Test |
+| --- | --- | --- | --- |
+| `viewContainer` | `[role="group"][aria-label="Threads"]` | Schema-v4 active-threads-view-marker | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `list` | `[role="list"]` | Schema-v4 candidate-list | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `listItems` | `[role="listitem"][data-qa="virtual-list-item"]` | Schema-v4 virtualized-row | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `rootLink` | `a[href*="/archives/"]` | Schema-v4 thread-heading-link | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `channelIdSelector` | `[data-channel-id]` | Schema-v4 thread-conversation-id | `PlaywrightSlackThreadsViewDomReaderTest.readRootIdentity` |
+| `channelIdAttribute` | `data-channel-id` | Schema-v4 thread-conversation-id | `PlaywrightSlackThreadsViewDomReaderTest.readRootIdentity` |
+| `messageContainer` | `[data-qa="message_container"]` | Schema-v4 message-row | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `messageIdAttribute` | `data-msg-ts` | Schema-v4 message-identity | `SlackThreadsViewSnapshotTest` |
+| `messageConversationIdAttribute` | `data-msg-channel-id` | Schema-v4 message-identity | `SlackThreadsViewSnapshotTest` |
+| `messageTextSelector` | `[data-qa="message_content"]` | Schema-v4 message-body | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `senderNameSelector` | `[data-qa="message_sender_name"]` | Schema-v4 sender-identity/name | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `senderIdAttribute` | `data-message-sender` | Schema-v4 sender-identity/name | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `timestampSelector` | `[data-ts]` | Schema-v4 message-timestamp | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `timestampAttribute` | `data-ts` | Schema-v4 message-timestamp | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `messagePermalinkSelector` | `a[data-ts][href*="/archives/"]` | Schema-v4 message-timestamp/permalink | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `replyComposerSelector` | `[data-qa="reply_container"] [data-qa="message_input"][data-thread-ts]` | Schema-v4 thread-group-boundary | `PlaywrightSlackThreadsViewDomReaderTest.mismatched_composer_sentinel...` |
+| `replyComposerChannelIdAttribute` | `data-channel-id` | Schema-v4 thread-group-boundary | `PlaywrightSlackThreadsViewDomReaderTest.mismatched_composer_sentinel...` |
+| `replyComposerRootTimestampAttribute` | `data-thread-ts` | Schema-v4 thread-group-boundary | `PlaywrightSlackThreadsViewDomReaderTest.mismatched_composer_sentinel...` |
+| `mentionTargetSelector` | `[data-member-id]` | Schema-v2/s-v4 mention-target | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `mentionTargetAttribute` | `data-member-id` | Schema-v2/s-v4 mention-target | `PlaywrightSlackThreadsViewDomReaderTest.global_Treads_list_maps_roots...` |
+| `sidebarTree` | `[role='tree']` | Schema-v4 sidebar semantics | `SlackThreadsDomSelectorsTest.defaults_provide_both_app_shell_tabs...` |
+| `sidebarTreeItems` | `[role='treeitem']` | Schema-v4 sidebar semantics | `SlackThreadsDomSelectorsTest.defaults_provide_both_app_shell_tabs...` |
+| `sidebarTabList` | `[role='tablist']` | Schema-v4 sidebar semantics | `SlackThreadsDomSelectorsTest.defaults_provide_both_app_shell_tabs...` |
+| `sidebarTabs` | `[role='tab']` | Schema-v4 sidebar semantics | `SlackThreadsDomSelectorsTest.defaults_provide_both_app_shell_tabs...` |
+
+### Unread State — REMAINS UNKNOWN
+
+Per evidence lines 206-216 and implementation-status.md line 62:
+
+> No captured attribute name contains `unread` on the global Threads entries. No row-level ARIA selected/current state or explicit unread marker was observed.
+
+The `SlackThreadsViewSnapshot.unreadState` and `SlackThreadListEntrySnapshot.unreadState` are set to `SlackUnreadState.UNKNOWN` by design. This will remain UNREAD/READ UNKNOWN until independent read + unread examples are captured in a dedicated slot (issue #64).
+
+### Read State Detection — BLOCKED
+
+Per evidence docs lines 40-42:
+> read/unread detection has zero evidence in captures - computed styles identical - must remain UNKNOWN
+
+Sidebar read-state detection in `PlaywrightSlackMessageSource.kt` (navigation scan) uses:
+- `data-sphinx-read-state` in mock fixtures (selectors read from mock-real-sidebar.html line 13)
+- Class-based indicators: `p-channel_sidebar__channel--unread`, `p-channel_sidebar__unread-indicator`
+- Generic badge elements: `[data-qa="badge"]`
+
+These are **mock-only selectors** for testing; real Slack read-state detection is NOT implemented per evidence gap documented.
+
+### Thread Reply Metadata — PARTIAL
+
+Per evidence lines 156-157:
+> The observed `reply_container` subtree contains the composer and controls, but **no reply message-container rows**
+
+The schema-v4 capture proves thread-root association and composer location, not extraction of actual latest replies, sender/timestamp metadata, or reply ordering. Thread reply extraction (`threadMessageContainers`, etc.) remains `null` in `SlackThreadsDomSelectors` by design.
+
+### Sender ID Value — PLACEHOLDER
+
+Per evidence docs line 65:
+> `data-message-sender` attribute name observed, but its value was intentionally not emitted by schema v2.
+
+Schema-v4 lines 198 confirm the sender ID selector works for the Threads view:
+> `[data-qa="message_sender_name"][data-message-sender]` — Sender ID is exposed on the button
+
+However, `data-message-sender` values are NOT emitted in sanitized captures, so sender ID extraction in the main channel/DM reader returns `null` (defensive boundary at read). This aligns with the evidence requirement that a fresh schema-v3 capture is needed before wiring the sender field for production.
+
+### File Attachment Metadata — PARTIAL
+
+Per evidence docs line 69:
+> One stable file ID was captured in the archive. The example selector can preserve it; the capture does not establish file type, file name selector or a complete attachment schema.
+
+Evidence-backed selectors:
+- `attachmentSelector`: `[data-file-id]` (line 69 evidence)
+- `attachmentIdAttribute`: `data-file-id` (line 69 evidence)
+- `attachmentNameSelector`: `null` (not established in evidence)
+
+### Reaction State — NOT ESTABLISHED
+
+Per evidence lines 39-42 and 72:
+> reaction identity/count extraction; buttons with `aria-pressed` seen, no dedicated selector
+
+The schema-v4 capture does not establish a reaction selector. The `aria-pressed` attribute is observed in mock fixtures (mock-workspace.html line 83) but not in sanitized evidence.
+
+### Edit/Delete State — NOT ESTABLISHED
+
+Per evidence lines 41-42:
+> edit/delete state detection.
+
+No evidence exists for edit/delete state detection in sanitized captures. The mock fixtures implement these via `data-edited` and `data-deleted` attributes, but real Slack selectors are not evidence-backed.
