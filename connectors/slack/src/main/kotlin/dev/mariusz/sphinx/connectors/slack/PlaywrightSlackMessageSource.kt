@@ -130,6 +130,9 @@ class PlaywrightSlackMessageSource(
 
     override val sourceName: String = "slack-playwright"
 
+    override val sourceMode: String
+        get() = if (config.mockFixturePath != null) "MOCK" else "LIVE"
+
     private val browserDispatcher: ExecutorCoroutineDispatcher =
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "sphinx-slack-playwright").apply { isDaemon = true }
