@@ -87,8 +87,24 @@ class SlackIntakeService(
             reasonCode = trigger.name,
         )
 
-        if (!inboxRepository.addIncomingMessage(incoming)) {
-            runCatching {
+        val inboxAdded = try {
+            inboxRepository.addIncomingMessage(incoming)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diagnostic(
+                traceId = traceId,
+                sourceMode = message.sourceMode,
+                stage = "INBOX_PERSISTENCE",
+                outcome = "FAILED",
+                conversationId = message.conversationId,
+                messageId = message.messageTs,
+                reasonCode = "INBOX_PERSISTENCE_FAILED",
+            )
+            throw error
+        }
+        if (!inboxAdded) {
+            try {
                 eventLogger.append(
                     IntakeLogRecord(
                         occurredAt = clock.instant(),
@@ -96,6 +112,18 @@ class SlackIntakeService(
                         stage = "DUPLICATE_SKIPPED",
                         eventJson = eventJson,
                     ),
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                diagnostic(
+                    traceId = traceId,
+                    sourceMode = message.sourceMode,
+                    stage = "INTAKE_LOG_WRITE",
+                    outcome = "FAILED",
+                    conversationId = message.conversationId,
+                    messageId = message.messageTs,
+                    reasonCode = "DUPLICATE_LOG_WRITE_FAILED",
                 )
             }
             diagnostic(
@@ -121,8 +149,9 @@ class SlackIntakeService(
         // Persist the full message before calling Manul. If the log filesystem
         // is unavailable, the Inbox row remains the durable fallback and the
         // Manul attempt must still proceed rather than dropping this event.
+        var intakeLogWriteFailed = false
         var logFailure: String? = null
-        runCatching {
+        try {
             eventLogger.append(
                 IntakeLogRecord(
                     occurredAt = clock.instant(),
@@ -131,8 +160,20 @@ class SlackIntakeService(
                     eventJson = eventJson,
                 ),
             )
-        }.onFailure {
-            logFailure = "Intake log write failed: ${it.message ?: it::class.simpleName}"
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            intakeLogWriteFailed = true
+            logFailure = "Intake log write failed: ${error.message ?: error::class.simpleName}"
+            diagnostic(
+                traceId = traceId,
+                sourceMode = message.sourceMode,
+                stage = "INTAKE_LOG_WRITE",
+                outcome = "FAILED",
+                conversationId = message.conversationId,
+                messageId = message.messageTs,
+                reasonCode = "INTAKE_LOG_WRITE_FAILED",
+            )
         }
 
         val taskStartedAt = System.nanoTime()
@@ -236,7 +277,8 @@ class SlackIntakeService(
             put("reason", result.reason?.let(::JsonPrimitive) ?: JsonNull)
         }.toString()
 
-        runCatching {
+        var resultLogWriteFailed = false
+        try {
             eventLogger.append(
                 IntakeLogRecord(
                     occurredAt = clock.instant(),
@@ -253,10 +295,28 @@ class SlackIntakeService(
                     error = result.reason,
                 ),
             )
-        }.onFailure {
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            resultLogWriteFailed = true
             result = result.copy(
-                reason = listOfNotNull(result.reason, "Result log write failed: ${it.message ?: it::class.simpleName}").joinToString("; "),
+                reason = listOfNotNull(result.reason, "Result log write failed: ${error.message ?: error::class.simpleName}").joinToString("; "),
             )
+            diagnostic(
+                traceId = traceId,
+                sourceMode = message.sourceMode,
+                stage = "INTAKE_RESULT_LOG",
+                outcome = "FAILED",
+                conversationId = message.conversationId,
+                messageId = message.messageTs,
+                reasonCode = "RESULT_LOG_WRITE_FAILED",
+            )
+        }
+        val completionReasonCode = when {
+            intakeLogWriteFailed && resultLogWriteFailed -> "INTAKE_AND_RESULT_LOG_WRITE_FAILED"
+            intakeLogWriteFailed -> "INTAKE_LOG_WRITE_FAILED"
+            resultLogWriteFailed -> "RESULT_LOG_WRITE_FAILED"
+            else -> null
         }
         diagnostic(
             traceId = traceId,
@@ -265,7 +325,7 @@ class SlackIntakeService(
             outcome = result.outcome.name,
             conversationId = message.conversationId,
             messageId = message.messageTs,
-            reasonCode = if (logFailure != null) "INTAKE_LOG_WRITE_FAILED" else null,
+            reasonCode = completionReasonCode,
         )
         return result
     }
