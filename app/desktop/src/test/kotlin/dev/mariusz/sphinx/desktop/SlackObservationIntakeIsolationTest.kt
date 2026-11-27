@@ -64,7 +64,7 @@ class SlackObservationIntakeIsolationTest {
             "The known-read group must exercise the same guarded mock navigation path"
         }
         val unknownRowAttributes = fixtureMarkup
-            .substringAfter("""data-channel-id="U-MOCK-UNKNOWN"""")
+            .substringAfter("""data-channel-id="D-MOCK-UNKNOWN"""")
             .substringBefore(">")
         check(!unknownRowAttributes.contains("href=")) {
             "The UNKNOWN conversation must exercise the guarded no-href path"
@@ -163,7 +163,7 @@ class SlackObservationIntakeIsolationTest {
                 "The known-read group DM proves the guarded mock navigation path is reachable",
             )
             assertFalse(
-                recentPage.messages.any { it.reference.conversation.id.value == "U-MOCK-UNKNOWN" },
+                recentPage.messages.any { it.reference.conversation.id.value == "D-MOCK-UNKNOWN" },
                 "A conversation with no independent read-state evidence must remain unopened",
             )
 
@@ -239,7 +239,7 @@ class SlackObservationIntakeIsolationTest {
                 diagnosticEvents.any {
                     it.component == "SLACK_PLAYWRIGHT" &&
                         it.stage == "CONVERSATION_NAVIGATION" &&
-                        it.conversationId == "U-MOCK-UNKNOWN" &&
+                        it.conversationId == "D-MOCK-UNKNOWN" &&
                         it.reasonCode == "READ_STATE_UNKNOWN"
                 },
                 "The UNKNOWN row must have a distinct diagnostic skip reason",
