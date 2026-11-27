@@ -75,9 +75,9 @@ jq -s --arg trace '<TRACE_ID>' '[.[] | select(.traceId == $trace)]' \
   <APP_DATA_DIR>/logs/slack-diagnostics.jsonl
 ```
 
-Expected connector/source/intake stage names include `MCP_OPERATION`, `OBSERVATION_SCAN_STARTED`, `WATCHER_SCAN_STARTED`, `BROWSER_SESSION_CREATE`, `CONVERSATION_CANDIDATES_DISCOVERED`, `CONVERSATION_CANDIDATE_SKIPPED`, `CONVERSATION_NAVIGATION`, `CONVERSATION_SCAN_LIMIT`, `MESSAGE_PARSED`, `WATCHER_MESSAGE_DELIVERY`, `WATCHER_CURSOR_PERSISTED`, `INTAKE_DECISION`, `INBOX_PERSISTENCE`, `INTAKE_LOG_WRITE`, `INTAKE_RESULT_LOG`, `TASK_PROCESSOR` and `INTAKE_COMPLETED`.
+Expected connector/source/intake stage names include `MCP_OPERATION`, `THREADS_VIEW_READ_STARTED`, `THREADS_VIEW_READ_COMPLETED`, `THREADS_VIEW_READ_FAILED`, `THREADS_NAVIGATION_STARTED`, `THREADS_NAVIGATION_COMPLETED`, `THREADS_NAVIGATION_FAILED`, `OBSERVATION_SCAN_STARTED`, `WATCHER_SCAN_STARTED`, `BROWSER_SESSION_CREATE`, `CONVERSATION_CANDIDATES_DISCOVERED`, `CONVERSATION_CANDIDATE_SKIPPED`, `CONVERSATION_NAVIGATION`, `CONVERSATION_SCAN_LIMIT`, `MESSAGE_PARSED`, `WATCHER_MESSAGE_DELIVERY`, `WATCHER_CURSOR_PERSISTED`, `INTAKE_DECISION`, `INBOX_PERSISTENCE`, `INTAKE_LOG_WRITE`, `INTAKE_RESULT_LOG`, `TASK_PROCESSOR` and `INTAKE_COMPLETED`.
 
-For an observation-only read, expect `OBSERVATION_SCAN_*` and no `SLACK_INTAKE` events with that trace ID. For a watcher delivery, source events and intake events must share one trace ID. A cache-hit connector event must carry its own operation trace and the cached source trace in `sourceTraceId`, including when the source scan returned zero snapshots.
+For a passive global Threads read or explicit Threads navigation, expect the connector `MCP_OPERATION` and Playwright source lifecycle events to share the same trace ID and operation name (`sphinx_threads_view` or `sphinx_navigate_threads_view`). A source exception must emit a source `*_FAILED` event and a connector `MCP_OPERATION` with outcome `FAILED` before it is rethrown. For an observation-only message read, expect `OBSERVATION_SCAN_*` and no `SLACK_INTAKE` events with that trace ID. For a watcher delivery, source events and intake events must share one trace ID. A cache-hit connector event must carry its own operation trace and the cached source trace in `sourceTraceId`, including when the source scan returned zero snapshots.
 
 ### Reproduce a failure
 
