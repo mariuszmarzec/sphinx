@@ -2,6 +2,8 @@ package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.application.IntakeEventLogger
 import dev.mariusz.sphinx.application.IntakeLogRecord
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import dev.mariusz.sphinx.application.SlackEventTaskProcessor
 import dev.mariusz.sphinx.application.SlackIntakeOutcome
 import dev.mariusz.sphinx.application.SlackIntakeResult
@@ -61,6 +63,18 @@ class SlackObservationIntakeIsolationTest {
         check(!readGroupRowAttributes.contains("href=")) {
             "The known-read group must exercise the same guarded mock navigation path"
         }
+        val unknownRowAttributes = fixtureMarkup
+            .substringAfter("""data-channel-id="D-MOCK-UNKNOWN"""")
+            .substringBefore(">")
+        check(!unknownRowAttributes.contains("href=")) {
+            "The UNKNOWN conversation must exercise the guarded no-href path"
+        }
+        check(!unknownRowAttributes.contains("data-unread=")) {
+            "The UNKNOWN conversation must not carry a fabricated read-state value"
+        }
+        check(fixtureMarkup.contains("""link.dataset.opened = "true"""")) {
+            "The fixture must make accidental navigation observable"
+        }
         check(fixtureMarkup.contains("""window.location.hash = "/client/TMOCK123456/" + link.dataset.channelId""")) {
             "The fixture must expose a mark-read-on-open side effect if the unread row is clicked"
         }
@@ -73,6 +87,8 @@ class SlackObservationIntakeIsolationTest {
 
         var scanStarts = 0
         val cursorPersistedResults = mutableListOf<Boolean>()
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
+        val diagnosticLogger = SlackDiagnosticLogger { diagnosticEvents += it }
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
                 workspaceName = "Sphinx Mock",
@@ -89,6 +105,7 @@ class SlackObservationIntakeIsolationTest {
             ),
             onScanStarted = { scanStarts++ },
             onScanSucceeded = { cursorPersistedResults += it },
+            diagnostics = diagnosticLogger,
         )
         val connectorClock = MutableClock(Instant.parse("2026-11-26T07:00:00Z"))
         val connector = SlackMessagingConnector(
@@ -99,6 +116,7 @@ class SlackObservationIntakeIsolationTest {
             threadContextSupported = false,
             maxFreshnessAgeMillis = 1_000,
             clock = connectorClock,
+            diagnostics = diagnosticLogger,
         )
 
         val inbox = SqliteInboxRepository(temporaryDirectory.resolve("inbox.db"))
@@ -115,6 +133,7 @@ class SlackObservationIntakeIsolationTest {
             eventLogger = IntakeEventLogger { intakeLog += it },
             workspaceReference = connector.workspaceReference,
             scope = intakeScope,
+            diagnostics = diagnosticLogger,
         )
 
         try {
@@ -142,6 +161,10 @@ class SlackObservationIntakeIsolationTest {
             assertTrue(
                 recentPage.messages.any { it.reference.conversation.id.value == "G-MOCK-GROUP" },
                 "The known-read group DM proves the guarded mock navigation path is reachable",
+            )
+            assertFalse(
+                recentPage.messages.any { it.reference.conversation.id.value == "D-MOCK-UNKNOWN" },
+                "A conversation with no independent read-state evidence must remain unopened",
             )
 
             val channel = ScopedConversationReference(
@@ -171,6 +194,60 @@ class SlackObservationIntakeIsolationTest {
             assertTrue(inbox.getInboxItems().isEmpty(), "Observation must not persist Inbox rows")
             assertEquals(0, processorCalls.get(), "Observation must not dispatch Manul/Todo work")
             assertTrue(intakeLog.isEmpty(), "Observation must not append intake events")
+            assertTrue(diagnosticEvents.isNotEmpty(), "Observation emits source diagnostics")
+            assertFalse(
+                diagnosticEvents.any { it.component == "SLACK_INTAKE" },
+                "Connector observation must not emit intake or task-processor events",
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.component == "SLACK_CONNECTOR" &&
+                        it.operationName == "sphinx_recent_messages" &&
+                        it.outcome == "SUCCEEDED"
+                },
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.component == "SLACK_CONNECTOR" &&
+                        it.operationName == "sphinx_conversation_history" &&
+                        it.outcome == "SUCCEEDED"
+                },
+            )
+            val observationTraceIds = diagnosticEvents
+                .filter { it.component == "SLACK_PLAYWRIGHT" && it.stage == "OBSERVATION_SCAN_STARTED" }
+                .map { it.traceId }
+                .toSet()
+            val connectorRefreshTraceIds = diagnosticEvents
+                .filter { it.component == "SLACK_CONNECTOR" && it.outcome == "SUCCEEDED" }
+                .map { it.traceId }
+                .toSet()
+            assertEquals(2, observationTraceIds.size)
+            assertEquals(observationTraceIds, connectorRefreshTraceIds)
+            assertEquals(
+                setOf("REFRESHED"),
+                diagnosticEvents.filter { it.component == "SLACK_CONNECTOR" }.mapNotNull { it.reasonCode }.toSet(),
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.component == "SLACK_PLAYWRIGHT" &&
+                        it.stage == "CONVERSATION_NAVIGATION" &&
+                        it.reasonCode == "READ_STATE_UNREAD_OR_BADGE"
+                },
+                "The unread row must have an explicit diagnostic skip reason",
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.component == "SLACK_PLAYWRIGHT" &&
+                        it.stage == "CONVERSATION_NAVIGATION" &&
+                        it.conversationId == "D-MOCK-UNKNOWN" &&
+                        it.reasonCode == "READ_STATE_UNKNOWN"
+                },
+                "The UNKNOWN row must have a distinct diagnostic skip reason",
+            )
+            assertFalse(
+                diagnosticEvents.toString().contains("Please review the release note"),
+                "Diagnostic events must not contain Slack message text",
+            )
 
             // Cached reads must not rescan the browser; freshness must age from the
             // original observation rather than being refreshed by refresh=false.
@@ -200,6 +277,24 @@ class SlackObservationIntakeIsolationTest {
             assertEquals(2, scanStarts, "refresh=false must not invoke Playwright again")
             assertEquals(listOf(false, false), cursorPersistedResults)
             assertEquals(cursorBaseline, Files.readString(cursorFile))
+            val cachedOperationTraceIds = diagnosticEvents
+                .filter { it.component == "SLACK_CONNECTOR" && it.outcome == "SUCCEEDED" }
+                .map { it.traceId }
+                .toSet() - observationTraceIds
+            assertEquals(2, cachedOperationTraceIds.size, "Cached reads receive their own operation trace without rescanning")
+            assertTrue(
+                diagnosticEvents.filter { it.component == "SLACK_CONNECTOR" && it.traceId in cachedOperationTraceIds }
+                    .all { it.reasonCode == "CACHE_HIT" },
+            )
+            assertTrue(
+                diagnosticEvents.filter { it.component == "SLACK_CONNECTOR" && it.traceId in cachedOperationTraceIds }
+                    .all { !it.sourceTraceId.isNullOrBlank() },
+                "A cache-hit trace must point to the source scan that populated the cache",
+            )
+            assertTrue(
+                diagnosticEvents.none { it.component == "SLACK_PLAYWRIGHT" && it.traceId in cachedOperationTraceIds },
+                "Cached MCP reads must not create a Playwright scan trace",
+            )
             assertTrue(inbox.getInboxItems().isEmpty())
             assertEquals(0, processorCalls.get())
             assertTrue(intakeLog.isEmpty())
@@ -218,6 +313,26 @@ class SlackObservationIntakeIsolationTest {
             assertTrue(intakeLog.isNotEmpty(), "Only the explicit intake path writes intake events")
             assertTrue(cursorPersistedResults.last(), "Only the explicit intake path persists the watcher cursor")
             assertTrue(Files.readString(cursorFile) != cursorBaseline)
+            val watcherTraceIds = diagnosticEvents
+                .filter { it.component == "SLACK_PLAYWRIGHT" && it.stage == "WATCHER_SCAN_STARTED" }
+                .map { it.traceId }
+                .toSet()
+            val intakeTraceIds = diagnosticEvents
+                .filter { it.component == "SLACK_INTAKE" }
+                .map { it.traceId }
+                .toSet()
+            assertTrue(watcherTraceIds.isNotEmpty(), "The explicit watcher emits a trace")
+            assertTrue(intakeTraceIds.isNotEmpty(), "Explicit intake emits diagnostic events")
+            assertTrue(
+                intakeTraceIds.all { it in watcherTraceIds },
+                "Every intake event must correlate with the watcher scan that delivered it",
+            )
+            assertTrue(diagnosticEvents.any { it.stage == "TASK_PROCESSOR" && it.outcome == "TASK_CREATED" })
+            assertTrue(diagnosticEvents.any { it.stage == "INTAKE_COMPLETED" && it.outcome == "TASK_CREATED" })
+            assertFalse(
+                diagnosticEvents.toString().contains("Please review the release note"),
+                "Correlated diagnostics must not leak message content",
+            )
         } finally {
             source.close()
             intakeScope.cancel()

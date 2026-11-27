@@ -6,6 +6,9 @@ import com.microsoft.playwright.Page
 import com.microsoft.playwright.Playwright
 import com.microsoft.playwright.options.WaitForSelectorState
 import dev.mariusz.sphinx.application.MessageSource
+import dev.mariusz.sphinx.application.NoOpSlackDiagnosticLogger
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
@@ -53,6 +56,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.UUID
 
 data class PlaywrightSlackConfig(
     val workspaceName: String,
@@ -110,6 +114,7 @@ class PlaywrightSlackMessageSource(
     private val onScanError: (Throwable) -> Unit = {},
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
+    private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
 ) : MessageSource, SlackSnapshotReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, AutoCloseable {
     override val supportsManualSend: Boolean
         get() = config.selectors.sendComposerRootSelector != null &&
@@ -124,6 +129,9 @@ class PlaywrightSlackMessageSource(
             config.selectors.directMessagePeerMemberIdAttribute != null
 
     override val sourceName: String = "slack-playwright"
+
+    override val sourceMode: String
+        get() = if (config.mockFixturePath != null) "MOCK" else "LIVE"
 
     private val browserDispatcher: ExecutorCoroutineDispatcher =
         Executors.newSingleThreadExecutor { runnable ->
@@ -177,17 +185,39 @@ class PlaywrightSlackMessageSource(
      * This path deliberately does not modify the durable watcher cursor and does not call
      * SlackIntakeService/Manul. The same profile mutex prevents concurrent Playwright navigation.
      */
-    override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> {
+    override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> =
+        readSnapshotsNow(UUID.randomUUID().toString())
+
+    override suspend fun readSnapshotsNow(traceId: String): List<SlackMessageSnapshot> {
+        require(traceId.isNotBlank()) { "traceId must not be blank" }
+        val startedAt = System.nanoTime()
         reportScanStarted()
+        emitDiagnostic(traceId, "OBSERVATION_SCAN_STARTED", "STARTED")
         return try {
             val scan = profileScanMutex.withLock {
-                withContext(browserDispatcher) { scanOnce() }
+                withContext(browserDispatcher) { scanOnce(traceId) }
             }
             reportScanSucceeded(cursorPersisted = false)
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "OBSERVATION_SCAN_COMPLETED",
+                outcome = "SUCCEEDED",
+                conversationCount = scan.conversationIds.size,
+                messageCount = scan.messages.size,
+                cursorPersisted = false,
+                durationMillis = elapsedMillis(startedAt),
+            )
             scan.messages
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "OBSERVATION_SCAN_FAILED",
+                outcome = "FAILED",
+                reasonCode = error::class.simpleName ?: "UNKNOWN_ERROR",
+                durationMillis = elapsedMillis(startedAt),
+            )
             reportScanError(error)
             throw error
         }
@@ -201,6 +231,45 @@ class PlaywrightSlackMessageSource(
      * must open Threads manually in the dedicated Sphinx browser first.
      */
     override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? =
+        readThreadsViewNow(UUID.randomUUID().toString())
+
+    override suspend fun readThreadsViewNow(traceId: String): SlackThreadsViewSnapshot? {
+        require(traceId.isNotBlank()) { "traceId must not be blank" }
+        val startedAt = System.nanoTime()
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "THREADS_VIEW_READ_STARTED",
+            outcome = "STARTED",
+            operationName = "sphinx_threads_view",
+        )
+        val snapshot = try {
+            readThreadsViewNowInternal()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "THREADS_VIEW_READ_FAILED",
+                outcome = "FAILED",
+                reasonCode = error::class.simpleName ?: "UNKNOWN_ERROR",
+                durationMillis = elapsedMillis(startedAt),
+                operationName = "sphinx_threads_view",
+            )
+            throw error
+        }
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "THREADS_VIEW_READ_COMPLETED",
+            outcome = if (snapshot == null) "EMPTY" else "SUCCEEDED",
+            conversationCount = snapshot?.entries?.size,
+            messageCount = snapshot?.entries?.sumOf { if (it.latestReply == null) 1 else 2 },
+            durationMillis = elapsedMillis(startedAt),
+            operationName = "sphinx_threads_view",
+        )
+        return snapshot
+    }
+
+    private suspend fun readThreadsViewNowInternal(): SlackThreadsViewSnapshot? =
         profileScanMutex.withLock {
             withContext(browserDispatcher) {
                 // Passive reads must not create a session or navigate the page.
@@ -248,6 +317,45 @@ class PlaywrightSlackMessageSource(
      * Success is reported only after the Threads view is visible in the workspace.
      */
     override suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult =
+        navigateToThreadsViewNow(UUID.randomUUID().toString())
+
+    override suspend fun navigateToThreadsViewNow(traceId: String): SlackThreadsNavigationResult {
+        require(traceId.isNotBlank()) { "traceId must not be blank" }
+        val startedAt = System.nanoTime()
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "THREADS_NAVIGATION_STARTED",
+            outcome = "STARTED",
+            operationName = "sphinx_navigate_threads_view",
+        )
+        val result = try {
+            navigateToThreadsViewNowInternal()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "THREADS_NAVIGATION_FAILED",
+                outcome = "FAILED",
+                reasonCode = error::class.simpleName ?: "UNKNOWN_ERROR",
+                durationMillis = elapsedMillis(startedAt),
+                operationName = "sphinx_navigate_threads_view",
+            )
+            throw error
+        }
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "THREADS_NAVIGATION_COMPLETED",
+            outcome = result.status.name,
+            reasonCode = result.status.name,
+            conversationCount = result.candidateCount,
+            durationMillis = elapsedMillis(startedAt),
+            operationName = "sphinx_navigate_threads_view",
+        )
+        return result
+    }
+
+    private suspend fun navigateToThreadsViewNowInternal(): SlackThreadsNavigationResult =
         profileScanMutex.withLock {
             withContext(browserDispatcher) {
                 val activePage = page?.takeIf {
@@ -1001,62 +1109,231 @@ class PlaywrightSlackMessageSource(
     )
 
     private suspend fun scanAndEmit(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
-        reportScanStarted()
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
         var cursorPersisted = false
-        profileScanMutex.withLock {
-            // Reload while holding the profile lock so another source instance
-            // cannot make this instance work from a stale in-memory cursor.
-            val cursor = withContext(browserDispatcher) { loadCursor() }
-            val scan = withContext(browserDispatcher) { scanOnce() }
-            for (conversationId in scan.conversationIds) {
-                val messages = scan.messages
-                    .asSequence()
-                    .filter { it.conversationId == conversationId }
-                    .sortedBy { it.sentAt }
-                    .toList()
-                val knownIds = cursor[conversationId]
-                if (knownIds == null) {
-                    // First observation establishes a baseline. Historical
-                    // messages are not replayed unless fixture mode explicitly
-                    // asks for it; messages newer than process start are emitted.
-                    val baselineIds = if (config.emitExistingMessagesOnFirstScan) {
-                        linkedSetOf()
+        var scannedConversationCount = 0
+        var trackedMessageCount = 0
+        reportScanStarted()
+        emitDiagnostic(traceId, "WATCHER_SCAN_STARTED", "STARTED")
+        try {
+            profileScanMutex.withLock {
+                // Reload while holding the profile lock so another source instance
+                // cannot make this instance work from a stale in-memory cursor.
+                val cursor = withContext(browserDispatcher) { loadCursor() }
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "WATCHER_CURSOR_LOADED",
+                    outcome = "SUCCEEDED",
+                    conversationCount = cursor.size,
+                    messageCount = cursor.values.sumOf { it.size },
+                )
+                val scan = withContext(browserDispatcher) { scanOnce(traceId) }
+                scannedConversationCount = scan.conversationIds.size
+                for (conversationId in scan.conversationIds) {
+                    val messages = scan.messages
+                        .asSequence()
+                        .filter { it.conversationId == conversationId }
+                        .sortedBy { it.sentAt }
+                        .toList()
+                    val knownIds = cursor[conversationId]
+                    if (knownIds == null) {
+                        // First observation establishes a baseline. Historical
+                        // messages are not replayed unless fixture mode explicitly
+                        // asks for it; messages newer than process start are emitted.
+                        val baselineIds = if (config.emitExistingMessagesOnFirstScan) {
+                            linkedSetOf()
+                        } else {
+                            messages
+                                .filter { it.sentAt.isBefore(watcherStartedAt) }
+                                .takeLast(config.maxTrackedMessageIdsPerConversation)
+                                .mapTo(linkedSetOf()) { it.messageTs }
+                        }
+                        cursor[conversationId] = baselineIds
+                        withContext(browserDispatcher) { persistCursor(cursor) }
+                        cursorPersisted = true
+                    }
+
+                    val seen = cursor.getValue(conversationId)
+                    val eligible = if (knownIds == null) {
+                        if (config.emitExistingMessagesOnFirstScan) messages
+                        else messages.filter { !it.sentAt.isBefore(watcherStartedAt) }
                     } else {
                         messages
-                            .filter { it.sentAt.isBefore(watcherStartedAt) }
-                            .takeLast(config.maxTrackedMessageIdsPerConversation)
-                            .mapTo(linkedSetOf()) { it.messageTs }
                     }
-                    cursor[conversationId] = baselineIds
-                    withContext(browserDispatcher) { persistCursor(cursor) }
-                    cursorPersisted = true
-                }
 
-                val seen = cursor.getValue(conversationId)
-                val eligible = if (knownIds == null) {
-                    if (config.emitExistingMessagesOnFirstScan) messages
-                    else messages.filter { !it.sentAt.isBefore(watcherStartedAt) }
-                } else {
-                    messages
-                }
-
-                for (message in eligible) {
-                    if (message.messageTs in seen) continue
-                    // The callback is the persistence/processing boundary. A
-                    // failed callback leaves this message absent from the cursor
-                    // so the next scan retries it rather than losing it.
-                    onMessage(message)
-                    seen += message.messageTs
-                    while (seen.size > config.maxTrackedMessageIdsPerConversation) {
-                        seen.remove(seen.first())
+                    for (message in eligible) {
+                        if (message.messageTs in seen) {
+                            emitDiagnostic(
+                                traceId = traceId,
+                                stage = "WATCHER_MESSAGE_SKIPPED",
+                                outcome = "SKIPPED",
+                                conversationId = conversationId,
+                                messageId = message.messageTs,
+                                reasonCode = "ALREADY_IN_CURSOR",
+                            )
+                            continue
+                        }
+                        // The callback is the persistence/processing boundary. A
+                        // failed callback leaves this message absent from the cursor
+                        // so the next scan retries it rather than losing it.
+                        emitDiagnostic(
+                            traceId = traceId,
+                            stage = "WATCHER_MESSAGE_DELIVERY",
+                            outcome = "STARTED",
+                            conversationId = conversationId,
+                            messageId = message.messageTs,
+                        )
+                        try {
+                            onMessage(message.copy(traceId = traceId))
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            emitDiagnostic(
+                                traceId = traceId,
+                                stage = "WATCHER_MESSAGE_DELIVERY",
+                                outcome = "FAILED",
+                                conversationId = conversationId,
+                                messageId = message.messageTs,
+                                reasonCode = error::class.simpleName ?: "CALLBACK_FAILED",
+                            )
+                            throw error
+                        }
+                        emitDiagnostic(
+                            traceId = traceId,
+                            stage = "WATCHER_MESSAGE_DELIVERY",
+                            outcome = "SUCCEEDED",
+                            conversationId = conversationId,
+                            messageId = message.messageTs,
+                        )
+                        seen += message.messageTs
+                        while (seen.size > config.maxTrackedMessageIdsPerConversation) {
+                            seen.remove(seen.first())
+                        }
+                        withContext(browserDispatcher) { persistCursor(cursor) }
+                        cursorPersisted = true
+                        emitDiagnostic(
+                            traceId = traceId,
+                            stage = "WATCHER_CURSOR_PERSISTED",
+                            outcome = "SUCCEEDED",
+                            conversationId = conversationId,
+                            messageId = message.messageTs,
+                            cursorPersisted = true,
+                            messageCount = seen.size,
+                        )
                     }
-                    withContext(browserDispatcher) { persistCursor(cursor) }
-                    cursorPersisted = true
                 }
+                trackedMessageCount = cursor.values.sumOf { it.size }
             }
+            reportScanSucceeded(cursorPersisted)
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_SCAN_COMPLETED",
+                outcome = "SUCCEEDED",
+                conversationCount = scannedConversationCount,
+                messageCount = trackedMessageCount,
+                cursorPersisted = cursorPersisted,
+                durationMillis = elapsedMillis(startedAt),
+            )
+        } catch (error: CancellationException) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_SCAN_CANCELLED",
+                outcome = "CANCELLED",
+                durationMillis = elapsedMillis(startedAt),
+            )
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_SCAN_FAILED",
+                outcome = "FAILED",
+                reasonCode = error::class.simpleName ?: "SCAN_FAILED",
+                durationMillis = elapsedMillis(startedAt),
+                cursorPersisted = cursorPersisted,
+            )
+            throw error
         }
-        reportScanSucceeded(cursorPersisted)
     }
+
+    private fun emitDiagnostic(
+        traceId: String,
+        stage: String,
+        outcome: String,
+        conversationId: String? = null,
+        messageId: String? = null,
+        reasonCode: String? = null,
+        durationMillis: Long? = null,
+        conversationCount: Int? = null,
+        messageCount: Int? = null,
+        mentionCount: Int? = null,
+        threadReplyCount: Int? = null,
+        attachmentCount: Int? = null,
+        cursorPersisted: Boolean? = null,
+        operationName: String? = null,
+        hasHereMention: Boolean? = null,
+        expectedWorkspaceId: String? = null,
+        actualWorkspaceId: String? = null,
+        expectedConversationId: String? = null,
+        actualConversationId: String? = null,
+    ) {
+        runCatching {
+            diagnostics.record(
+                SlackDiagnosticEvent(
+                    occurredAt = Instant.now(),
+                    traceId = traceId,
+                    component = "SLACK_PLAYWRIGHT",
+                    stage = stage,
+                    outcome = outcome,
+                    sourceMode = if (config.mockFixturePath != null) "MOCK" else "LIVE",
+                    workspaceId = (
+                        config.workspaceId
+                            ?: if (config.mockFixturePath != null) extractMockWorkspaceId(config.workspaceUrl)
+                            else extractSlackWorkspaceId(config.workspaceUrl)
+                        )?.takeIf(::isValidWorkspaceId),
+                    conversationId = conversationId?.takeIf(::isValidConversationId),
+                    messageId = messageId?.takeIf(::isValidMessageId),
+                    reasonCode = reasonCode,
+                    durationMillis = durationMillis,
+                    conversationCount = conversationCount,
+                    messageCount = messageCount,
+                    mentionCount = mentionCount,
+                    threadReplyCount = threadReplyCount,
+                    attachmentCount = attachmentCount,
+                    cursorPersisted = cursorPersisted,
+                    operationName = operationName,
+                    hasHereMention = hasHereMention,
+                    expectedWorkspaceId = expectedWorkspaceId?.takeIf(::isValidWorkspaceId),
+                    actualWorkspaceId = actualWorkspaceId?.takeIf(::isValidWorkspaceId),
+                    expectedConversationId = expectedConversationId?.takeIf(::isValidConversationId),
+                    actualConversationId = actualConversationId?.takeIf(::isValidConversationId),
+                ),
+            )
+        }
+    }
+
+    private fun isValidWorkspaceId(value: String): Boolean =
+        if (config.mockFixturePath != null) MOCK_WORKSPACE_ID.matches(value)
+        else SLACK_WORKSPACE_ID.matches(value)
+
+    private fun isValidConversationId(value: String): Boolean =
+        if (config.mockFixturePath != null) MOCK_CONVERSATION_ID.matches(value)
+        else SLACK_CONVERSATION_ID.matches(value)
+
+    private fun isValidMessageId(value: String): Boolean = SLACK_MESSAGE_ID.matches(value)
+
+    private fun routeWorkspaceId(url: String): String? =
+        if (config.mockFixturePath != null) extractMockWorkspaceId(url)
+        else extractSlackWorkspaceId(url)
+
+    private fun routeConversationId(url: String): String? {
+        if (config.mockFixturePath != null) return extractMockConversationId(url)
+        val workspaceId = extractSlackWorkspaceId(url) ?: return null
+        return currentSlackConversationId(url, workspaceId)
+    }
+
+    private fun elapsedMillis(startedAtNanos: Long): Long =
+        ((System.nanoTime() - startedAtNanos).coerceAtLeast(0L)) / 1_000_000L
 
     private fun reportScanStarted() {
         runCatching { onScanStarted() }
@@ -1075,25 +1352,45 @@ class PlaywrightSlackMessageSource(
         observeSnapshots().collect { emit(mapper.map(it)) }
     }
 
-    private fun scanOnce(): SlackScanResult {
-        val activePage = ensureBrowser()
+    private fun scanOnce(traceId: String): SlackScanResult {
+        val scanStartedAt = System.nanoTime()
+        val activePage = ensureBrowser(traceId)
+        emitDiagnostic(traceId, "BROWSER_READY", "SUCCEEDED")
         val selectors = config.selectors
         config.mockFixturePath?.let { fixture ->
             require(Files.isRegularFile(fixture)) { "Configured Slack mock fixture does not exist: $fixture" }
             activePage.setContent(Files.readString(fixture))
+            emitDiagnostic(traceId, "MOCK_FIXTURE_LOADED", "SUCCEEDED")
         }
 
         val navigation = activePage.locator(selectors.conversationItems)
         val navigationCount = navigation.count()
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "CONVERSATION_CANDIDATES_DISCOVERED",
+            outcome = "SUCCEEDED",
+            conversationCount = navigationCount,
+        )
         if (navigationCount == 0) {
+            emitDiagnostic(traceId, "CONVERSATION_CANDIDATES_DISCOVERED", "FAILED", reasonCode = "NO_MATCHING_ROWS")
             throw IllegalStateException(
                 "No Slack conversation items matched the configured DOM selector. Confirm that Slack is signed in and re-check the selector profile.",
             )
         }
 
+        val candidateLimit = minOf(navigationCount, config.maxConversationsPerCycle)
+        if (navigationCount > candidateLimit) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_SCAN_LIMIT",
+                outcome = "PARTIAL",
+                conversationCount = navigationCount,
+                messageCount = candidateLimit,
+                reasonCode = "MAX_CONVERSATIONS_PER_CYCLE",
+            )
+        }
         val targets = buildList {
-            val limit = minOf(navigationCount, config.maxConversationsPerCycle)
-            for (index in 0 until limit) {
+            for (index in 0 until candidateLimit) {
                 val item = navigation.nth(index)
                 val href = item.getAttribute("href")?.takeIf(String::isNotBlank)
                 val id = item.getAttribute(selectors.conversationIdAttribute)
@@ -1104,13 +1401,34 @@ class PlaywrightSlackMessageSource(
                                 .takeIf(String::isNotBlank)
                         }.getOrNull()
                     }
-                    ?: continue
+                if (id == null) {
+                    emitDiagnostic(traceId, "CONVERSATION_CANDIDATE_SKIPPED", "SKIPPED", reasonCode = "MISSING_CONVERSATION_ID")
+                    continue
+                }
+                if (!isValidConversationId(id)) {
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "CONVERSATION_CANDIDATE_SKIPPED",
+                        outcome = "SKIPPED",
+                        reasonCode = "INVALID_CONVERSATION_ID",
+                    )
+                    continue
+                }
                 val kindText = item.getAttribute(selectors.conversationKindAttribute)
-                    ?.takeIf(String::isNotBlank) ?: continue
+                    ?.takeIf(String::isNotBlank)
+                if (kindText == null) {
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "CONVERSATION_CANDIDATE_SKIPPED",
+                        outcome = "SKIPPED",
+                        conversationId = id,
+                        reasonCode = "MISSING_CONVERSATION_KIND",
+                    )
+                    continue
+                }
                 val name = runCatching { item.innerText().trim() }.getOrDefault(id)
                 add(
                     SlackConversationTarget(
-                        navigationIndex = index,
                         id = id,
                         name = name,
                         kind = parseConversationKind(kindText),
@@ -1134,17 +1452,78 @@ class PlaywrightSlackMessageSource(
         }
 
         for (target in targets.distinctBy { it.id }) {
-            val item = findConversationItem(activePage, target, selectors)
+            val expectedRouteWorkspaceId = expectedWorkspaceId ?: expectedMockWorkspaceId
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_NAVIGATION",
+                outcome = "STARTED",
+                conversationId = target.id,
+                expectedWorkspaceId = expectedRouteWorkspaceId,
+                actualWorkspaceId = routeWorkspaceId(activePage.url()),
+                expectedConversationId = target.id,
+                actualConversationId = routeConversationId(activePage.url()),
+            )
+            val lookup = findConversationItem(activePage, target, selectors)
+            val item = lookup.item
+            if (lookup.reasonCode != null) {
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "CONVERSATION_CANDIDATE_SKIPPED",
+                    outcome = "SKIPPED",
+                    conversationId = target.id,
+                    reasonCode = lookup.reasonCode,
+                )
+            }
             val navigationSucceeded = when {
                 item == null -> false
                 config.mockFixturePath != null && target.hasHref -> true
                 config.mockFixturePath != null -> expectedMockWorkspaceId?.let {
-                    activateMockFixtureConversation(activePage, item, target, it)
+                    activateMockFixtureConversation(traceId, activePage, item, target, it)
                 } ?: false
                 expectedWorkspaceId == null -> false
-                else -> activateLiveConversation(activePage, item, target, expectedWorkspaceId)
+                else -> activateLiveConversation(traceId, activePage, item, target, expectedWorkspaceId)
             }
-            if (!navigationSucceeded) continue
+            val actualRouteWorkspaceId = routeWorkspaceId(activePage.url())
+            val actualRouteConversationId = routeConversationId(activePage.url())
+            val routeWorkspaceMismatch = expectedRouteWorkspaceId != null &&
+                actualRouteWorkspaceId != null &&
+                actualRouteWorkspaceId != expectedRouteWorkspaceId
+            val routeConversationMismatch = actualRouteConversationId != null &&
+                actualRouteConversationId != target.id
+            if (!navigationSucceeded) {
+                val readState = item?.let { conversationReadState(it, selectors) }
+                val reasonCode = lookup.reasonCode ?: when {
+                    item == null -> "NAVIGATION_ITEM_NOT_FOUND"
+                    readState == SlackConversationReadState.UNREAD -> "READ_STATE_UNREAD_OR_BADGE"
+                    readState == SlackConversationReadState.UNKNOWN -> "READ_STATE_UNKNOWN"
+                    !config.leaveUnseenMessagesUnreadPreferenceConfirmed -> "LEAVE_UNSEEN_PREFERENCE_UNCONFIRMED"
+                    routeWorkspaceMismatch -> "ROUTE_WORKSPACE_MISMATCH"
+                    routeConversationMismatch -> "ROUTE_CONVERSATION_MISMATCH"
+                    else -> "ROUTE_NOT_VERIFIED_OR_CLICK_FAILED"
+                }
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "CONVERSATION_NAVIGATION",
+                    outcome = "BLOCKED",
+                    conversationId = target.id,
+                    reasonCode = reasonCode,
+                    expectedWorkspaceId = expectedRouteWorkspaceId,
+                    actualWorkspaceId = actualRouteWorkspaceId,
+                    expectedConversationId = target.id,
+                    actualConversationId = actualRouteConversationId,
+                )
+                continue
+            }
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_NAVIGATION",
+                outcome = "SUCCEEDED",
+                conversationId = target.id,
+                expectedWorkspaceId = expectedRouteWorkspaceId,
+                actualWorkspaceId = actualRouteWorkspaceId,
+                expectedConversationId = target.id,
+                actualConversationId = actualRouteConversationId,
+            )
             visitedConversationIds += target.id
             activePage.setDefaultTimeout(config.navigationTimeoutMillis)
             val allContainers = activePage.locator(selectors.messageContainers)
@@ -1160,7 +1539,17 @@ class PlaywrightSlackMessageSource(
                 }
             }
             val count = containers.size
-            if (count == 0) continue
+            if (count == 0) {
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "CONVERSATION_MESSAGES_READ",
+                    outcome = "EMPTY",
+                    conversationId = target.id,
+                    messageCount = 0,
+                    reasonCode = "NO_MESSAGE_CONTAINERS",
+                )
+                continue
+            }
 
             val title = activePage.locator(selectors.conversationTitle)
             val conversationName = if (config.mockFixturePath != null) {
@@ -1174,15 +1563,40 @@ class PlaywrightSlackMessageSource(
             val startIndex = maxOf(0, count - config.maxMessagesPerConversation)
             for (index in startIndex until count) {
                 val message = containers[index]
-                val messageId = message.getAttribute(selectors.messageIdAttribute)?.takeIf(String::isNotBlank) ?: continue
+                val rawMessageId = message.getAttribute(selectors.messageIdAttribute)
+                val messageId = rawMessageId?.takeIf(::isValidMessageId)
+                if (messageId == null) {
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "MESSAGE_SKIPPED",
+                        outcome = "SKIPPED",
+                        conversationId = target.id,
+                        reasonCode = if (rawMessageId == null) "MISSING_MESSAGE_ID" else "INVALID_MESSAGE_ID",
+                    )
+                    continue
+                }
                 val text = innerText(message, selectors.messageText)
-                if (text.isBlank()) continue
+                if (text.isBlank()) {
+                    emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "EMPTY_MESSAGE_TEXT")
+                    continue
+                }
 
-                val senderId = attribute(message, selectors.senderIdSelector, selectors.senderIdAttribute)?.takeIf(String::isNotBlank) ?: continue
+                val senderId = attribute(message, selectors.senderIdSelector, selectors.senderIdAttribute)?.takeIf(String::isNotBlank)
+                if (senderId == null) {
+                    emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "MISSING_SENDER_ID")
+                    continue
+                }
                 val senderName = innerText(message, selectors.senderName).ifBlank { "Unknown sender" }
                 val timestampValue = attribute(message, selectors.timestampSelector, selectors.timestampAttribute)
-                    ?: continue
-                val sentAt = parseSlackTimestamp(timestampValue) ?: continue
+                if (timestampValue == null) {
+                    emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "MISSING_TIMESTAMP")
+                    continue
+                }
+                val sentAt = parseSlackTimestamp(timestampValue)
+                if (sentAt == null) {
+                    emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "INVALID_TIMESTAMP")
+                    continue
+                }
                 val rawPermalink = selectors.permalinkSelector?.let { href(message, it) }
                 val permalink = if (config.mockFixturePath != null) {
                     rawPermalink
@@ -1254,8 +1668,21 @@ class PlaywrightSlackMessageSource(
                     mentionedUserIds = mentionIds,
                     hasHereMention = HERE_MENTION.containsMatchIn(text),
                     attachments = attachments,
+                    traceId = traceId,
+                    sourceMode = if (config.mockFixturePath != null) "MOCK" else "LIVE",
                 )
                 collected += rootSnapshot
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "MESSAGE_PARSED",
+                    outcome = "SUCCEEDED",
+                    conversationId = target.id,
+                    messageId = messageId,
+                    mentionCount = mentionIds.size,
+                    threadReplyCount = renderedThreadMessages.size,
+                    attachmentCount = attachments.size,
+                    hasHereMention = rootSnapshot.hasHereMention,
+                )
 
                 // A thread reply is a message in its own right. Emit it with
                 // its own timestamp/ID so a new @mention in an old thread is
@@ -1299,6 +1726,14 @@ class PlaywrightSlackMessageSource(
         // Return the browser to the workspace landing view so the next poll
         // starts from the same navigation surface.
         if (config.mockFixturePath == null) activePage.navigate(config.workspaceUrl)
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "SCAN_DOM_PARSED",
+            outcome = "SUCCEEDED",
+            conversationCount = visitedConversationIds.size,
+            messageCount = collected.size,
+            durationMillis = elapsedMillis(scanStartedAt),
+        )
         return SlackScanResult(
             conversationIds = visitedConversationIds,
             messages = collected,
@@ -1347,31 +1782,62 @@ class PlaywrightSlackMessageSource(
         }
     }
 
-    private fun ensureBrowser(): Page {
+    private fun ensureBrowser(traceId: String? = null): Page {
         val existingPage = page
         if (existingPage != null && runCatching { !existingPage.isClosed }.getOrDefault(false)) {
+            traceId?.let { emitDiagnostic(it, "BROWSER_SESSION_REUSED", "SUCCEEDED") }
             return existingPage
         }
 
         // A persistent context can disappear when Chromium exits or the user
         // closes the browser window. Do not keep returning its stale Page;
         // release the dead Playwright connection and create a fresh session.
+        val recovering = existingPage != null || context != null || playwright != null
+        traceId?.let {
+            emitDiagnostic(
+                traceId = it,
+                stage = "BROWSER_SESSION_CREATE",
+                outcome = "STARTED",
+                reasonCode = if (recovering) "STALE_SESSION_RECOVERY" else "INITIAL_SESSION",
+            )
+        }
         closeBrowserSession()
 
         Files.createDirectories(config.profileDirectory)
         val pw = Playwright.create()
-        val options = com.microsoft.playwright.BrowserType.LaunchPersistentContextOptions()
-            .setHeadless(config.headless)
-            .setArgs(listOf("--start-maximized"))
-        val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
-        val activePage = browserContext.pages().firstOrNull() ?: browserContext.newPage()
-        activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
-        if (config.mockFixturePath == null) activePage.navigate(config.workspaceUrl)
+        try {
+            val options = com.microsoft.playwright.BrowserType.LaunchPersistentContextOptions()
+                .setHeadless(config.headless)
+                .setArgs(listOf("--start-maximized"))
+            val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
+            val activePage = browserContext.pages().firstOrNull() ?: browserContext.newPage()
+            activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
+            if (config.mockFixturePath == null) activePage.navigate(config.workspaceUrl)
 
-        playwright = pw
-        context = browserContext
-        page = activePage
-        return activePage
+            playwright = pw
+            context = browserContext
+            page = activePage
+            traceId?.let {
+                emitDiagnostic(
+                    traceId = it,
+                    stage = "BROWSER_SESSION_CREATE",
+                    outcome = "SUCCEEDED",
+                    reasonCode = if (recovering) "RECONNECTED" else "INITIALIZED",
+                )
+            }
+            return activePage
+        } catch (error: Exception) {
+            runCatching { pw.close() }
+            traceId?.let {
+                emitDiagnostic(
+                    traceId = it,
+                    stage = "BROWSER_SESSION_CREATE",
+                    outcome = "FAILED",
+                    reasonCode = error::class.simpleName ?: "BROWSER_CREATE_FAILED",
+                )
+            }
+            throw error
+        }
     }
 
     /**
@@ -1396,33 +1862,41 @@ class PlaywrightSlackMessageSource(
     }
 
     private data class SlackConversationTarget(
-        val navigationIndex: Int,
         val id: String,
         val name: String,
         val kind: ConversationKind,
         val hasHref: Boolean,
     )
 
+    private data class ConversationItemLookup(
+        val item: Locator?,
+        val reasonCode: String? = null,
+    )
+
     private fun findConversationItem(
         page: Page,
         target: SlackConversationTarget,
         selectors: SlackDomSelectors,
-    ): Locator? {
-        // Re-select by the stable conversation ID where possible, because Slack
-        // may recycle virtual-list nodes after a route change.
-        val navigation = page.locator(selectors.conversationItems)
+    ): ConversationItemLookup {
+        // Re-select by stable ID because Slack may recycle virtual-list nodes after
+        // route changes. Never fall back to an index when the stable match is absent
+        // or ambiguous: doing so could read a different conversation.
         val id = target.id
-        val index = target.navigationIndex
-        if (id.matches(Regex("^[A-Za-z0-9_-]{1,64}$"))) {
-            val byId = page.locator(
-                selectors.conversationItems + "[" + selectors.conversationIdAttribute + "='" + id + "']",
-            )
-            if (byId.count() > 0) return byId.first()
+        if (!isValidConversationId(id)) {
+            return ConversationItemLookup(null, "INVALID_CONVERSATION_ID")
         }
-        return if (index < navigation.count()) navigation.nth(index) else null
+        val byId = page.locator(
+            selectors.conversationItems + "[" + selectors.conversationIdAttribute + "='" + id + "']",
+        )
+        return when (byId.count()) {
+            0 -> ConversationItemLookup(null, "CONVERSATION_SELECTOR_NOT_FOUND")
+            1 -> ConversationItemLookup(byId.first())
+            else -> ConversationItemLookup(null, "AMBIGUOUS_CONVERSATION_SELECTOR")
+        }
     }
 
     private fun activateMockFixtureConversation(
+        traceId: String,
         page: Page,
         item: Locator,
         target: SlackConversationTarget,
@@ -1430,19 +1904,30 @@ class PlaywrightSlackMessageSource(
     ): Boolean {
         if (!mayNavigateToConversation(item, config.selectors)) return false
         if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return true
-        return runCatching {
+        return try {
             item.scrollIntoViewIfNeeded()
             item.click(Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis))
             val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000).toLong()
             while (System.nanoTime() < deadline) {
-                if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return@runCatching true
+                if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return true
                 page.waitForTimeout(50.0)
             }
+            emitDiagnostic(traceId, "CONVERSATION_NAVIGATION", "FAILED", target.id, reasonCode = "NAVIGATION_TIMEOUT")
             false
-        }.getOrDefault(false)
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_NAVIGATION",
+                outcome = "FAILED",
+                conversationId = target.id,
+                reasonCode = if (error::class.simpleName.orEmpty().contains("Timeout", ignoreCase = true)) "NAVIGATION_TIMEOUT" else "NAVIGATION_FAILED",
+            )
+            false
+        }
     }
 
     private fun activateLiveConversation(
+        traceId: String,
         page: Page,
         item: Locator,
         target: SlackConversationTarget,
@@ -1455,18 +1940,26 @@ class PlaywrightSlackMessageSource(
         if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) return true
         if (!mayNavigateToConversation(item, config.selectors)) return false
 
-        return runCatching {
+        return try {
             item.scrollIntoViewIfNeeded()
             item.click(Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis))
             val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000).toLong()
             while (System.nanoTime() < deadline) {
-                if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) {
-                    return@runCatching true
-                }
+                if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) return true
                 page.waitForTimeout(50.0)
             }
+            emitDiagnostic(traceId, "CONVERSATION_NAVIGATION", "FAILED", target.id, reasonCode = "NAVIGATION_TIMEOUT")
             false
-        }.getOrDefault(false)
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_NAVIGATION",
+                outcome = "FAILED",
+                conversationId = target.id,
+                reasonCode = if (error::class.simpleName.orEmpty().contains("Timeout", ignoreCase = true)) "NAVIGATION_TIMEOUT" else "NAVIGATION_FAILED",
+            )
+            false
+        }
     }
 
     private fun mayNavigateToConversation(item: Locator, selectors: SlackDomSelectors): Boolean =
@@ -1552,10 +2045,24 @@ class PlaywrightSlackMessageSource(
             // synthetic route in the fragment so workspace transitions are testable.
             uri.rawFragment?.substringBefore('?') ?: return null
         }
-        Regex("^/?client/(T[A-Z0-9]{6,30})(?:/.*)?$")
+        Regex("^/?client/(T[A-Z0-9-]{4,30})(?:/.*)?$")
             .matchEntire(route)
             ?.groupValues
             ?.get(1)
+    }.getOrNull()
+
+    private fun extractMockConversationId(url: String): String? = runCatching {
+        val uri = URI(url)
+        val route = if (uri.scheme == "https") {
+            if (uri.userInfo != null || (uri.port != -1 && uri.port != 443)) return null
+            uri.path.orEmpty()
+        } else {
+            uri.rawFragment?.substringBefore('?') ?: return null
+        }
+        Regex("^/?client/(T[A-Z0-9-]{4,30})/([CDG][A-Z0-9-]{4,30})(?:/.*)?$")
+            .matchEntire(route)
+            ?.groupValues
+            ?.get(2)
     }.getOrNull()
 
     private fun extractSlackWorkspaceId(url: String): String? = runCatching {
@@ -1650,7 +2157,13 @@ class PlaywrightSlackMessageSource(
                 val item = containers.nth(index)
                 val text = innerText(item, textSelector)
                 if (text.isBlank()) continue
-                val replyId = item.getAttribute(messageIdAttribute)
+                val rawReplyId = item.getAttribute(messageIdAttribute)
+                val replyId = rawReplyId?.takeIf(::isValidMessageId)
+                if (replyId == null) {
+                    // Skip invalid thread reply IDs to prevent text-like or overlong IDs
+                    // from entering production JSONL output
+                    continue
+                }
                 val rawPermalink = selectors.threadMessagePermalinkSelector?.let { href(item, it) }
                 add(
                     SlackThreadMessageSnapshot(
@@ -1714,7 +2227,11 @@ class PlaywrightSlackMessageSource(
 
     private companion object {
         val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
+        val SLACK_WORKSPACE_ID = Regex("^T[A-Z0-9]{6,30}$")
+        val MOCK_WORKSPACE_ID = Regex("^T[A-Z0-9-]{4,30}$")
         val SLACK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9]{4,30}$")
+        val MOCK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9-]{4,30}$")
+        val SLACK_MESSAGE_ID = Regex("^\\d{10}\\.\\d{6}$")
         val PROFILE_SCAN_LOCKS = ConcurrentHashMap<Path, Mutex>()
 
         fun sharedScanMutex(profileDirectory: Path): Mutex =

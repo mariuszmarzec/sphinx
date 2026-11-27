@@ -1,13 +1,17 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PlaywrightSlackThreadsViewDomReaderTest {
     @Test
@@ -229,6 +233,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             mentionTargetSelector = "[data-member-id]",
             mentionTargetAttribute = "data-member-id",
         )
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
                 workspaceName = "Sphinx Lab",
@@ -239,14 +244,35 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 selectors = selectors,
                 headless = true,
             ),
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
         )
 
         try {
-            assertNull(source.readThreadsViewNow())
+            assertNull(source.readThreadsViewNow("threads-read-trace"))
             assertEquals(
                 SlackThreadsNavigationStatus.UNAVAILABLE,
-                source.navigateToThreadsViewNow().status,
+                source.navigateToThreadsViewNow("threads-navigation-trace").status,
                 "Explicit navigation must not create a browser profile or launch a new session",
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.traceId == "threads-read-trace" &&
+                        it.component == "SLACK_PLAYWRIGHT" &&
+                        it.operationName == "sphinx_threads_view" &&
+                        it.stage == "THREADS_VIEW_READ_COMPLETED" &&
+                        it.outcome == "EMPTY"
+                },
+                "A passive Threads read emits a source event with the connector trace ID",
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.traceId == "threads-navigation-trace" &&
+                        it.component == "SLACK_PLAYWRIGHT" &&
+                        it.operationName == "sphinx_navigate_threads_view" &&
+                        it.stage == "THREADS_NAVIGATION_COMPLETED" &&
+                        it.outcome == "UNAVAILABLE"
+                },
+                "Threads navigation emits a source event with the connector trace ID",
             )
             assertFalse(Files.exists(profileDirectory), "Passive reads/navigation must not create a browser profile")
         } finally {
@@ -302,6 +328,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             conversationReadValue = "read",
             conversationUnreadValue = "unread",
         )
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
                 workspaceName = "Sphinx Mock",
@@ -316,21 +343,111 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 leaveUnseenMessagesUnreadPreferenceConfirmed = true,
                 headless = true,
             ),
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
+        )
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Mock",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+            currentUserId = "U1234567",
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
         )
         var intakeCallbacks = 0
         try {
             source.refreshNow { intakeCallbacks++ }
             val cursorBeforeRead = Files.readString(cursorFile)
-            val snapshot = assertNotNull(source.readThreadsViewNow())
+            val snapshot = assertNotNull(connector.readGlobalThreadsViewNow())
+            val navigation = connector.navigateGlobalThreadsViewNow()
             val cursorAfterRead = Files.readString(cursorFile)
 
-            assertEquals(cursorBeforeRead, cursorAfterRead, "Passive Threads reads must not advance the watcher cursor")
+            assertEquals(cursorBeforeRead, cursorAfterRead, "Passive Threads reads/navigation must not advance the watcher cursor")
             assertEquals(1, intakeCallbacks, "Only the baseline watcher scan may invoke the callback")
+            assertEquals(SlackThreadsNavigationStatus.ALREADY_OPEN, navigation?.status)
             assertEquals(1, snapshot.entries.size)
             assertEquals("C1234567", snapshot.entries.single().conversationId)
             assertEquals("1794936841.942579", snapshot.entries.single().latestReply?.messageId)
             assertEquals("Latest reply", snapshot.entries.single().latestReply?.text)
             assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries.single().unreadState)
+
+            val connectorRead = diagnosticEvents.single {
+                it.component == "SLACK_CONNECTOR" && it.operationName == "sphinx_threads_view"
+            }
+            val sourceRead = diagnosticEvents.single {
+                it.component == "SLACK_PLAYWRIGHT" &&
+                    it.operationName == "sphinx_threads_view" &&
+                    it.stage == "THREADS_VIEW_READ_COMPLETED"
+            }
+            val connectorNavigation = diagnosticEvents.single {
+                it.component == "SLACK_CONNECTOR" && it.operationName == "sphinx_navigate_threads_view"
+            }
+            val sourceNavigation = diagnosticEvents.single {
+                it.component == "SLACK_PLAYWRIGHT" &&
+                    it.operationName == "sphinx_navigate_threads_view" &&
+                    it.stage == "THREADS_NAVIGATION_COMPLETED"
+            }
+            assertEquals(connectorRead.traceId, sourceRead.traceId, "Connector and Playwright read must share one trace")
+            assertEquals(
+                connectorNavigation.traceId,
+                sourceNavigation.traceId,
+                "Connector and Playwright navigation must share one trace",
+            )
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
+    fun `Threads source and connector record FAILED with the same trace when DOM capture throws`() = runBlocking {
+        val temporaryDirectory = Files.createTempDirectory("sphinx-threads-source-failure-test")
+        val fixture = temporaryDirectory.resolve("threads-failure.html")
+        Files.writeString(fixture, navigationFixtureHtml())
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val selectors = navigationTestSelectors().copy(
+            threads = SlackThreadsDomSelectors(viewContainer = "["),
+        )
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                workspaceId = "T1234567",
+                currentUserId = "U1234567",
+                profileDirectory = temporaryDirectory.resolve("profile"),
+                selectors = selectors,
+                mockFixturePath = fixture,
+                headless = true,
+            ),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Mock",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+            currentUserId = "U1234567",
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        try {
+            source.refreshNow { }
+            assertFailsWith<Exception> { connector.readGlobalThreadsViewNow() }
+            assertFailsWith<Exception> { connector.navigateGlobalThreadsViewNow() }
+
+            for (operation in listOf("sphinx_threads_view", "sphinx_navigate_threads_view")) {
+                val sourceFailure = events.single {
+                    it.component == "SLACK_PLAYWRIGHT" &&
+                        it.operationName == operation &&
+                        it.outcome == "FAILED"
+                }
+                val connectorFailure = events.single {
+                    it.component == "SLACK_CONNECTOR" &&
+                        it.operationName == operation &&
+                        it.outcome == "FAILED"
+                }
+                assertEquals(
+                    sourceFailure.traceId,
+                    connectorFailure.traceId,
+                    "Source and connector failure diagnostics must share the $operation trace",
+                )
+            }
         } finally {
             source.close()
         }

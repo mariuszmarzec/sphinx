@@ -3,6 +3,9 @@ package dev.mariusz.sphinx.connectors.slack
 import dev.mariusz.sphinx.application.CapabilityAwareMessagingConnector
 import dev.mariusz.sphinx.application.ConnectorHealthTracker
 import dev.mariusz.sphinx.application.OutboundAuditUnavailableException
+import dev.mariusz.sphinx.application.NoOpSlackDiagnosticLogger
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import dev.mariusz.sphinx.automation.AutomationDecision
 import dev.mariusz.sphinx.automation.AutomationService
 import dev.mariusz.sphinx.automation.AutomationTriggerContext
@@ -65,6 +68,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.UUID
 
 /**
  * Provider-neutral adapter over the Slack Playwright source.
@@ -93,6 +97,7 @@ class SlackMessagingConnector(
     private val outboundPolicy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
     private val outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
     private val outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
+    private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
 ) : CapabilityAwareMessagingConnector(
     descriptor = createDescriptor(
         workspaceName,
@@ -120,15 +125,70 @@ class SlackMessagingConnector(
      * Reads the currently open global Threads view without navigating or changing read state.
      * Returns null when Threads is not currently open or the DOM cannot be identified safely.
      */
-    suspend fun readGlobalThreadsViewNow(): SlackThreadsViewSnapshot? =
-        threadsViewReader?.readThreadsViewNow()
+    suspend fun readGlobalThreadsViewNow(): SlackThreadsViewSnapshot? {
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val snapshot = try {
+            threadsViewReader?.readThreadsViewNow(traceId)
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diagnosticRead(
+                traceId = traceId,
+                operation = "sphinx_threads_view",
+                outcome = "FAILED",
+                sourceMode = source.sourceMode,
+                reasonCode = error::class.simpleName ?: "SOURCE_ERROR",
+                durationMillis = elapsedMillis(startedAt),
+            )
+            throw error
+        }
+        diagnosticRead(
+            traceId = traceId,
+            operation = "sphinx_threads_view",
+            outcome = if (snapshot == null) "EMPTY" else "SUCCEEDED",
+            sourceMode = source.sourceMode,
+            reasonCode = if (snapshot == null) "THREADS_VIEW_NOT_OPEN_OR_UNAVAILABLE" else null,
+            conversationCount = snapshot?.entries?.size,
+            messageCount = snapshot?.entries?.sumOf { if (it.latestReply == null) 1 else 2 },
+            durationMillis = elapsedMillis(startedAt),
+        )
+        return snapshot
+    }
 
     /** True only when this source implements explicit sidebar navigation and post-click verification. */
     val supportsGlobalThreadsNavigation: Boolean get() = threadsNavigationReader != null
 
     /** Explicit navigation; never invoked implicitly by the passive read tool. */
-    suspend fun navigateGlobalThreadsViewNow(): SlackThreadsNavigationResult? =
-        threadsNavigationReader?.navigateToThreadsViewNow()
+    suspend fun navigateGlobalThreadsViewNow(): SlackThreadsNavigationResult? {
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val result = try {
+            threadsNavigationReader?.navigateToThreadsViewNow(traceId)
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diagnosticRead(
+                traceId = traceId,
+                operation = "sphinx_navigate_threads_view",
+                outcome = "FAILED",
+                sourceMode = source.sourceMode,
+                reasonCode = error::class.simpleName ?: "SOURCE_ERROR",
+                durationMillis = elapsedMillis(startedAt),
+            )
+            throw error
+        }
+        diagnosticRead(
+            traceId = traceId,
+            operation = "sphinx_navigate_threads_view",
+            outcome = result?.status?.name ?: "UNAVAILABLE",
+            sourceMode = source.sourceMode,
+            reasonCode = result?.status?.name ?: "NAVIGATION_NOT_SUPPORTED",
+            conversationCount = result?.candidateCount,
+            durationMillis = elapsedMillis(startedAt),
+        )
+        return result
+    }
 
     val providerReference: ProviderReference get() = provider
     val workspaceReference: WorkspaceReference get() = workspace
@@ -143,6 +203,8 @@ class SlackMessagingConnector(
     )
     private val cacheMutex = Mutex()
     private var cachedSnapshots: List<SlackMessageSnapshot>? = null
+    private var cachedSourceMode: String = "UNKNOWN"
+    private var cachedSourceTraceId: String? = null
     private var cacheRefreshedAt: Instant? = null
 
     init {
@@ -151,37 +213,43 @@ class SlackMessagingConnector(
     }
 
     override suspend fun readRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> {
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val operation = "sphinx_recent_messages"
         if (query.unreadOnly) {
-            return ConnectorResult.Failure(
-                ConnectorError.UnsupportedCapability(ConnectorCapability.READ_UNREAD_STATE),
-            )
+            diagnosticRead(traceId, operation, "UNSUPPORTED", reasonCode = "READ_UNREAD_STATE_UNSUPPORTED", durationMillis = elapsedMillis(startedAt))
+            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_UNREAD_STATE))
         }
-        if (query.workspace != workspace) return invalidQuery("WORKSPACE_MISMATCH")
+        if (query.workspace != workspace) {
+            diagnosticRead(traceId, operation, "DENIED", reasonCode = "WORKSPACE_MISMATCH")
+            return invalidQuery("WORKSPACE_MISMATCH")
+        }
         val requestedOperator = query.operatorUser
         if (requestedOperator != null &&
             (requestedOperator.workspace != workspace || requestedOperator.id != operator.id)
         ) {
+            diagnosticRead(traceId, operation, "DENIED", reasonCode = "OPERATOR_MISMATCH")
             return invalidQuery("OPERATOR_MISMATCH")
         }
         if (query.providerFilter != null && query.providerFilter != provider.id) {
+            diagnosticRead(traceId, operation, "EMPTY", reasonCode = "PROVIDER_FILTER_MISMATCH", durationMillis = elapsedMillis(startedAt))
             return ConnectorResult.Success(MessagePage(messages = emptyList()))
         }
 
-        val loaded = loadSnapshots(query.refresh)
-            ?: return unavailableReadResult()
+        val loaded = loadSnapshots(query.refresh, traceId)
+        if (loaded == null) {
+            diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
+            return unavailableReadResult()
+        }
         val relevant = loaded.snapshots.mapNotNull { snapshot ->
             val reason = intakePolicy.classifyForPersonalRead(snapshot) ?: return@mapNotNull null
             if (query.since != null && snapshot.sentAt.isBefore(query.since)) return@mapNotNull null
             val conversationIdFilter = query.conversationIdFilter
-            if (conversationIdFilter != null &&
-                snapshot.conversationId != conversationIdFilter.value
-            ) return@mapNotNull null
-            if (query.conversationKindFilter != null &&
-                snapshot.conversationKind != query.conversationKindFilter
-            ) return@mapNotNull null
+            if (conversationIdFilter != null && snapshot.conversationId != conversationIdFilter.value) return@mapNotNull null
+            if (query.conversationKindFilter != null && snapshot.conversationKind != query.conversationKindFilter) return@mapNotNull null
             toNormalizedMessage(snapshot, reason.name)
         }.distinctBy { it.reference }
-        return page(
+        val result = page(
             messages = relevant,
             limit = query.page.limit,
             cursor = query.page.cursor,
@@ -189,26 +257,48 @@ class SlackMessagingConnector(
             scope = recentCursorScope(query),
             freshness = loaded.freshness,
         )
+        diagnosticRead(
+            traceId = traceId,
+            operation = operation,
+            outcome = "SUCCEEDED",
+            sourceMode = loaded.sourceMode,
+            sourceTraceId = loaded.sourceTraceId,
+            reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
+            conversationCount = relevant.map { it.reference.conversation.id.value }.distinct().size,
+            messageCount = relevant.size,
+            durationMillis = elapsedMillis(startedAt),
+        )
+        return result
     }
 
     override suspend fun readConversationHistory(query: ConversationHistoryQuery): ConnectorResult<MessagePage> {
-        if (query.conversation.workspace != workspace) return invalidQuery("WORKSPACE_MISMATCH")
-        if (query.includeThreadContext && !threadContextSupported) {
-            return ConnectorResult.Failure(
-                ConnectorError.UnsupportedCapability(ConnectorCapability.READ_THREADS),
-            )
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val operation = "sphinx_conversation_history"
+        if (query.conversation.workspace != workspace) {
+            diagnosticRead(traceId, operation, "DENIED", reasonCode = "WORKSPACE_MISMATCH")
+            return invalidQuery("WORKSPACE_MISMATCH")
         }
-        if (query.conversation.workspace.provider.id != provider.id) return invalidQuery("PROVIDER_MISMATCH")
+        if (query.includeThreadContext && !threadContextSupported) {
+            diagnosticRead(traceId, operation, "UNSUPPORTED", reasonCode = "THREAD_CONTEXT_UNSUPPORTED")
+            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_THREADS))
+        }
+        if (query.conversation.workspace.provider.id != provider.id) {
+            diagnosticRead(traceId, operation, "DENIED", reasonCode = "PROVIDER_MISMATCH")
+            return invalidQuery("PROVIDER_MISMATCH")
+        }
 
-        val loaded = loadSnapshots(query.refresh)
-            ?: return unavailableReadResult()
+        val loaded = loadSnapshots(query.refresh, traceId)
+        if (loaded == null) {
+            diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
+            return unavailableReadResult()
+        }
         val history = loaded.snapshots.asSequence()
             .filter { it.conversationId == query.conversation.id.value }
             .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name, query.includeThreadContext) }
             .distinctBy { it.reference }
             .toList()
-
-        return page(
+        val result = page(
             messages = history,
             limit = query.page.limit,
             cursor = query.page.cursor,
@@ -216,19 +306,53 @@ class SlackMessagingConnector(
             scope = "history|${query.conversation.id.value}|threads=${query.includeThreadContext}",
             freshness = loaded.freshness,
         )
+        diagnosticRead(
+            traceId = traceId,
+            operation = operation,
+            outcome = "SUCCEEDED",
+            sourceMode = loaded.sourceMode,
+            sourceTraceId = loaded.sourceTraceId,
+            reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
+            conversationCount = if (history.isEmpty()) 0 else 1,
+            messageCount = history.size,
+            durationMillis = elapsedMillis(startedAt),
+        )
+        return result
     }
 
     override suspend fun resolve(query: DestinationQuery): ConnectorResult<DestinationResolution> {
-        if (query.workspace != workspace) return invalidQuery("WORKSPACE_MISMATCH")
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val operation = "sphinx_resolve_destination"
+        if (query.workspace != workspace) {
+            diagnosticRead(traceId, operation, "DENIED", reasonCode = "WORKSPACE_MISMATCH")
+            return invalidQuery("WORKSPACE_MISMATCH")
+        }
         val term = query.searchTerm.trim()
-        if (term.isEmpty()) return invalidQuery("EMPTY_SEARCH_TERM")
-        val loaded = loadSnapshots(query.refresh)
-            ?: return unavailableReadResult()
+        if (term.isEmpty()) {
+            diagnosticRead(traceId, operation, "DENIED", reasonCode = "EMPTY_SEARCH_TERM")
+            return invalidQuery("EMPTY_SEARCH_TERM")
+        }
+        val loaded = loadSnapshots(query.refresh, traceId)
+            ?: run {
+                diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
+                return unavailableReadResult()
+            }
 
         val candidates = when (query.kind) {
             DestinationKind.USER -> resolveUsers(loaded.snapshots, term)
             DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
         }
+        diagnosticRead(
+            traceId = traceId,
+            operation = operation,
+            outcome = "SUCCEEDED",
+            sourceMode = loaded.sourceMode,
+            sourceTraceId = loaded.sourceTraceId,
+            reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
+            conversationCount = candidates.size,
+            durationMillis = elapsedMillis(startedAt),
+        )
         return ConnectorResult.Success(DestinationResolution(candidates.take(query.limit)))
     }
 
@@ -540,14 +664,52 @@ class SlackMessagingConnector(
         }
     }
 
-    private suspend fun loadSnapshots(refresh: Boolean): SnapshotRead? {
+
+    private fun diagnosticRead(
+        traceId: String,
+        operation: String,
+        outcome: String,
+        sourceMode: String? = null,
+        sourceTraceId: String? = null,
+        reasonCode: String? = null,
+        conversationCount: Int? = null,
+        messageCount: Int? = null,
+        durationMillis: Long? = null,
+    ) {
+        runCatching {
+            diagnostics.record(
+                SlackDiagnosticEvent(
+                    occurredAt = clock.instant(),
+                    traceId = traceId,
+                    component = "SLACK_CONNECTOR",
+                    operationName = operation,
+                    sourceTraceId = sourceTraceId,
+                    stage = "MCP_OPERATION",
+                    outcome = outcome,
+                    sourceMode = sourceMode,
+                    workspaceId = workspace.id.value,
+                    reasonCode = reasonCode,
+                    durationMillis = durationMillis,
+                    conversationCount = conversationCount,
+                    messageCount = messageCount,
+                ),
+            )
+        }
+    }
+
+    private fun elapsedMillis(startedAtNanos: Long): Long =
+        ((System.nanoTime() - startedAtNanos).coerceAtLeast(0L)) / 1_000_000L
+
+    private suspend fun loadSnapshots(refresh: Boolean, traceId: String): SnapshotRead? {
         return try {
             cacheMutex.withLock {
                 if (refresh) {
-                    val scanned = source.readSnapshotsNow()
+                    val scanned = source.readSnapshotsNow(traceId)
                     cachedSnapshots = scanned.distinctBy {
                         "${it.conversationId}\u0000${it.messageTs}"
                     }
+                    cachedSourceMode = scanned.firstOrNull()?.sourceMode ?: source.sourceMode
+                    cachedSourceTraceId = scanned.firstOrNull()?.traceId ?: traceId
                     cacheRefreshedAt = clock.instant()
                 }
                 val snapshots = cachedSnapshots ?: return@withLock null
@@ -559,6 +721,8 @@ class SlackMessagingConnector(
                     health?.state?.name in setOf("DEGRADED", "STOPPED", "NOT_CONFIGURED")
                 SnapshotRead(
                     snapshots = snapshots,
+                    sourceMode = cachedSourceMode,
+                    sourceTraceId = cachedSourceTraceId,
                     freshness = MessageReadFreshness(
                         sourceState = health?.state?.name ?: "CONNECTED",
                         lastSuccessfulScanAt = lastSuccess,
@@ -808,6 +972,8 @@ class SlackMessagingConnector(
 
     private data class SnapshotRead(
         val snapshots: List<SlackMessageSnapshot>,
+        val sourceMode: String,
+        val sourceTraceId: String?,
         val freshness: MessageReadFreshness,
     )
 

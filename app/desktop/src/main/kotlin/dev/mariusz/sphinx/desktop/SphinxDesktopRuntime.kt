@@ -17,6 +17,7 @@ import dev.mariusz.sphinx.connectors.slack.SlackBrowserConfigLoader
 import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
+import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
 import dev.mariusz.sphinx.infrastructure.manul.ManulPromptAdapter
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteAutomationGuardrailStore
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
@@ -141,6 +142,14 @@ class SphinxDesktopRuntime private constructor(
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val configFile = appDirectory.resolve("sphinx.json")
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
+            val diagnostics = JsonlSlackDiagnosticLogger(
+                logFile = appDirectory.resolve("logs/slack-diagnostics.jsonl"),
+                onWriteFailure = { error ->
+                    System.err.println(
+                        "Sphinx Slack diagnostic logging unavailable (${error::class.simpleName ?: "IO_ERROR"}); application flow continues.",
+                    )
+                },
+            )
             val healthTracker = ConnectorHealthTracker()
 
             if (!Files.isRegularFile(configFile)) {
@@ -206,6 +215,7 @@ class SphinxDesktopRuntime private constructor(
                     },
                     onScanStarted = { healthTracker.scanStarted() },
                     onScanSucceeded = { cursorPersisted -> healthTracker.scanSucceeded(cursorPersisted) },
+                    diagnostics = diagnostics,
                 )
                 val allowlistConfigResult = runCatching { loadOutboundAllowlist(root) }
                 val allowlistConfig = allowlistConfigResult.getOrElse { OutboundAllowlistConfig.missing() }
@@ -254,6 +264,7 @@ class SphinxDesktopRuntime private constructor(
                         outboundPolicy = outboundPolicy,
                         outboundAuditRecorder = outboundAuditStore,
                         outboundDenialNotifier = outboundAuditStore,
+                        diagnostics = diagnostics,
                     )
                 slackConnectorRef.set(slackConnector)
                 val manualSendConfirmationService = ManualSendConfirmationService(sender = slackConnector)
@@ -275,6 +286,7 @@ class SphinxDesktopRuntime private constructor(
                     },
                     workspaceReference = workspaceReference,
                     scope = scope,
+                    diagnostics = diagnostics,
                 )
                 SphinxDesktopRuntime(
                     repository = repository,

@@ -3,6 +3,8 @@ package dev.mariusz.sphinx.connectors.slack
 import dev.mariusz.sphinx.application.InboxRepository
 import dev.mariusz.sphinx.application.IntakeEventLogger
 import dev.mariusz.sphinx.application.IntakeLogRecord
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import dev.mariusz.sphinx.application.SlackEventTaskProcessor
 import dev.mariusz.sphinx.application.SlackIntakeOutcome
 import dev.mariusz.sphinx.application.SlackIntakeResult
@@ -78,7 +80,7 @@ class SlackIntakeServiceTest {
         assertEquals("https://app.slack.com/client/T-TEST", payload["workspace"]?.jsonObject?.get("url")?.jsonPrimitive?.content)
         assertEquals("U-SENDER", payload["message"]?.jsonObject?.get("sender")?.jsonObject?.get("userId")?.jsonPrimitive?.content)
         assertEquals("Please review this change", payload["message"]?.jsonObject?.get("text")?.jsonPrimitive?.content)
-        assertEquals("C-TEST", payload["conversation"]?.jsonObject?.get("id")?.jsonPrimitive?.content)
+        assertEquals("C024BE91L", payload["conversation"]?.jsonObject?.get("id")?.jsonPrimitive?.content)
         assertFalse(payload["automation"]?.jsonObject?.get("automaticRepliesEnabled")?.jsonPrimitive?.content?.toBoolean() ?: true)
         assertFalse(payload["automation"]?.jsonObject?.get("automaticMessagesEnabled")?.jsonPrimitive?.content?.toBoolean() ?: true)
         assertTrue(payload["message"]?.jsonObject?.get("threadMessages").toString().contains("Thread context"))
@@ -280,6 +282,87 @@ class SlackIntakeServiceTest {
         assertEquals(0, sendCount)
     }
 
+    @Test
+    fun `Inbox persistence exceptions are diagnosed before being rethrown`() = runBlocking {
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
+        var processorCalled = false
+        val repository = object : InboxRepository {
+            override suspend fun addIncomingMessage(message: IncomingMessage): Boolean {
+                throw IllegalStateException("database unavailable")
+            }
+
+            override suspend fun getInboxItems(): List<InboxItem> = emptyList()
+            override suspend fun updateStatus(id: InboxItemId, status: InboxStatus) = Unit
+            override suspend fun saveSuggestedReply(id: InboxItemId, reply: String?) = Unit
+        }
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = repository,
+            taskProcessor = SlackEventTaskProcessor {
+                processorCalled = true
+                SlackIntakeResult(SlackIntakeOutcome.TASK_CREATED)
+            },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
+        )
+
+        var persistenceFailed = false
+        try {
+            service.process(snapshot())
+        } catch (_: IllegalStateException) {
+            persistenceFailed = true
+        }
+        assertTrue(persistenceFailed)
+        assertFalse(processorCalled)
+        assertTrue(
+            diagnosticEvents.any {
+                it.stage == "INBOX_PERSISTENCE" &&
+                    it.outcome == "FAILED" &&
+                    it.reasonCode == "INBOX_PERSISTENCE_FAILED"
+            },
+        )
+    }
+
+    @Test
+    fun `final intake result log failure is visible in diagnostics`() = runBlocking {
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
+        var appendCount = 0
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(SlackIntakeOutcome.TASK_CREATED, rootTaskId = 7)
+            },
+            eventLogger = IntakeEventLogger {
+                appendCount++
+                if (appendCount == 2) throw IllegalStateException("result log unavailable")
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
+        )
+
+        val result = service.process(snapshot())
+
+        assertEquals(SlackIntakeOutcome.TASK_CREATED, result?.outcome)
+        assertTrue(result?.reason.orEmpty().contains("Result log write failed"))
+        assertTrue(
+            diagnosticEvents.any {
+                it.stage == "INTAKE_RESULT_LOG" &&
+                    it.outcome == "FAILED" &&
+                    it.reasonCode == "RESULT_LOG_WRITE_FAILED"
+            },
+        )
+        assertTrue(
+            diagnosticEvents.any {
+                it.stage == "INTAKE_COMPLETED" &&
+                    it.reasonCode == "RESULT_LOG_WRITE_FAILED"
+            },
+        )
+    }
+
     private fun enabledAutomation(vararg enabled: AutomationType): AutomationService =
         object : AutomationService {
             private val enabledTypes = enabled.toSet()
@@ -300,25 +383,206 @@ class SlackIntakeServiceTest {
             override fun isEnabled(type: AutomationType): Boolean = type in enabledTypes
         }
 
+    @Test
+    fun `diagnostic sanitizes malformed conversation ID`() = runBlocking {
+        val diagnostics = object : SlackDiagnosticLogger {
+            val events = mutableListOf<SlackDiagnosticEvent>()
+            override fun record(event: SlackDiagnosticEvent) {
+                events += event
+            }
+        }
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { SlackIntakeResult(SlackIntakeOutcome.IGNORED) },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = diagnostics,
+        )
+
+        service.process(
+            snapshot(
+                conversationId = "invalid-conversation-id",
+                messageTs = "1712345678.000100",
+            ),
+        )
+
+        assertTrue(
+            diagnostics.events.any { it.reasonCode == "INVALID_CONVERSATION_ID" && it.conversationId == null },
+            "Expected INVALID_CONVERSATION_ID reason code with null conversationId",
+        )
+        assertTrue(
+            diagnostics.events.all { it.messageId != null || it.reasonCode != "INVALID_MESSAGE_ID" },
+            "Message ID should be preserved when only conversationId is invalid",
+        )
+    }
+
+    @Test
+    fun `diagnostic sanitizes malformed message ID`() = runBlocking {
+        val diagnostics = object : SlackDiagnosticLogger {
+            val events = mutableListOf<SlackDiagnosticEvent>()
+            override fun record(event: SlackDiagnosticEvent) {
+                events += event
+            }
+        }
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { SlackIntakeResult(SlackIntakeOutcome.IGNORED) },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = diagnostics,
+        )
+
+        service.process(
+            snapshot(
+                conversationId = "C024BE91L",
+                messageTs = "invalid-message-id",
+            ),
+        )
+
+        assertTrue(
+            diagnostics.events.any { it.reasonCode == "INVALID_MESSAGE_ID" && it.messageId == null },
+            "Expected INVALID_MESSAGE_ID reason code with null messageId",
+        )
+        assertTrue(
+            diagnostics.events.all { it.conversationId != null || it.reasonCode != "INVALID_CONVERSATION_ID" },
+            "Conversation ID should be preserved when only messageId is invalid",
+        )
+    }
+
+    @Test
+    fun `diagnostic sanitizes both malformed conversation and message IDs`() = runBlocking {
+        val diagnostics = object : SlackDiagnosticLogger {
+            val events = mutableListOf<SlackDiagnosticEvent>()
+            override fun record(event: SlackDiagnosticEvent) {
+                events += event
+            }
+        }
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { SlackIntakeResult(SlackIntakeOutcome.IGNORED) },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = diagnostics,
+        )
+
+        service.process(
+            snapshot(
+                conversationId = "invalid-conversation-id",
+                messageTs = "invalid-message-id",
+            ),
+        )
+
+        // When both are invalid, first check wins (conversationId)
+        assertTrue(
+            diagnostics.events.any { it.reasonCode == "INVALID_CONVERSATION_ID" && it.conversationId == null },
+            "Expected INVALID_CONVERSATION_ID reason code with null conversationId",
+        )
+        // messageId should be null (sanitized) but reasonCode is INVALID_CONVERSATION_ID
+        assertTrue(
+            diagnostics.events.any { it.messageId == null && it.reasonCode == "INVALID_CONVERSATION_ID" },
+            "messageId should be null when both IDs invalid",
+        )
+    }
+
+    @Test
+    fun `diagnostic sanitizes overlong message ID`() = runBlocking {
+        val diagnostics = object : SlackDiagnosticLogger {
+            val events = mutableListOf<SlackDiagnosticEvent>()
+            override fun record(event: SlackDiagnosticEvent) {
+                events += event
+            }
+        }
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { SlackIntakeResult(SlackIntakeOutcome.IGNORED) },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = diagnostics,
+        )
+
+        val overlongMessageTs = "1712345678." + "0".repeat(64) // exceeds 6-digit microseconds bound
+        service.process(
+            snapshot(
+                conversationId = "C024BE91L",
+                messageTs = overlongMessageTs,
+            ),
+        )
+
+        assertTrue(
+            diagnostics.events.any { it.reasonCode == "INVALID_MESSAGE_ID" && it.messageId == null },
+            "Expected INVALID_MESSAGE_ID reason code with null messageId for overlong messageTs",
+        )
+        assertTrue(
+            diagnostics.events.all { it.conversationId != null || it.reasonCode != "INVALID_CONVERSATION_ID" },
+            "Conversation ID should be preserved when only messageId is invalid",
+        )
+    }
+
+    @Test
+    fun `diagnostic sanitizes overlong conversation ID`() = runBlocking {
+        val diagnostics = object : SlackDiagnosticLogger {
+            val events = mutableListOf<SlackDiagnosticEvent>()
+            override fun record(event: SlackDiagnosticEvent) {
+                events += event
+            }
+        }
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { SlackIntakeResult(SlackIntakeOutcome.IGNORED) },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = diagnostics,
+        )
+
+        val overlongConversationId = "C" + "A".repeat(64) // exceeds 30-char alphanumeric bound
+        service.process(
+            snapshot(
+                conversationId = overlongConversationId,
+                messageTs = "1712345678.000100",
+            ),
+        )
+
+        assertTrue(
+            diagnostics.events.any { it.reasonCode == "INVALID_CONVERSATION_ID" && it.conversationId == null },
+            "Expected INVALID_CONVERSATION_ID reason code with null conversationId for overlong conversationId",
+        )
+        assertTrue(
+            diagnostics.events.all { it.messageId != null || it.reasonCode != "INVALID_MESSAGE_ID" },
+            "Message ID should be preserved when only conversationId is invalid",
+        )
+    }
+
     private fun snapshot(
         hasHereMention: Boolean = false,
         mentionedUserIds: Set<String> = setOf("U-CURRENT"),
         conversationKind: ConversationKind = ConversationKind.PUBLIC_CHANNEL,
         threadRootTs: String? = "1712345600.000100",
+        conversationId: String = "C024BE91L",
+        messageTs: String = "1712345678.000100",
     ) = SlackMessageSnapshot(
         workspaceName = "Sphinx Lab",
         workspaceUrl = "https://app.slack.com/client/T-TEST",
-        conversationId = "C-TEST",
+        conversationId = conversationId,
         conversationName = "project-x",
         conversationKind = conversationKind,
-        messageTs = "1712345678.000100",
+        messageTs = messageTs,
         senderId = "U-SENDER",
         senderDisplayName = "Alex",
         senderUsername = "alex",
         text = "Please review this change",
         sentAt = Instant.parse("2026-04-05T12:34:38Z"),
         collectedAt = Instant.parse("2026-04-05T12:34:40Z"),
-        permalink = "https://app.slack.com/client/T-TEST/C-TEST/p1712345678000100",
+        permalink = "https://app.slack.com/client/T-TEST/C024BE91L/p1712345678000100",
         threadRootTs = threadRootTs,
         threadContextText = "Thread context",
         threadMessages = listOf(
@@ -328,7 +592,7 @@ class SlackIntakeServiceTest {
                 senderName = "Sam",
                 sentAt = "2026-04-05T12:33:20Z",
                 text = "Thread context",
-                permalink = "https://app.slack.com/client/T-TEST/C-TEST/p1712345600000100",
+                permalink = "https://app.slack.com/client/T-TEST/C024BE91L/p1712345600000100",
             ),
         ),
         mentionedUserIds = mentionedUserIds,

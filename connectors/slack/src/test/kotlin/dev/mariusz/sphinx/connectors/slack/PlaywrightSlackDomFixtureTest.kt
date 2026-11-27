@@ -1,6 +1,9 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import dev.mariusz.sphinx.application.NoOpSlackDiagnosticLogger
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -17,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class PlaywrightSlackDomFixtureTest {
@@ -76,11 +80,14 @@ class PlaywrightSlackDomFixtureTest {
         )
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-session-reconnect-test")
         val scanResults = mutableListOf<Boolean>()
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
+        val diagnosticLogger = SlackDiagnosticLogger { diagnosticEvents += it }
         val firstScanMessages = mutableListOf<SlackMessageSnapshot>()
         val afterReconnectMessages = mutableListOf<SlackMessageSnapshot>()
         val source = PlaywrightSlackMessageSource(
             config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
             onScanSucceeded = { cursorPersisted -> scanResults += cursorPersisted },
+            diagnostics = diagnosticLogger,
         )
 
         try {
@@ -98,6 +105,14 @@ class PlaywrightSlackDomFixtureTest {
         assertTrue(
             afterReconnectMessages.isEmpty(),
             "Reopening the persistent browser profile must not replay messages already covered by the cursor",
+        )
+        assertTrue(
+            diagnosticEvents.any {
+                it.stage == "BROWSER_SESSION_CREATE" &&
+                    it.outcome == "SUCCEEDED" &&
+                    it.reasonCode == "RECONNECTED"
+            },
+            "A browser context recovery must be explicit in the diagnostic trace",
         )
     }
 
@@ -129,7 +144,7 @@ class PlaywrightSlackDomFixtureTest {
                 assertEquals("U-ALICE", message.locator(selectors.senderIdSelector).getAttribute(selectors.senderIdAttribute))
                 assertTrue(message.locator(selectors.messageText).innerText().contains("@here"))
                 assertEquals(
-                    setOf("U-MARIUSZ"),
+                    setOf("U-MARIUSZ", "U-BOB"),
                     buildSet {
                         val mentions = message.locator(selectors.mentionTargetSelector!!)
                         repeat(mentions.count()) {
@@ -191,7 +206,10 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals("U-ALICE", channel.senderId)
         assertEquals("F-MOCK-RELEASE-PLAN", channel.attachments.single().id)
         assertTrue(channel.text.contains("@here"))
-        assertEquals(setOf("U-MARIUSZ"), channel.mentionedUserIds)
+        assertEquals(setOf("U-MARIUSZ", "U-BOB"), channel.mentionedUserIds)
+        assertTrue(SlackMessageMapper("U-MARIUSZ").map(channel).mentionedCurrentUser)
+        assertTrue(SlackMessageMapper("U-BOB").map(channel).mentionedCurrentUser)
+        assertFalse(SlackMessageMapper("U-CHRIS").map(channel).mentionedCurrentUser)
         assertEquals(2, channel.threadMessages.size)
         assertEquals("U-BOB", channel.threadMessages.first().senderId)
         assertEquals("release-plan.pdf", channel.attachments.single().name)
@@ -501,7 +519,22 @@ class PlaywrightSlackDomFixtureTest {
                 page.locator("[data-sphinx='burst']").click()
                 assertEquals(3, page.locator("[data-sphinx='message'][data-request-id^='burst-']").count())
 
+                page.locator("[data-sphinx='mark-unread']").click()
+                assertEquals(
+                    "true",
+                    page.locator("[data-sphinx='conversation'][data-channel-id='C-MOCK-CHANNEL']").getAttribute("data-unread"),
+                )
                 page.locator("[data-sphinx='reset']").click()
+                assertEquals(
+                    setOf("false"),
+                    buildSet {
+                        val links = page.locator("[data-sphinx='conversation']")
+                        repeat(links.count()) {
+                            add(requireNotNull(links.nth(it).getAttribute("data-unread")))
+                        }
+                    },
+                    "Reset must restore a deterministic READ baseline for every mock conversation",
+                )
                 assertEquals(initialCount, page.locator(messageSelector).count())
                 assertEquals(0, page.locator("[data-sphinx='message'][data-request-id]").count())
                 assertEquals(0, page.locator("[data-sphinx='message'][data-page='older']").count())
@@ -532,7 +565,11 @@ class PlaywrightSlackDomFixtureTest {
             selectors = selectors,
             navigationTimeoutMillis = 500.0,
         )
-        val source = PlaywrightSlackMessageSource(config)
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = config,
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
 
         val snapshots = try {
             source.readSnapshotsNow()
@@ -555,6 +592,30 @@ class PlaywrightSlackDomFixtureTest {
         assertFalse(
             snapshots.any { it.conversationId == "DMISMATCH" },
             "A click that lands on a different conversation in the same workspace must not be read",
+        )
+        assertTrue(
+            events.any {
+                it.stage == "CONVERSATION_NAVIGATION" &&
+                    it.outcome == "BLOCKED" &&
+                    it.reasonCode == "ROUTE_WORKSPACE_MISMATCH" &&
+                    it.expectedWorkspaceId == "TMOCK123" &&
+                    it.actualWorkspaceId == "TOTHER999" &&
+                    it.expectedConversationId == "DOTHER99" &&
+                    it.actualConversationId == "DOTHER99"
+            },
+            "Wrong-workspace route must expose validated expected/actual identities only",
+        )
+        assertTrue(
+            events.any {
+                it.stage == "CONVERSATION_NAVIGATION" &&
+                    it.outcome == "BLOCKED" &&
+                    it.reasonCode == "ROUTE_CONVERSATION_MISMATCH" &&
+                    it.expectedWorkspaceId == "TMOCK123" &&
+                    it.actualWorkspaceId == "TMOCK123" &&
+                    it.expectedConversationId == "DMISMATCH" &&
+                    it.actualConversationId == "DWRONG99"
+            },
+            "Wrong same-workspace route must be observable without recording its URL",
         )
         assertFalse(Files.exists(config.cursorFile), "Read-only navigation must not advance the watcher cursor")
     }
@@ -600,6 +661,335 @@ class PlaywrightSlackDomFixtureTest {
 
         assertTrue(snapshots.isEmpty(), "Navigation must remain disabled without explicit preference confirmation")
         assertFalse(Files.exists(config.cursorFile), "A passive MCP read must not advance the watcher cursor")
+    }
+
+    @Test
+    fun `mock Playwright scan emits one privacy-safe correlated diagnostic trace`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-diagnostic-trace-test")
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertTrue(snapshots.isNotEmpty())
+        assertEquals(setOf("MOCK"), snapshots.map { it.sourceMode }.toSet())
+        val traceIds = snapshots.mapNotNull { it.traceId }.toSet()
+        assertEquals(1, traceIds.size, "All messages from one scan share one trace id")
+        val traceId = traceIds.single()
+        val traceEvents = events.filter { it.traceId == traceId }
+        assertTrue(traceEvents.isNotEmpty())
+        assertTrue(traceEvents.any { it.stage == "OBSERVATION_SCAN_STARTED" })
+        assertTrue(traceEvents.any { it.stage == "MOCK_FIXTURE_LOADED" })
+        assertTrue(traceEvents.any { it.stage == "CONVERSATION_CANDIDATES_DISCOVERED" })
+        assertTrue(traceEvents.any { it.stage == "CONVERSATION_NAVIGATION" && it.outcome == "SUCCEEDED" })
+        assertTrue(traceEvents.any { it.stage == "MESSAGE_PARSED" })
+        assertEquals(
+            true,
+            traceEvents.single { it.stage == "MESSAGE_PARSED" && it.conversationId == "C-MOCK-CHANNEL" }.hasHereMention,
+        )
+        assertEquals(
+            false,
+            traceEvents.single { it.stage == "MESSAGE_PARSED" && it.conversationId == "C-MOCK-FYI" }.hasHereMention,
+        )
+        assertTrue(traceEvents.any { it.stage == "SCAN_DOM_PARSED" })
+        assertTrue(traceEvents.any { it.stage == "OBSERVATION_SCAN_COMPLETED" })
+        assertTrue(traceEvents.all { it.sourceMode == "MOCK" })
+        assertFalse(
+            traceEvents.toString().contains("Please review the release plan"),
+            "Diagnostics must not contain the message body",
+        )
+        assertFalse(
+            traceEvents.toString().contains("Alice Example"),
+            "Diagnostics must not contain sender display names",
+        )
+    }
+
+    @Test
+    fun `missing conversation selector is diagnosed without navigating`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-missing-selector-test")
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                selectors = fixtureSelectors().copy(conversationItems = "[data-sphinx='missing-conversation']"),
+            ),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        var failed = false
+        try {
+            source.readSnapshotsNow()
+        } catch (_: IllegalStateException) {
+            failed = true
+        } finally {
+            source.close()
+        }
+        assertTrue(failed, "A missing configured selector must fail the scan")
+
+        assertTrue(
+            events.any {
+                it.stage == "CONVERSATION_CANDIDATES_DISCOVERED" &&
+                    it.outcome == "FAILED" &&
+                    it.reasonCode == "NO_MATCHING_ROWS"
+            },
+        )
+    }
+
+    @Test
+    fun `ambiguous stable conversation selector fails closed`() = runBlocking {
+        val original = requireNotNull(
+            javaClass.getResourceAsStream("/slack/mock-workspace.html"),
+        ).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+        val duplicateRow = """
+            <a data-sphinx="conversation" data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
+               href="/client/T-MOCK/C-MOCK-CHANNEL" data-unread="false">Duplicate channel row</a>
+        """.trimIndent()
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-ambiguous-selector-test")
+        val fixture = temporaryDirectory.resolve("ambiguous-workspace.html")
+        Files.writeString(fixture, original.replace("</nav>", "$duplicateRow\n</nav>"))
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertFalse(
+            snapshots.any { it.conversationId == "C-MOCK-CHANNEL" },
+            "A duplicated stable ID must never select the first matching row",
+        )
+        assertTrue(
+            events.any {
+                it.stage == "CONVERSATION_CANDIDATE_SKIPPED" &&
+                    it.conversationId == "C-MOCK-CHANNEL" &&
+                    it.reasonCode == "AMBIGUOUS_CONVERSATION_SELECTOR"
+            },
+        )
+    }
+
+    @Test
+    fun `conversation scan limit is explicitly reported as partial`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-partial-scan-test")
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                maxConversationsPerCycle = 1,
+            ),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        val partial = events.single {
+            it.stage == "CONVERSATION_SCAN_LIMIT" && it.outcome == "PARTIAL"
+        }
+        assertEquals("MAX_CONVERSATIONS_PER_CYCLE", partial.reasonCode)
+        assertTrue(requireNotNull(partial.conversationCount) > requireNotNull(partial.messageCount))
+        assertEquals(1, partial.messageCount)
+    }
+
+    @Test
+    fun `navigation timeout emits a distinct diagnostic reason`() = runBlocking {
+        val original = requireNotNull(
+            javaClass.getResourceAsStream("/slack/mock-real-sidebar.html"),
+        ).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+        val fixtureHtml = original.replace(
+            "window.location.hash = row.getAttribute(\"data-route\");",
+            "window.location.hash = \"#/client/TMOCK123/NOT-THE-TARGET\";",
+        )
+        assertTrue(fixtureHtml != original, "The timeout fixture must suppress the expected route transition")
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-navigation-timeout-test")
+        val fixture = temporaryDirectory.resolve("timeout-workspace.html")
+        Files.writeString(fixture, fixtureHtml)
+        val selectors = fixtureSelectors().copy(
+            conversationItems = "[data-qa='channel-sidebar-channel']",
+            conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
+            conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+            conversationReadStateAttribute = "data-sphinx-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
+        )
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                workspaceUrl = "https://mock.invalid/client/TMOCK123",
+                selectors = selectors,
+                navigationTimeoutMillis = 25.0,
+            ),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertTrue(
+            events.any {
+                it.stage == "CONVERSATION_NAVIGATION" &&
+                    it.outcome == "FAILED" &&
+                    it.reasonCode == "NAVIGATION_TIMEOUT"
+            },
+        )
+    }
+
+    @Test
+    fun `DOM supplied conversation and message IDs are validated before diagnostics`() = runBlocking {
+        val original = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
+            .bufferedReader(StandardCharsets.UTF_8)
+            .use { it.readText() }
+
+        suspend fun scan(fixtureHtml: String): List<SlackDiagnosticEvent> {
+            val directory = Files.createTempDirectory("sphinx-slack-invalid-dom-id-test")
+            val fixture = directory.resolve("invalid-id-workspace.html")
+            Files.writeString(fixture, fixtureHtml)
+            val events = mutableListOf<SlackDiagnosticEvent>()
+            val source = PlaywrightSlackMessageSource(
+                config = fixtureConfig(fixture, 60_000L, directory),
+                diagnostics = SlackDiagnosticLogger { events += it },
+            )
+            try {
+                source.readSnapshotsNow()
+            } finally {
+                source.close()
+            }
+            return events
+        }
+
+        val textLikeConversationId = "Alice Example - confidential message body"
+        val textLikeConversationFixture = original.replace(
+            "data-channel-id=\"C-MOCK-CHANNEL\"",
+            "data-channel-id=\"$textLikeConversationId\"",
+        )
+        assertTrue(textLikeConversationFixture != original)
+        val textLikeConversationEvents = scan(textLikeConversationFixture)
+        assertTrue(textLikeConversationEvents.any { it.reasonCode == "INVALID_CONVERSATION_ID" })
+        assertFalse(textLikeConversationEvents.toString().contains(textLikeConversationId))
+
+        val overlongConversationId = "C" + "A".repeat(40)
+        val overlongConversationFixture = original.replace(
+            "data-channel-id=\"C-MOCK-CHANNEL\"",
+            "data-channel-id=\"$overlongConversationId\"",
+        )
+        val overlongConversationEvents = scan(overlongConversationFixture)
+        assertTrue(overlongConversationEvents.any { it.reasonCode == "INVALID_CONVERSATION_ID" })
+        assertFalse(overlongConversationEvents.toString().contains(overlongConversationId))
+
+        val textLikeMessageId = "Alice Example: confidential message body"
+        val textLikeMessageFixture = original.replace(
+            "data-message-id=\"1794852000.000100\"",
+            "data-message-id=\"$textLikeMessageId\"",
+        )
+        val textLikeMessageEvents = scan(textLikeMessageFixture)
+        assertTrue(textLikeMessageEvents.any { it.reasonCode == "INVALID_MESSAGE_ID" })
+        assertFalse(textLikeMessageEvents.toString().contains(textLikeMessageId))
+
+        val overlongMessageId = "1794852000." + "0".repeat(100)
+        val overlongMessageFixture = original.replace(
+            "data-message-id=\"1794852000.000100\"",
+            "data-message-id=\"$overlongMessageId\"",
+        )
+        val overlongMessageEvents = scan(overlongMessageFixture)
+        assertTrue(overlongMessageEvents.any { it.reasonCode == "INVALID_MESSAGE_ID" })
+        assertFalse(overlongMessageEvents.toString().contains(overlongMessageId))
+
+        // Thread reply ID validation (defensive boundary at readThreadMessages + SlackIntakeService)
+        val textLikeThreadReplyId = "Bob Example: I will review the deployment section"
+        val textLikeThreadReplyFixture = original.replace(
+            "data-thread-message-id=\"1794852050.000100\"",
+            "data-thread-message-id=\"$textLikeThreadReplyId\"",
+        )
+        assertTrue(textLikeThreadReplyFixture != original)
+        val textLikeThreadReplyEvents = scan(textLikeThreadReplyFixture)
+        // Text-like thread reply IDs should be skipped silently (not in diagnostics)
+        assertFalse(textLikeThreadReplyEvents.toString().contains(textLikeThreadReplyId))
+        // The valid root message must still produce its exact MESSAGE_PARSED diagnostic
+        // and no diagnostic may carry the injected (invalid) reply ID.
+        assertTrue(
+            textLikeThreadReplyEvents.any {
+                it.stage == "MESSAGE_PARSED" && it.messageId == "1794852000.000100"
+            },
+        )
+        assertTrue(textLikeThreadReplyEvents.none { it.messageId == textLikeThreadReplyId })
+
+        val overlongThreadReplyId = "1794852050." + "0".repeat(100)
+        val overlongThreadReplyFixture = original.replace(
+            "data-thread-message-id=\"1794852050.000100\"",
+            "data-thread-message-id=\"$overlongThreadReplyId\"",
+        )
+        val overlongThreadReplyEvents = scan(overlongThreadReplyFixture)
+        assertFalse(overlongThreadReplyEvents.toString().contains(overlongThreadReplyId))
+        // The valid root message must still produce its exact MESSAGE_PARSED diagnostic
+        // and no diagnostic may carry the injected (invalid) reply ID.
+        assertTrue(
+            overlongThreadReplyEvents.any {
+                it.stage == "MESSAGE_PARSED" && it.messageId == "1794852000.000100"
+            },
+        )
+        assertTrue(overlongThreadReplyEvents.none { it.messageId == overlongThreadReplyId })
+
+        // Verify thread replies are correctly filtered in snapshots (not just diagnostics)
+        suspend fun scanSnapshots(fixtureHtml: String): List<SlackMessageSnapshot> {
+            val directory = Files.createTempDirectory("sphinx-slack-thread-reply-test")
+            val fixture = directory.resolve("thread-reply-workspace.html")
+            Files.writeString(fixture, fixtureHtml)
+            val source = PlaywrightSlackMessageSource(
+                config = fixtureConfig(fixture, 60_000L, directory),
+                diagnostics = NoOpSlackDiagnosticLogger,
+            )
+            try {
+                return source.readSnapshotsNow()
+            } finally {
+                source.close()
+            }
+        }
+
+        val validThreadRepliesSnapshot = scanSnapshots(original)
+        val rootMessage = validThreadRepliesSnapshot.find { it.messageTs == "1794852000.000100" }
+        assertNotNull(rootMessage)
+        assertEquals(2, rootMessage?.threadMessages?.size)
+        assertTrue(rootMessage?.threadMessages?.any { it.messageId == "1794852050.000100" } ?: false)
+        assertTrue(rootMessage?.threadMessages?.any { it.messageId == "1794852100.000100" } ?: false)
+
+        val textLikeThreadRepliesSnapshot = scanSnapshots(textLikeThreadReplyFixture)
+        val textLikeRootMessage = textLikeThreadRepliesSnapshot.find { it.messageTs == "1794852000.000100" }
+        assertNotNull(textLikeRootMessage)
+        // Invalid thread reply should be filtered out, only valid one remains
+        assertEquals(1, textLikeRootMessage?.threadMessages?.size)
+        assertTrue(textLikeRootMessage?.threadMessages?.any { it.messageId == "1794852100.000100" } ?: false)
+        assertFalse(textLikeRootMessage?.threadMessages?.any { it.messageId == textLikeThreadReplyId } ?: true)
+
+        val overlongThreadRepliesSnapshot = scanSnapshots(overlongThreadReplyFixture)
+        val overlongRootMessage = overlongThreadRepliesSnapshot.find { it.messageTs == "1794852000.000100" }
+        assertNotNull(overlongRootMessage)
+        assertEquals(1, overlongRootMessage?.threadMessages?.size)
+        assertTrue(overlongRootMessage?.threadMessages?.any { it.messageId == "1794852100.000100" } ?: false)
+        assertFalse(overlongRootMessage?.threadMessages?.any { it.messageId == overlongThreadReplyId } ?: true)
     }
 
     private fun fixtureConfig(
