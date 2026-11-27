@@ -781,6 +781,7 @@ class PlaywrightSlackDomFixtureTest {
             "window.location.hash = row.getAttribute(\"data-route\");",
             "window.location.hash = \"#/client/TMOCK123/NOT-THE-TARGET\";",
         )
+        assertTrue(fixtureHtml != original, "The timeout fixture must suppress the expected route transition")
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-navigation-timeout-test")
         val fixture = temporaryDirectory.resolve("timeout-workspace.html")
         Files.writeString(fixture, fixtureHtml)
