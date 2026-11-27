@@ -327,6 +327,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             conversationReadValue = "read",
             conversationUnreadValue = "unread",
         )
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
                 workspaceName = "Sphinx Mock",
@@ -341,21 +342,54 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 leaveUnseenMessagesUnreadPreferenceConfirmed = true,
                 headless = true,
             ),
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
+        )
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Mock",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+            currentUserId = "U1234567",
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
         )
         var intakeCallbacks = 0
         try {
             source.refreshNow { intakeCallbacks++ }
             val cursorBeforeRead = Files.readString(cursorFile)
-            val snapshot = assertNotNull(source.readThreadsViewNow())
+            val snapshot = assertNotNull(connector.readGlobalThreadsViewNow())
+            val navigation = connector.navigateGlobalThreadsViewNow()
             val cursorAfterRead = Files.readString(cursorFile)
 
-            assertEquals(cursorBeforeRead, cursorAfterRead, "Passive Threads reads must not advance the watcher cursor")
+            assertEquals(cursorBeforeRead, cursorAfterRead, "Passive Threads reads/navigation must not advance the watcher cursor")
             assertEquals(1, intakeCallbacks, "Only the baseline watcher scan may invoke the callback")
+            assertEquals(SlackThreadsNavigationStatus.ALREADY_OPEN, navigation?.status)
             assertEquals(1, snapshot.entries.size)
             assertEquals("C1234567", snapshot.entries.single().conversationId)
             assertEquals("1794936841.942579", snapshot.entries.single().latestReply?.messageId)
             assertEquals("Latest reply", snapshot.entries.single().latestReply?.text)
             assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries.single().unreadState)
+
+            val connectorRead = diagnosticEvents.single {
+                it.component == "SLACK_CONNECTOR" && it.operationName == "sphinx_threads_view"
+            }
+            val sourceRead = diagnosticEvents.single {
+                it.component == "SLACK_PLAYWRIGHT" &&
+                    it.operationName == "sphinx_threads_view" &&
+                    it.stage == "THREADS_VIEW_READ_COMPLETED"
+            }
+            val connectorNavigation = diagnosticEvents.single {
+                it.component == "SLACK_CONNECTOR" && it.operationName == "sphinx_navigate_threads_view"
+            }
+            val sourceNavigation = diagnosticEvents.single {
+                it.component == "SLACK_PLAYWRIGHT" &&
+                    it.operationName == "sphinx_navigate_threads_view" &&
+                    it.stage == "THREADS_NAVIGATION_COMPLETED"
+            }
+            assertEquals(connectorRead.traceId, sourceRead.traceId, "Connector and Playwright read must share one trace")
+            assertEquals(
+                connectorNavigation.traceId,
+                sourceNavigation.traceId,
+                "Connector and Playwright navigation must share one trace",
+            )
         } finally {
             source.close()
         }
