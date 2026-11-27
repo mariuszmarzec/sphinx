@@ -147,3 +147,21 @@ The following methods exist on the referenced `main` code baseline. They run aga
 The full offline code baseline was verified on the exact PR #105 head `887ef559d6d79552fd27b45aded2d7ed6ec74408`, subsequently merged to `main` as `979ca0467ee0222b8a80cea47b6cc726e601fb73`. The accepted report records 140 Slack connector tests across 15 classes and 17 desktop tests across 7 classes, plus `check assemble` and `build` exit code 0 using Temurin JDK 21.0.13 and Gradle 8.10. Those results are the existing code baseline; this documentation-only change does not claim a new test execution.
 
 **REQ-SLACK-002 remains `in_progress`.** Live acceptance, seeded scenarios and the independently known READ/UNREAD pair remain open in #4/#12/#59/#60. No live Slack interaction or message send is claimed.
+
+
+## 14. Capture-derived global Threads fixture (offline-only)
+
+**Fixture:** `connectors/slack/src/test/resources/slack/fixtures/sphinx-lab-schema-v4-threads.html`.  
+**Test:** `PlaywrightSlackCaptureDerivedThreadsFixtureTest.sanitized schema v4 capture maps visible groups and retains final partial group`.
+
+**Exact provenance**
+- Library manifest: `manifest.json` captured 2026-11-22; its single listed snapshot is `001-workspace-shell-workspace.json`.
+- Snapshot: schemaVersion `4`, route `/client/T0CJ373PAR1`, 865 visible nodes.
+- Manifest flags: preview-only structural metadata; no message text, form values, cookies/browser storage, network requests or mutating actions. The manifest explicitly says that only the manually selected view was captured and no conversation was opened or scrolled.
+- Fixture preserves the captured Threads `role=group` marker, the two distinct `role=list` containers, 11 rendered virtualized rows, three root permalink groups, six message rows, two reply-composer boundaries and allowlisted workspace/channel/member IDs and timestamps.
+- Message content nodes are empty and display-name/accessibility labels are removed. The raw accessible label was redacted; `aria-label="Threads"` is a normalized fixture value derived from the captured `ariaLabelKind="threads"` enum, not the recovered raw attribute.
+- The final group has no composer sentinel in the captured viewport; the test verifies visible partial-group retention, with `hasMore` and replyCount left null.
+
+This test calls the existing production `SlackThreadsViewDomReader.capture` and `SlackThreadsDomSelectors`, rather than a separate parser. It is offline verification only, not live Slack E2E. The Library manifest currently available for this task lists no separate channel-composer or DM-composer snapshot files; those views are not claimed by this fixture. It does not establish group-DM behavior, edit/delete selectors, unread markers, pagination continuity or keyboard/focus behavior. Unread remains UNKNOWN.
+
+No Gradle test was run specifically for this new fixture when this change was authored; exact-SHA execution evidence must be added separately.
