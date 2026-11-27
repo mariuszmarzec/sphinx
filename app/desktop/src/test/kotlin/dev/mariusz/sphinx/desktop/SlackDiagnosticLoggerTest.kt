@@ -1,7 +1,11 @@
 package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackConfig
+import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource
+import dev.mariusz.sphinx.connectors.slack.SlackDomSelectors
 import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -11,6 +15,7 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class SlackDiagnosticLoggerTest {
     @Test
@@ -78,6 +83,126 @@ class SlackDiagnosticLoggerTest {
         logger.record(sampleEvent(traceId = "trace-failure"))
 
         assertEquals(1, failures)
+    }
+
+    @Test
+    fun `invalid DOM identifiers never enter JSONL diagnostics`() = runBlocking {
+        val original = requireNotNull(javaClass.getResourceAsStream("/slack/observation-workspace.html"))
+            .bufferedReader()
+            .use { it.readText() }
+
+        suspend fun assertNoLeak(
+            fixtureHtml: String,
+            injectedValue: String,
+            expectedReasonCode: String,
+        ) {
+            val directory = Files.createTempDirectory("sphinx-slack-jsonl-invalid-id")
+            val fixture = directory.resolve("invalid-id-workspace.html")
+            val diagnosticsFile = directory.resolve("logs/slack-diagnostics.jsonl")
+            Files.writeString(fixture, fixtureHtml)
+
+            val source = PlaywrightSlackMessageSource(
+                config = PlaywrightSlackConfig(
+                    workspaceName = "Sphinx Mock",
+                    workspaceUrl = "https://mock.invalid/client/TMOCK123456",
+                    currentUserId = "U-MARIUSZ",
+                    profileDirectory = directory.resolve("browser-profile"),
+                    cursorFile = directory.resolve("cursor.json"),
+                    selectors = SlackDomSelectors(
+                        conversationItems = "[data-sphinx='conversation']",
+                        conversationIdAttribute = "data-channel-id",
+                        conversationKindAttribute = "data-channel-kind",
+                        conversationTitle = "[data-sphinx='conversation-title']",
+                        messageContainers = "[data-sphinx='message']",
+                        messageIdAttribute = "data-message-id",
+                        messageConversationIdAttribute = "data-conversation-id",
+                        messageText = "[data-sphinx='message-text']",
+                        senderName = "[data-sphinx='sender-name']",
+                        senderIdSelector = "[data-sphinx='sender']",
+                        senderIdAttribute = "data-user-id",
+                        timestampSelector = "[data-sphinx='timestamp']",
+                        timestampAttribute = "datetime",
+                        permalinkSelector = "[data-sphinx='permalink']",
+                        threadRootAttribute = "data-thread-root",
+                        threadContextSelector = "[data-sphinx='thread-context']",
+                        threadMessageContainers = "[data-sphinx='thread-message']",
+                        threadMessageIdAttribute = "data-thread-message-id",
+                        threadMessageSenderIdSelector = "[data-sphinx='thread-sender']",
+                        threadMessageSenderIdAttribute = "data-user-id",
+                        threadMessageSenderNameSelector = "[data-sphinx='thread-sender-name']",
+                        threadMessageTimestampSelector = "[data-sphinx='thread-timestamp']",
+                        threadMessageTimestampAttribute = "datetime",
+                        threadMessageTextSelector = "[data-sphinx='thread-text']",
+                        threadMessagePermalinkSelector = "[data-sphinx='thread-permalink']",
+                        mentionTargetSelector = "[data-sphinx='mention']",
+                        mentionTargetAttribute = "data-user-id",
+                        attachmentSelector = "[data-sphinx='attachment']",
+                        attachmentNameSelector = "[data-sphinx='attachment-name']",
+                        attachmentIdAttribute = "data-file-id",
+                        conversationReadStateAttribute = "data-unread",
+                        conversationReadValue = "false",
+                        conversationUnreadValue = "true",
+                    ),
+                    leaveUnseenMessagesUnreadPreferenceConfirmed = true,
+                    mockFixturePath = fixture,
+                    emitExistingMessagesOnFirstScan = true,
+                    pollIntervalMillis = 60_000L,
+                    headless = true,
+                ),
+                diagnostics = JsonlSlackDiagnosticLogger(diagnosticsFile),
+            )
+
+            try {
+                source.readSnapshotsNow()
+            } finally {
+                source.close()
+            }
+
+            assertTrue(Files.isRegularFile(diagnosticsFile), "The source must write JSONL diagnostics")
+            val jsonl = Files.readString(diagnosticsFile)
+            assertTrue(jsonl.contains(expectedReasonCode), "The failure must have a constant reason code")
+            assertFalse(jsonl.contains(injectedValue), "Raw DOM identifier data must never enter JSONL")
+        }
+
+        val textLikeConversationId = "Alice Example - confidential message body"
+        assertNoLeak(
+            original.replace(
+                "data-channel-id=\\"C-MOCK-CHANNEL\\"",
+                "data-channel-id=\\"$textLikeConversationId\\"",
+            ),
+            textLikeConversationId,
+            "INVALID_CONVERSATION_ID",
+        )
+
+        val overlongConversationId = "C" + "A".repeat(40)
+        assertNoLeak(
+            original.replace(
+                "data-channel-id=\\"C-MOCK-CHANNEL\\"",
+                "data-channel-id=\\"$overlongConversationId\\"",
+            ),
+            overlongConversationId,
+            "INVALID_CONVERSATION_ID",
+        )
+
+        val textLikeMessageId = "Alice Example: confidential message body"
+        assertNoLeak(
+            original.replace(
+                "data-message-id=\\"1794852000.000100\\"",
+                "data-message-id=\\"$textLikeMessageId\\"",
+            ),
+            textLikeMessageId,
+            "INVALID_MESSAGE_ID",
+        )
+
+        val overlongMessageId = "1794852000." + "0".repeat(100)
+        assertNoLeak(
+            original.replace(
+                "data-message-id=\\"1794852000.000100\\"",
+                "data-message-id=\\"$overlongMessageId\\"",
+            ),
+            overlongMessageId,
+            "INVALID_MESSAGE_ID",
+        )
     }
 
     private fun sampleEvent(traceId: String) = SlackDiagnosticEvent(
