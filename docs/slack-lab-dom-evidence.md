@@ -49,14 +49,14 @@ These are real Sphinx Lab DOM observations, not a complete live E2E result. Mock
 
 ## Requirement → Evidence → Selector → Test Matrix
 
-A complete mapping of REQ-SLACK-002 acceptance criteria to DOM evidence, configured selectors, and executable test methods is maintained in [slack-dom-validated-selectors-matrix.md](slack-dom-validated-selectors-matrix.md). That matrix documents:
+A requirement-to-evidence ledger is maintained in [slack-dom-validated-selectors-matrix.md](slack-dom-validated-selectors-matrix.md). It explicitly separates captured real Slack attributes, production implementation, synthetic mock selectors and unresolved live-only behavior. A passing mock test is not presented as live DOM verification. The matrix documents:
 
 - Which acceptance criteria have live DOM evidence (schema v2–v4 captures)
 - Which selectors are configured from evidence vs. placeholders
 - Which scenarios have deterministic mock test coverage
 - Remaining gaps requiring fresh live captures
 
-**All 35 core mock tests pass on base commit `979ca0467ee0222b8a80cea47b6cc726e601fb73`.** No live Slack E2E has been performed; live acceptance remains blocked on issues #4, #12, #59, #60.
+**Verification reference:** the code baseline was fully verified on PR #105 head `887ef559d6d79552fd27b45aded2d7ed6ec74408` before its merge to `main` as `979ca0467ee0222b8a80cea47b6cc726e601fb73` (140 Slack connector tests / 15 classes; 17 desktop tests / 7 classes; `check assemble` and `build` exit 0). This documentation-only update does not claim a new test run. No live Slack E2E has been performed; live acceptance remains open on #4, #12, #59 and #60.
 
 
 ## Identity and message metadata — operator capture schema v2
