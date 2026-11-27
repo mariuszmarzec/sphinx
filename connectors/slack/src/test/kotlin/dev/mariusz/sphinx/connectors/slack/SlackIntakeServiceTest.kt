@@ -39,7 +39,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -309,7 +308,13 @@ class SlackIntakeServiceTest {
             diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
         )
 
-        assertFailsWith<IllegalStateException> { service.process(snapshot()) }
+        var persistenceFailed = false
+        try {
+            service.process(snapshot())
+        } catch (_: IllegalStateException) {
+            persistenceFailed = true
+        }
+        assertTrue(persistenceFailed)
         assertFalse(processorCalled)
         assertTrue(
             diagnosticEvents.any {
