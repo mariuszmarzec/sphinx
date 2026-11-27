@@ -1,6 +1,8 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import dev.mariusz.sphinx.automation.AutomationDecision
 import dev.mariusz.sphinx.automation.AutomationService
 import dev.mariusz.sphinx.automation.AutomationTriggerContext
@@ -705,6 +707,96 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `history cursor is scoped to conversation and thread context`() = runBlocking {
+        val source = FakeReader(
+            listOf(
+                message(id = "scope-1", conversation = "C-SCOPE-A"),
+                message(id = "scope-2", conversation = "C-SCOPE-A", sentAt = "2026-11-19T10:01:00Z"),
+                message(id = "scope-3", conversation = "C-SCOPE-B", sentAt = "2026-11-19T10:02:00Z"),
+            ),
+        )
+        val connector = connector(source, threadContextSupported = true)
+        val conversationA = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId("C-SCOPE-A"),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        val firstPage = assertSuccess(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(
+                    conversation = conversationA,
+                    page = MessagePageRequest(limit = 1),
+                    includeThreadContext = false,
+                ),
+            ),
+        )
+        val cursor = assertNotNull(firstPage.nextCursor)
+
+        val otherConversation = assertIs<ConnectorResult.Failure>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(
+                    conversation = conversationA.copy(id = ConversationId("C-SCOPE-B")),
+                    page = MessagePageRequest(limit = 1, cursor = cursor),
+                    includeThreadContext = false,
+                ),
+            ),
+        )
+        assertEquals(
+            "CURSOR_SCOPE_MISMATCH",
+            assertIs<ConnectorError.Failed>(otherConversation.error).code,
+        )
+
+        val otherThreadMode = assertIs<ConnectorResult.Failure>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(
+                    conversation = conversationA,
+                    page = MessagePageRequest(limit = 1, cursor = cursor),
+                    includeThreadContext = true,
+                ),
+            ),
+        )
+        assertEquals(
+            "CURSOR_SCOPE_MISMATCH",
+            assertIs<ConnectorError.Failed>(otherThreadMode.error).code,
+        )
+    }
+
+    @Test
+    fun `empty scan cache hit retains source mode and source trace correlation`() = runBlocking {
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = FakeReader(emptyList(), sourceMode = "MOCK")
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(workspace = connector.workspaceReference, refresh = true),
+            ),
+        )
+        assertSuccess(
+            connector.getRecentMessages(
+                RecentMessagesQuery(workspace = connector.workspaceReference, refresh = false),
+            ),
+        )
+
+        val operations = events.filter {
+            it.component == "SLACK_CONNECTOR" && it.operationName == "sphinx_recent_messages"
+        }
+        assertEquals(2, operations.size)
+        assertEquals(setOf("MOCK"), operations.mapNotNull { it.sourceMode }.toSet())
+        val sourceTraceId = operations.first().traceId
+        assertEquals(sourceTraceId, operations.first().sourceTraceId)
+        assertEquals(sourceTraceId, operations.last().sourceTraceId)
+        assertTrue(operations.first().traceId != operations.last().traceId)
+        assertEquals(1, source.readCount, "The second request must be a cache hit")
+    }
+
+    @Test
     fun `empty recent result remains a successful empty page with freshness metadata`() = runBlocking {
         val connector = connector(FakeReader(emptyList()))
         val page = assertSuccess(
@@ -738,6 +830,7 @@ class SlackMessagingConnectorTest {
     private class FakeReader(
         var snapshots: List<SlackMessageSnapshot>,
         var failure: Exception? = null,
+        override val sourceMode: String = "UNKNOWN",
     ) : SlackSnapshotReader {
         var readCount: Int = 0
             private set
