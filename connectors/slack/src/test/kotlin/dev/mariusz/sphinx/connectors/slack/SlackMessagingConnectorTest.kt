@@ -36,6 +36,7 @@ import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -798,6 +799,35 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `Threads source failures retain the connector trace and emit FAILED diagnostics`() = runBlocking {
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = FailingThreadsReader()
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        assertFailsWith<IllegalStateException> { connector.readGlobalThreadsViewNow() }
+        assertFailsWith<IllegalStateException> { connector.navigateGlobalThreadsViewNow() }
+
+        assertEquals(1, source.readTraceIds.size)
+        assertEquals(1, source.navigationTraceIds.size)
+        val readEvent = events.single {
+            it.component == "SLACK_CONNECTOR" && it.operationName == "sphinx_threads_view"
+        }
+        val navigationEvent = events.single {
+            it.component == "SLACK_CONNECTOR" && it.operationName == "sphinx_navigate_threads_view"
+        }
+        assertEquals(source.readTraceIds.single(), readEvent.traceId)
+        assertEquals(source.navigationTraceIds.single(), navigationEvent.traceId)
+        assertEquals("FAILED", readEvent.outcome)
+        assertEquals("FAILED", navigationEvent.outcome)
+    }
+
+    @Test
     fun `empty recent result remains a successful empty page with freshness metadata`() = runBlocking {
         val connector = connector(FakeReader(emptyList()))
         val page = assertSuccess(
@@ -827,6 +857,32 @@ class SlackMessagingConnectorTest {
         threadContextSupported = threadContextSupported,
         maxFreshnessAgeMillis = 60_000,
     )
+
+    private class FailingThreadsReader :
+        SlackSnapshotReader,
+        SlackThreadsViewReader,
+        SlackThreadsNavigationReader {
+        val readTraceIds = mutableListOf<String>()
+        val navigationTraceIds = mutableListOf<String>()
+        override val sourceMode: String = "MOCK"
+
+        override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = emptyList()
+
+        override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? = null
+
+        override suspend fun readThreadsViewNow(traceId: String): SlackThreadsViewSnapshot? {
+            readTraceIds += traceId
+            error("synthetic Threads read failure")
+        }
+
+        override suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult =
+            SlackThreadsNavigationResult(SlackThreadsNavigationStatus.UNAVAILABLE)
+
+        override suspend fun navigateToThreadsViewNow(traceId: String): SlackThreadsNavigationResult {
+            navigationTraceIds += traceId
+            error("synthetic Threads navigation failure")
+        }
+    }
 
     private class FakeReader(
         var snapshots: List<SlackMessageSnapshot>,
