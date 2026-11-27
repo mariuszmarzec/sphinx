@@ -673,6 +673,146 @@ class PlaywrightSlackDomFixtureTest {
         )
     }
 
+    @Test
+    fun `missing conversation selector is diagnosed without navigating`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-missing-selector-test")
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                selectors = fixtureSelectors().copy(conversationItems = "[data-sphinx='missing-conversation']"),
+            ),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        try {
+            assertFailsWith<IllegalStateException> { source.readSnapshotsNow() }
+        } finally {
+            source.close()
+        }
+
+        assertTrue(
+            events.any {
+                it.stage == "CONVERSATION_CANDIDATES_DISCOVERED" &&
+                    it.outcome == "FAILED" &&
+                    it.reasonCode == "NO_MATCHING_ROWS"
+            },
+        )
+    }
+
+    @Test
+    fun `ambiguous stable conversation selector fails closed`() = runBlocking {
+        val original = requireNotNull(
+            javaClass.getResourceAsStream("/slack/mock-workspace.html"),
+        ).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+        val duplicateRow = """
+            <a data-sphinx="conversation" data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
+               href="/client/T-MOCK/C-MOCK-CHANNEL" data-unread="false">Duplicate channel row</a>
+        """.trimIndent()
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-ambiguous-selector-test")
+        val fixture = temporaryDirectory.resolve("ambiguous-workspace.html")
+        Files.writeString(fixture, original.replace("</nav>", "$duplicateRow
+</nav>"))
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertFalse(
+            snapshots.any { it.conversationId == "C-MOCK-CHANNEL" },
+            "A duplicated stable ID must never select the first matching row",
+        )
+        assertTrue(
+            events.any {
+                it.stage == "CONVERSATION_CANDIDATE_SKIPPED" &&
+                    it.conversationId == "C-MOCK-CHANNEL" &&
+                    it.reasonCode == "AMBIGUOUS_CONVERSATION_SELECTOR"
+            },
+        )
+    }
+
+    @Test
+    fun `conversation scan limit is explicitly reported as partial`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-partial-scan-test")
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                maxConversationsPerCycle = 1,
+            ),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        val partial = events.single {
+            it.stage == "CONVERSATION_SCAN_LIMIT" && it.outcome == "PARTIAL"
+        }
+        assertEquals("MAX_CONVERSATIONS_PER_CYCLE", partial.reasonCode)
+        assertTrue(requireNotNull(partial.conversationCount) > requireNotNull(partial.messageCount))
+        assertEquals(1, partial.messageCount)
+    }
+
+    @Test
+    fun `navigation timeout emits a distinct diagnostic reason`() = runBlocking {
+        val original = requireNotNull(
+            javaClass.getResourceAsStream("/slack/mock-real-sidebar.html"),
+        ).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+        val fixtureHtml = original.replace(
+            "window.location.hash = row.getAttribute(\"data-route\");",
+            "window.location.hash = \"#/client/TMOCK123/NOT-THE-TARGET\";",
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-navigation-timeout-test")
+        val fixture = temporaryDirectory.resolve("timeout-workspace.html")
+        Files.writeString(fixture, fixtureHtml)
+        val selectors = fixtureSelectors().copy(
+            conversationItems = "[data-qa='channel-sidebar-channel']",
+            conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
+            conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+            conversationReadStateAttribute = "data-sphinx-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
+        )
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                workspaceUrl = "https://mock.invalid/client/TMOCK123",
+                selectors = selectors,
+                navigationTimeoutMillis = 25.0,
+            ),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertTrue(
+            events.any {
+                it.stage == "CONVERSATION_NAVIGATION" &&
+                    it.outcome == "FAILED" &&
+                    it.reasonCode == "NAVIGATION_TIMEOUT"
+            },
+        )
+    }
+
     private fun fixtureConfig(
         fixture: Path,
         pollIntervalMillis: Long,
