@@ -39,10 +39,16 @@ class SlackDiagnosticLoggerTest {
         assertEquals("MESSAGE_PARSED", first.getValue("stage").jsonPrimitive.content)
         assertEquals("C-MOCK-CHANNEL", first.getValue("conversationId").jsonPrimitive.content)
         assertEquals("1794852000.000100", first.getValue("messageId").jsonPrimitive.content)
+        assertEquals(true, first.getValue("hasHereMention").jsonPrimitive.content.toBoolean())
+        assertEquals("TMOCK123456", first.getValue("expectedWorkspaceId").jsonPrimitive.content)
+        assertEquals("TMOCK123456", first.getValue("actualWorkspaceId").jsonPrimitive.content)
+        assertEquals("C-MOCK-CHANNEL", first.getValue("expectedConversationId").jsonPrimitive.content)
+        assertEquals("C-MOCK-CHANNEL", first.getValue("actualConversationId").jsonPrimitive.content)
         assertEquals(
             setOf(
-                "occurredAt", "traceId", "component", "operationName", "sourceTraceId", "stage", "outcome",
-                "sourceMode", "workspaceId", "conversationId", "messageId", "reasonCode", "durationMillis",
+                "occurredAt", "traceId", "component", "operationName", "sourceTraceId", "hasHereMention",
+                "expectedWorkspaceId", "actualWorkspaceId", "expectedConversationId", "actualConversationId",
+                "stage", "outcome", "sourceMode", "workspaceId", "conversationId", "messageId", "reasonCode", "durationMillis",
                 "conversationCount", "messageCount", "mentionCount", "threadReplyCount", "attachmentCount", "cursorPersisted",
             ),
             first.keys,
@@ -93,5 +99,10 @@ class SlackDiagnosticLoggerTest {
         threadReplyCount = 2,
         attachmentCount = 1,
         cursorPersisted = false,
+        hasHereMention = true,
+        expectedWorkspaceId = "TMOCK123456",
+        actualWorkspaceId = "TMOCK123456",
+        expectedConversationId = "C-MOCK-CHANNEL",
+        actualConversationId = "C-MOCK-CHANNEL",
     )
 }

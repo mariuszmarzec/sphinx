@@ -68,6 +68,11 @@ data class SlackDiagnosticEvent(
     val cursorPersisted: Boolean? = null,
     val operationName: String? = null,
     val sourceTraceId: String? = null,
+    val hasHereMention: Boolean? = null,
+    val expectedWorkspaceId: String? = null,
+    val actualWorkspaceId: String? = null,
+    val expectedConversationId: String? = null,
+    val actualConversationId: String? = null,
 )
 
 /** Diagnostic failures must never change message delivery or cursor semantics. */

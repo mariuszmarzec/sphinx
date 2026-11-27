@@ -1271,6 +1271,11 @@ class PlaywrightSlackMessageSource(
         attachmentCount: Int? = null,
         cursorPersisted: Boolean? = null,
         operationName: String? = null,
+        hasHereMention: Boolean? = null,
+        expectedWorkspaceId: String? = null,
+        actualWorkspaceId: String? = null,
+        expectedConversationId: String? = null,
+        actualConversationId: String? = null,
     ) {
         runCatching {
             diagnostics.record(
@@ -1281,11 +1286,13 @@ class PlaywrightSlackMessageSource(
                     stage = stage,
                     outcome = outcome,
                     sourceMode = if (config.mockFixturePath != null) "MOCK" else "LIVE",
-                    workspaceId = config.workspaceId
-                        ?: if (config.mockFixturePath != null) extractMockWorkspaceId(config.workspaceUrl)
-                        else extractSlackWorkspaceId(config.workspaceUrl),
-                    conversationId = conversationId,
-                    messageId = messageId,
+                    workspaceId = (
+                        config.workspaceId
+                            ?: if (config.mockFixturePath != null) extractMockWorkspaceId(config.workspaceUrl)
+                            else extractSlackWorkspaceId(config.workspaceUrl)
+                        )?.takeIf(::isValidWorkspaceId),
+                    conversationId = conversationId?.takeIf(::isValidConversationId),
+                    messageId = messageId?.takeIf(::isValidMessageId),
                     reasonCode = reasonCode,
                     durationMillis = durationMillis,
                     conversationCount = conversationCount,
@@ -1295,9 +1302,34 @@ class PlaywrightSlackMessageSource(
                     attachmentCount = attachmentCount,
                     cursorPersisted = cursorPersisted,
                     operationName = operationName,
+                    hasHereMention = hasHereMention,
+                    expectedWorkspaceId = expectedWorkspaceId?.takeIf(::isValidWorkspaceId),
+                    actualWorkspaceId = actualWorkspaceId?.takeIf(::isValidWorkspaceId),
+                    expectedConversationId = expectedConversationId?.takeIf(::isValidConversationId),
+                    actualConversationId = actualConversationId?.takeIf(::isValidConversationId),
                 ),
             )
         }
+    }
+
+    private fun isValidWorkspaceId(value: String): Boolean =
+        if (config.mockFixturePath != null) MOCK_WORKSPACE_ID.matches(value)
+        else SLACK_WORKSPACE_ID.matches(value)
+
+    private fun isValidConversationId(value: String): Boolean =
+        if (config.mockFixturePath != null) MOCK_CONVERSATION_ID.matches(value)
+        else SLACK_CONVERSATION_ID.matches(value)
+
+    private fun isValidMessageId(value: String): Boolean = SLACK_MESSAGE_ID.matches(value)
+
+    private fun routeWorkspaceId(url: String): String? =
+        if (config.mockFixturePath != null) extractMockWorkspaceId(url)
+        else extractSlackWorkspaceId(url)
+
+    private fun routeConversationId(url: String): String? {
+        if (config.mockFixturePath != null) return extractMockConversationId(url)
+        val workspaceId = extractSlackWorkspaceId(url) ?: return null
+        return currentSlackConversationId(url, workspaceId)
     }
 
     private fun elapsedMillis(startedAtNanos: Long): Long =
@@ -1373,6 +1405,15 @@ class PlaywrightSlackMessageSource(
                     emitDiagnostic(traceId, "CONVERSATION_CANDIDATE_SKIPPED", "SKIPPED", reasonCode = "MISSING_CONVERSATION_ID")
                     continue
                 }
+                if (!isValidConversationId(id)) {
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "CONVERSATION_CANDIDATE_SKIPPED",
+                        outcome = "SKIPPED",
+                        reasonCode = "INVALID_CONVERSATION_ID",
+                    )
+                    continue
+                }
                 val kindText = item.getAttribute(selectors.conversationKindAttribute)
                     ?.takeIf(String::isNotBlank)
                 if (kindText == null) {
@@ -1411,11 +1452,16 @@ class PlaywrightSlackMessageSource(
         }
 
         for (target in targets.distinctBy { it.id }) {
+            val expectedRouteWorkspaceId = expectedWorkspaceId ?: expectedMockWorkspaceId
             emitDiagnostic(
                 traceId = traceId,
                 stage = "CONVERSATION_NAVIGATION",
                 outcome = "STARTED",
                 conversationId = target.id,
+                expectedWorkspaceId = expectedRouteWorkspaceId,
+                actualWorkspaceId = routeWorkspaceId(activePage.url()),
+                expectedConversationId = target.id,
+                actualConversationId = routeConversationId(activePage.url()),
             )
             val lookup = findConversationItem(activePage, target, selectors)
             val item = lookup.item
@@ -1437,6 +1483,13 @@ class PlaywrightSlackMessageSource(
                 expectedWorkspaceId == null -> false
                 else -> activateLiveConversation(traceId, activePage, item, target, expectedWorkspaceId)
             }
+            val actualRouteWorkspaceId = routeWorkspaceId(activePage.url())
+            val actualRouteConversationId = routeConversationId(activePage.url())
+            val routeWorkspaceMismatch = expectedRouteWorkspaceId != null &&
+                actualRouteWorkspaceId != null &&
+                actualRouteWorkspaceId != expectedRouteWorkspaceId
+            val routeConversationMismatch = actualRouteConversationId != null &&
+                actualRouteConversationId != target.id
             if (!navigationSucceeded) {
                 val readState = item?.let { conversationReadState(it, selectors) }
                 val reasonCode = lookup.reasonCode ?: when {
@@ -1444,8 +1497,8 @@ class PlaywrightSlackMessageSource(
                     readState == SlackConversationReadState.UNREAD -> "READ_STATE_UNREAD_OR_BADGE"
                     readState == SlackConversationReadState.UNKNOWN -> "READ_STATE_UNKNOWN"
                     !config.leaveUnseenMessagesUnreadPreferenceConfirmed -> "LEAVE_UNSEEN_PREFERENCE_UNCONFIRMED"
-                    config.mockFixturePath == null &&
-                        extractSlackWorkspaceId(activePage.url()) != expectedWorkspaceId -> "ROUTE_WORKSPACE_MISMATCH"
+                    routeWorkspaceMismatch -> "ROUTE_WORKSPACE_MISMATCH"
+                    routeConversationMismatch -> "ROUTE_CONVERSATION_MISMATCH"
                     else -> "ROUTE_NOT_VERIFIED_OR_CLICK_FAILED"
                 }
                 emitDiagnostic(
@@ -1454,6 +1507,10 @@ class PlaywrightSlackMessageSource(
                     outcome = "BLOCKED",
                     conversationId = target.id,
                     reasonCode = reasonCode,
+                    expectedWorkspaceId = expectedRouteWorkspaceId,
+                    actualWorkspaceId = actualRouteWorkspaceId,
+                    expectedConversationId = target.id,
+                    actualConversationId = actualRouteConversationId,
                 )
                 continue
             }
@@ -1462,6 +1519,10 @@ class PlaywrightSlackMessageSource(
                 stage = "CONVERSATION_NAVIGATION",
                 outcome = "SUCCEEDED",
                 conversationId = target.id,
+                expectedWorkspaceId = expectedRouteWorkspaceId,
+                actualWorkspaceId = actualRouteWorkspaceId,
+                expectedConversationId = target.id,
+                actualConversationId = actualRouteConversationId,
             )
             visitedConversationIds += target.id
             activePage.setDefaultTimeout(config.navigationTimeoutMillis)
@@ -1502,9 +1563,16 @@ class PlaywrightSlackMessageSource(
             val startIndex = maxOf(0, count - config.maxMessagesPerConversation)
             for (index in startIndex until count) {
                 val message = containers[index]
-                val messageId = message.getAttribute(selectors.messageIdAttribute)?.takeIf(String::isNotBlank)
+                val rawMessageId = message.getAttribute(selectors.messageIdAttribute)
+                val messageId = rawMessageId?.takeIf(::isValidMessageId)
                 if (messageId == null) {
-                    emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, reasonCode = "MISSING_MESSAGE_ID")
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "MESSAGE_SKIPPED",
+                        outcome = "SKIPPED",
+                        conversationId = target.id,
+                        reasonCode = if (rawMessageId == null) "MISSING_MESSAGE_ID" else "INVALID_MESSAGE_ID",
+                    )
                     continue
                 }
                 val text = innerText(message, selectors.messageText)
@@ -1613,6 +1681,7 @@ class PlaywrightSlackMessageSource(
                     mentionCount = mentionIds.size,
                     threadReplyCount = renderedThreadMessages.size,
                     attachmentCount = attachments.size,
+                    hasHereMention = rootSnapshot.hasHereMention,
                 )
 
                 // A thread reply is a message in its own right. Emit it with
@@ -1813,7 +1882,7 @@ class PlaywrightSlackMessageSource(
         // route changes. Never fall back to an index when the stable match is absent
         // or ambiguous: doing so could read a different conversation.
         val id = target.id
-        if (!id.matches(Regex("^[A-Za-z0-9_-]{1,64}$"))) {
+        if (!isValidConversationId(id)) {
             return ConversationItemLookup(null, "INVALID_CONVERSATION_ID")
         }
         val byId = page.locator(
@@ -1976,10 +2045,24 @@ class PlaywrightSlackMessageSource(
             // synthetic route in the fragment so workspace transitions are testable.
             uri.rawFragment?.substringBefore('?') ?: return null
         }
-        Regex("^/?client/(T[A-Z0-9]{6,30})(?:/.*)?$")
+        Regex("^/?client/(T[A-Z0-9-]{4,30})(?:/.*)?$")
             .matchEntire(route)
             ?.groupValues
             ?.get(1)
+    }.getOrNull()
+
+    private fun extractMockConversationId(url: String): String? = runCatching {
+        val uri = URI(url)
+        val route = if (uri.scheme == "https") {
+            if (uri.userInfo != null || (uri.port != -1 && uri.port != 443)) return null
+            uri.path.orEmpty()
+        } else {
+            uri.rawFragment?.substringBefore('?') ?: return null
+        }
+        Regex("^/?client/(T[A-Z0-9-]{4,30})/([CDG][A-Z0-9-]{4,30})(?:/.*)?$")
+            .matchEntire(route)
+            ?.groupValues
+            ?.get(2)
     }.getOrNull()
 
     private fun extractSlackWorkspaceId(url: String): String? = runCatching {
@@ -2138,7 +2221,11 @@ class PlaywrightSlackMessageSource(
 
     private companion object {
         val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
+        val SLACK_WORKSPACE_ID = Regex("^T[A-Z0-9]{6,30}$")
+        val MOCK_WORKSPACE_ID = Regex("^T[A-Z0-9-]{4,30}$")
         val SLACK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9]{4,30}$")
+        val MOCK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9-]{4,30}$")
+        val SLACK_MESSAGE_ID = Regex("^\\d{10}\\.\\d{6}$")
         val PROFILE_SCAN_LOCKS = ConcurrentHashMap<Path, Mutex>()
 
         fun sharedScanMutex(profileDirectory: Path): Mutex =

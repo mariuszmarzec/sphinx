@@ -563,7 +563,11 @@ class PlaywrightSlackDomFixtureTest {
             selectors = selectors,
             navigationTimeoutMillis = 500.0,
         )
-        val source = PlaywrightSlackMessageSource(config)
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = config,
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
 
         val snapshots = try {
             source.readSnapshotsNow()
@@ -586,6 +590,30 @@ class PlaywrightSlackDomFixtureTest {
         assertFalse(
             snapshots.any { it.conversationId == "DMISMATCH" },
             "A click that lands on a different conversation in the same workspace must not be read",
+        )
+        assertTrue(
+            events.any {
+                it.stage == "CONVERSATION_NAVIGATION" &&
+                    it.outcome == "BLOCKED" &&
+                    it.reasonCode == "ROUTE_WORKSPACE_MISMATCH" &&
+                    it.expectedWorkspaceId == "TMOCK123" &&
+                    it.actualWorkspaceId == "TOTHER999" &&
+                    it.expectedConversationId == "DOTHER99" &&
+                    it.actualConversationId == "DOTHER99"
+            },
+            "Wrong-workspace route must expose validated expected/actual identities only",
+        )
+        assertTrue(
+            events.any {
+                it.stage == "CONVERSATION_NAVIGATION" &&
+                    it.outcome == "BLOCKED" &&
+                    it.reasonCode == "ROUTE_CONVERSATION_MISMATCH" &&
+                    it.expectedWorkspaceId == "TMOCK123" &&
+                    it.actualWorkspaceId == "TMOCK123" &&
+                    it.expectedConversationId == "DMISMATCH" &&
+                    it.actualConversationId == "DWRONG99"
+            },
+            "Wrong same-workspace route must be observable without recording its URL",
         )
         assertFalse(Files.exists(config.cursorFile), "Read-only navigation must not advance the watcher cursor")
     }
@@ -663,6 +691,14 @@ class PlaywrightSlackDomFixtureTest {
         assertTrue(traceEvents.any { it.stage == "CONVERSATION_CANDIDATES_DISCOVERED" })
         assertTrue(traceEvents.any { it.stage == "CONVERSATION_NAVIGATION" && it.outcome == "SUCCEEDED" })
         assertTrue(traceEvents.any { it.stage == "MESSAGE_PARSED" })
+        assertEquals(
+            true,
+            traceEvents.single { it.stage == "MESSAGE_PARSED" && it.conversationId == "C-MOCK-CHANNEL" }.hasHereMention,
+        )
+        assertEquals(
+            false,
+            traceEvents.single { it.stage == "MESSAGE_PARSED" && it.conversationId == "C-MOCK-FYI" }.hasHereMention,
+        )
         assertTrue(traceEvents.any { it.stage == "SCAN_DOM_PARSED" })
         assertTrue(traceEvents.any { it.stage == "OBSERVATION_SCAN_COMPLETED" })
         assertTrue(traceEvents.all { it.sourceMode == "MOCK" })
@@ -818,6 +854,67 @@ class PlaywrightSlackDomFixtureTest {
                     it.reasonCode == "NAVIGATION_TIMEOUT"
             },
         )
+    }
+
+    @Test
+    fun `DOM supplied conversation and message IDs are validated before diagnostics`() = runBlocking {
+        val original = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
+            .bufferedReader(StandardCharsets.UTF_8)
+            .use { it.readText() }
+
+        suspend fun scan(fixtureHtml: String): List<SlackDiagnosticEvent> {
+            val directory = Files.createTempDirectory("sphinx-slack-invalid-dom-id-test")
+            val fixture = directory.resolve("invalid-id-workspace.html")
+            Files.writeString(fixture, fixtureHtml)
+            val events = mutableListOf<SlackDiagnosticEvent>()
+            val source = PlaywrightSlackMessageSource(
+                config = fixtureConfig(fixture, 60_000L, directory),
+                diagnostics = SlackDiagnosticLogger { events += it },
+            )
+            try {
+                source.readSnapshotsNow()
+            } finally {
+                source.close()
+            }
+            return events
+        }
+
+        val textLikeConversationId = "Alice Example - confidential message body"
+        val textLikeConversationFixture = original.replace(
+            """data-channel-id="C-MOCK-CHANNEL"""",
+            """data-channel-id="$textLikeConversationId"""",
+        )
+        assertTrue(textLikeConversationFixture != original)
+        val textLikeConversationEvents = scan(textLikeConversationFixture)
+        assertTrue(textLikeConversationEvents.any { it.reasonCode == "INVALID_CONVERSATION_ID" })
+        assertFalse(textLikeConversationEvents.toString().contains(textLikeConversationId))
+
+        val overlongConversationId = "C" + "A".repeat(40)
+        val overlongConversationFixture = original.replace(
+            """data-channel-id="C-MOCK-CHANNEL"""",
+            """data-channel-id="$overlongConversationId"""",
+        )
+        val overlongConversationEvents = scan(overlongConversationFixture)
+        assertTrue(overlongConversationEvents.any { it.reasonCode == "INVALID_CONVERSATION_ID" })
+        assertFalse(overlongConversationEvents.toString().contains(overlongConversationId))
+
+        val textLikeMessageId = "Alice Example: confidential message body"
+        val textLikeMessageFixture = original.replace(
+            """data-message-id="1794852000.000100"""",
+            """data-message-id="$textLikeMessageId"""",
+        )
+        val textLikeMessageEvents = scan(textLikeMessageFixture)
+        assertTrue(textLikeMessageEvents.any { it.reasonCode == "INVALID_MESSAGE_ID" })
+        assertFalse(textLikeMessageEvents.toString().contains(textLikeMessageId))
+
+        val overlongMessageId = "1794852000." + "0".repeat(100)
+        val overlongMessageFixture = original.replace(
+            """data-message-id="1794852000.000100"""",
+            """data-message-id="$overlongMessageId"""",
+        )
+        val overlongMessageEvents = scan(overlongMessageFixture)
+        assertTrue(overlongMessageEvents.any { it.reasonCode == "INVALID_MESSAGE_ID" })
+        assertFalse(overlongMessageEvents.toString().contains(overlongMessageId))
     }
 
     private fun fixtureConfig(
