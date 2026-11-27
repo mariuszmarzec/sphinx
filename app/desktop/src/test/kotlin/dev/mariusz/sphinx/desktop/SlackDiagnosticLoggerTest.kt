@@ -164,11 +164,16 @@ class SlackDiagnosticLoggerTest {
             assertFalse(jsonl.contains(injectedValue), "Raw DOM identifier data must never enter JSONL")
         }
 
+        fun attribute(name: String, value: String): String {
+            val quote = '"'
+            return "$name=$quote$value$quote"
+        }
+
         val textLikeConversationId = "Alice Example - confidential message body"
         assertNoLeak(
             original.replace(
-                "data-channel-id=\\"C-MOCK-CHANNEL\\"",
-                "data-channel-id=\\"$textLikeConversationId\\"",
+                attribute("data-channel-id", "C-MOCK-CHANNEL"),
+                attribute("data-channel-id", textLikeConversationId),
             ),
             textLikeConversationId,
             "INVALID_CONVERSATION_ID",
@@ -177,8 +182,8 @@ class SlackDiagnosticLoggerTest {
         val overlongConversationId = "C" + "A".repeat(40)
         assertNoLeak(
             original.replace(
-                "data-channel-id=\\"C-MOCK-CHANNEL\\"",
-                "data-channel-id=\\"$overlongConversationId\\"",
+                attribute("data-channel-id", "C-MOCK-CHANNEL"),
+                attribute("data-channel-id", overlongConversationId),
             ),
             overlongConversationId,
             "INVALID_CONVERSATION_ID",
@@ -187,8 +192,8 @@ class SlackDiagnosticLoggerTest {
         val textLikeMessageId = "Alice Example: confidential message body"
         assertNoLeak(
             original.replace(
-                "data-message-id=\\"1794852000.000100\\"",
-                "data-message-id=\\"$textLikeMessageId\\"",
+                attribute("data-message-id", "1794852000.000100"),
+                attribute("data-message-id", textLikeMessageId),
             ),
             textLikeMessageId,
             "INVALID_MESSAGE_ID",
@@ -197,8 +202,8 @@ class SlackDiagnosticLoggerTest {
         val overlongMessageId = "1794852000." + "0".repeat(100)
         assertNoLeak(
             original.replace(
-                "data-message-id=\\"1794852000.000100\\"",
-                "data-message-id=\\"$overlongMessageId\\"",
+                attribute("data-message-id", "1794852000.000100"),
+                attribute("data-message-id", overlongMessageId),
             ),
             overlongMessageId,
             "INVALID_MESSAGE_ID",
