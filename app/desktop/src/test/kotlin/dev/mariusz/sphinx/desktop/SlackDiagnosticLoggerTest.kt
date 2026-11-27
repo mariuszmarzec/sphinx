@@ -20,6 +20,12 @@ class SlackDiagnosticLoggerTest {
         val logger = JsonlSlackDiagnosticLogger(logFile)
 
         logger.record(sampleEvent(traceId = "trace-one"))
+        val expectedPermissions = setOf(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+        )
+        val firstWritePermissions = runCatching { Files.getPosixFilePermissions(logFile) }.getOrNull()
+        if (firstWritePermissions != null) assertEquals(expectedPermissions, firstWritePermissions)
         logger.record(sampleEvent(traceId = "trace-two"))
 
         val lines = Files.readAllLines(logFile)
@@ -33,16 +39,21 @@ class SlackDiagnosticLoggerTest {
         assertEquals("MESSAGE_PARSED", first.getValue("stage").jsonPrimitive.content)
         assertEquals("C-MOCK-CHANNEL", first.getValue("conversationId").jsonPrimitive.content)
         assertEquals("1794852000.000100", first.getValue("messageId").jsonPrimitive.content)
+        assertEquals(
+            setOf(
+                "occurredAt", "traceId", "component", "operationName", "sourceTraceId", "stage", "outcome",
+                "sourceMode", "workspaceId", "conversationId", "messageId", "reasonCode", "durationMillis",
+                "conversationCount", "messageCount", "mentionCount", "threadReplyCount", "attachmentCount", "cursorPersisted",
+            ),
+            first.keys,
+            "Diagnostic JSONL must serialize only the allowlisted schema fields",
+        )
         assertFalse(first.containsKey("message"))
         assertFalse(first.containsKey("body"))
         assertFalse(first.containsKey("text"))
         assertFalse(first.containsKey("cookies"))
         assertFalse(first.containsKey("token"))
 
-        val expectedPermissions = setOf(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-        )
         val actualPermissions = runCatching { Files.getPosixFilePermissions(logFile) }.getOrNull()
         if (actualPermissions != null) assertEquals(expectedPermissions, actualPermissions)
     }
