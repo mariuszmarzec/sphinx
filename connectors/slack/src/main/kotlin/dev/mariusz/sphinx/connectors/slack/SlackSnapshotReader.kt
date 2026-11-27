@@ -7,6 +7,10 @@ package dev.mariusz.sphinx.connectors.slack
  * persist/advance the watcher cursor or invoke downstream intake processors.
  */
 fun interface SlackSnapshotReader {
+    /** Source mode is available even when a successful scan returns no snapshots. */
+    val sourceMode: String
+        get() = "UNKNOWN"
+
     suspend fun readSnapshotsNow(): List<SlackMessageSnapshot>
 
     /** Optional correlation hook; readers that do not support it keep their original behavior. */
