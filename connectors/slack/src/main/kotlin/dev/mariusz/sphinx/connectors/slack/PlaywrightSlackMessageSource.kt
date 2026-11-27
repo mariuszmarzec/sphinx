@@ -1308,7 +1308,6 @@ class PlaywrightSlackMessageSource(
                 val name = runCatching { item.innerText().trim() }.getOrDefault(id)
                 add(
                     SlackConversationTarget(
-                        navigationIndex = index,
                         id = id,
                         name = name,
                         kind = parseConversationKind(kindText),
@@ -1714,7 +1713,6 @@ class PlaywrightSlackMessageSource(
     }
 
     private data class SlackConversationTarget(
-        val navigationIndex: Int,
         val id: String,
         val name: String,
         val kind: ConversationKind,
