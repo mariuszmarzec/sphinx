@@ -51,6 +51,16 @@ class SlackIntakeService(
 
     private fun isValidMessageId(value: String): Boolean = SLACK_MESSAGE_ID.matches(value)
 
+    /** Validates Slack workspace ID format (T prefix, 6-30 alphanumeric chars). */
+    private val SLACK_WORKSPACE_ID = Regex("^T[A-Z0-9]{6,30}$")
+
+    /** Validates Slack conversation ID format (C/D/G prefix, 4-30 alphanumeric chars). */
+    private val SLACK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9]{4,30}$")
+
+    private fun isValidWorkspaceId(value: String): Boolean = SLACK_WORKSPACE_ID.matches(value)
+
+    private fun isValidConversationId(value: String): Boolean = SLACK_CONVERSATION_ID.matches(value)
+
     /**
      * Filters thread messages to only include those with valid message IDs.
      * This is a defensive boundary to prevent invalid DOM-originated thread reply IDs
@@ -424,6 +434,15 @@ class SlackIntakeService(
         reasonCode: String? = null,
         durationMillis: Long? = null,
     ) {
+        val sanitizedConversationId = conversationId?.takeIf(::isValidConversationId)
+        val sanitizedMessageId = messageId?.takeIf(::isValidMessageId)
+        val effectiveReasonCode = if (conversationId != null && !isValidConversationId(conversationId)) {
+            "INVALID_CONVERSATION_ID"
+        } else if (messageId != null && !isValidMessageId(messageId)) {
+            "INVALID_MESSAGE_ID"
+        } else {
+            reasonCode
+        }
         runCatching {
             diagnostics.record(
                 SlackDiagnosticEvent(
@@ -433,10 +452,10 @@ class SlackIntakeService(
                     stage = stage,
                     outcome = outcome,
                     sourceMode = sourceMode,
-                    workspaceId = workspaceReference.id.value,
-                    conversationId = conversationId,
-                    messageId = messageId,
-                    reasonCode = reasonCode,
+                    workspaceId = workspaceReference.id.value?.takeIf(::isValidWorkspaceId),
+                    conversationId = sanitizedConversationId,
+                    messageId = sanitizedMessageId,
+                    reasonCode = effectiveReasonCode,
                     durationMillis = durationMillis,
                 ),
             )
