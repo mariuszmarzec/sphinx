@@ -1,6 +1,8 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import kotlin.test.Test
@@ -8,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PlaywrightSlackThreadsViewDomReaderTest {
     @Test
@@ -229,6 +232,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             mentionTargetSelector = "[data-member-id]",
             mentionTargetAttribute = "data-member-id",
         )
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
                 workspaceName = "Sphinx Lab",
@@ -239,14 +243,35 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 selectors = selectors,
                 headless = true,
             ),
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
         )
 
         try {
-            assertNull(source.readThreadsViewNow())
+            assertNull(source.readThreadsViewNow("threads-read-trace"))
             assertEquals(
                 SlackThreadsNavigationStatus.UNAVAILABLE,
-                source.navigateToThreadsViewNow().status,
+                source.navigateToThreadsViewNow("threads-navigation-trace").status,
                 "Explicit navigation must not create a browser profile or launch a new session",
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.traceId == "threads-read-trace" &&
+                        it.component == "SLACK_PLAYWRIGHT" &&
+                        it.operationName == "sphinx_threads_view" &&
+                        it.stage == "THREADS_VIEW_READ_COMPLETED" &&
+                        it.outcome == "EMPTY"
+                },
+                "A passive Threads read emits a source event with the connector trace ID",
+            )
+            assertTrue(
+                diagnosticEvents.any {
+                    it.traceId == "threads-navigation-trace" &&
+                        it.component == "SLACK_PLAYWRIGHT" &&
+                        it.operationName == "sphinx_navigate_threads_view" &&
+                        it.stage == "THREADS_NAVIGATION_COMPLETED" &&
+                        it.outcome == "UNAVAILABLE"
+                },
+                "Threads navigation emits a source event with the connector trace ID",
             )
             assertFalse(Files.exists(profileDirectory), "Passive reads/navigation must not create a browser profile")
         } finally {
