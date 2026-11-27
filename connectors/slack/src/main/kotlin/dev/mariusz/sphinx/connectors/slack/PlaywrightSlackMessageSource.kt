@@ -1266,9 +1266,19 @@ class PlaywrightSlackMessageSource(
             )
         }
 
+        val candidateLimit = minOf(navigationCount, config.maxConversationsPerCycle)
+        if (navigationCount > candidateLimit) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_SCAN_LIMIT",
+                outcome = "PARTIAL",
+                conversationCount = navigationCount,
+                messageCount = candidateLimit,
+                reasonCode = "MAX_CONVERSATIONS_PER_CYCLE",
+            )
+        }
         val targets = buildList {
-            val limit = minOf(navigationCount, config.maxConversationsPerCycle)
-            for (index in 0 until limit) {
+            for (index in 0 until candidateLimit) {
                 val item = navigation.nth(index)
                 val href = item.getAttribute("href")?.takeIf(String::isNotBlank)
                 val id = item.getAttribute(selectors.conversationIdAttribute)
@@ -1328,19 +1338,29 @@ class PlaywrightSlackMessageSource(
                 outcome = "STARTED",
                 conversationId = target.id,
             )
-            val item = findConversationItem(activePage, target, selectors)
+            val lookup = findConversationItem(activePage, target, selectors)
+            val item = lookup.item
+            if (lookup.reasonCode != null) {
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "CONVERSATION_CANDIDATE_SKIPPED",
+                    outcome = "SKIPPED",
+                    conversationId = target.id,
+                    reasonCode = lookup.reasonCode,
+                )
+            }
             val navigationSucceeded = when {
                 item == null -> false
                 config.mockFixturePath != null && target.hasHref -> true
                 config.mockFixturePath != null -> expectedMockWorkspaceId?.let {
-                    activateMockFixtureConversation(activePage, item, target, it)
+                    activateMockFixtureConversation(traceId, activePage, item, target, it)
                 } ?: false
                 expectedWorkspaceId == null -> false
-                else -> activateLiveConversation(activePage, item, target, expectedWorkspaceId)
+                else -> activateLiveConversation(traceId, activePage, item, target, expectedWorkspaceId)
             }
             if (!navigationSucceeded) {
                 val readState = item?.let { conversationReadState(it, selectors) }
-                val reasonCode = when {
+                val reasonCode = lookup.reasonCode ?: when {
                     item == null -> "NAVIGATION_ITEM_NOT_FOUND"
                     readState == SlackConversationReadState.UNREAD -> "READ_STATE_UNREAD_OR_BADGE"
                     readState == SlackConversationReadState.UNKNOWN -> "READ_STATE_UNKNOWN"
@@ -1701,26 +1721,35 @@ class PlaywrightSlackMessageSource(
         val hasHref: Boolean,
     )
 
+    private data class ConversationItemLookup(
+        val item: Locator?,
+        val reasonCode: String? = null,
+    )
+
     private fun findConversationItem(
         page: Page,
         target: SlackConversationTarget,
         selectors: SlackDomSelectors,
-    ): Locator? {
-        // Re-select by the stable conversation ID where possible, because Slack
-        // may recycle virtual-list nodes after a route change.
-        val navigation = page.locator(selectors.conversationItems)
+    ): ConversationItemLookup {
+        // Re-select by stable ID because Slack may recycle virtual-list nodes after
+        // route changes. Never fall back to an index when the stable match is absent
+        // or ambiguous: doing so could read a different conversation.
         val id = target.id
-        val index = target.navigationIndex
-        if (id.matches(Regex("^[A-Za-z0-9_-]{1,64}$"))) {
-            val byId = page.locator(
-                selectors.conversationItems + "[" + selectors.conversationIdAttribute + "='" + id + "']",
-            )
-            if (byId.count() > 0) return byId.first()
+        if (!id.matches(Regex("^[A-Za-z0-9_-]{1,64}$"))) {
+            return ConversationItemLookup(null, "INVALID_CONVERSATION_ID")
         }
-        return if (index < navigation.count()) navigation.nth(index) else null
+        val byId = page.locator(
+            selectors.conversationItems + "[" + selectors.conversationIdAttribute + "='" + id + "']",
+        )
+        return when (byId.count()) {
+            0 -> ConversationItemLookup(null, "CONVERSATION_SELECTOR_NOT_FOUND")
+            1 -> ConversationItemLookup(byId.first())
+            else -> ConversationItemLookup(null, "AMBIGUOUS_CONVERSATION_SELECTOR")
+        }
     }
 
     private fun activateMockFixtureConversation(
+        traceId: String,
         page: Page,
         item: Locator,
         target: SlackConversationTarget,
@@ -1728,19 +1757,30 @@ class PlaywrightSlackMessageSource(
     ): Boolean {
         if (!mayNavigateToConversation(item, config.selectors)) return false
         if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return true
-        return runCatching {
+        return try {
             item.scrollIntoViewIfNeeded()
             item.click(Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis))
             val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000).toLong()
             while (System.nanoTime() < deadline) {
-                if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return@runCatching true
+                if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return true
                 page.waitForTimeout(50.0)
             }
+            emitDiagnostic(traceId, "CONVERSATION_NAVIGATION", "FAILED", target.id, reasonCode = "NAVIGATION_TIMEOUT")
             false
-        }.getOrDefault(false)
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_NAVIGATION",
+                outcome = "FAILED",
+                conversationId = target.id,
+                reasonCode = if (error::class.simpleName.orEmpty().contains("Timeout", ignoreCase = true)) "NAVIGATION_TIMEOUT" else "NAVIGATION_FAILED",
+            )
+            false
+        }
     }
 
     private fun activateLiveConversation(
+        traceId: String,
         page: Page,
         item: Locator,
         target: SlackConversationTarget,
@@ -1753,18 +1793,26 @@ class PlaywrightSlackMessageSource(
         if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) return true
         if (!mayNavigateToConversation(item, config.selectors)) return false
 
-        return runCatching {
+        return try {
             item.scrollIntoViewIfNeeded()
             item.click(Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis))
             val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000).toLong()
             while (System.nanoTime() < deadline) {
-                if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) {
-                    return@runCatching true
-                }
+                if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) return true
                 page.waitForTimeout(50.0)
             }
+            emitDiagnostic(traceId, "CONVERSATION_NAVIGATION", "FAILED", target.id, reasonCode = "NAVIGATION_TIMEOUT")
             false
-        }.getOrDefault(false)
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_NAVIGATION",
+                outcome = "FAILED",
+                conversationId = target.id,
+                reasonCode = if (error::class.simpleName.orEmpty().contains("Timeout", ignoreCase = true)) "NAVIGATION_TIMEOUT" else "NAVIGATION_FAILED",
+            )
+            false
+        }
     }
 
     private fun mayNavigateToConversation(item: Locator, selectors: SlackDomSelectors): Boolean =
