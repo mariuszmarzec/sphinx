@@ -116,6 +116,7 @@ class SlackObservationIntakeIsolationTest {
             threadContextSupported = false,
             maxFreshnessAgeMillis = 1_000,
             clock = connectorClock,
+            diagnostics = diagnosticLogger,
         )
 
         val inbox = SqliteInboxRepository(temporaryDirectory.resolve("inbox.db"))
