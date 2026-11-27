@@ -142,7 +142,7 @@ class PlaywrightSlackDomFixtureTest {
                 assertEquals("U-ALICE", message.locator(selectors.senderIdSelector).getAttribute(selectors.senderIdAttribute))
                 assertTrue(message.locator(selectors.messageText).innerText().contains("@here"))
                 assertEquals(
-                    setOf("U-MARIUSZ"),
+                    setOf("U-MARIUSZ", "U-BOB"),
                     buildSet {
                         val mentions = message.locator(selectors.mentionTargetSelector!!)
                         repeat(mentions.count()) {
@@ -204,7 +204,10 @@ class PlaywrightSlackDomFixtureTest {
         assertEquals("U-ALICE", channel.senderId)
         assertEquals("F-MOCK-RELEASE-PLAN", channel.attachments.single().id)
         assertTrue(channel.text.contains("@here"))
-        assertEquals(setOf("U-MARIUSZ"), channel.mentionedUserIds)
+        assertEquals(setOf("U-MARIUSZ", "U-BOB"), channel.mentionedUserIds)
+        assertTrue(SlackMessageMapper("U-MARIUSZ").map(channel).mentionedCurrentUser)
+        assertTrue(SlackMessageMapper("U-BOB").map(channel).mentionedCurrentUser)
+        assertFalse(SlackMessageMapper("U-CHRIS").map(channel).mentionedCurrentUser)
         assertEquals(2, channel.threadMessages.size)
         assertEquals("U-BOB", channel.threadMessages.first().senderId)
         assertEquals("release-plan.pdf", channel.attachments.single().name)
