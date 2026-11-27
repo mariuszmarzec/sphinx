@@ -231,6 +231,45 @@ class PlaywrightSlackMessageSource(
      * must open Threads manually in the dedicated Sphinx browser first.
      */
     override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? =
+        readThreadsViewNow(UUID.randomUUID().toString())
+
+    override suspend fun readThreadsViewNow(traceId: String): SlackThreadsViewSnapshot? {
+        require(traceId.isNotBlank()) { "traceId must not be blank" }
+        val startedAt = System.nanoTime()
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "THREADS_VIEW_READ_STARTED",
+            outcome = "STARTED",
+            operationName = "sphinx_threads_view",
+        )
+        val snapshot = try {
+            readThreadsViewNowInternal()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "THREADS_VIEW_READ_FAILED",
+                outcome = "FAILED",
+                reasonCode = error::class.simpleName ?: "UNKNOWN_ERROR",
+                durationMillis = elapsedMillis(startedAt),
+                operationName = "sphinx_threads_view",
+            )
+            throw error
+        }
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "THREADS_VIEW_READ_COMPLETED",
+            outcome = if (snapshot == null) "EMPTY" else "SUCCEEDED",
+            conversationCount = snapshot?.entries?.size,
+            messageCount = snapshot?.entries?.sumOf { if (it.latestReply == null) 1 else 2 },
+            durationMillis = elapsedMillis(startedAt),
+            operationName = "sphinx_threads_view",
+        )
+        return snapshot
+    }
+
+    private suspend fun readThreadsViewNowInternal(): SlackThreadsViewSnapshot? =
         profileScanMutex.withLock {
             withContext(browserDispatcher) {
                 // Passive reads must not create a session or navigate the page.
@@ -278,6 +317,45 @@ class PlaywrightSlackMessageSource(
      * Success is reported only after the Threads view is visible in the workspace.
      */
     override suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult =
+        navigateToThreadsViewNow(UUID.randomUUID().toString())
+
+    override suspend fun navigateToThreadsViewNow(traceId: String): SlackThreadsNavigationResult {
+        require(traceId.isNotBlank()) { "traceId must not be blank" }
+        val startedAt = System.nanoTime()
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "THREADS_NAVIGATION_STARTED",
+            outcome = "STARTED",
+            operationName = "sphinx_navigate_threads_view",
+        )
+        val result = try {
+            navigateToThreadsViewNowInternal()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "THREADS_NAVIGATION_FAILED",
+                outcome = "FAILED",
+                reasonCode = error::class.simpleName ?: "UNKNOWN_ERROR",
+                durationMillis = elapsedMillis(startedAt),
+                operationName = "sphinx_navigate_threads_view",
+            )
+            throw error
+        }
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "THREADS_NAVIGATION_COMPLETED",
+            outcome = result.status.name,
+            reasonCode = result.status.name,
+            conversationCount = result.candidateCount,
+            durationMillis = elapsedMillis(startedAt),
+            operationName = "sphinx_navigate_threads_view",
+        )
+        return result
+    }
+
+    private suspend fun navigateToThreadsViewNowInternal(): SlackThreadsNavigationResult =
         profileScanMutex.withLock {
             withContext(browserDispatcher) {
                 val activePage = page?.takeIf {
@@ -1192,6 +1270,7 @@ class PlaywrightSlackMessageSource(
         threadReplyCount: Int? = null,
         attachmentCount: Int? = null,
         cursorPersisted: Boolean? = null,
+        operationName: String? = null,
     ) {
         runCatching {
             diagnostics.record(
@@ -1215,6 +1294,7 @@ class PlaywrightSlackMessageSource(
                     threadReplyCount = threadReplyCount,
                     attachmentCount = attachmentCount,
                     cursorPersisted = cursorPersisted,
+                    operationName = operationName,
                 ),
             )
         }
