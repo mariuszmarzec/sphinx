@@ -47,6 +47,17 @@ The original snapshot schema deliberately omitted arbitrary attribute names and 
 
 These are real Sphinx Lab DOM observations, not a complete live E2E result. Mock fixtures and mock tests must remain explicitly separate from live Slack verification. Live E2E must run in an isolated environment and never on the machine hosting Manul.
 
+## Requirement → Evidence → Selector → Test Matrix
+
+A complete mapping of REQ-SLACK-002 acceptance criteria to DOM evidence, configured selectors, and executable test methods is maintained in [slack-dom-validated-selectors-matrix.md](slack-dom-validated-selectors-matrix.md). That matrix documents:
+
+- Which acceptance criteria have live DOM evidence (schema v2–v4 captures)
+- Which selectors are configured from evidence vs. placeholders
+- Which scenarios have deterministic mock test coverage
+- Remaining gaps requiring fresh live captures
+
+**All 35 core mock tests pass on base commit `979ca0467ee0222b8a80cea47b6cc726e601fb73`.** No live Slack E2E has been performed; live acceptance remains blocked on issues #4, #12, #59, #60.
+
 
 ## Identity and message metadata — operator capture schema v2
 
