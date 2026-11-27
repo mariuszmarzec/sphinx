@@ -8,6 +8,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -37,6 +38,8 @@ class JsonlSlackDiagnosticLogger(
                 Files.createDirectories(parent)
                 restrictDirectoryPermissions(parent)
 
+                ensurePrivateFile(target)
+
                 val line = buildJsonObject {
                     put("occurredAt", event.occurredAt.toString())
                     put("traceId", event.traceId)
@@ -61,7 +64,6 @@ class JsonlSlackDiagnosticLogger(
 
                 FileChannel.open(
                     target,
-                    StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE,
                     StandardOpenOption.APPEND,
                 ).use { channel ->
@@ -71,11 +73,31 @@ class JsonlSlackDiagnosticLogger(
                         channel.force(true)
                     }
                 }
-                restrictFilePermissions(target)
             }
         } catch (error: Exception) {
             runCatching { onWriteFailure(error) }
         }
+    }
+
+    /** Create the file with owner-only permissions before the first byte is appended. */
+    private fun ensurePrivateFile(path: Path) {
+        if (!Files.exists(path)) {
+            try {
+                Files.createFile(
+                    path,
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+                )
+            } catch (_: UnsupportedOperationException) {
+                try {
+                    Files.createFile(path)
+                } catch (_: FileAlreadyExistsException) {
+                    // Another writer created it; permissions are restricted below before append.
+                }
+            } catch (_: FileAlreadyExistsException) {
+                // Existing file is handled by the permission restriction below.
+            }
+        }
+        restrictFilePermissions(path)
     }
 
     private fun restrictDirectoryPermissions(path: Path) {
