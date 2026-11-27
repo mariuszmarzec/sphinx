@@ -3,6 +3,8 @@ package dev.mariusz.sphinx.connectors.slack
 import dev.mariusz.sphinx.application.InboxRepository
 import dev.mariusz.sphinx.application.IntakeEventLogger
 import dev.mariusz.sphinx.application.IntakeLogRecord
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import dev.mariusz.sphinx.application.SlackEventTaskProcessor
 import dev.mariusz.sphinx.application.SlackIntakeOutcome
 import dev.mariusz.sphinx.application.SlackIntakeResult
@@ -37,6 +39,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -278,6 +281,81 @@ class SlackIntakeServiceTest {
         kotlinx.coroutines.delay(50)
 
         assertEquals(0, sendCount)
+    }
+
+    @Test
+    fun `Inbox persistence exceptions are diagnosed before being rethrown`() = runBlocking {
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
+        var processorCalled = false
+        val repository = object : InboxRepository {
+            override suspend fun addIncomingMessage(message: IncomingMessage): Boolean {
+                throw IllegalStateException("database unavailable")
+            }
+
+            override suspend fun getInboxItems(): List<InboxItem> = emptyList()
+            override suspend fun updateStatus(id: InboxItemId, status: InboxStatus) = Unit
+            override suspend fun saveSuggestedReply(id: InboxItemId, reply: String?) = Unit
+        }
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = repository,
+            taskProcessor = SlackEventTaskProcessor {
+                processorCalled = true
+                SlackIntakeResult(SlackIntakeOutcome.TASK_CREATED)
+            },
+            eventLogger = RecordingIntakeLogger(),
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
+        )
+
+        assertFailsWith<IllegalStateException> { service.process(snapshot()) }
+        assertFalse(processorCalled)
+        assertTrue(
+            diagnosticEvents.any {
+                it.stage == "INBOX_PERSISTENCE" &&
+                    it.outcome == "FAILED" &&
+                    it.reasonCode == "INBOX_PERSISTENCE_FAILED"
+            },
+        )
+    }
+
+    @Test
+    fun `final intake result log failure is visible in diagnostics`() = runBlocking {
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
+        var appendCount = 0
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(SlackIntakeOutcome.TASK_CREATED, rootTaskId = 7)
+            },
+            eventLogger = IntakeEventLogger {
+                appendCount++
+                if (appendCount == 2) throw IllegalStateException("result log unavailable")
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(Dispatchers.Default),
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
+        )
+
+        val result = service.process(snapshot())
+
+        assertEquals(SlackIntakeOutcome.TASK_CREATED, result?.outcome)
+        assertTrue(result?.reason.orEmpty().contains("Result log write failed"))
+        assertTrue(
+            diagnosticEvents.any {
+                it.stage == "INTAKE_RESULT_LOG" &&
+                    it.outcome == "FAILED" &&
+                    it.reasonCode == "RESULT_LOG_WRITE_FAILED"
+            },
+        )
+        assertTrue(
+            diagnosticEvents.any {
+                it.stage == "INTAKE_COMPLETED" &&
+                    it.reasonCode == "RESULT_LOG_WRITE_FAILED"
+            },
+        )
     }
 
     private fun enabledAutomation(vararg enabled: AutomationType): AutomationService =
