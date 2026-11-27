@@ -720,8 +720,7 @@ class PlaywrightSlackDomFixtureTest {
         """.trimIndent()
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-ambiguous-selector-test")
         val fixture = temporaryDirectory.resolve("ambiguous-workspace.html")
-        Files.writeString(fixture, original.replace("</nav>", "$duplicateRow
-</nav>"))
+        Files.writeString(fixture, original.replace("</nav>", "$duplicateRow\n</nav>"))
         val events = mutableListOf<SlackDiagnosticEvent>()
         val source = PlaywrightSlackMessageSource(
             config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
