@@ -173,6 +173,8 @@ class SlackMessagingConnector(
     )
     private val cacheMutex = Mutex()
     private var cachedSnapshots: List<SlackMessageSnapshot>? = null
+    private var cachedSourceMode: String = "UNKNOWN"
+    private var cachedSourceTraceId: String? = null
     private var cacheRefreshedAt: Instant? = null
 
     init {
@@ -229,8 +231,8 @@ class SlackMessagingConnector(
             traceId = traceId,
             operation = operation,
             outcome = "SUCCEEDED",
-            sourceMode = loaded.snapshots.firstOrNull()?.sourceMode ?: "UNKNOWN",
-            sourceTraceId = loaded.snapshots.firstOrNull()?.traceId,
+            sourceMode = loaded.sourceMode,
+            sourceTraceId = loaded.sourceTraceId,
             reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
             conversationCount = relevant.map { it.reference.conversation.id.value }.distinct().size,
             messageCount = relevant.size,
@@ -271,7 +273,7 @@ class SlackMessagingConnector(
             limit = query.page.limit,
             cursor = query.page.cursor,
             direction = query.direction,
-            scope = "history|\u0024{query.conversation.id.value}|threads=\u0024{query.includeThreadContext}",
+            scope = "history|${query.conversation.id.value}|threads=${query.includeThreadContext}",
             freshness = loaded.freshness,
         )
         diagnosticRead(
@@ -676,6 +678,8 @@ class SlackMessagingConnector(
                     cachedSnapshots = scanned.distinctBy {
                         "${it.conversationId}\u0000${it.messageTs}"
                     }
+                    cachedSourceMode = scanned.firstOrNull()?.sourceMode ?: source.sourceMode
+                    cachedSourceTraceId = scanned.firstOrNull()?.traceId ?: traceId
                     cacheRefreshedAt = clock.instant()
                 }
                 val snapshots = cachedSnapshots ?: return@withLock null
@@ -687,6 +691,8 @@ class SlackMessagingConnector(
                     health?.state?.name in setOf("DEGRADED", "STOPPED", "NOT_CONFIGURED")
                 SnapshotRead(
                     snapshots = snapshots,
+                    sourceMode = cachedSourceMode,
+                    sourceTraceId = cachedSourceTraceId,
                     freshness = MessageReadFreshness(
                         sourceState = health?.state?.name ?: "CONNECTED",
                         lastSuccessfulScanAt = lastSuccess,
@@ -936,6 +942,8 @@ class SlackMessagingConnector(
 
     private data class SnapshotRead(
         val snapshots: List<SlackMessageSnapshot>,
+        val sourceMode: String,
+        val sourceTraceId: String?,
         val freshness: MessageReadFreshness,
     )
 
