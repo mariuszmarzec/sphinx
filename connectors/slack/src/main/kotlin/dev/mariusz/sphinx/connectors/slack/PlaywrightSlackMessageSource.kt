@@ -2157,7 +2157,13 @@ class PlaywrightSlackMessageSource(
                 val item = containers.nth(index)
                 val text = innerText(item, textSelector)
                 if (text.isBlank()) continue
-                val replyId = item.getAttribute(messageIdAttribute)
+                val rawReplyId = item.getAttribute(messageIdAttribute)
+                val replyId = rawReplyId?.takeIf(::isValidMessageId)
+                if (replyId == null) {
+                    // Skip invalid thread reply IDs to prevent text-like or overlong IDs
+                    // from entering production JSONL output
+                    continue
+                }
                 val rawPermalink = selectors.threadMessagePermalinkSelector?.let { href(item, it) }
                 add(
                     SlackThreadMessageSnapshot(

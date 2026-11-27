@@ -46,6 +46,19 @@ class SlackIntakeService(
     private val policy = SlackIntakePolicy(settings)
     private val mapper = SlackMessageMapper(settings.currentUserId)
 
+    /** Validates Slack message ID format (ts: 10 digits epoch, dot, 6 digits microseconds). */
+    private val SLACK_MESSAGE_ID = Regex("^\\d{10}\\.\\d{6}$")
+
+    private fun isValidMessageId(value: String): Boolean = SLACK_MESSAGE_ID.matches(value)
+
+    /**
+     * Filters thread messages to only include those with valid message IDs.
+     * This is a defensive boundary to prevent invalid DOM-originated thread reply IDs
+     * from entering production JSONL diagnostics.
+     */
+    private fun filterValidThreadMessages(messages: List<SlackThreadMessageSnapshot>): List<SlackThreadMessageSnapshot> =
+        messages.filter { it.messageId?.let(::isValidMessageId) ?: true }
+
     suspend fun collect(source: PlaywrightSlackMessageSource) {
         source.observeSnapshots().collect { process(it) }
     }
@@ -492,7 +505,7 @@ class SlackIntakeService(
             put("threadContextText", message.threadContextText?.let(::JsonPrimitive) ?: JsonNull)
             put("mentionedUserIds", JsonArray(message.mentionedUserIds.sorted().map(::JsonPrimitive)))
             put("hasHereMention", message.hasHereMention)
-            put("threadMessages", JsonArray(message.threadMessages.map { reply ->
+            put("threadMessages", JsonArray(filterValidThreadMessages(message.threadMessages).map { reply ->
                 buildJsonObject {
                     put("messageId", reply.messageId?.let(::JsonPrimitive) ?: JsonNull)
                     put("senderId", reply.senderId?.let(::JsonPrimitive) ?: JsonNull)

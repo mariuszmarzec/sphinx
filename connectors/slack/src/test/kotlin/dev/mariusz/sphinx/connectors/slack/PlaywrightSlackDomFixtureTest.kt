@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import dev.mariusz.sphinx.application.NoOpSlackDiagnosticLogger
 import dev.mariusz.sphinx.application.SlackDiagnosticEvent
 import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import kotlinx.coroutines.CompletableDeferred
@@ -19,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class PlaywrightSlackDomFixtureTest {
@@ -915,6 +917,66 @@ class PlaywrightSlackDomFixtureTest {
         val overlongMessageEvents = scan(overlongMessageFixture)
         assertTrue(overlongMessageEvents.any { it.reasonCode == "INVALID_MESSAGE_ID" })
         assertFalse(overlongMessageEvents.toString().contains(overlongMessageId))
+
+        // Thread reply ID validation (defensive boundary at readThreadMessages + SlackIntakeService)
+        val textLikeThreadReplyId = "Bob Example: I will review the deployment section"
+        val textLikeThreadReplyFixture = original.replace(
+            "data-thread-message-id=\"1794852050.000100\"",
+            "data-thread-message-id=\"$textLikeThreadReplyId\"",
+        )
+        assertTrue(textLikeThreadReplyFixture != original)
+        val textLikeThreadReplyEvents = scan(textLikeThreadReplyFixture)
+        // Text-like thread reply IDs should be skipped silently (not in diagnostics)
+        assertFalse(textLikeThreadReplyEvents.toString().contains(textLikeThreadReplyId))
+        // Root message should still be processed (diagnostic for root message)
+        assertTrue(textLikeThreadReplyEvents.any { it.reasonCode != "INVALID_MESSAGE_ID" || it.messageId == "1794852000.000100" })
+
+        val overlongThreadReplyId = "1794852050." + "0".repeat(100)
+        val overlongThreadReplyFixture = original.replace(
+            "data-thread-message-id=\"1794852050.000100\"",
+            "data-thread-message-id=\"$overlongThreadReplyId\"",
+        )
+        val overlongThreadReplyEvents = scan(overlongThreadReplyFixture)
+        assertFalse(overlongThreadReplyEvents.toString().contains(overlongThreadReplyId))
+        assertTrue(overlongThreadReplyEvents.any { it.reasonCode != "INVALID_MESSAGE_ID" || it.messageId == "1794852000.000100" })
+
+        // Verify thread replies are correctly filtered in snapshots (not just diagnostics)
+        suspend fun scanSnapshots(fixtureHtml: String): List<SlackMessageSnapshot> {
+            val directory = Files.createTempDirectory("sphinx-slack-thread-reply-test")
+            val fixture = directory.resolve("thread-reply-workspace.html")
+            Files.writeString(fixture, fixtureHtml)
+            val source = PlaywrightSlackMessageSource(
+                config = fixtureConfig(fixture, 60_000L, directory),
+                diagnostics = NoOpSlackDiagnosticLogger,
+            )
+            try {
+                return source.readSnapshotsNow()
+            } finally {
+                source.close()
+            }
+        }
+
+        val validThreadRepliesSnapshot = scanSnapshots(original)
+        val rootMessage = validThreadRepliesSnapshot.find { it.messageTs == "1794852000.000100" }
+        assertNotNull(rootMessage)
+        assertEquals(2, rootMessage?.threadMessages?.size)
+        assertTrue(rootMessage?.threadMessages?.any { it.messageId == "1794852050.000100" } ?: false)
+        assertTrue(rootMessage?.threadMessages?.any { it.messageId == "1794852100.000100" } ?: false)
+
+        val textLikeThreadRepliesSnapshot = scanSnapshots(textLikeThreadReplyFixture)
+        val textLikeRootMessage = textLikeThreadRepliesSnapshot.find { it.messageTs == "1794852000.000100" }
+        assertNotNull(textLikeRootMessage)
+        // Invalid thread reply should be filtered out, only valid one remains
+        assertEquals(1, textLikeRootMessage?.threadMessages?.size)
+        assertTrue(textLikeRootMessage?.threadMessages?.any { it.messageId == "1794852100.000100" } ?: false)
+        assertFalse(textLikeRootMessage?.threadMessages?.any { it.messageId == textLikeThreadReplyId } ?: true)
+
+        val overlongThreadRepliesSnapshot = scanSnapshots(overlongThreadReplyFixture)
+        val overlongRootMessage = overlongThreadRepliesSnapshot.find { it.messageTs == "1794852000.000100" }
+        assertNotNull(overlongRootMessage)
+        assertEquals(1, overlongRootMessage?.threadMessages?.size)
+        assertTrue(overlongRootMessage?.threadMessages?.any { it.messageId == "1794852100.000100" } ?: false)
+        assertFalse(overlongRootMessage?.threadMessages?.any { it.messageId == overlongThreadReplyId } ?: true)
     }
 
     private fun fixtureConfig(
