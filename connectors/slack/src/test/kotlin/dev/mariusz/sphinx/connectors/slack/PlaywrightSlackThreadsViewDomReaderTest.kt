@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -390,6 +391,63 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 sourceNavigation.traceId,
                 "Connector and Playwright navigation must share one trace",
             )
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
+    fun `Threads source and connector record FAILED with the same trace when DOM capture throws`() = runBlocking {
+        val temporaryDirectory = Files.createTempDirectory("sphinx-threads-source-failure-test")
+        val fixture = temporaryDirectory.resolve("threads-failure.html")
+        Files.writeString(fixture, navigationFixtureHtml())
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val selectors = navigationTestSelectors().copy(
+            threads = SlackThreadsDomSelectors(viewContainer = "["),
+        )
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Mock",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                workspaceId = "T1234567",
+                currentUserId = "U1234567",
+                profileDirectory = temporaryDirectory.resolve("profile"),
+                selectors = selectors,
+                mockFixturePath = fixture,
+                headless = true,
+            ),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Mock",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
+            currentUserId = "U1234567",
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        try {
+            source.refreshNow { }
+            assertFailsWith<Exception> { connector.readGlobalThreadsViewNow() }
+            assertFailsWith<Exception> { connector.navigateGlobalThreadsViewNow() }
+
+            for (operation in listOf("sphinx_threads_view", "sphinx_navigate_threads_view")) {
+                val sourceFailure = events.single {
+                    it.component == "SLACK_PLAYWRIGHT" &&
+                        it.operationName == operation &&
+                        it.outcome == "FAILED"
+                }
+                val connectorFailure = events.single {
+                    it.component == "SLACK_CONNECTOR" &&
+                        it.operationName == operation &&
+                        it.outcome == "FAILED"
+                }
+                assertEquals(
+                    sourceFailure.traceId,
+                    connectorFailure.traceId,
+                    "Source and connector failure diagnostics must share the $operation trace",
+                )
+            }
         } finally {
             source.close()
         }
