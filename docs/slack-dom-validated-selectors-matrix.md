@@ -161,6 +161,7 @@ The full offline code baseline was verified on the exact PR #105 head `887ef559d
 - Fixture preserves the captured Threads `role=group` marker, the two distinct `role=list` containers, 11 rendered virtualized rows, three root permalink groups, six message rows, two reply-composer boundaries and allowlisted workspace/channel/member IDs and timestamps.
 - Message content nodes are empty and display-name/accessibility labels are removed. The raw accessible label was redacted; `aria-label="Threads"` is a normalized fixture value derived from the captured `ariaLabelKind="threads"` enum, not the recovered raw attribute.
 - The final group has no composer sentinel in the captured viewport; the test verifies visible partial-group retention, with `hasMore` and replyCount left null.
+- A 1px minimum-height is applied only to the two list containers and the Threads marker so Playwright treats these empty-text sanitized containers as visible; this is test-fixture geometry, not a production selector or live-DOM claim.
 
 This test calls the existing production `SlackThreadsViewDomReader.capture` and `SlackThreadsDomSelectors`, rather than a separate parser. It is offline verification only, not live Slack E2E. The Library manifest currently available for this task lists no separate channel-composer or DM-composer snapshot files; those views are not claimed by this fixture. It does not establish group-DM behavior, edit/delete selectors, unread markers, pagination continuity or keyboard/focus behavior. Unread remains UNKNOWN.
 
