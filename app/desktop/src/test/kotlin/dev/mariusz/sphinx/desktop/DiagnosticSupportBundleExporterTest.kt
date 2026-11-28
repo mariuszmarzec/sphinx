@@ -131,7 +131,7 @@ class DiagnosticSupportBundleExporterTest {
     fun `diagnostic rotation retains only bounded recent generations`() {
         val logs = Files.createTempDirectory("sphinx-diagnostic-rotation")
         val logFile = logs.resolve("slack-diagnostics.jsonl")
-        val logger = JsonlSlackDiagnosticLogger(logFile, maxBytes = 4_096, maxArchives = 2)
+        val logger = JsonlSlackDiagnosticLogger(logFile, maxBytes = 1_500, maxArchives = 2)
 
         repeat(6) { index ->
             logger.record(
