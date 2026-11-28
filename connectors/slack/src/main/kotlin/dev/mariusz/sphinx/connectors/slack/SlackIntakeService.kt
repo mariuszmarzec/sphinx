@@ -134,6 +134,7 @@ class SlackIntakeService(
                     IntakeLogRecord(
                         occurredAt = clock.instant(),
                         eventId = eventId,
+                        traceId = traceId,
                         stage = "DUPLICATE_SKIPPED",
                         eventJson = eventJson,
                     ),
@@ -181,6 +182,7 @@ class SlackIntakeService(
                 IntakeLogRecord(
                     occurredAt = clock.instant(),
                     eventId = eventId,
+                    traceId = traceId,
                     stage = "RECEIVED",
                     eventJson = eventJson,
                 ),
@@ -311,6 +313,7 @@ class SlackIntakeService(
                 IntakeLogRecord(
                     occurredAt = clock.instant(),
                     eventId = eventId,
+                    traceId = traceId,
                     stage = when (result.outcome) {
                         SlackIntakeOutcome.TASK_CREATED -> "TODO_TASKS_CREATED"
                         SlackIntakeOutcome.EXISTING_TASK -> "TODO_TASK_ALREADY_EXISTS"
@@ -408,6 +411,7 @@ class SlackIntakeService(
                     IntakeLogRecord(
                         occurredAt = clock.instant(),
                         eventId = sendEventId,
+                        traceId = eventId,
                         stage = stage,
                         eventJson = buildJsonObject {
                             put("sourceEventId", eventId)
