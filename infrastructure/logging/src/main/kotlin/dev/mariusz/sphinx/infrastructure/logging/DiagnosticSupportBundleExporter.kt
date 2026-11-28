@@ -202,7 +202,8 @@ class DiagnosticSupportBundleExporter(
         "appVersion", "runtimeVersion", "playwrightVersion", "chromiumVersion" -> safeVersion(value) != null
         "runtimeOs", "runtimeOsVersion", "runtimeArchitecture" -> safePlatformValue(value) != null
         "exceptionType" -> SAFE_EXCEPTION_TYPE.matches(value)
-        "reasonCode", "stage", "outcome", "component", "protocolStatus" -> SAFE_CODE.matches(value)
+        "reasonCode" -> SAFE_DIAGNOSTIC_REASON_CODES.contains(value)
+        "stage", "outcome", "component", "protocolStatus" -> SAFE_CODE.matches(value)
         "sourceMode", "operationName" -> SAFE_LABEL.matches(value)
         else -> false
     }
@@ -250,7 +251,7 @@ class DiagnosticSupportBundleExporter(
                 val reason = (value as? JsonPrimitive)
                     ?.takeIf { it.isString }
                     ?.contentOrNull
-                    ?.takeIf { SAFE_CODE.matches(it) }
+                    ?.takeIf { SAFE_INTAKE_REASON_CODES.contains(it) }
                 reason?.let { put("reasonCode", it) }
             }
             result?.get("rootTaskId")?.jsonPrimitive?.intOrNull
@@ -338,6 +339,27 @@ class DiagnosticSupportBundleExporter(
         val BUILD_COMMIT = Regex("^[a-fA-F0-9]{40}$")
         val SAFE_EXCEPTION_TYPE = Regex("^[A-Za-z][A-Za-z0-9_]{0,63}$")
         val SAFE_CODE = Regex("^[A-Z0-9_]{1,64}$")
+        // Reason values can originate in provider/model output. Keep only codes defined by
+        // this application; an uppercase regex alone is not a privacy boundary.
+        val SAFE_DIAGNOSTIC_REASON_CODES = setOf(
+            "DIAGNOSTIC_SCHEMA_V1",
+            "NO_ELIGIBLE_TRIGGER", "DIRECT_MESSAGE", "USER_MENTION", "HERE_MENTION",
+            "INBOX_PERSISTENCE_FAILED", "DUPLICATE_LOG_WRITE_FAILED", "MESSAGE_ALREADY_EXISTS",
+            "INTAKE_LOG_WRITE_FAILED", "PROCESSOR_UNAVAILABLE", "RESULT_LOG_WRITE_FAILED",
+            "INTAKE_AND_RESULT_LOG_WRITE_FAILED", "INVALID_CONVERSATION_ID", "INVALID_MESSAGE_ID",
+            "MANUL_LAUNCH_FAILED", "MANUL_STDIN_FAILED", "MANUL_INTERRUPTED", "MANUL_TIMEOUT",
+            "MANUL_STDOUT_LIMIT_EXCEEDED", "MANUL_NO_JSON_ENVELOPE", "MANUL_NONZERO_EXIT_WITHOUT_JSON",
+            "MANUL_NONZERO_EXIT", "MANUL_TODO_LOCAL_UNAVAILABLE", "MANUL_UNSUPPORTED_ENVELOPE_STATUS",
+            "MANUL_RESULT_MARKER_MISSING", "MANUL_RESULT_JSON_INVALID", "MANUL_OUTCOME_UNSUPPORTED",
+            "MANUL_SUGGESTED_REPLY_INVALID", "MANUL_SUGGESTED_MESSAGE_INVALID",
+            "MANUL_SUGGESTED_REPLY_TOO_LONG", "MANUL_SUGGESTED_MESSAGE_TOO_LONG", "MANUL_TASK_IDS_MISSING",
+            "MANUL_TASK_CREATED", "MANUL_TASK_REUSED", "MANUL_IGNORED", "MANUL_PARTIAL",
+            "MANUL_TODO_UNAVAILABLE_RESULT",
+        )
+        val SAFE_INTAKE_REASON_CODES = setOf(
+            "AUTOMATION_SEND_RUNTIME_FAILURE",
+            "UNSUPPORTED_CAPABILITY", "AUTHENTICATION_REQUIRED", "PROVIDER_UNAVAILABLE",
+        )
         val SAFE_LABEL = Regex("^[A-Za-z0-9_.:-]{1,64}$")
         val SAFE_PLATFORM_VALUE = Regex("^[A-Za-z0-9 ._()+-]{1,48}$")
         val SAFE_VERSION = Regex("^[A-Za-z0-9.+_:-]{1,48}$")
