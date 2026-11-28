@@ -149,14 +149,23 @@ class DiagnosticSupportBundleExporter(
 
     private fun sanitizedDiagnostics(path: Path): String {
         if (!Files.isRegularFile(path)) return ""
-        val output = StringBuilder()
+        // Older installations may have created a large diagnostics file before rotation
+        // existed. Keep only the newest sanitized records and cap each archive entry.
+        val recent = ArrayDeque<String>()
+        var retainedBytes = 0
         Files.newBufferedReader(path, StandardCharsets.UTF_8).useLines { lines ->
             lines.forEach { line ->
                 val safe = sanitizeDiagnosticLine(line) ?: return@forEach
-                output.append(safe).append('\n')
+                val encodedBytes = safe.toByteArray(StandardCharsets.UTF_8).size + 1
+                if (encodedBytes > MAX_DIAGNOSTIC_EXPORT_BYTES) return@forEach
+                while (recent.isNotEmpty() && retainedBytes + encodedBytes > MAX_DIAGNOSTIC_EXPORT_BYTES) {
+                    retainedBytes -= recent.removeFirst().toByteArray(StandardCharsets.UTF_8).size + 1
+                }
+                recent.addLast(safe)
+                retainedBytes += encodedBytes
             }
         }
-        return output.toString()
+        return recent.joinToString(separator = "\\n", postfix = if (recent.isEmpty()) "" else "\\n")
     }
 
     private fun sanitizeDiagnosticLine(line: String): String? = runCatching {
@@ -309,6 +318,7 @@ class DiagnosticSupportBundleExporter(
         const val METADATA_SCHEMA_VERSION = 1
         const val MAX_DIAGNOSTIC_ARCHIVES = 5
         const val MAX_DIAGNOSTIC_LINE_CHARS = 64 * 1024
+        const val MAX_DIAGNOSTIC_EXPORT_BYTES = 5 * 1024 * 1024
         const val MAX_INTAKE_LINE_CHARS = 1024 * 1024
         const val MAX_INTAKE_INDEX_LINES = 50_000
 
