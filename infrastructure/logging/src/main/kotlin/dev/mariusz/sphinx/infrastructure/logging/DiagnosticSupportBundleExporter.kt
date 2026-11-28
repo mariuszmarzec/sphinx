@@ -3,6 +3,7 @@ package dev.mariusz.sphinx.infrastructure.logging
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -131,7 +132,7 @@ class DiagnosticSupportBundleExporter(
                     .mapNotNull { value ->
                         value.jsonPrimitive.contentOrNull
                             ?.takeIf { provider -> SAFE_PROVIDER_ID.matches(provider) }
-                            ?.let(::kotlinx.serialization.json.JsonPrimitive)
+                            ?.let(::JsonPrimitive)
                     }
                 put("mcpProviders", JsonArray(providers))
                 put("automaticMessagesEnabled", automation?.get("automaticMessages")?.jsonObject
@@ -161,15 +162,19 @@ class DiagnosticSupportBundleExporter(
         val source = Json.parseToJsonElement(line).jsonObject
         buildJsonObject {
             for (key in SAFE_DIAGNOSTIC_STRING_FIELDS) {
-                val value = source[key]?.jsonPrimitive?.contentOrNull ?: continue
+                val primitive = source[key] as? JsonPrimitive ?: continue
+                if (!primitive.isString) continue
+                val value = primitive.content
                 if (isSafeDiagnosticString(key, value)) put(key, value)
             }
             for (key in SAFE_DIAGNOSTIC_INTEGER_FIELDS) {
-                val value = source[key]?.jsonPrimitive?.longOrNull ?: continue
+                val primitive = source[key] as? JsonPrimitive ?: continue
+                val value = primitive.longOrNull ?: continue
                 if (value >= 0 || key == "processExitCode") put(key, value)
             }
             for (key in SAFE_DIAGNOSTIC_BOOLEAN_FIELDS) {
-                val value = source[key]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: continue
+                val primitive = source[key] as? JsonPrimitive ?: continue
+                val value = primitive.contentOrNull?.toBooleanStrictOrNull() ?: continue
                 put(key, value)
             }
         }.takeIf { it.isNotEmpty() }?.toString()
