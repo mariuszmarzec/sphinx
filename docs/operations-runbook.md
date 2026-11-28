@@ -104,7 +104,7 @@ The export command does not start the Slack collector, launch Chromium, log in t
 Windows (PowerShell, from the repository root):
 
 ```powershell
-.\gradlew.bat :app:desktop:run --args="--export-diagnostics"
+gradle :app:desktop:run --args="--export-diagnostics"
 ```
 
 Linux / WSL (from the repository root):
