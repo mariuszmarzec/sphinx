@@ -90,6 +90,7 @@ The #84 schema-v6 global Threads capture contains 12 visible list rows and three
 
 - No trustworthy explicit unread marker, row-level `aria-selected/current` signal, or independently known READ + UNREAD pair was established for global Threads entries.
 - Do not infer unread from boldness, font weight, foreground/background color, generic badges or sender-name styling.
+- When duplicate rows share a root identity, conflicting unread observations (including a known state paired with `UNKNOWN`) normalize to `UNKNOWN`; identical observations preserve their shared state. Offline regression: `SlackThreadsViewSnapshotTest.duplicate root observations with conflicting unread states collapse to unknown`. This is defensive data normalization only and is not evidence of a live Slack unread signal.
 - Real Slack read/unread remains **UNKNOWN**. Mock-only `data-sphinx-read-state` values are fixture controls, not production Slack selectors.
 - The model deliberately defaults unobserved state to UNKNOWN: `SlackThreadsViewSnapshotTest.unobserved unread state defaults to unknown rather than read`.
 - Message-level unread filtering is unsupported: `SlackMessagingConnectorTest.unread only returns typed unsupported because validated message unread state is unavailable`.
