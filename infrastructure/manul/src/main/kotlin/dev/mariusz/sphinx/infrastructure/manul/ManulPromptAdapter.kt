@@ -480,7 +480,14 @@ class ManulPromptAdapter(
         const val RESULT_MARKER = "SPHINX_RESULT_JSON:"
         val TRACE_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
         val EXCEPTION_TYPE = Regex("^[A-Za-z0-9_]{1,64}$")
-        val EMPTY_CAPTURE = CapturedOutput(null, 0, 0, sha256(ByteArray(0)), false)
+        val EMPTY_CAPTURE = CapturedOutput(
+            null,
+            0,
+            0,
+            MessageDigest.getInstance("SHA-256").digest(ByteArray(0))
+                .joinToString("") { "%02x".format(it) },
+            false,
+        )
     }
 
     private fun sha256(bytes: ByteArray): String =
