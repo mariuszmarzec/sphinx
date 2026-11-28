@@ -118,6 +118,8 @@ class DiagnosticSupportBundleExporter(
         }.toString()
     }
 
+    fun configurationFingerprint(): String? = configFingerprint(appDirectory.resolve("sphinx.json"))
+
     private fun configFingerprint(configPath: Path): String? {
         if (!Files.isRegularFile(configPath)) return null
         return runCatching {
