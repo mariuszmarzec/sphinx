@@ -251,6 +251,7 @@ class SlackIntakeService(
             if (canSendReply) {
                 queueAutomaticSend(
                     eventId = eventId,
+                    traceId = traceId,
                     message = message,
                     trigger = AutomationTriggerContext(
                         eventId = "$eventId:automatic-reply",
@@ -369,6 +370,7 @@ class SlackIntakeService(
      */
     private fun queueAutomaticSend(
         eventId: String,
+        traceId: String,
         message: SlackMessageSnapshot,
         trigger: AutomationTriggerContext,
         body: String,
@@ -411,7 +413,7 @@ class SlackIntakeService(
                     IntakeLogRecord(
                         occurredAt = clock.instant(),
                         eventId = sendEventId,
-                        traceId = eventId,
+                        traceId = traceId,
                         stage = stage,
                         eventJson = buildJsonObject {
                             put("sourceEventId", eventId)
