@@ -126,7 +126,7 @@ class ManulPromptAdapterDiagnosticsTest {
     fun `success records task IDs only through normal result and safe process metadata`() = runBlocking {
         val events = mutableListOf<SlackDiagnosticEvent>()
         val answer = """Model answer PRIVATE_ANSWER
-            |SPHINX_RESULT_JSON: {"outcome":"TASK_CREATED","rootTaskId":41,"replyTaskId":42,"suggestedReply":"PRIVATE_SUGGESTED_REPLY"}
+            |SPHINX_RESULT_JSON: {"outcome":"TASK_CREATED","rootTaskId":41,"replyTaskId":42,"suggestedReply":"PRIVATE_SUGGESTED_REPLY","reason":"PRIVATE_REASON_TEXT"}
         """.trimMargin()
         val result = processor(events) { _, _ -> FakeProcess(stdout = envelope(answer)) }
             .process(EVENT_JSON, TRACE_ID)
@@ -136,6 +136,7 @@ class ManulPromptAdapterDiagnosticsTest {
         assertEquals(42, result.replyTaskId)
         assertEquals("PRIVATE_SUGGESTED_REPLY", result.suggestedReply)
         assertNull(result.rawResponse)
+        assertNull(result.reason)
         val event = events.single()
         assertEquals(TRACE_ID, event.traceId)
         assertEquals("MANUL_TASK_CREATED", event.reasonCode)
