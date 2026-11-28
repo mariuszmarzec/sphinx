@@ -93,15 +93,15 @@ class DiagnosticSupportBundleExporter(
             put("diagnosticSchemaVersion", DIAGNOSTIC_SCHEMA_VERSION)
             put("generatedAt", clock.instant().toString())
             put("appVersion", appVersion)
-            put("buildCommit", buildCommit ?: JsonNull)
+            put("buildCommit", buildCommit?.let(::JsonPrimitive) ?: JsonNull)
             put("runtimeOs", safePlatformValue(System.getProperty("os.name")) ?: "unknown")
             put("runtimeOsVersion", safePlatformValue(System.getProperty("os.version")) ?: "unknown")
             put("runtimeArchitecture", safePlatformValue(System.getProperty("os.arch")) ?: "unknown")
             put("runtimeVersion", safeVersion(System.getProperty("java.version")) ?: "unknown")
-            put("playwrightVersion", playwrightVersion ?: JsonNull)
+            put("playwrightVersion", playwrightVersion?.let(::JsonPrimitive) ?: JsonNull)
             // Chromium is not launched during export. Do not open a browser just to populate provenance.
             put("chromiumVersion", JsonNull)
-            put("configFingerprint", configFingerprint ?: JsonNull)
+            put("configFingerprint", configFingerprint?.let(::JsonPrimitive) ?: JsonNull)
             put("configFingerprintScope", "allowlisted non-secret capability switches and provider IDs only")
             put("includedData", JsonArray(listOf(
                 kotlinx.serialization.json.JsonPrimitive("privacy-filtered structured diagnostics"),
@@ -252,14 +252,27 @@ class DiagnosticSupportBundleExporter(
                     put("bytes", bytes.size)
                     put("sha256", sha256(bytes))
                     put("schemaVersion", when (name) {
-                        "slack-diagnostics.jsonl" -> DIAGNOSTIC_SCHEMA_VERSION
+                        "slack-diagnostics.jsonl", "slack-diagnostics.jsonl.1",
+                        "slack-diagnostics.jsonl.2", "slack-diagnostics.jsonl.3",
+                        "slack-diagnostics.jsonl.4", "slack-diagnostics.jsonl.5" -> DIAGNOSTIC_SCHEMA_VERSION
                         "intake-index.jsonl" -> INTAKE_INDEX_SCHEMA_VERSION
                         "metadata.json" -> METADATA_SCHEMA_VERSION
-                        else -> DIAGNOSTIC_SCHEMA_VERSION
+                        else -> BUNDLE_SCHEMA_VERSION
                     })
+                    put("timestamp", sourceTimestamp(name, generatedAt).toString())
                 }
             }))
         }.toString()
+
+    private fun sourceTimestamp(name: String, fallback: Instant): Instant {
+        val source = when {
+            name == "intake-index.jsonl" -> appDirectory.resolve("logs/slack-intake.jsonl")
+            name == "metadata.json" -> null
+            name.startsWith("slack-diagnostics.jsonl") -> appDirectory.resolve("logs").resolve(name)
+            else -> null
+        } ?: return fallback
+        return runCatching { Files.getLastModifiedTime(source).toInstant() }.getOrDefault(fallback)
+    }
 
     private fun createPrivateFile(path: Path) {
         try {
