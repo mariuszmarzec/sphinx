@@ -73,10 +73,33 @@ class SlackDiagnosticLoggerTest {
         assertEquals("TMOCK123456", first.getValue("actualWorkspaceId").jsonPrimitive.content)
         assertEquals("C-MOCK-CHANNEL", first.getValue("expectedConversationId").jsonPrimitive.content)
         assertEquals("C-MOCK-CHANNEL", first.getValue("actualConversationId").jsonPrimitive.content)
+        assertEquals(0, first.getValue("processExitCode").jsonPrimitive.content.toInt())
+        assertEquals(128, first.getValue("stdoutByteCount").jsonPrimitive.content.toInt())
+        assertEquals(12, first.getValue("stderrByteCount").jsonPrimitive.content.toInt())
+        assertEquals(2, first.getValue("stdoutLineCount").jsonPrimitive.content.toInt())
+        assertEquals(1, first.getValue("stderrLineCount").jsonPrimitive.content.toInt())
+        assertEquals("a".repeat(64), first.getValue("stdoutSha256").jsonPrimitive.content)
+        assertEquals("b".repeat(64), first.getValue("stderrSha256").jsonPrimitive.content)
+        assertEquals(true, first.getValue("resultMarkerFound").jsonPrimitive.content.toBoolean())
+        assertEquals("RESULT_VALID", first.getValue("protocolStatus").jsonPrimitive.content)
+        assertEquals(1, first.getValue("diagnosticSchemaVersion").jsonPrimitive.content.toInt())
+        assertEquals("0.1.0-SNAPSHOT", first.getValue("appVersion").jsonPrimitive.content)
+        assertEquals("c".repeat(40), first.getValue("buildCommit").jsonPrimitive.content)
+        assertEquals("Linux", first.getValue("runtimeOs").jsonPrimitive.content)
+        assertEquals("6.8.0", first.getValue("runtimeOsVersion").jsonPrimitive.content)
+        assertEquals("x86_64", first.getValue("runtimeArchitecture").jsonPrimitive.content)
+        assertEquals("21.0.13", first.getValue("runtimeVersion").jsonPrimitive.content)
+        assertEquals("1.64.0", first.getValue("playwrightVersion").jsonPrimitive.content)
+        assertEquals("130.0.0", first.getValue("chromiumVersion").jsonPrimitive.content)
+        assertEquals("d".repeat(64), first.getValue("configFingerprint").jsonPrimitive.content)
         assertEquals(
             setOf(
                 "occurredAt", "traceId", "component", "operationName", "sourceTraceId", "hasHereMention",
                 "expectedWorkspaceId", "actualWorkspaceId", "expectedConversationId", "actualConversationId",
+                "processExitCode", "stdoutByteCount", "stderrByteCount", "stdoutLineCount", "stderrLineCount",
+                "stdoutSha256", "stderrSha256", "resultMarkerFound", "protocolStatus", "exceptionType",
+                "diagnosticSchemaVersion", "appVersion", "buildCommit", "runtimeOs", "runtimeOsVersion",
+                "runtimeArchitecture", "runtimeVersion", "playwrightVersion", "chromiumVersion", "configFingerprint",
                 "stage", "outcome", "sourceMode", "workspaceId", "conversationId", "messageId", "reasonCode", "durationMillis",
                 "conversationCount", "messageCount", "mentionCount", "threadReplyCount", "attachmentCount", "cursorPersisted",
             ),
@@ -258,6 +281,25 @@ class SlackDiagnosticLoggerTest {
         actualWorkspaceId = "TMOCK123456",
         expectedConversationId = "C-MOCK-CHANNEL",
         actualConversationId = "C-MOCK-CHANNEL",
+        processExitCode = 0,
+        stdoutByteCount = 128,
+        stderrByteCount = 12,
+        stdoutLineCount = 2,
+        stderrLineCount = 1,
+        stdoutSha256 = "a".repeat(64),
+        stderrSha256 = "b".repeat(64),
+        resultMarkerFound = true,
+        protocolStatus = "RESULT_VALID",
+        diagnosticSchemaVersion = 1,
+        appVersion = "0.1.0-SNAPSHOT",
+        buildCommit = "c".repeat(40),
+        runtimeOs = "Linux",
+        runtimeOsVersion = "6.8.0",
+        runtimeArchitecture = "x86_64",
+        runtimeVersion = "21.0.13",
+        playwrightVersion = "1.64.0",
+        chromiumVersion = "130.0.0",
+        configFingerprint = "d".repeat(64),
     )
 
     @Test

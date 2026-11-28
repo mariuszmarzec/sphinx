@@ -35,6 +35,7 @@ class JsonlIntakeEventLogger(
             val event = buildJsonObject {
                 put("occurredAt", record.occurredAt.toString())
                 put("eventId", record.eventId)
+                put("traceId", record.traceId?.let(::JsonPrimitive) ?: JsonNull)
                 put("stage", record.stage)
                 put("event", parseOrString(record.eventJson))
                 put("result", record.resultJson?.let(::parseOrString) ?: JsonNull)

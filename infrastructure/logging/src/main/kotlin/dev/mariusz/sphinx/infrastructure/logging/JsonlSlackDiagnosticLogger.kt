@@ -12,6 +12,7 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
@@ -27,8 +28,15 @@ import java.nio.file.attribute.PosixFilePermissions
 class JsonlSlackDiagnosticLogger(
     private val logFile: Path,
     private val onWriteFailure: (Throwable) -> Unit = {},
+    private val maxBytes: Long = DEFAULT_MAX_BYTES,
+    private val maxArchives: Int = DEFAULT_MAX_ARCHIVES,
 ) : SlackDiagnosticLogger {
     private val lock = Any()
+
+    init {
+        require(maxBytes > 0) { "Diagnostic log size limit must be positive." }
+        require(maxArchives in 1..20) { "Diagnostic archive count must be between 1 and 20." }
+    }
 
     override fun record(event: SlackDiagnosticEvent) {
         try {
@@ -51,6 +59,26 @@ class JsonlSlackDiagnosticLogger(
                     put("actualWorkspaceId", event.actualWorkspaceId?.let(::JsonPrimitive) ?: JsonNull)
                     put("expectedConversationId", event.expectedConversationId?.let(::JsonPrimitive) ?: JsonNull)
                     put("actualConversationId", event.actualConversationId?.let(::JsonPrimitive) ?: JsonNull)
+                    put("processExitCode", event.processExitCode?.let(::JsonPrimitive) ?: JsonNull)
+                    put("stdoutByteCount", event.stdoutByteCount?.let(::JsonPrimitive) ?: JsonNull)
+                    put("stderrByteCount", event.stderrByteCount?.let(::JsonPrimitive) ?: JsonNull)
+                    put("stdoutLineCount", event.stdoutLineCount?.let(::JsonPrimitive) ?: JsonNull)
+                    put("stderrLineCount", event.stderrLineCount?.let(::JsonPrimitive) ?: JsonNull)
+                    put("stdoutSha256", event.stdoutSha256?.let(::JsonPrimitive) ?: JsonNull)
+                    put("stderrSha256", event.stderrSha256?.let(::JsonPrimitive) ?: JsonNull)
+                    put("resultMarkerFound", event.resultMarkerFound?.let(::JsonPrimitive) ?: JsonNull)
+                    put("protocolStatus", event.protocolStatus?.let(::JsonPrimitive) ?: JsonNull)
+                    put("exceptionType", event.exceptionType?.let(::JsonPrimitive) ?: JsonNull)
+                    put("diagnosticSchemaVersion", event.diagnosticSchemaVersion?.let(::JsonPrimitive) ?: JsonNull)
+                    put("appVersion", event.appVersion?.let(::JsonPrimitive) ?: JsonNull)
+                    put("buildCommit", event.buildCommit?.let(::JsonPrimitive) ?: JsonNull)
+                    put("runtimeOs", event.runtimeOs?.let(::JsonPrimitive) ?: JsonNull)
+                    put("runtimeOsVersion", event.runtimeOsVersion?.let(::JsonPrimitive) ?: JsonNull)
+                    put("runtimeArchitecture", event.runtimeArchitecture?.let(::JsonPrimitive) ?: JsonNull)
+                    put("runtimeVersion", event.runtimeVersion?.let(::JsonPrimitive) ?: JsonNull)
+                    put("playwrightVersion", event.playwrightVersion?.let(::JsonPrimitive) ?: JsonNull)
+                    put("chromiumVersion", event.chromiumVersion?.let(::JsonPrimitive) ?: JsonNull)
+                    put("configFingerprint", event.configFingerprint?.let(::JsonPrimitive) ?: JsonNull)
                     put("stage", event.stage)
                     put("outcome", event.outcome)
                     put("sourceMode", event.sourceMode?.let(::JsonPrimitive) ?: JsonNull)
@@ -67,13 +95,25 @@ class JsonlSlackDiagnosticLogger(
                     put("cursorPersisted", event.cursorPersisted?.let(::JsonPrimitive) ?: JsonNull)
                 }.toString() + "\n"
 
+                val encodedLine = line.toByteArray(Charsets.UTF_8)
+                if (encodedLine.size.toLong() > maxBytes) {
+                    runCatching {
+                        onWriteFailure(IllegalArgumentException("Structured diagnostic record exceeded the configured log size limit."))
+                    }
+                    return
+                }
+                rotateIfNeeded(target, encodedLine.size.toLong())
+                // Rotation moves the active file away; recreate it with private permissions.
+                ensurePrivateFile(target)
+
                 FileChannel.open(
                     target,
+                    StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE,
                     StandardOpenOption.APPEND,
                 ).use { channel ->
                     channel.lock().use {
-                        val buffer = ByteBuffer.wrap(line.toByteArray(Charsets.UTF_8))
+                        val buffer = ByteBuffer.wrap(encodedLine)
                         while (buffer.hasRemaining()) channel.write(buffer)
                         channel.force(true)
                     }
@@ -82,6 +122,32 @@ class JsonlSlackDiagnosticLogger(
         } catch (error: Exception) {
             runCatching { onWriteFailure(error) }
         }
+    }
+
+
+    /**
+     * Retain the active JSONL file plus a fixed number of numbered generations.
+     * Recovery/intake data is deliberately not handled by this logger or policy.
+     */
+    private fun rotateIfNeeded(target: Path, incomingBytes: Long) {
+        if (!Files.exists(target)) return
+        val currentBytes = runCatching { Files.size(target) }.getOrDefault(0L)
+        if (currentBytes == 0L || currentBytes + incomingBytes <= maxBytes) return
+
+        for (index in maxArchives downTo 1) {
+            val destination = target.resolveSibling("${target.fileName}.$index")
+            val source = if (index == 1) target else target.resolveSibling("${target.fileName}.${index - 1}")
+            if (index == maxArchives) Files.deleteIfExists(destination)
+            if (Files.exists(source)) {
+                Files.move(source, destination, StandardCopyOption.REPLACE_EXISTING)
+                restrictFilePermissions(destination)
+            }
+        }
+    }
+
+    private companion object {
+        const val DEFAULT_MAX_BYTES = 5L * 1024 * 1024
+        const val DEFAULT_MAX_ARCHIVES = 5
     }
 
     /** Create the file with owner-only permissions before the first byte is appended. */

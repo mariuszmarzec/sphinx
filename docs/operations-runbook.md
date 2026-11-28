@@ -83,12 +83,55 @@ Application data is stored outside the repository:
 | Config | `%LOCALAPPDATA%\Sphinx\sphinx.json` | `~/.local/share/sphinx/sphinx.json` |
 | Inbox DB | `%LOCALAPPDATA%\Sphinx\inbox.db` | `~/.local/share/sphinx/inbox.db` |
 | Browser profile (default) | `%LOCALAPPDATA%\Sphinx\slack-browser-profile` | `~/.local/share/sphinx/slack-browser-profile` |
-| Intake/recovery log | `%LOCALAPPDATA%\Sphinx\logs\slack-intake.jsonl` | `~/.local/share/sphinx/logs/slack-intake.jsonl` |
-| Message cursor | `%LOCALAPPDATA%\Sphinx\slack-message-cursor.json` | `~/.local/share/sphinx/slack-message-cursor.json` |
+| Intake/recovery log (sensitive) | `%LOCALAPPDATA%\Sphinx\logs\slack-intake.jsonl` | `~/.local/share/sphinx/logs/slack-intake.jsonl` |
+| Structured diagnostics (privacy-filtered) | `%LOCALAPPDATA%\Sphinx\logs\slack-diagnostics.jsonl` | `~/.local/share/sphinx/logs/slack-diagnostics.jsonl` |
+| Structured diagnostic archives | `%LOCALAPPDATA%\Sphinx\logs\slack-diagnostics.jsonl.1` … `.5` | `~/.local/share/sphinx/logs/slack-diagnostics.jsonl.1` … `.5` |
+| Message cursor (sensitive) | `%LOCALAPPDATA%\Sphinx\slack-message-cursor.json` | `~/.local/share/sphinx/slack-message-cursor.json` |
 
-The SQLite Inbox deduplicates source messages by source, conversation ID and source message ID. The JSONL log records the full event before Manul is invoked, then records the processing result. If Manul or Todo Local is unavailable, the Inbox item and recovery log remain available for later operator handling.
+The SQLite Inbox deduplicates source messages by source, conversation ID and source message ID. The intake/recovery JSONL records the full event before Manul is invoked, then records the processing result. It contains plaintext message and discussion content. It is the recovery source and is deliberately not rotated or deleted automatically.
 
-**Privacy warning:** message bodies and discussion context are stored in plaintext in SQLite and JSONL. POSIX permissions are restricted where supported; Windows relies on application-data directory ACLs. Encryption at rest is not implemented. Treat the DB, log, cursor and browser profile as sensitive data.
+The structured diagnostics JSONL is a separate, allowlisted stream. It records timestamps, trace IDs, component/stage/outcome codes, bounded IDs/counters/durations, Manul process exit/protocol status, byte/line counts, SHA-256 digests and safe runtime provenance. It never stores stdout/stderr text, task prompts/answers, suggested messages, cookies, tokens, workspace URLs or local profile paths. The active diagnostics file is limited to 5 MiB with five numbered generations; only this structured diagnostics stream is rotated. The recovery JSONL, Inbox DB, browser profile and cursor are not part of the rotation policy.
+
+**Privacy classification**
+- **Preferred for support:** the generated ZIP bundle. It contains the filtered diagnostics stream and its retained diagnostic generations, a sanitized intake index (event IDs, timestamps, stages, outcomes and numeric Todo task IDs), safe runtime/build metadata, and a manifest with SHA-256 checksums.
+- **Do not share raw:** `slack-intake.jsonl`, `inbox.db`, `slack-browser-profile`, `slack-message-cursor.json`, `sphinx.json`, browser storage, cookies or session data. They can contain private conversations, URLs, identifiers, credentials or session material.
+- The support ZIP excludes all of those raw recovery/config/profile files by default. There is no implicit sensitive-data export option.
+
+### Export a support ZIP
+
+The export command does not start the Slack collector, launch Chromium, log in to Slack or invoke Manul. It reads only local log files and writes a new ZIP. Close the normal Sphinx desktop process first when a stable snapshot is required.
+
+Windows (PowerShell, from the repository root):
+
+```powershell
+gradle :app:desktop:run --args="--export-diagnostics"
+```
+
+Linux / WSL (from the repository root):
+
+```bash
+gradle :app:desktop:run --args="--export-diagnostics"
+```
+
+The archive is written to the current user's home directory as `Sphinx-diagnostics-YYYYMMDD-HHMMSS.zip`. To select a destination, pass a second argument:
+
+```bash
+gradle :app:desktop:run --args="--export-diagnostics /path/to/support.zip"
+```
+
+The ZIP contains:
+- `slack-diagnostics.jsonl` plus any retained `.1`–`.5` generations, after a field allowlist filter;
+- `intake-index.jsonl`, never the original message payload;
+- `metadata.json` with diagnostic schema, app/build/runtime/OS information, Playwright library version when available, and a one-way fingerprint of allowlisted non-secret capability switches/provider IDs;
+- `manifest.json`, containing each included file's byte length, schema version and SHA-256 checksum.
+
+Chromium is not started for export, so the Chromium version is left unknown when it cannot be obtained without launching a browser. The exporter never reads or copies configuration contents, the raw intake log, Inbox DB, browser profile or cursor. The ZIP is created with owner-only POSIX permissions where supported; Windows uses the destination directory's ACLs.
+
+Before the Sphinx Lab trial workspace expires, export the ZIP while the local machine and Sphinx application-data directory are still available. Preserve the archive outside the trial workspace (for example, in a project incident folder). Verify its integrity before sharing:
+- Linux/WSL: `sha256sum Sphinx-diagnostics-*.zip`
+- Windows: `Get-FileHash .\Sphinx-diagnostics-*.zip -Algorithm SHA256`
+
+Local application-data logs survive Slack workspace expiry only while the computer and its application-data directory are retained. Workspace expiry does not back up or transfer local files. Keep the ZIP private; it removes message bodies and session material but still contains trace/correlation IDs and diagnostic metadata.
 
 ## 5. Troubleshooting
 

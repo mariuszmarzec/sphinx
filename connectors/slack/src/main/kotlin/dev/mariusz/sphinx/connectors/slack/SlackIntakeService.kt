@@ -7,6 +7,7 @@ import dev.mariusz.sphinx.application.NoOpSlackDiagnosticLogger
 import dev.mariusz.sphinx.application.SlackDiagnosticEvent
 import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import dev.mariusz.sphinx.application.SlackEventTaskProcessor
+import dev.mariusz.sphinx.application.TraceAwareSlackEventTaskProcessor
 import dev.mariusz.sphinx.application.SlackIntakeOutcome
 import dev.mariusz.sphinx.application.SlackIntakeResult
 import dev.mariusz.sphinx.automation.AutomationService
@@ -45,6 +46,7 @@ class SlackIntakeService(
 ) {
     private val policy = SlackIntakePolicy(settings)
     private val mapper = SlackMessageMapper(settings.currentUserId)
+    private val traceIdPattern = Regex("^[A-Za-z0-9_.:-]{1,128}$")
 
     /** Validates Slack message ID format (ts: 10 digits epoch, dot, 6 digits microseconds). */
     private val SLACK_MESSAGE_ID = Regex("^\\d{10}\\.\\d{6}$")
@@ -84,7 +86,7 @@ class SlackIntakeService(
 
     suspend fun process(message: SlackMessageSnapshot): SlackIntakeResult? {
         val eventId = stableEventId(message)
-        val traceId = message.traceId ?: eventId
+        val traceId = safeTraceId(message.traceId ?: eventId)
         val trigger = policy.classify(message)
         if (trigger == null) {
             diagnostic(
@@ -132,6 +134,7 @@ class SlackIntakeService(
                     IntakeLogRecord(
                         occurredAt = clock.instant(),
                         eventId = eventId,
+                        traceId = traceId,
                         stage = "DUPLICATE_SKIPPED",
                         eventJson = eventJson,
                     ),
@@ -179,6 +182,7 @@ class SlackIntakeService(
                 IntakeLogRecord(
                     occurredAt = clock.instant(),
                     eventId = eventId,
+                    traceId = traceId,
                     stage = "RECEIVED",
                     eventJson = eventJson,
                 ),
@@ -209,7 +213,10 @@ class SlackIntakeService(
             messageId = message.messageTs,
         )
         var result = try {
-            taskProcessor.process(eventJson)
+            when (val processor = taskProcessor) {
+                is TraceAwareSlackEventTaskProcessor -> processor.process(eventJson, traceId)
+                else -> processor.process(eventJson)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -244,6 +251,7 @@ class SlackIntakeService(
             if (canSendReply) {
                 queueAutomaticSend(
                     eventId = eventId,
+                    traceId = traceId,
                     message = message,
                     trigger = AutomationTriggerContext(
                         eventId = "$eventId:automatic-reply",
@@ -277,6 +285,7 @@ class SlackIntakeService(
         ) {
             queueAutomaticSend(
                 eventId = eventId,
+                traceId = traceId,
                 message = message,
                 trigger = AutomationTriggerContext(
                     eventId = "$eventId:automatic-message",
@@ -306,6 +315,7 @@ class SlackIntakeService(
                 IntakeLogRecord(
                     occurredAt = clock.instant(),
                     eventId = eventId,
+                    traceId = traceId,
                     stage = when (result.outcome) {
                         SlackIntakeOutcome.TASK_CREATED -> "TODO_TASKS_CREATED"
                         SlackIntakeOutcome.EXISTING_TASK -> "TODO_TASK_ALREADY_EXISTS"
@@ -361,6 +371,7 @@ class SlackIntakeService(
      */
     private fun queueAutomaticSend(
         eventId: String,
+        traceId: String,
         message: SlackMessageSnapshot,
         trigger: AutomationTriggerContext,
         body: String,
@@ -403,6 +414,7 @@ class SlackIntakeService(
                     IntakeLogRecord(
                         occurredAt = clock.instant(),
                         eventId = sendEventId,
+                        traceId = traceId,
                         stage = stage,
                         eventJson = buildJsonObject {
                             put("sourceEventId", eventId)
@@ -462,6 +474,12 @@ class SlackIntakeService(
         }
     }
 
+
+    private fun safeTraceId(value: String): String =
+        value.takeIf { traceIdPattern.matches(it) }
+            ?: MessageDigest.getInstance("SHA-256")
+                .digest(value.toByteArray(StandardCharsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
 
     private fun stableEventId(message: SlackMessageSnapshot): String {
         val source = "${message.workspaceUrl}|${message.conversationId}|${message.messageTs}"

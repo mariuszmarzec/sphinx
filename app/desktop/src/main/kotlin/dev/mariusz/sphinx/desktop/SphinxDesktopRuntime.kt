@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.application.ConnectorHealthTracker
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
 import dev.mariusz.sphinx.application.IntakeLogRecord
 import dev.mariusz.sphinx.application.InboxService
 import dev.mariusz.sphinx.application.ManualSendConfirmationService
@@ -16,6 +17,7 @@ import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource
 import dev.mariusz.sphinx.connectors.slack.SlackBrowserConfigLoader
 import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
+import dev.mariusz.sphinx.infrastructure.logging.DiagnosticSupportBundleExporter
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
 import dev.mariusz.sphinx.infrastructure.manul.ManulPromptAdapter
@@ -133,6 +135,10 @@ class SphinxDesktopRuntime private constructor(
     companion object {
         fun create(): SphinxDesktopRuntime = create(defaultAppDataDirectory())
 
+        /** Exports only privacy-filtered diagnostics; recovery payloads and browser state are never included. */
+        fun exportDiagnostics(destination: Path): Path =
+            DiagnosticSupportBundleExporter(defaultAppDataDirectory()).export(destination)
+
         /** Creates a runtime in an explicit application-data directory (also used by isolated lifecycle tests). */
         internal fun create(appDirectory: Path): SphinxDesktopRuntime {
             Files.createDirectories(appDirectory)
@@ -149,6 +155,32 @@ class SphinxDesktopRuntime private constructor(
                         "Sphinx Slack diagnostic logging unavailable (${error::class.simpleName ?: "IO_ERROR"}); application flow continues.",
                     )
                 },
+            )
+            val startupExporter = DiagnosticSupportBundleExporter(appDirectory)
+            val playwrightVersion = runCatching {
+                Class.forName("com.microsoft.playwright.Playwright").getPackage()?.implementationVersion
+            }.getOrNull()?.takeIf { it.matches(Regex("^[A-Za-z0-9.+_:-]{1,48}$")) }
+            val buildCommit = System.getenv("SPHINX_BUILD_COMMIT")
+                ?.takeIf { it.matches(Regex("^[a-fA-F0-9]{40}$")) }
+            diagnostics.record(
+                SlackDiagnosticEvent(
+                    occurredAt = Instant.now(),
+                    traceId = "startup-${Instant.now().toEpochMilli()}",
+                    component = "SPHINX_DESKTOP",
+                    stage = "APPLICATION_START",
+                    outcome = "STARTED",
+                    reasonCode = "DIAGNOSTIC_SCHEMA_V1",
+                    diagnosticSchemaVersion = 1,
+                    appVersion = SphinxDesktopRuntime::class.java.getPackage()?.implementationVersion ?: "0.1.0-SNAPSHOT",
+                    buildCommit = buildCommit,
+                    runtimeOs = System.getProperty("os.name")?.takeIf { it.matches(Regex("^[A-Za-z0-9 ._()+-]{1,48}$")) },
+                    runtimeOsVersion = System.getProperty("os.version")?.takeIf { it.matches(Regex("^[A-Za-z0-9 ._()+-]{1,48}$")) },
+                    runtimeArchitecture = System.getProperty("os.arch")?.takeIf { it.matches(Regex("^[A-Za-z0-9 ._()+-]{1,48}$")) },
+                    runtimeVersion = System.getProperty("java.version")?.takeIf { it.matches(Regex("^[A-Za-z0-9.+_:-]{1,48}$")) },
+                    playwrightVersion = playwrightVersion,
+                    chromiumVersion = null,
+                    configFingerprint = startupExporter.configurationFingerprint(),
+                ),
             )
             val healthTracker = ConnectorHealthTracker()
 
@@ -278,6 +310,7 @@ class SphinxDesktopRuntime private constructor(
                     taskProcessor = ManulPromptAdapter(
                         shellExecutable = shellExecutable,
                         shellCommand = shellCommand,
+                        diagnostics = diagnostics,
                     ),
                     eventLogger = log,
                     automationService = automationOrchestrator,
