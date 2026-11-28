@@ -34,7 +34,7 @@ class DiagnosticSupportBundleExporter(
 ) {
     fun export(destination: Path): Path {
         val target = destination.toAbsolutePath().normalize()
-        require(target.fileName.toString().endsWith(".zip", ignoreCase = true)) {
+        require(target.fileName?.toString()?.endsWith(".zip", ignoreCase = true) == true) {
             "Diagnostic export destination must have a .zip extension."
         }
         val parent = requireNotNull(target.parent) { "Diagnostic export destination must have a parent directory." }
