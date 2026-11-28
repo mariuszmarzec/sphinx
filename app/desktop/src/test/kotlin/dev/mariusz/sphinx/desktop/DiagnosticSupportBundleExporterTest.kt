@@ -67,8 +67,9 @@ class DiagnosticSupportBundleExporterTest {
             assertEquals(2, diagnosticRecords.size, "Exported diagnostics must remain valid JSONL")
             assertEquals(
                 "MANUL_LAUNCH_FAILED",
-                diagnosticRecords.single().getValue("reasonCode").jsonPrimitive.content,
+                diagnosticRecords.first().getValue("reasonCode").jsonPrimitive.content,
             )
+            assertFalse("reasonCode" in diagnosticRecords[1])
             assertTrue(diagnostics.contains(eventId))
             assertFalse(diagnostics.contains("PRIVATE_REASON_TEXT"))
             assertFalse(diagnostics.contains("PRIVATE_ANSWER"))
@@ -159,7 +160,9 @@ class DiagnosticSupportBundleExporterTest {
         val logs = Files.createDirectories(appDirectory.resolve("logs"))
         val padding = "A".repeat(60)
         val source = buildString {
-            repeat(9_000) { index ->
+            // The sanitized representation itself must exceed 5 MiB so the retention
+            // assertion verifies exporter behavior rather than only source-file size.
+            repeat(24_000) { index ->
                 val traceId = ("t" + index.toString().padStart(6, '0') + "x".repeat(121)).take(128)
                 append(
                     """{"occurredAt":"2026-11-28T16:00:00Z","traceId":"$traceId","component":"$padding","operationName":"$padding","sourceTraceId":"$padding","stage":"$padding","outcome":"FAILED","sourceMode":"$padding","reasonCode":"$padding"}""",
@@ -175,7 +178,7 @@ class DiagnosticSupportBundleExporterTest {
             val bytes = zip.getInputStream(zip.getEntry("slack-diagnostics.jsonl")).use { it.readBytes() }
             assertTrue(bytes.size <= 5 * 1024 * 1024)
             val exported = bytes.toString(Charsets.UTF_8)
-            assertTrue(exported.contains("t008999"))
+            assertTrue(exported.contains("t023999"))
             assertFalse(exported.contains("t000000"))
         }
         // Export is read-only; oversized historical source remains untouched.
