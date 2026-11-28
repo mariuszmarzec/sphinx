@@ -27,7 +27,7 @@ class DiagnosticSupportBundleExporterTest {
             {"occurredAt":"$timestamp","traceId":"$eventId","component":"MANUL","stage":"MANUL_PROCESS","outcome":"FAILED","reasonCode":"MANUL_LAUNCH_FAILED","processExitCode":null,"stdoutByteCount":45,"stderrByteCount":12,"stdoutSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","exceptionType":"IOException","rawOutput":"PRIVATE_ANSWER","workspaceUrl":"https://private.example/workspace","profilePath":"C:\\Users\\private\\profile"}
         """.trimIndent()
         val intakeLine = """
-            {"occurredAt":"$timestamp","eventId":"$eventId","stage":"TODO_TASKS_CREATED","event":{"message":{"text":"PRIVATE_MESSAGE_BODY","permalink":"https://private.example/message"}},"result":{"outcome":"TASK_CREATED","rootTaskId":41,"replyTaskId":42,"reason":"PRIVATE_SUGGESTED_REPLY"},"error":"PRIVATE_COOKIE"}
+            {"occurredAt":"$timestamp","eventId":"$eventId","traceId":"trace-verified-109","stage":"TODO_TASKS_CREATED","event":{"message":{"text":"PRIVATE_MESSAGE_BODY","permalink":"https://private.example/message"}},"result":{"outcome":"TASK_CREATED","rootTaskId":41,"replyTaskId":42,"reason":"PRIVATE_SUGGESTED_REPLY"},"error":"PRIVATE_COOKIE"}
         """.trimIndent()
         Files.writeString(logs.resolve("slack-diagnostics.jsonl"), diagnosticLine + "\n")
         Files.writeString(logs.resolve("slack-intake.jsonl"), intakeLine + "\n")
@@ -63,6 +63,7 @@ class DiagnosticSupportBundleExporterTest {
             assertFalse(diagnostics.contains("PRIVATE_COOKIE"))
 
             assertTrue(intakeIndex.contains(eventId))
+            assertTrue(intakeIndex.contains("trace-verified-109"))
             assertTrue(intakeIndex.contains("TASK_CREATED"))
             assertTrue(intakeIndex.contains("41"))
             assertTrue(intakeIndex.contains("42"))
