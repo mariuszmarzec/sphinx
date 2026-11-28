@@ -266,10 +266,6 @@ class ManulPromptAdapter(
 
             val rootTaskId = runCatching { resultObject["rootTaskId"]?.jsonPrimitive?.intOrNull }.getOrNull()
             val replyTaskId = runCatching { resultObject["replyTaskId"]?.jsonPrimitive?.intOrNull }.getOrNull()
-            val safeReasonCode = runCatching {
-                resultObject["reason"]?.jsonPrimitive?.contentOrNull
-                    ?.takeIf { SAFE_REASON_CODE.matches(it) }
-            }.getOrNull()
             val suggestedReplyElement = resultObject["suggestedReply"]
             val suggestedReply = runCatching { suggestedReplyElement?.jsonPrimitive?.contentOrNull }
                 .getOrNull()?.takeIf(String::isNotBlank)
@@ -329,7 +325,8 @@ class ManulPromptAdapter(
                 rootTaskId = rootTaskId,
                 replyTaskId = replyTaskId,
                 // Free-form reason text is intentionally not retained in the diagnostics path.
-                reason = safeReasonCode,
+                // Free-form model output must not flow into the persisted intake result.
+                reason = null,
                 rawResponse = null,
                 suggestedReply = suggestedReply,
                 suggestedMessage = suggestedMessage,
@@ -484,7 +481,6 @@ class ManulPromptAdapter(
         const val RESULT_MARKER = "SPHINX_RESULT_JSON:"
         val TRACE_ID = Regex("^[A-Za-z0-9_.:-]{1,128}$")
         val EXCEPTION_TYPE = Regex("^[A-Za-z0-9_]{1,64}$")
-        val SAFE_REASON_CODE = Regex("^[A-Z0-9_]{1,64}$")
         val EMPTY_CAPTURE = CapturedOutput(
             null,
             0,
