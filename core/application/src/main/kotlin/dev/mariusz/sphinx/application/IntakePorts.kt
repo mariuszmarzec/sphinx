@@ -27,6 +27,17 @@ fun interface SlackEventTaskProcessor {
     suspend fun process(eventJson: String): SlackIntakeResult
 }
 
+/**
+ * Optional trace-aware processor contract. Existing processors remain SAM-compatible,
+ * while process adapters that can emit their own diagnostics receive the intake trace ID.
+ */
+interface TraceAwareSlackEventTaskProcessor : SlackEventTaskProcessor {
+    suspend fun process(eventJson: String, traceId: String): SlackIntakeResult
+
+    override suspend fun process(eventJson: String): SlackIntakeResult =
+        process(eventJson, "UNSCOPED")
+}
+
 data class IntakeLogRecord(
     val occurredAt: Instant,
     val eventId: String,
@@ -73,6 +84,24 @@ data class SlackDiagnosticEvent(
     val actualWorkspaceId: String? = null,
     val expectedConversationId: String? = null,
     val actualConversationId: String? = null,
+    val processExitCode: Int? = null,
+    val stdoutByteCount: Long? = null,
+    val stderrByteCount: Long? = null,
+    val stdoutLineCount: Int? = null,
+    val stderrLineCount: Int? = null,
+    val stdoutSha256: String? = null,
+    val stderrSha256: String? = null,
+    val resultMarkerFound: Boolean? = null,
+    val protocolStatus: String? = null,
+    val exceptionType: String? = null,
+    val diagnosticSchemaVersion: Int? = null,
+    val appVersion: String? = null,
+    val buildCommit: String? = null,
+    val runtimeOs: String? = null,
+    val runtimeVersion: String? = null,
+    val playwrightVersion: String? = null,
+    val chromiumVersion: String? = null,
+    val configFingerprint: String? = null,
 )
 
 /** Diagnostic failures must never change message delivery or cursor semantics. */
