@@ -56,9 +56,24 @@ data class SlackThreadsViewSnapshot(
      * deduplicated and are retained.
      */
     fun distinctEntries(): List<SlackThreadListEntrySnapshot> {
-        val seen = HashSet<Pair<String, String>>()
-        return entries.filter { entry ->
-            seen.add(entry.conversationId to entry.rootMessageTs)
+        val observationsByRoot =
+            linkedMapOf<Pair<String, String>, MutableList<SlackThreadListEntrySnapshot>>()
+        entries.forEach { entry ->
+            observationsByRoot
+                .getOrPut(entry.conversationId to entry.rootMessageTs) { mutableListOf() }
+                .add(entry)
+        }
+
+        return observationsByRoot.values.map { observations ->
+            val first = observations.first()
+            val observedStates = observations.map { it.unreadState }.distinct()
+            if (observedStates.size == 1) {
+                first
+            } else {
+                // Conflicting/partial duplicate observations must not promote an
+                // ambiguous thread to READ or UNREAD based on whichever row came first.
+                first.copy(unreadState = SlackUnreadState.UNKNOWN)
+            }
         }
     }
 }
