@@ -31,6 +31,10 @@ class DiagnosticSupportBundleExporterTest {
         """.trimIndent()
         Files.writeString(logs.resolve("slack-diagnostics.jsonl"), diagnosticLine + "\n")
         Files.writeString(logs.resolve("slack-intake.jsonl"), intakeLine + "\n")
+        Files.writeString(
+            appDirectory.resolve("sphinx.json"),
+            """{"slack":{"sendMessagesEnabled":false,"apiToken":"PRIVATE_TOKEN","workspaceUrl":"https://private.example"},"mcp":{"enabled":true,"providers":["slack"]},"outbound":{"automation":{"automaticMessages":{"enabled":false},"automaticReplies":{"enabled":false},"emergencyDisable":true}}}""",
+        )
         Files.writeString(appDirectory.resolve("inbox.db"), "PRIVATE_DATABASE")
         Files.writeString(appDirectory.resolve("slack-message-cursor.json"), "PRIVATE_CURSOR")
         Files.createDirectories(appDirectory.resolve("slack-browser-profile"))
@@ -70,6 +74,9 @@ class DiagnosticSupportBundleExporterTest {
             assertTrue(metadata.contains("runtimeVersion"))
             assertTrue(metadata.contains("excludedData"))
             assertFalse(metadata.contains("PRIVATE_DATABASE"))
+            assertFalse(metadata.contains("PRIVATE_TOKEN"))
+            assertFalse(metadata.contains("https://private.example"))
+            assertTrue(metadata.contains("configFingerprint"))
             assertEquals(intakeLine + "\n", Files.readString(logs.resolve("slack-intake.jsonl")))
             assertTrue(Files.exists(appDirectory.resolve("inbox.db")))
             assertTrue(Files.exists(appDirectory.resolve("slack-browser-profile/cookies.json")))
