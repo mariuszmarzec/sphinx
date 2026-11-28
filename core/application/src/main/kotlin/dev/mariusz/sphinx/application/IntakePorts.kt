@@ -98,6 +98,8 @@ data class SlackDiagnosticEvent(
     val appVersion: String? = null,
     val buildCommit: String? = null,
     val runtimeOs: String? = null,
+    val runtimeOsVersion: String? = null,
+    val runtimeArchitecture: String? = null,
     val runtimeVersion: String? = null,
     val playwrightVersion: String? = null,
     val chromiumVersion: String? = null,
