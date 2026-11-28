@@ -133,7 +133,7 @@ class DiagnosticSupportBundleExporterTest {
         val logFile = logs.resolve("slack-diagnostics.jsonl")
         val logger = JsonlSlackDiagnosticLogger(logFile, maxBytes = 1_500, maxArchives = 2)
 
-        repeat(6) { index ->
+        repeat(18) { index ->
             logger.record(
                 SlackDiagnosticEvent(
                     occurredAt = Instant.parse("2026-11-28T16:00:00Z").plusSeconds(index.toLong()),
@@ -155,9 +155,9 @@ class DiagnosticSupportBundleExporterTest {
             logFile.resolveSibling("slack-diagnostics.jsonl.1"),
             logFile.resolveSibling("slack-diagnostics.jsonl.2"),
         ).joinToString("\n") { Files.readString(it) }
-        assertTrue(recentContents.contains("ROTATION_5"))
-        assertTrue(recentContents.contains("ROTATION_4"))
-        assertTrue(recentContents.contains("ROTATION_3"))
+        assertTrue(recentContents.contains("ROTATION_17"))
+        assertTrue(recentContents.contains("ROTATION_16"))
+        assertTrue(recentContents.contains("ROTATION_15"))
         assertFalse(recentContents.contains("ROTATION_0"))
     }
 
