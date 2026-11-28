@@ -110,13 +110,13 @@ Windows (PowerShell, from the repository root):
 Linux / WSL (from the repository root):
 
 ```bash
-./gradlew :app:desktop:run --args="--export-diagnostics"
+gradle :app:desktop:run --args="--export-diagnostics"
 ```
 
 The archive is written to the current user's home directory as `Sphinx-diagnostics-YYYYMMDD-HHMMSS.zip`. To select a destination, pass a second argument:
 
 ```bash
-./gradlew :app:desktop:run --args="--export-diagnostics /path/to/support.zip"
+gradle :app:desktop:run --args="--export-diagnostics /path/to/support.zip"
 ```
 
 The ZIP contains:
