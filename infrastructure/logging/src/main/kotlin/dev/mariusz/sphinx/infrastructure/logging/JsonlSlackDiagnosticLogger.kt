@@ -103,6 +103,8 @@ class JsonlSlackDiagnosticLogger(
                     return
                 }
                 rotateIfNeeded(target, encodedLine.size.toLong())
+                // Rotation moves the active file away; recreate it with private permissions.
+                ensurePrivateFile(target)
 
                 FileChannel.open(
                     target,
