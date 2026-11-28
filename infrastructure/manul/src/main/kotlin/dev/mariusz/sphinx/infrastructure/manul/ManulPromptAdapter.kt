@@ -117,7 +117,7 @@ class ManulPromptAdapter(
 
             if (!completed) {
                 process.destroyForcibly()
-                process.waitFor(5, TimeUnit.SECONDS)
+                runCatching { process.waitFor(5, TimeUnit.SECONDS) }
                 val stdout = await(stdoutFuture)
                 val stderr = await(stderrFuture)
                 record(
