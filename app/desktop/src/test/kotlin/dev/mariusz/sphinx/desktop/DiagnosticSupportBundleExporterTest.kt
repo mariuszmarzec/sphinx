@@ -101,6 +101,35 @@ class DiagnosticSupportBundleExporterTest {
     }
 
     @Test
+    fun `oversized historical diagnostics export keeps newest records within five MiB`() {
+        val appDirectory = Files.createTempDirectory("sphinx-diagnostic-export-bound")
+        val logs = Files.createDirectories(appDirectory.resolve("logs"))
+        val padding = "A".repeat(60)
+        val source = buildString {
+            repeat(9_000) { index ->
+                val traceId = ("t" + index.toString().padStart(6, '0') + "x".repeat(121)).take(128)
+                append(
+                    """{"occurredAt":"2026-11-28T16:00:00Z","traceId":"$traceId","component":"$padding","operationName":"$padding","sourceTraceId":"$padding","stage":"$padding","outcome":"FAILED","sourceMode":"$padding","reasonCode":"$padding"}""",
+                )
+                append('\n')
+            }
+        }
+        Files.writeString(logs.resolve("slack-diagnostics.jsonl"), source)
+
+        val archive = DiagnosticSupportBundleExporter(appDirectory).export(appDirectory.resolve("support.zip"))
+
+        ZipFile(archive.toFile()).use { zip ->
+            val bytes = zip.getInputStream(zip.getEntry("slack-diagnostics.jsonl")).use { it.readBytes() }
+            assertTrue(bytes.size <= 5 * 1024 * 1024)
+            val exported = bytes.toString(Charsets.UTF_8)
+            assertTrue(exported.contains("t008999"))
+            assertFalse(exported.contains("t000000"))
+        }
+        // Export is read-only; oversized historical source remains untouched.
+        assertEquals(source, Files.readString(logs.resolve("slack-diagnostics.jsonl")))
+    }
+
+    @Test
     fun `export validates zip destination and never overwrites an existing file`() {
         val appDirectory = Files.createTempDirectory("sphinx-diagnostic-paths")
         val exporter = DiagnosticSupportBundleExporter(appDirectory)
