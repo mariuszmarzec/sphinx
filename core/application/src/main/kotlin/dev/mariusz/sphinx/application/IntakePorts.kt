@@ -46,6 +46,8 @@ data class IntakeLogRecord(
     val eventJson: String,
     val resultJson: String? = null,
     val error: String? = null,
+    /** Safe correlation ID; full message payload remains in eventJson. */
+    val traceId: String? = null,
 )
 
 fun interface IntakeEventLogger {
