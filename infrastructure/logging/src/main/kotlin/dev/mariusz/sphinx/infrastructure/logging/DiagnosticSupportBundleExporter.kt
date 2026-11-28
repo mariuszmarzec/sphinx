@@ -225,13 +225,15 @@ class DiagnosticSupportBundleExporter(
             ?.takeIf { runCatching { Instant.parse(it) }.isSuccess } ?: return null
         val stage = source["stage"]?.jsonPrimitive?.contentOrNull
             ?.takeIf { SAFE_CODE.matches(it) } ?: return null
+        val traceId = source["traceId"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { SAFE_TRACE_ID.matches(it) } ?: eventId.substringBefore(':')
         val result = source["result"]?.let { value ->
             runCatching { value.jsonObject }.getOrNull()
         }
         buildJsonObject {
             put("occurredAt", occurredAt)
             put("eventId", eventId)
-            put("traceId", eventId.substringBefore(':'))
+            put("traceId", traceId)
             put("stage", stage)
             result?.get("outcome")?.jsonPrimitive?.contentOrNull
                 ?.takeIf { INTAKE_OUTCOMES.contains(it) }?.let { put("outcome", it) }
