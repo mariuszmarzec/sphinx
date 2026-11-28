@@ -46,6 +46,7 @@ class SlackIntakeService(
 ) {
     private val policy = SlackIntakePolicy(settings)
     private val mapper = SlackMessageMapper(settings.currentUserId)
+    private val traceIdPattern = Regex("^[A-Za-z0-9_.:-]{1,128}$")
 
     /** Validates Slack message ID format (ts: 10 digits epoch, dot, 6 digits microseconds). */
     private val SLACK_MESSAGE_ID = Regex("^\\d{10}\\.\\d{6}$")
@@ -85,7 +86,7 @@ class SlackIntakeService(
 
     suspend fun process(message: SlackMessageSnapshot): SlackIntakeResult? {
         val eventId = stableEventId(message)
-        val traceId = message.traceId ?: eventId
+        val traceId = safeTraceId(message.traceId ?: eventId)
         val trigger = policy.classify(message)
         if (trigger == null) {
             diagnostic(
@@ -466,6 +467,12 @@ class SlackIntakeService(
         }
     }
 
+
+    private fun safeTraceId(value: String): String =
+        value.takeIf { traceIdPattern.matches(it) }
+            ?: MessageDigest.getInstance("SHA-256")
+                .digest(value.toByteArray(StandardCharsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
 
     private fun stableEventId(message: SlackMessageSnapshot): String {
         val source = "${message.workspaceUrl}|${message.conversationId}|${message.messageTs}"
