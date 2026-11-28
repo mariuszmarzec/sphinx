@@ -29,7 +29,11 @@ class DiagnosticSupportBundleExporterTest {
         val intakeLine = """
             {"occurredAt":"$timestamp","eventId":"$eventId","traceId":"trace-verified-109","stage":"TODO_TASKS_CREATED","event":{"message":{"text":"PRIVATE_MESSAGE_BODY","permalink":"https://private.example/message"}},"result":{"outcome":"TASK_CREATED","rootTaskId":41,"replyTaskId":42,"reason":"PRIVATE_SUGGESTED_REPLY"},"error":"PRIVATE_COOKIE"}
         """.trimIndent()
-        Files.writeString(logs.resolve("slack-diagnostics.jsonl"), diagnosticLine + "\n")
+        val unsafeReasonDiagnosticLine = """{"occurredAt":"$timestamp","traceId":"trace-unsafe-reason","component":"MANUL","stage":"MANUL_PROCESS","outcome":"FAILED","reasonCode":"PRIVATE_REASON_TEXT"}"""
+        Files.writeString(
+            logs.resolve("slack-diagnostics.jsonl"),
+            listOf(diagnosticLine, unsafeReasonDiagnosticLine).joinToString(separator = "\n", postfix = "\n"),
+        )
         Files.writeString(logs.resolve("slack-intake.jsonl"), intakeLine + "\n")
         Files.writeString(
             appDirectory.resolve("sphinx.json"),
@@ -60,12 +64,13 @@ class DiagnosticSupportBundleExporterTest {
                 .filter { it.isNotBlank() }
                 .map { Json.parseToJsonElement(it).jsonObject }
                 .toList()
-            assertEquals(1, diagnosticRecords.size, "Exported diagnostics must remain valid JSONL")
+            assertEquals(2, diagnosticRecords.size, "Exported diagnostics must remain valid JSONL")
             assertEquals(
                 "MANUL_LAUNCH_FAILED",
                 diagnosticRecords.single().getValue("reasonCode").jsonPrimitive.content,
             )
             assertTrue(diagnostics.contains(eventId))
+            assertFalse(diagnostics.contains("PRIVATE_REASON_TEXT"))
             assertFalse(diagnostics.contains("PRIVATE_ANSWER"))
             assertFalse(diagnostics.contains("https://"))
             assertFalse(diagnostics.contains("C:\\Users"))
