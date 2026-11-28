@@ -101,6 +101,33 @@ class DiagnosticSupportBundleExporterTest {
     }
 
     @Test
+    fun `export validates zip destination and never overwrites an existing file`() {
+        val appDirectory = Files.createTempDirectory("sphinx-diagnostic-paths")
+        val exporter = DiagnosticSupportBundleExporter(appDirectory)
+        val invalidExtension = appDirectory.resolve("support.txt")
+        val existing = appDirectory.resolve("existing.zip")
+        Files.writeString(existing, "DO_NOT_OVERWRITE")
+
+        var invalidRejected = false
+        try {
+            exporter.export(invalidExtension)
+        } catch (_: IllegalArgumentException) {
+            invalidRejected = true
+        }
+        assertTrue(invalidRejected)
+        assertFalse(Files.exists(invalidExtension))
+
+        var existingRejected = false
+        try {
+            exporter.export(existing)
+        } catch (_: java.nio.file.FileAlreadyExistsException) {
+            existingRejected = true
+        }
+        assertTrue(existingRejected)
+        assertEquals("DO_NOT_OVERWRITE", Files.readString(existing))
+    }
+
+    @Test
     fun `diagnostic rotation retains only bounded recent generations`() {
         val logs = Files.createTempDirectory("sphinx-diagnostic-rotation")
         val logFile = logs.resolve("slack-diagnostics.jsonl")
