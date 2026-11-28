@@ -96,6 +96,12 @@ class JsonlSlackDiagnosticLogger(
                 }.toString() + "\n"
 
                 val encodedLine = line.toByteArray(Charsets.UTF_8)
+                if (encodedLine.size.toLong() > maxBytes) {
+                    runCatching {
+                        onWriteFailure(IllegalArgumentException("Structured diagnostic record exceeded the configured log size limit."))
+                    }
+                    return
+                }
                 rotateIfNeeded(target, encodedLine.size.toLong())
 
                 FileChannel.open(
