@@ -83,6 +83,7 @@ class DiagnosticSupportBundleExporterTest {
                 val bytes = zip.getInputStream(zip.getEntry(name)).use { it.readBytes() }
                 assertEquals(expected, sha256(bytes))
                 assertEquals(bytes.size.toLong(), file["bytes"]!!.jsonPrimitive.content.toLong())
+                assertTrue(file["timestamp"]!!.jsonPrimitive.content.endsWith("Z"))
             }
         }
     }
@@ -91,7 +92,7 @@ class DiagnosticSupportBundleExporterTest {
     fun `diagnostic rotation retains only bounded recent generations`() {
         val logs = Files.createTempDirectory("sphinx-diagnostic-rotation")
         val logFile = logs.resolve("slack-diagnostics.jsonl")
-        val logger = JsonlSlackDiagnosticLogger(logFile, maxBytes = 300, maxArchives = 2)
+        val logger = JsonlSlackDiagnosticLogger(logFile, maxBytes = 1_024, maxArchives = 2)
 
         repeat(6) { index ->
             logger.record(
