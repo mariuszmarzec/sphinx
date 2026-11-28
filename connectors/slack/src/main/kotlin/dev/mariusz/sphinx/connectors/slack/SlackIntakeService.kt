@@ -285,6 +285,7 @@ class SlackIntakeService(
         ) {
             queueAutomaticSend(
                 eventId = eventId,
+                traceId = traceId,
                 message = message,
                 trigger = AutomationTriggerContext(
                     eventId = "$eventId:automatic-message",
