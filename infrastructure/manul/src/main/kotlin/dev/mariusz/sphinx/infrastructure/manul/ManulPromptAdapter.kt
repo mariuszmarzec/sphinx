@@ -36,6 +36,9 @@ class ManulPromptAdapter(
     private val timeout: Duration = Duration.ofMinutes(5),
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
     private val clock: Clock = Clock.systemUTC(),
+    private val processStarter: (String, String) -> Process = { executable, command ->
+        ProcessBuilder(executable, "-lic", command).start()
+    },
 ) : TraceAwareSlackEventTaskProcessor {
 
     override suspend fun process(eventJson: String): SlackIntakeResult =
@@ -48,7 +51,7 @@ class ManulPromptAdapter(
 
             val startedAt = System.nanoTime()
             val process = try {
-                ProcessBuilder(shellExecutable, "-lic", shellCommand).start()
+                processStarter(shellExecutable, shellCommand)
             } catch (error: Exception) {
                 record(
                     traceId = traceId,
@@ -218,6 +221,7 @@ class ManulPromptAdapter(
                     reasonCode = "MANUL_RESULT_MARKER_MISSING",
                     protocolStatus = "RESULT_MARKER_MISSING",
                     exitCode = exitCode,
+                    resultMarkerFound = false,
                     stdout = stdout,
                     stderr = stderr,
                     elapsedMillis = elapsedMillis(startedAt),
