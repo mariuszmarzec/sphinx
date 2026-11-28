@@ -165,7 +165,7 @@ class DiagnosticSupportBundleExporter(
                 retainedBytes += encodedBytes
             }
         }
-        return recent.joinToString(separator = "\\n", postfix = if (recent.isEmpty()) "" else "\\n")
+        return recent.joinToString(separator = "\n", postfix = if (recent.isEmpty()) "" else "\n")
     }
 
     private fun sanitizeDiagnosticLine(line: String): String? = runCatching {
@@ -246,6 +246,13 @@ class DiagnosticSupportBundleExporter(
             put("stage", stage)
             result?.get("outcome")?.jsonPrimitive?.contentOrNull
                 ?.takeIf { INTAKE_OUTCOMES.contains(it) }?.let { put("outcome", it) }
+            result?.get("reason")?.let { value ->
+                val reason = (value as? JsonPrimitive)
+                    ?.takeIf { it.isString }
+                    ?.contentOrNull
+                    ?.takeIf { SAFE_CODE.matches(it) }
+                reason?.let { put("reasonCode", it) }
+            }
             result?.get("rootTaskId")?.jsonPrimitive?.intOrNull
                 ?.takeIf { it > 0 }?.let { put("rootTaskId", it) }
             result?.get("replyTaskId")?.jsonPrimitive?.intOrNull
@@ -335,7 +342,7 @@ class DiagnosticSupportBundleExporter(
         val SAFE_PLATFORM_VALUE = Regex("^[A-Za-z0-9 ._()+-]{1,48}$")
         val SAFE_VERSION = Regex("^[A-Za-z0-9.+_:-]{1,48}$")
         val SAFE_PROVIDER_ID = Regex("^[a-z][a-z0-9-]{0,31}$")
-        val INTAKE_OUTCOMES = setOf("TASK_CREATED", "EXISTING_TASK", "IGNORED", "PARTIAL", "TODO_UNAVAILABLE")
+        val INTAKE_OUTCOMES = setOf("TASK_CREATED", "EXISTING_TASK", "IGNORED", "PARTIAL", "TODO_UNAVAILABLE", "SENT", "FAILED")
         val SAFE_DIAGNOSTIC_STRING_FIELDS = setOf(
             "occurredAt", "traceId", "sourceTraceId", "component", "operationName", "stage", "outcome",
             "sourceMode", "workspaceId", "conversationId", "messageId", "reasonCode",
