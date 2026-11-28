@@ -119,7 +119,7 @@ class DiagnosticSupportBundleExporterTest {
         val failed = """{"occurredAt":"$timestamp","eventId":"$eventId:automatic-reply","traceId":"trace-send-failed","stage":"AUTOMATIC_REPLY_FAILED","event":{"message":{"text":"PRIVATE_MESSAGE_BODY"}},"result":{"outcome":"FAILED","reason":"AUTOMATION_SEND_RUNTIME_FAILURE","providerMessageId":"PRIVATE_PROVIDER_ID"}}"""
         Files.writeString(
             logs.resolve("slack-intake.jsonl"),
-            listOf(sent, failed).joinToString(separator = "\\n", postfix = "\\n"),
+            listOf(sent, failed).joinToString(separator = "\n", postfix = "\n"),
         )
 
         val archive = DiagnosticSupportBundleExporter(appDirectory).export(appDirectory.resolve("support.zip"))
