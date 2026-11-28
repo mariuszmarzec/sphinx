@@ -194,7 +194,7 @@ class ManulPromptAdapterDiagnosticsTest {
     }
 
     private companion object {
-        const val TRACE_ID = "a".repeat(64)
+        val TRACE_ID = "a".repeat(64)
         const val EVENT_JSON = """{"message":{"text":"PRIVATE_MESSAGE_BODY","permalink":"https://private.example/message"}}"""
     }
 }
