@@ -7,6 +7,7 @@ import dev.mariusz.sphinx.application.NoOpSlackDiagnosticLogger
 import dev.mariusz.sphinx.application.SlackDiagnosticEvent
 import dev.mariusz.sphinx.application.SlackDiagnosticLogger
 import dev.mariusz.sphinx.application.SlackEventTaskProcessor
+import dev.mariusz.sphinx.application.TraceAwareSlackEventTaskProcessor
 import dev.mariusz.sphinx.application.SlackIntakeOutcome
 import dev.mariusz.sphinx.application.SlackIntakeResult
 import dev.mariusz.sphinx.automation.AutomationService
@@ -209,7 +210,10 @@ class SlackIntakeService(
             messageId = message.messageTs,
         )
         var result = try {
-            taskProcessor.process(eventJson)
+            when (val processor = taskProcessor) {
+                is TraceAwareSlackEventTaskProcessor -> processor.process(eventJson, traceId)
+                else -> processor.process(eventJson)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
