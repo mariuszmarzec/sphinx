@@ -93,6 +93,7 @@ The #84 schema-v6 global Threads capture contains 12 visible list rows and three
 - Real Slack read/unread remains **UNKNOWN**. Mock-only `data-sphinx-read-state` values are fixture controls, not production Slack selectors.
 - The model deliberately defaults unobserved state to UNKNOWN: `SlackThreadsViewSnapshotTest.unobserved unread state defaults to unknown rather than read`.
 - Message-level unread filtering is unsupported: `SlackMessagingConnectorTest.unread only returns typed unsupported because validated message unread state is unavailable`.
+- Offline fail-closed regression: `PlaywrightSlackThreadsViewDomReaderTest.typography and unrelated badges never promote unknown Threads state` varies bold/white versus normal/light typography and includes an unrelated generic navigation badge; both global navigation and entry state must remain `UNKNOWN`. This prevents false positives but does not identify a real Slack unread signal.
 - No test should open an unread entry or mutate read state to create evidence.
 
 ## 10. History, virtualization and pagination
