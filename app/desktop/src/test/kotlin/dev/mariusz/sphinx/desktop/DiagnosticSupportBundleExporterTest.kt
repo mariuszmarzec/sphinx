@@ -56,6 +56,15 @@ class DiagnosticSupportBundleExporterTest {
                 .bufferedReader().use { it.readText() }
 
             assertTrue(diagnostics.contains("MANUL_LAUNCH_FAILED"))
+            val diagnosticRecords = diagnostics.lineSequence()
+                .filter { it.isNotBlank() }
+                .map { Json.parseToJsonElement(it).jsonObject }
+                .toList()
+            assertEquals(1, diagnosticRecords.size, "Exported diagnostics must remain valid JSONL")
+            assertEquals(
+                "MANUL_LAUNCH_FAILED",
+                diagnosticRecords.single().getValue("reasonCode").jsonPrimitive.content,
+            )
             assertTrue(diagnostics.contains(eventId))
             assertFalse(diagnostics.contains("PRIVATE_ANSWER"))
             assertFalse(diagnostics.contains("https://"))
@@ -97,6 +106,45 @@ class DiagnosticSupportBundleExporterTest {
                 assertEquals(bytes.size.toLong(), file["bytes"]!!.jsonPrimitive.content.toLong())
                 assertTrue(file["timestamp"]!!.jsonPrimitive.content.endsWith("Z"))
             }
+        }
+    }
+
+    @Test
+    fun `intake index retains trace-correlated automatic send outcomes and safe reason codes`() {
+        val appDirectory = Files.createTempDirectory("sphinx-automatic-send-index")
+        val logs = Files.createDirectories(appDirectory.resolve("logs"))
+        val eventId = "a".repeat(64)
+        val timestamp = "2026-11-28T16:00:00Z"
+        val sent = """{"occurredAt":"$timestamp","eventId":"$eventId:automatic-message","traceId":"trace-send-success","stage":"AUTOMATIC_MESSAGE_SENT","event":{"message":{"text":"PRIVATE_MESSAGE_BODY"}},"result":{"outcome":"SENT","providerMessageId":"PRIVATE_PROVIDER_ID"}}"""
+        val failed = """{"occurredAt":"$timestamp","eventId":"$eventId:automatic-reply","traceId":"trace-send-failed","stage":"AUTOMATIC_REPLY_FAILED","event":{"message":{"text":"PRIVATE_MESSAGE_BODY"}},"result":{"outcome":"FAILED","reason":"AUTOMATION_SEND_RUNTIME_FAILURE","providerMessageId":"PRIVATE_PROVIDER_ID"}}"""
+        Files.writeString(
+            logs.resolve("slack-intake.jsonl"),
+            listOf(sent, failed).joinToString(separator = "\\n", postfix = "\\n"),
+        )
+
+        val archive = DiagnosticSupportBundleExporter(appDirectory).export(appDirectory.resolve("support.zip"))
+
+        ZipFile(archive.toFile()).use { zip ->
+            val index = zip.getInputStream(zip.getEntry("intake-index.jsonl"))
+                .bufferedReader().use { it.readText() }
+            val records = index.lineSequence()
+                .filter { it.isNotBlank() }
+                .map { Json.parseToJsonElement(it).jsonObject }
+                .toList()
+
+            assertEquals(2, records.size)
+            assertEquals("trace-send-success", records[0].getValue("traceId").jsonPrimitive.content)
+            assertEquals("AUTOMATIC_MESSAGE_SENT", records[0].getValue("stage").jsonPrimitive.content)
+            assertEquals("SENT", records[0].getValue("outcome").jsonPrimitive.content)
+            assertEquals("trace-send-failed", records[1].getValue("traceId").jsonPrimitive.content)
+            assertEquals("AUTOMATIC_REPLY_FAILED", records[1].getValue("stage").jsonPrimitive.content)
+            assertEquals("FAILED", records[1].getValue("outcome").jsonPrimitive.content)
+            assertEquals(
+                "AUTOMATION_SEND_RUNTIME_FAILURE",
+                records[1].getValue("reasonCode").jsonPrimitive.content,
+            )
+            assertFalse(index.contains("PRIVATE_MESSAGE_BODY"))
+            assertFalse(index.contains("PRIVATE_PROVIDER_ID"))
         }
     }
 
