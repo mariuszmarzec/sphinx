@@ -58,13 +58,27 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.net.URI
 
-fun main() = application {
-    Window(
-        onCloseRequest = ::exitApplication,
-        title = "Sphinx — Slack Inbox",
-    ) {
-        MaterialTheme {
-            SphinxRoot()
+fun main(args: Array<String>) {
+    if (args.firstOrNull() == "--export-diagnostics") {
+        val destination = args.getOrNull(1)?.let { java.nio.file.Path.of(it) }
+            ?: java.nio.file.Path.of(
+                System.getProperty("user.home"),
+                "Sphinx-diagnostics-${java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+                    .withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now())}.zip",
+            )
+        val exported = SphinxDesktopRuntime.exportDiagnostics(destination)
+        println("Sphinx diagnostic support bundle exported: ${exported.fileName}")
+        return
+    }
+
+    application {
+        Window(
+            onCloseRequest = ::exitApplication,
+            title = "Sphinx — Slack Inbox",
+        ) {
+            MaterialTheme {
+                SphinxRoot()
+            }
         }
     }
 }
