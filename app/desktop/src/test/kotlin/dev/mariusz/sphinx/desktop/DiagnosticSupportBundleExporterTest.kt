@@ -1,0 +1,126 @@
+package dev.mariusz.sphinx.desktop
+
+import dev.mariusz.sphinx.application.SlackDiagnosticEvent
+import dev.mariusz.sphinx.infrastructure.logging.DiagnosticSupportBundleExporter
+import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.zip.ZipFile
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class DiagnosticSupportBundleExporterTest {
+    @Test
+    fun `default archive contains safe diagnostics and a sanitized intake index only`() {
+        val appDirectory = Files.createTempDirectory("sphinx-diagnostic-export")
+        val logs = Files.createDirectories(appDirectory.resolve("logs"))
+        val eventId = "a".repeat(64)
+        val timestamp = "2026-11-28T16:00:00Z"
+        val diagnosticLine = """
+            {"occurredAt":"$timestamp","traceId":"$eventId","component":"MANUL","stage":"MANUL_PROCESS","outcome":"FAILED","reasonCode":"MANUL_LAUNCH_FAILED","processExitCode":null,"stdoutByteCount":45,"stderrByteCount":12,"stdoutSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","exceptionType":"IOException","rawOutput":"PRIVATE_ANSWER","workspaceUrl":"https://private.example/workspace","profilePath":"C:\\Users\\private\\profile"}
+        """.trimIndent()
+        val intakeLine = """
+            {"occurredAt":"$timestamp","eventId":"$eventId","stage":"TODO_TASKS_CREATED","event":{"message":{"text":"PRIVATE_MESSAGE_BODY","permalink":"https://private.example/message"}},"result":{"outcome":"TASK_CREATED","rootTaskId":41,"replyTaskId":42,"reason":"PRIVATE_SUGGESTED_REPLY"},"error":"PRIVATE_COOKIE"}
+        """.trimIndent()
+        Files.writeString(logs.resolve("slack-diagnostics.jsonl"), diagnosticLine + "\n")
+        Files.writeString(logs.resolve("slack-intake.jsonl"), intakeLine + "\n")
+        Files.writeString(appDirectory.resolve("inbox.db"), "PRIVATE_DATABASE")
+        Files.writeString(appDirectory.resolve("slack-message-cursor.json"), "PRIVATE_CURSOR")
+        Files.createDirectories(appDirectory.resolve("slack-browser-profile"))
+        Files.writeString(appDirectory.resolve("slack-browser-profile/cookies.json"), "PRIVATE_COOKIE")
+
+        val archive = DiagnosticSupportBundleExporter(appDirectory).export(appDirectory.resolve("support.zip"))
+
+        ZipFile(archive.toFile()).use { zip ->
+            val names = zip.entries().asSequence().map { it.name }.toSet()
+            assertEquals(
+                setOf("metadata.json", "slack-diagnostics.jsonl", "intake-index.jsonl", "manifest.json"),
+                names,
+            )
+            val diagnostics = zip.getInputStream(zip.getEntry("slack-diagnostics.jsonl"))
+                .bufferedReader().use { it.readText() }
+            val intakeIndex = zip.getInputStream(zip.getEntry("intake-index.jsonl"))
+                .bufferedReader().use { it.readText() }
+            val metadata = zip.getInputStream(zip.getEntry("metadata.json"))
+                .bufferedReader().use { it.readText() }
+
+            assertTrue(diagnostics.contains("MANUL_LAUNCH_FAILED"))
+            assertTrue(diagnostics.contains(eventId))
+            assertFalse(diagnostics.contains("PRIVATE_ANSWER"))
+            assertFalse(diagnostics.contains("https://"))
+            assertFalse(diagnostics.contains("C:\\Users"))
+            assertFalse(diagnostics.contains("PRIVATE_COOKIE"))
+
+            assertTrue(intakeIndex.contains(eventId))
+            assertTrue(intakeIndex.contains("TASK_CREATED"))
+            assertTrue(intakeIndex.contains("41"))
+            assertTrue(intakeIndex.contains("42"))
+            assertFalse(intakeIndex.contains("PRIVATE_MESSAGE_BODY"))
+            assertFalse(intakeIndex.contains("PRIVATE_SUGGESTED_REPLY"))
+            assertFalse(intakeIndex.contains("https://"))
+            assertFalse(intakeIndex.contains("PRIVATE_COOKIE"))
+
+            assertTrue(metadata.contains("runtimeVersion"))
+            assertTrue(metadata.contains("excludedData"))
+            assertFalse(metadata.contains("PRIVATE_DATABASE"))
+
+            val manifest = Json.parseToJsonElement(
+                zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().use { it.readText() },
+            ).jsonObject
+            val listed = manifest["files"]!!.jsonArray
+            assertEquals(names - "manifest.json", listed.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet())
+            listed.forEach { item ->
+                val file = item.jsonObject
+                val name = file["name"]!!.jsonPrimitive.content
+                val expected = file["sha256"]!!.jsonPrimitive.content
+                val bytes = zip.getInputStream(zip.getEntry(name)).use { it.readBytes() }
+                assertEquals(expected, sha256(bytes))
+                assertEquals(bytes.size.toLong(), file["bytes"]!!.jsonPrimitive.content.toLong())
+            }
+        }
+    }
+
+    @Test
+    fun `diagnostic rotation retains only bounded recent generations`() {
+        val logs = Files.createTempDirectory("sphinx-diagnostic-rotation")
+        val logFile = logs.resolve("slack-diagnostics.jsonl")
+        val logger = JsonlSlackDiagnosticLogger(logFile, maxBytes = 300, maxArchives = 2)
+
+        repeat(6) { index ->
+            logger.record(
+                SlackDiagnosticEvent(
+                    occurredAt = Instant.parse("2026-11-28T16:00:00Z").plusSeconds(index.toLong()),
+                    traceId = "trace-$index",
+                    component = "TEST",
+                    stage = "TEST_STAGE",
+                    outcome = "OK",
+                    reasonCode = "ROTATION_$index",
+                ),
+            )
+        }
+
+        assertTrue(Files.exists(logFile))
+        assertTrue(Files.exists(logFile.resolveSibling("slack-diagnostics.jsonl.1")))
+        assertTrue(Files.exists(logFile.resolveSibling("slack-diagnostics.jsonl.2")))
+        assertFalse(Files.exists(logFile.resolveSibling("slack-diagnostics.jsonl.3")))
+        val recentContents = listOf(
+            logFile,
+            logFile.resolveSibling("slack-diagnostics.jsonl.1"),
+            logFile.resolveSibling("slack-diagnostics.jsonl.2"),
+        ).joinToString("\n") { Files.readString(it) }
+        assertTrue(recentContents.contains("ROTATION_5"))
+        assertTrue(recentContents.contains("ROTATION_4"))
+        assertTrue(recentContents.contains("ROTATION_3"))
+        assertFalse(recentContents.contains("ROTATION_0"))
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+}
