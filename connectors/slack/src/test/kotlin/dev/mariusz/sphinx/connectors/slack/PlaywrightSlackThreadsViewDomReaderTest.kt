@@ -65,6 +65,56 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `typography and unrelated badges never promote unknown Threads state`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                val styleVariants = listOf(
+                    "font-weight: 700; color: rgb(255, 255, 255); background-color: rgb(29, 28, 29);",
+                    "font-weight: 400; color: rgb(29, 28, 29); background-color: rgb(255, 255, 255);",
+                )
+
+                styleVariants.forEach { style ->
+                    // Typography is intentionally varied to guard against treating
+                    // bold/white styling as unread evidence without a validated signal.
+                    page.setContent(
+                        """
+                            <nav role="tree" aria-label="Sidebar">
+                              <div role="treeitem" aria-label="Notifications">
+                                <span data-qa="badge">3</span>
+                              </div>
+                            </nav>
+                            <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                            <div role="list">
+                              <div role="listitem" data-qa="virtual-list-item">
+                                <a href="/archives/C1234567/p1794935736924989" style="$style">
+                                  <span data-channel-id="C1234567">#general</span>
+                                </a>
+                              </div>
+                            </div>
+                        """.trimIndent(),
+                    )
+
+                    val snapshot = assertNotNull(
+                        SlackThreadsViewDomReader.capture(
+                            page = page,
+                            currentPageUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+                            selectors = SlackThreadsDomSelectors(),
+                        ),
+                    )
+
+                    assertEquals(SlackUnreadState.UNKNOWN, snapshot.navigationUnreadState)
+                    assertEquals(1, snapshot.entries.size)
+                    assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries.single().unreadState)
+                }
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `reader deduplicates repeated root headings in the visible virtualized list`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
