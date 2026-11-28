@@ -73,6 +73,8 @@ class JsonlSlackDiagnosticLogger(
                     put("appVersion", event.appVersion?.let(::JsonPrimitive) ?: JsonNull)
                     put("buildCommit", event.buildCommit?.let(::JsonPrimitive) ?: JsonNull)
                     put("runtimeOs", event.runtimeOs?.let(::JsonPrimitive) ?: JsonNull)
+                    put("runtimeOsVersion", event.runtimeOsVersion?.let(::JsonPrimitive) ?: JsonNull)
+                    put("runtimeArchitecture", event.runtimeArchitecture?.let(::JsonPrimitive) ?: JsonNull)
                     put("runtimeVersion", event.runtimeVersion?.let(::JsonPrimitive) ?: JsonNull)
                     put("playwrightVersion", event.playwrightVersion?.let(::JsonPrimitive) ?: JsonNull)
                     put("chromiumVersion", event.chromiumVersion?.let(::JsonPrimitive) ?: JsonNull)
