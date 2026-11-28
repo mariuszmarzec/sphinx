@@ -478,7 +478,7 @@ class ManulPromptAdapter(
         const val MAX_RETAINED_STDOUT_BYTES = 512 * 1024
         const val DIAGNOSTIC_SCHEMA_VERSION = 1
         const val RESULT_MARKER = "SPHINX_RESULT_JSON:"
-        val TRACE_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
+        val TRACE_ID = Regex("^[A-Za-z0-9_.:-]{1,128}$")
         val EXCEPTION_TYPE = Regex("^[A-Za-z0-9_]{1,64}$")
         val EMPTY_CAPTURE = CapturedOutput(
             null,
