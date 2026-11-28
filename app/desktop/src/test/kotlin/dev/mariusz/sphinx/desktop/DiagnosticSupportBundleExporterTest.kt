@@ -70,6 +70,10 @@ class DiagnosticSupportBundleExporterTest {
             assertTrue(metadata.contains("runtimeVersion"))
             assertTrue(metadata.contains("excludedData"))
             assertFalse(metadata.contains("PRIVATE_DATABASE"))
+            assertEquals(intakeLine + "\n", Files.readString(logs.resolve("slack-intake.jsonl")))
+            assertTrue(Files.exists(appDirectory.resolve("inbox.db")))
+            assertTrue(Files.exists(appDirectory.resolve("slack-browser-profile/cookies.json")))
+            assertTrue(Files.exists(appDirectory.resolve("slack-message-cursor.json")))
 
             val manifest = Json.parseToJsonElement(
                 zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().use { it.readText() },
@@ -92,7 +96,7 @@ class DiagnosticSupportBundleExporterTest {
     fun `diagnostic rotation retains only bounded recent generations`() {
         val logs = Files.createTempDirectory("sphinx-diagnostic-rotation")
         val logFile = logs.resolve("slack-diagnostics.jsonl")
-        val logger = JsonlSlackDiagnosticLogger(logFile, maxBytes = 1_024, maxArchives = 2)
+        val logger = JsonlSlackDiagnosticLogger(logFile, maxBytes = 4_096, maxArchives = 2)
 
         repeat(6) { index ->
             logger.record(
