@@ -4,8 +4,6 @@ import com.google.re2j.Pattern
 import com.google.re2j.PatternSyntaxException
 import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.SendMessageCommand
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicLong
@@ -242,12 +240,16 @@ class OutboundAuthorizationPolicy(
     }
 }
 
+/** Stable non-informational placeholder retained for the legacy SQLite schema. */
+const val REDACTED_BODY_DIGEST = "0000000000000000"
+
 /**
  * Audit record for outbound decisions (both allowed and denied).
  *
- * No message body is ever recorded. The body is represented only by a
- * SHA-256 hex digest (first 16 chars) and its length, enabling correlation
- * without exposing content or secrets.
+ * Message bodies are not fingerprinted: even a truncated unkeyed digest and
+ * length allow offline guessing of predictable or low-entropy message text.
+ * The legacy metadata fields remain for source/schema compatibility, but are
+ * always populated with a constant placeholder and zero length.
  */
 data class OutboundAuditRecord(
     val occurredAt: Instant,
@@ -261,8 +263,8 @@ data class OutboundAuditRecord(
     val outcome: OutboundOutcome,
     val reason: DenialReason? = null,
     val matchedRuleIndex: Int? = null,
-    val bodyDigest: String,
-    val bodyLength: Int,
+    val bodyDigest: String = REDACTED_BODY_DIGEST,
+    val bodyLength: Int = 0,
     val providerMessageId: String? = null,
     val providerPermalink: String? = null,
     /** Stable safe category only; never a provider exception/detail string. */
@@ -305,8 +307,8 @@ data class OutboundAuditRecord(
                     is OutboundDecision.Allowed -> decision.matchedRuleIndex
                     else -> null
                 },
-                bodyDigest = bodyDigest(command.body),
-                bodyLength = command.body.length,
+                bodyDigest = REDACTED_BODY_DIGEST,
+                bodyLength = 0,
                 providerMessageId = providerMessageId,
                 providerPermalink = providerPermalink,
                 error = error,
@@ -330,13 +332,6 @@ data class OutboundAuditRecord(
             val kind: String,
             val id: String,
         )
-
-        private fun bodyDigest(body: String): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-            val bytes = body.toByteArray(StandardCharsets.UTF_8)
-            val hash = digest.digest(bytes)
-            return hash.map { "%02x".format(it) }.joinToString("").substring(0, 16)
-        }
     }
 }
 
@@ -398,16 +393,4 @@ data class OutboundDenialNotification(
 interface OutboundDenialNotificationStore : OutboundDenialNotifier {
     suspend fun listNotifications(unreadOnly: Boolean = true, limit: Int = 50): List<OutboundDenialNotification>
     suspend fun markNotificationRead(id: String): Boolean
-}
-
-/**
- * Produce a short, safe body digest for audit records.
- *
- * Returns first 16 hex chars of SHA-256 + length. Never returns the body.
- */
-fun bodyDigest(body: String): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    val bytes = body.toByteArray(StandardCharsets.UTF_8)
-    val hash = digest.digest(bytes)
-    return "${hash.map { "%02x".format(it) }.joinToString("").substring(0, 16)} (${body.length} chars)"
 }

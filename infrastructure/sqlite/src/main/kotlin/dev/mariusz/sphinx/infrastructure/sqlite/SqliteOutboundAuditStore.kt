@@ -6,6 +6,7 @@ import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDenialNotification
 import dev.mariusz.sphinx.security.OutboundDenialNotificationStore
 import dev.mariusz.sphinx.security.OutboundOperationType
+import dev.mariusz.sphinx.security.REDACTED_BODY_DIGEST
 import dev.mariusz.sphinx.security.OutboundOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -49,6 +50,7 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             // Migration: add trigger_rule_id and trigger_rule_version columns if they don't exist
             migrateTriggerRuleColumns(connection)
             migrateAutomationDenialReasonColumn(connection)
+            redactLegacyBodyMetadata(connection)
             statement.execute(CREATE_AUDIT_INDEX_SQL)
             statement.execute(CREATE_NOTIFICATION_INDEX_SQL)
         }
@@ -87,6 +89,24 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             connection.createStatement().execute(
                 "ALTER TABLE outbound_audit_records ADD COLUMN automation_denial_reason TEXT",
             )
+        }
+    }
+
+    /**
+     * Remove historical unkeyed body fingerprints from databases created by older versions.
+     * These legacy columns remain only for schema compatibility; they carry no message data.
+     */
+    private fun redactLegacyBodyMetadata(connection: Connection) {
+        connection.prepareStatement(
+            """
+            UPDATE outbound_audit_records
+            SET body_digest = ?, body_length = 0
+            WHERE body_digest <> ? OR body_length <> 0
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setString(1, REDACTED_BODY_DIGEST)
+            statement.setString(2, REDACTED_BODY_DIGEST)
+            statement.executeUpdate()
         }
     }
 
@@ -282,9 +302,8 @@ class SqliteOutboundAuditStore(databasePath: Path) :
         require(destinationId.isNotBlank() && destinationId.length <= 512) { "Invalid audit destination identity" }
         return copy(
             correlationId = sha256(correlationId),
-            bodyDigest = BODY_DIGEST_WITH_LENGTH.matchEntire(bodyDigest)?.groupValues?.get(1)
-                ?: if (HEX_DIGEST.matches(bodyDigest)) bodyDigest else sha256(bodyDigest).take(16),
-            bodyLength = bodyLength.coerceAtLeast(0),
+            bodyDigest = REDACTED_BODY_DIGEST,
+            bodyLength = 0,
             providerMessageId = providerMessageId?.takeIf { SAFE_OPAQUE_ID.matches(it) },
             providerPermalink = providerPermalink?.let(::safePermalink),
             error = error?.let { if (it in SAFE_ERROR_CODES) it else "PROVIDER_ERROR" },
@@ -308,7 +327,6 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                 outcome,
                 reason,
                 matchedRuleIndex,
-                bodyDigest,
                 error,
                 triggerRuleId,
                 triggerRuleVersion,
@@ -348,8 +366,6 @@ class SqliteOutboundAuditStore(databasePath: Path) :
     }
 
     private companion object {
-        val HEX_DIGEST = Regex("[0-9a-f]{16}")
-        val BODY_DIGEST_WITH_LENGTH = Regex("^([0-9a-f]{16}) \\(\\d+ chars\\)$")
         val SAFE_OPAQUE_ID = Regex("[A-Za-z0-9._:-]{1,256}")
         val SAFE_AUTOMATION_DENIAL_REASONS = setOf(
             "AUTOMATION_DISABLED",
