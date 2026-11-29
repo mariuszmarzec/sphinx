@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -463,8 +464,11 @@ private fun OutboundDenialNotificationPanel(
 
 
 
+internal const val MANUAL_SEND_CONFIRM_BUTTON_TAG = "manual-send-confirm-button"
+internal const val MANUAL_SEND_CANCEL_BUTTON_TAG = "manual-send-cancel-button"
+
 @Composable
-private fun ManualSendProposalPanel(
+internal fun ManualSendProposalPanel(
     proposals: List<ManualSendProposal>,
     canConfirm: Boolean,
     statusMessage: String?,
@@ -509,10 +513,14 @@ private fun ManualSendProposalPanel(
                             Text("Expires: ${proposal.expiresAt}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
+                                    modifier = Modifier.testTag(MANUAL_SEND_CONFIRM_BUTTON_TAG),
                                     enabled = canConfirm,
                                     onClick = { onConfirm(proposal.confirmationId) },
                                 ) { Text("Confirm send") }
-                                OutlinedButton(onClick = { onCancel(proposal.confirmationId) }) {
+                                OutlinedButton(
+                                    modifier = Modifier.testTag(MANUAL_SEND_CANCEL_BUTTON_TAG),
+                                    onClick = { onCancel(proposal.confirmationId) },
+                                ) {
                                     Text("Cancel")
                                 }
                             }
