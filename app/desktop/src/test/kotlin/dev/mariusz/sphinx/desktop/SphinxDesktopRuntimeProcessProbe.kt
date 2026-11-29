@@ -1,5 +1,6 @@
 package dev.mariusz.sphinx.desktop
 
+import dev.mariusz.sphinx.application.ConnectorHealthState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -34,7 +35,8 @@ object SphinxDesktopRuntimeProcessProbe {
                             Files.readAllLines(callsFile) == listOf("attempt")
                         val runtimeReady = when (phase) {
                             "FIRST" -> health.lastCursorPersistedAt != null
-                            "SECOND" -> health.lastSuccessfulScanAt != null
+                            "SECOND" -> health.lastSuccessfulScanAt != null &&
+                                health.state == ConnectorHealthState.CONNECTED
                             else -> false
                         }
                         if (runtimeReady && inboxItems.size == 1 && cursorReady && dispatchReady) break
@@ -63,6 +65,7 @@ object SphinxDesktopRuntimeProcessProbe {
                 println("SPHINX_PID=${ProcessHandle.current().pid()}")
                 println("SPHINX_INBOX_COUNT=${inboxItems.size}")
                 println("SPHINX_MESSAGE_ID=$messageId")
+                println("SPHINX_HEALTH_STATE=${runtime.healthTracker.snapshot().state.name}")
                 println("SPHINX_CURSOR_SHA256=$cursorSha256")
                 println("SPHINX_DISPATCH_ATTEMPTS=${dispatchAttempts.size}")
             } finally {
