@@ -1,8 +1,8 @@
 package dev.mariusz.sphinx.application
 
+import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.SendMessageCommand
-import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
