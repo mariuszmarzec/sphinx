@@ -34,7 +34,8 @@ object SphinxDesktopRuntimeProcessProbe {
                         val dispatchReady = Files.isRegularFile(callsFile) &&
                             Files.readAllLines(callsFile) == listOf("attempt")
                         val runtimeReady = when (phase) {
-                            "FIRST" -> health.lastCursorPersistedAt != null
+                            "FIRST" -> health.lastCursorPersistedAt != null &&
+                                health.state == ConnectorHealthState.CONNECTED
                             "SECOND" -> health.lastSuccessfulScanAt != null &&
                                 health.state == ConnectorHealthState.CONNECTED
                             else -> false
