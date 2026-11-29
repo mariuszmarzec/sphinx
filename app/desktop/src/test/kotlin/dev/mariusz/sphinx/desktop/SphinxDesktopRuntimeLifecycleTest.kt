@@ -95,7 +95,7 @@ class SphinxDesktopRuntimeLifecycleTest {
 
 
     @Test
-    fun `desktop runtime recovers across a cold JVM restart without redispatching a persisted event`() {
+    fun `desktop runtime recovers across a cold JVM restart without redispatching a persisted event`() = runBlocking {
         val appDirectory = Files.createTempDirectory("sphinx-desktop-cold-restart")
         val profileDirectory = appDirectory.resolve("slack-profile")
         val fixtureFile = appDirectory.resolve("mock-workspace.html")
