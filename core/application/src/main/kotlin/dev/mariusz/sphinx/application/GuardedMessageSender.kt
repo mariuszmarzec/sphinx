@@ -1,17 +1,12 @@
 package dev.mariusz.sphinx.application
 
-import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
-import dev.mariusz.sphinx.security.OutboundAuditRecord
-import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOperationType
-import dev.mariusz.sphinx.security.OutboundOutcome
-import kotlinx.coroutines.CancellationException
 
 /**
  * Single shared outbound authorization gate that wraps a provider [MessageSender].
@@ -36,86 +31,14 @@ class GuardedMessageSender(
         }
     }
 
-    override suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage> {
-        var decision = policy.evaluate(command)
-        var record = OutboundAuditRecord.build(
+    override suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage> =
+        sendWithOutboundAuthorization(
             command = command,
-            decision = decision,
+            policy = policy,
+            auditRecorder = auditRecorder,
+            denialNotifier = denialNotifier,
             operationType = operationType,
-        )
-        safeRecord(record)
-
-        if (decision is OutboundDecision.Allowed) {
-            // safeRecord() is suspending: a configuration reload may have
-            // changed the policy while audit persistence was in progress.
-            decision = policy.evaluate(command)
-            record = OutboundAuditRecord.build(
-                command = command,
-                decision = decision,
-                operationType = operationType,
-            )
-            if (decision is OutboundDecision.Denied) {
-                safeRecord(record)
-                safeNotify(record)
-                return deniedResult(decision)
-            }
-        }
-
-        return when (decision) {
-            is OutboundDecision.Allowed -> {
-                val result = delegate.sendMessage(command)
-                val audit = when (result) {
-                    is ConnectorResult.Success -> record.copy(
-                        outcome = OutboundOutcome.SENT,
-                        providerMessageId = result.value.message.reference.id.value,
-                        providerPermalink = result.value.message.permalink,
-                    )
-                    is ConnectorResult.Failure -> record.copy(
-                        outcome = OutboundOutcome.FAILURE,
-                        error = result.error.toSafeAuditCode(),
-                        errorRetryable = result.error.toSafeAuditRetryable(),
-                    )
-                }
-                safeRecord(audit)
-                result
-            }
-            is OutboundDecision.Denied -> {
-                safeNotify(record)
-                deniedResult(decision)
-            }
-        }
-    }
-
-    private suspend fun safeRecord(record: OutboundAuditRecord) {
-        try {
-            auditRecorder.record(record)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            // A denied destination still needs an operator-visible notification if the audit
-            // store is unavailable. Allowed sends remain blocked before provider invocation.
-            if (record.outcome == OutboundOutcome.DENIED) safeNotify(record)
-            throw OutboundAuditUnavailableException(record.outcome, error)
-        }
-    }
-
-    private suspend fun safeNotify(record: OutboundAuditRecord) {
-        try {
-            denialNotifier.notify(record)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            // Notification failure never changes the denial outcome.
-        }
-    }
-
-    private fun deniedResult(decision: OutboundDecision.Denied): ConnectorResult<SentMessage> =
-        ConnectorResult.Failure(
-            ConnectorError.OutboundDenied(
-                canonicalAddress = decision.canonicalAddress,
-                reason = decision.reason.code,
-                policyVersion = decision.policyVersion,
-            ),
+            providerSend = { delegate.sendMessage(command) },
         )
 }
 
