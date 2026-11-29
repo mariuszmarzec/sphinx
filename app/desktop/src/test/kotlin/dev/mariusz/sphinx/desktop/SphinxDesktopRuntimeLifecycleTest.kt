@@ -176,9 +176,21 @@ class SphinxDesktopRuntimeLifecycleTest {
 
         val completed = process.waitFor(60, TimeUnit.SECONDS)
         if (!completed) {
-            process.toHandle().descendants().forEach { it.destroyForcibly() }
+            val descendants = process.toHandle().descendants().use { it.toList() }
             process.destroyForcibly()
-            process.waitFor(5, TimeUnit.SECONDS)
+            descendants.forEach { it.destroyForcibly() }
+
+            val processStopped = process.waitFor(5, TimeUnit.SECONDS)
+            val descendantsDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (descendants.any { it.isAlive } && System.nanoTime() < descendantsDeadline) {
+                Thread.sleep(10)
+            }
+            val liveDescendantPids = descendants.filter { it.isAlive }.map { it.pid() }
+            assertTrue(
+                processStopped && liveDescendantPids.isEmpty(),
+                "Timed-out child JVM $phase did not terminate its process tree; " +
+                    "parentStopped=$processStopped, liveDescendantPids=$liveDescendantPids",
+            )
         }
 
         val outputSize = if (Files.isRegularFile(outputFile)) Files.size(outputFile) else 0L
