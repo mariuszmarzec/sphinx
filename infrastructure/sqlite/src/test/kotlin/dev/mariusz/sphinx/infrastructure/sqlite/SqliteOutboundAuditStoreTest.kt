@@ -63,7 +63,8 @@ class SqliteOutboundAuditStoreTest {
             firstRun.record(sent)
             firstRun.record(denied)
             firstRun.notify(denied)
-            firstRun.notify(denied)
+            // Legacy/caller-supplied fingerprints must not change event identity or duplicate rows.
+            firstRun.notify(denied.copy(bodyDigest = "ffffffffffffffff", bodyLength = 999))
 
             val records = firstRun.listAuditRecords()
             assertEquals(3, records.size)
