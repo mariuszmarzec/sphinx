@@ -1,4 +1,11 @@
+package dev.mariusz.sphinx.desktop
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
 
 /**
  * Test-only entry point launched by SphinxDesktopRuntimeLifecycleTest in a fresh JVM.
