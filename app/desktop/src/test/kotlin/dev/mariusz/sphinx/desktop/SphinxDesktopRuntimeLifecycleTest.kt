@@ -9,9 +9,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class SphinxDesktopRuntimeLifecycleTest {
@@ -89,6 +92,119 @@ class SphinxDesktopRuntimeLifecycleTest {
         }
 
         assertEquals(ConnectorHealthState.STOPPED, secondRuntime.healthTracker.snapshot().state)
+    }
+
+
+    @Test
+    fun `desktop runtime recovers across a cold JVM restart without redispatching a persisted event`() {
+        val appDirectory = Files.createTempDirectory("sphinx-desktop-cold-restart")
+        val profileDirectory = appDirectory.resolve("slack-profile")
+        val fixtureFile = appDirectory.resolve("mock-workspace.html")
+        val processCallsFile = appDirectory.resolve("processor-calls.txt")
+        val cursorFile = appDirectory.resolve("slack-message-cursor.json")
+        val logFile = appDirectory.resolve("logs/slack-intake.jsonl")
+        Files.writeString(fixtureFile, mockWorkspaceHtml())
+        writeConfig(
+            appDirectory = appDirectory,
+            profileDirectory = profileDirectory,
+            fixtureFile = fixtureFile,
+            processCallsFile = processCallsFile,
+        )
+
+        val first = runRuntimeChildProcess(appDirectory, "FIRST")
+        assertEquals("FIRST", first.phase)
+        assertEquals(1, first.inboxCount)
+        assertEquals("1794852000.000100", first.messageId)
+        assertEquals(1, first.dispatchAttempts)
+        assertTrue(Files.isRegularFile(cursorFile), "The first JVM must persist the watcher cursor")
+        assertTrue(Files.readString(logFile).contains("TODO_UNAVAILABLE_FALLBACK_LOGGED"))
+
+        val second = runRuntimeChildProcess(appDirectory, "SECOND")
+        assertEquals("SECOND", second.phase)
+        assertNotEquals(first.pid, second.pid, "The restart must run in a distinct OS process")
+        assertEquals(1, second.inboxCount)
+        assertEquals("1794852000.000100", second.messageId)
+        assertEquals(1, second.dispatchAttempts)
+        assertEquals(
+            first.cursorSha256,
+            second.cursorSha256,
+            "The second JVM must recover the existing cursor without changing or replaying it",
+        )
+        assertEquals(
+            listOf("attempt"),
+            Files.readAllLines(processCallsFile),
+            "The failed downstream dispatch must not be repeated after the cold restart",
+        )
+
+        val reopenedRepository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
+        try {
+            val persistedItems = reopenedRepository.getInboxItems()
+            assertEquals(1, persistedItems.size)
+            assertEquals("1794852000.000100", persistedItems.single().message.id.value)
+        } finally {
+            reopenedRepository.close()
+        }
+    }
+
+    private data class RuntimeChildProcessResult(
+        val phase: String,
+        val pid: Long,
+        val inboxCount: Int,
+        val messageId: String,
+        val cursorSha256: String,
+        val dispatchAttempts: Int,
+    )
+
+    private fun runRuntimeChildProcess(appDirectory: Path, phase: String): RuntimeChildProcessResult {
+        val classpath = System.getProperty("sphinx.test.runtimeClasspath")
+        assertTrue(!classpath.isNullOrBlank(), "Gradle must provide the complete desktop test runtime classpath")
+        val javaName = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "java.exe" else "java"
+        val javaExecutable = Path.of(System.getProperty("java.home"), "bin", javaName)
+        assertTrue(Files.isRegularFile(javaExecutable), "The current JDK java executable must exist: $javaExecutable")
+
+        val outputFile = appDirectory.resolve("child-$phase.log")
+        val process = ProcessBuilder(
+            javaExecutable.toString(),
+            "-cp",
+            classpath,
+            "dev.mariusz.sphinx.desktop.SphinxDesktopRuntimeProcessProbe",
+            appDirectory.toString(),
+            phase,
+        ).redirectErrorStream(true).redirectOutput(outputFile.toFile()).start()
+
+        val completed = process.waitFor(60, TimeUnit.SECONDS)
+        if (!completed) {
+            process.toHandle().descendants().forEach { it.destroyForcibly() }
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+        }
+
+        val output = if (Files.isRegularFile(outputFile)) Files.readString(outputFile) else "<no child output>"
+        assertTrue(completed, "Child JVM $phase exceeded 60 seconds. Output: ${output.take(4_000)}")
+        assertTrue(
+            Files.size(outputFile) <= 64 * 1_024,
+            "Child JVM $phase exceeded the 64 KiB output limit. Output: ${output.take(4_000)}",
+        )
+        assertEquals(0, process.exitValue(), "Child JVM $phase failed. Output: ${output.take(4_000)}")
+
+        val markers = output.lineSequence()
+            .filter { it.startsWith("SPHINX_") }
+            .mapNotNull { line ->
+                val separator = line.indexOf('=')
+                if (separator <= 0) null else line.substring(0, separator) to line.substring(separator + 1)
+            }
+            .toMap()
+        fun marker(name: String): String =
+            markers[name] ?: throw AssertionError("Missing $name marker from child JVM $phase. Output: ${output.take(4_000)}")
+
+        return RuntimeChildProcessResult(
+            phase = marker("SPHINX_PHASE"),
+            pid = marker("SPHINX_PID").toLong(),
+            inboxCount = marker("SPHINX_INBOX_COUNT").toInt(),
+            messageId = marker("SPHINX_MESSAGE_ID"),
+            cursorSha256 = marker("SPHINX_CURSOR_SHA256"),
+            dispatchAttempts = marker("SPHINX_DISPATCH_ATTEMPTS").toInt(),
+        )
     }
 
     private suspend fun awaitCondition(condition: suspend () -> Boolean) {
