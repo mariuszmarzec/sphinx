@@ -606,12 +606,17 @@ class SlackMessagingConnector(
         }
     }
 
-    override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> =
-        uiMessageSender?.sendFromActiveConversation(command) {
+    override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
+        val sender = uiMessageSender
+        if (sender?.supportsManualSend != true) {
+            return ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
+            )
+        }
+        return sender.sendFromActiveConversation(command) {
             authorizeImmediatelyBeforeClick(command)
-        } ?: ConnectorResult.Failure(
-            ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
-        )
+        }
+    }
 
     /**
      * The base connector checks and audits authorization before entering the UI adapter.
