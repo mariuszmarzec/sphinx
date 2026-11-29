@@ -114,6 +114,7 @@ class SphinxDesktopRuntimeLifecycleTest {
         assertEquals("FIRST", first.phase)
         assertEquals(1, first.inboxCount)
         assertEquals("1794852000.000100", first.messageId)
+        assertEquals("CONNECTED", first.healthState)
         assertEquals(1, first.dispatchAttempts)
         assertTrue(Files.isRegularFile(cursorFile), "The first JVM must persist the watcher cursor")
         assertTrue(Files.readString(logFile).contains("TODO_UNAVAILABLE_FALLBACK_LOGGED"))
@@ -123,6 +124,7 @@ class SphinxDesktopRuntimeLifecycleTest {
         assertNotEquals(first.pid, second.pid, "The restart must run in a distinct OS process")
         assertEquals(1, second.inboxCount)
         assertEquals("1794852000.000100", second.messageId)
+        assertEquals("CONNECTED", second.healthState)
         assertEquals(1, second.dispatchAttempts)
         assertEquals(
             first.cursorSha256,
@@ -150,6 +152,7 @@ class SphinxDesktopRuntimeLifecycleTest {
         val pid: Long,
         val inboxCount: Int,
         val messageId: String,
+        val healthState: String,
         val cursorSha256: String,
         val dispatchAttempts: Int,
     )
@@ -205,6 +208,7 @@ class SphinxDesktopRuntimeLifecycleTest {
             pid = reportedPid,
             inboxCount = marker("SPHINX_INBOX_COUNT").toInt(),
             messageId = marker("SPHINX_MESSAGE_ID"),
+            healthState = marker("SPHINX_HEALTH_STATE"),
             cursorSha256 = marker("SPHINX_CURSOR_SHA256"),
             dispatchAttempts = marker("SPHINX_DISPATCH_ATTEMPTS").toInt(),
         )
