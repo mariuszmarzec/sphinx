@@ -430,6 +430,4 @@ class SqliteOutboundAuditStoreTest {
         providerPermalink = null,
         error = null,
     )
-
-
 }
