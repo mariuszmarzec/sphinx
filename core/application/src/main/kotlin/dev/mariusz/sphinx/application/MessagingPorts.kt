@@ -15,12 +15,8 @@ import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
-import dev.mariusz.sphinx.security.OutboundAuditRecord
-import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOperationType
-import dev.mariusz.sphinx.security.OutboundOutcome
-import kotlinx.coroutines.CancellationException
 
 interface RecentMessageReader {
     suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage>
@@ -94,93 +90,17 @@ abstract class CapabilityAwareMessagingConnector(
 
     final override suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage> =
         execute(ConnectorCapability.SEND_MESSAGES) {
-            var decision = outboundPolicy.evaluate(command)
-            var record = OutboundAuditRecord.build(
+            sendWithOutboundAuthorization(
                 command = command,
-                decision = decision,
+                policy = outboundPolicy,
+                auditRecorder = outboundAuditRecorder,
+                denialNotifier = outboundDenialNotifier,
                 operationType = operationType,
+                // The Slack UI adapter audits and notifies its own final-boundary denial.
+                skipAuditForProviderDenial = true,
+                providerSend = { send(command) },
             )
-            safeRecord(record)
-
-            if (decision is OutboundDecision.Allowed) {
-                // The preceding audit call is suspending. Re-evaluate after it
-                // and immediately before invoking provider code.
-                decision = outboundPolicy.evaluate(command)
-                record = OutboundAuditRecord.build(
-                    command = command,
-                    decision = decision,
-                    operationType = operationType,
-                )
-                if (decision is OutboundDecision.Denied) {
-                    safeRecord(record)
-                    safeNotify(record)
-                    return@execute ConnectorResult.Failure(
-                        ConnectorError.OutboundDenied(
-                            canonicalAddress = decision.canonicalAddress,
-                            reason = decision.reason.code,
-                            policyVersion = decision.policyVersion,
-                        ),
-                    )
-                }
-            }
-
-            return@execute when (decision) {
-                is OutboundDecision.Allowed -> {
-                    val result = send(command)
-                    // A send adapter may re-check policy at the last UI boundary after preparing
-                    // a draft. Such a denial is already durably audited/notified by that boundary;
-                    // do not turn it into a second, misleading provider FAILURE record.
-                    if (result is ConnectorResult.Failure && result.error is ConnectorError.OutboundDenied) {
-                        return@execute result
-                    }
-                    val audit = when (result) {
-                        is ConnectorResult.Success -> record.copy(
-                            outcome = OutboundOutcome.SENT,
-                            providerMessageId = result.value.message.reference.id.value,
-                            providerPermalink = result.value.message.permalink,
-                        )
-                        is ConnectorResult.Failure -> record.copy(
-                            outcome = OutboundOutcome.FAILURE,
-                            error = result.error.toSafeAuditCode(),
-                            errorRetryable = result.error.toSafeAuditRetryable(),
-                        )
-                    }
-                    safeRecord(audit)
-                    result
-                }
-                is OutboundDecision.Denied -> {
-                    safeNotify(record)
-                    ConnectorResult.Failure(
-                        ConnectorError.OutboundDenied(
-                            canonicalAddress = decision.canonicalAddress,
-                            reason = decision.reason.code,
-                            policyVersion = decision.policyVersion,
-                        ),
-                    )
-                }
-            }
         }
-
-    private suspend fun safeRecord(record: OutboundAuditRecord) {
-        try {
-            outboundAuditRecorder.record(record)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            if (record.outcome == OutboundOutcome.DENIED) safeNotify(record)
-            throw OutboundAuditUnavailableException(record.outcome, error)
-        }
-    }
-
-    private suspend fun safeNotify(record: OutboundAuditRecord) {
-        try {
-            outboundDenialNotifier.notify(record)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            // Notification failure never changes the denial outcome.
-        }
-    }
 
     protected open suspend fun readRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
         unsupported(ConnectorCapability.READ_RECENT_MESSAGES)
