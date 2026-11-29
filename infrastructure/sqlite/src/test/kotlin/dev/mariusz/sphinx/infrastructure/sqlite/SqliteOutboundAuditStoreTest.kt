@@ -27,6 +27,7 @@ import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
+import dev.mariusz.sphinx.security.REDACTED_BODY_DIGEST
 import java.nio.file.Files
 import java.sql.DriverManager
 import java.time.Instant
