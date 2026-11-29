@@ -332,7 +332,6 @@ data class OutboundAuditRecord(
             val kind: String,
             val id: String,
         )
-
     }
 }
 
