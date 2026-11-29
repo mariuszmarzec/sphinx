@@ -178,12 +178,13 @@ class SphinxDesktopRuntimeLifecycleTest {
             process.waitFor(5, TimeUnit.SECONDS)
         }
 
-        val output = if (Files.isRegularFile(outputFile)) Files.readString(outputFile) else "<no child output>"
-        assertTrue(completed, "Child JVM $phase exceeded 60 seconds. Output: ${output.take(4_000)}")
+        val outputSize = if (Files.isRegularFile(outputFile)) Files.size(outputFile) else 0L
+        assertTrue(completed, "Child JVM $phase exceeded 60 seconds (log: $outputFile).")
         assertTrue(
-            Files.size(outputFile) <= 64 * 1_024,
-            "Child JVM $phase exceeded the 64 KiB output limit. Output: ${output.take(4_000)}",
+            outputSize <= 64 * 1_024,
+            "Child JVM $phase exceeded the 64 KiB output limit (size=$outputSize, log=$outputFile).",
         )
+        val output = if (Files.isRegularFile(outputFile)) Files.readString(outputFile) else "<no child output>"
         assertEquals(0, process.exitValue(), "Child JVM $phase failed. Output: ${output.take(4_000)}")
 
         val markers = output.lineSequence()
