@@ -139,9 +139,11 @@ class SphinxDesktopRuntimeLifecycleTest {
 
         val reopenedRepository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
         try {
-            val persistedItems = reopenedRepository.getInboxItems()
-            assertEquals(1, persistedItems.size)
-            assertEquals("1794852000.000100", persistedItems.single().message.id.value)
+            runBlocking {
+                val persistedItems = reopenedRepository.getInboxItems()
+                assertEquals(1, persistedItems.size)
+                assertEquals("1794852000.000100", persistedItems.single().message.id.value)
+            }
         } finally {
             reopenedRepository.close()
         }
