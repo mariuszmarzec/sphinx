@@ -29,9 +29,7 @@ val desktopTestRuntimeClasspath = sourceSets.named("test").map { it.runtimeClass
 
 tasks.test {
     useJUnitPlatform()
-    doFirst {
-        systemProperty("sphinx.test.runtimeClasspath", desktopTestRuntimeClasspath.get().asPath)
-    }
+    systemProperty("sphinx.test.runtimeClasspath", desktopTestRuntimeClasspath.get().asPath)
 }
 
 compose.desktop {
