@@ -164,6 +164,8 @@ class SqliteOutboundAuditStoreTest {
             val storedRecords = store.listAuditRecords()
             assertEquals(2, storedRecords.size)
             val legacyRecord = storedRecords.single { it.destinationId == "C-LEGACY" }
+            assertEquals(REDACTED_BODY_DIGEST, legacyRecord.bodyDigest)
+            assertEquals(0, legacyRecord.bodyLength)
             assertEquals("OUTBOUND_DENIED", legacyRecord.error)
             assertNull(legacyRecord.automationDenialReason)
             val automationRecord = storedRecords.single { it.automationDenialReason == "LOOP_DETECTED" }
@@ -235,9 +237,9 @@ class SqliteOutboundAuditStoreTest {
             val stored = store.listAuditRecords().single()
             assertFalse(stored.correlationId.contains(correlationSecret))
             assertEquals("PROVIDER_ERROR", stored.error)
-            assertEquals(sha256Prefix(bodySecret), stored.bodyDigest)
+            assertEquals(REDACTED_BODY_DIGEST, stored.bodyDigest)
             assertNull(stored.providerPermalink)
-            assertEquals(42, stored.bodyLength)
+            assertEquals(0, stored.bodyLength)
 
             val columns = DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
                 connection.createStatement().use { statement ->
@@ -249,6 +251,15 @@ class SqliteOutboundAuditStoreTest {
             assertFalse(columns.contains("body"), "No raw message-body column may exist")
             assertTrue(columns.contains("body_digest"))
             assertTrue(columns.contains("body_length"))
+            val persistedMetadata = DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.executeQuery("SELECT body_digest, body_length FROM outbound_audit_records").use { rows ->
+                        check(rows.next())
+                        rows.getString("body_digest") to rows.getInt("body_length")
+                    }
+                }
+            }
+            assertEquals(REDACTED_BODY_DIGEST to 0, persistedMetadata)
         } finally {
             store.close()
         }
@@ -328,7 +339,7 @@ class SqliteOutboundAuditStoreTest {
     }
 
     @Test
-    fun `formatted outbound body digest is stored as its original SHA prefix`() = runBlocking {
+    fun `formatted and caller supplied body fingerprints are never persisted`() = runBlocking {
         val database = Files.createTempDirectory("sphinx-outbound-audit-digest").resolve("inbox.db")
         val store = SqliteOutboundAuditStore(database)
         try {
@@ -339,7 +350,8 @@ class SqliteOutboundAuditStoreTest {
                     reason = DenialReason.NO_MATCH,
                 ).copy(bodyDigest = "0123456789abcdef (42 chars)"),
             )
-            assertEquals("0123456789abcdef", store.listAuditRecords().single().bodyDigest)
+            assertEquals(REDACTED_BODY_DIGEST, store.listAuditRecords().single().bodyDigest)
+            assertEquals(0, store.listAuditRecords().single().bodyLength)
         } finally {
             store.close()
         }
@@ -417,9 +429,5 @@ class SqliteOutboundAuditStoreTest {
         error = null,
     )
 
-    private fun sha256Prefix(value: String): String =
-        java.security.MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-            .take(16)
+
 }
