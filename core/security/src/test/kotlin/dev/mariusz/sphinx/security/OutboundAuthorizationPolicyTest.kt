@@ -343,20 +343,17 @@ class OutboundAuthorizationPolicyTest {
         val decision = policy.evaluate(cmd)
         val record = OutboundAuditRecord.build(cmd, decision)
 
-        // Body digest is SHA-256 hex prefix (16 chars) + length, never the body itself
-        assertEquals(16, record.bodyDigest.length) { "Digest is 16 hex chars" }
-        assertTrue(record.bodyDigest.all { it in "0123456789abcdef" }) { "Hex only" }
-        assertEquals(16, record.bodyLength) { "Body length recorded" }
+        // Audit records do not fingerprint message content or expose its length.
+        assertEquals(REDACTED_BODY_DIGEST, record.bodyDigest)
+        assertEquals(0, record.bodyLength)
 
         // The body text must not appear in the audit record
         assertNull(record.providerMessageId) { "No provider ID on denial" }
         assertNull(record.providerPermalink)
         assertNull(record.error)
 
-        // Verify bodyDigest does not contain the body text
-        val digestStr = record.bodyDigest
-        assertTrue(!digestStr.contains("secret")) { "Digest does not leak body content" }
-        assertTrue(!digestStr.contains("token")) { "Digest does not leak body content" }
+        // A constant placeholder prevents offline guessing of predictable text.
+        assertEquals(REDACTED_BODY_DIGEST, record.bodyDigest)
     }
 
     @Test
