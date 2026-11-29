@@ -197,9 +197,12 @@ class SphinxDesktopRuntimeLifecycleTest {
         fun marker(name: String): String =
             markers[name] ?: throw AssertionError("Missing $name marker from child JVM $phase. Output: ${output.take(4_000)}")
 
+        val reportedPid = marker("SPHINX_PID").toLong()
+        assertEquals(process.pid(), reportedPid, "The child-reported PID must match the OS process launched by the parent")
+
         return RuntimeChildProcessResult(
             phase = marker("SPHINX_PHASE"),
-            pid = marker("SPHINX_PID").toLong(),
+            pid = reportedPid,
             inboxCount = marker("SPHINX_INBOX_COUNT").toInt(),
             messageId = marker("SPHINX_MESSAGE_ID"),
             cursorSha256 = marker("SPHINX_CURSOR_SHA256"),
