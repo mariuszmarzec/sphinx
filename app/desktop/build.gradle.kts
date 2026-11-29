@@ -25,8 +25,13 @@ dependencies {
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
 
+val desktopTestRuntimeClasspath = sourceSets.named("test").map { it.runtimeClasspath }
+
 tasks.test {
     useJUnitPlatform()
+    doFirst {
+        systemProperty("sphinx.test.runtimeClasspath", desktopTestRuntimeClasspath.get().asPath)
+    }
 }
 
 compose.desktop {
