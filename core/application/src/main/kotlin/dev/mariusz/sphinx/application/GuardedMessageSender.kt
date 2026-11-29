@@ -2,11 +2,13 @@ package dev.mariusz.sphinx.application
 
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOperationType
+import dev.mariusz.sphinx.security.OutboundOutcome
 
 /**
  * Single shared outbound authorization gate that wraps a provider [MessageSender].
