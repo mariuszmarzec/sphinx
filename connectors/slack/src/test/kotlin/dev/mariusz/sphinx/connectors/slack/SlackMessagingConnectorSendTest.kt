@@ -24,6 +24,7 @@ import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOutcome
+import dev.mariusz.sphinx.security.REDACTED_BODY_DIGEST
 import kotlinx.coroutines.runBlocking
 import java.time.Instant
 import kotlin.test.Test
@@ -185,7 +186,7 @@ class SlackMessagingConnectorSendTest {
             listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT),
             records.map { it.outcome },
         )
-        assertTrue(records.all { !it.bodyDigest.contains("Exact approved payload") })
+        assertTrue(records.all { it.bodyDigest == REDACTED_BODY_DIGEST && it.bodyLength == 0 })
     }
 
     private fun connector(
