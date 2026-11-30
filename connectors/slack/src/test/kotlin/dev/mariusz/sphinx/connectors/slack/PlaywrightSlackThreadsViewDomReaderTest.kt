@@ -51,7 +51,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                     first.latestReply?.permalink,
                 )
                 assertEquals(null, first.replyCount)
-                assertEquals(SlackUnreadState.UNKNOWN, first.unreadState)
+                assertEquals(SlackUnreadState.READ, first.unreadState)
 
                 val second = actual.entries[1]
                 assertEquals("D1234567", second.conversationId)
