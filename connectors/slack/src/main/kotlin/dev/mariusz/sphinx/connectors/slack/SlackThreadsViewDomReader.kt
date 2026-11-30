@@ -134,7 +134,11 @@ internal object SlackThreadsViewDomReader {
                 rootMessagePermalink = group.rootMessagePermalink,
                 latestReply = latestReply,
                 replyCount = null,
-                unreadState = if (group.unreadMarkerDetected) SlackUnreadState.UNREAD else SlackUnreadState.UNKNOWN,
+                unreadState = when {
+                    group.unreadMarkerDetected -> SlackUnreadState.UNREAD
+                    latestReply != null -> SlackUnreadState.READ
+                    else -> SlackUnreadState.UNKNOWN
+                },
             )
             current = null
         }
