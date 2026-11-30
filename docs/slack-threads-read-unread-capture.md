@@ -59,6 +59,6 @@ Each DOM node includes `unreadMarkerDetected`:
 - `true`: the element or one of its four nearest ancestors has an `aria-label`, `data-qa`, `data-testid`, or class token containing an explicit `unread` marker.
 - `false`: no such marker was observed in that bounded ancestor search.
 
-This boolean is privacy-preserving reconnaissance metadata. **A false value does not mean READ.** It only becomes useful when correlated with the independently labelled READ and UNREAD examples in the same live capture. Typography, generic badges, and the absence of a marker must not be used as a read-state heuristic.
+This boolean is privacy-preserving reconnaissance metadata. **A false value on one node does not mean READ by itself.** In the Threads reader, explicit markers are scoped to the selected list and attached to the following virtual row/thread. After correlation with this independently labelled pair, a marker maps to UNREAD; a thread with a latest visible reply and no group-scoped marker maps to READ; a root-only or partial entry remains UNKNOWN. Typography, generic badges, and markers outside the Threads list are not read-state signals.
 
 When sharing the capture, also state which visible root is the READ reference and which is the UNREAD reference, using its visible position and conversation context. This operator label is required because message text and user-facing names are deliberately omitted from the JSON.
