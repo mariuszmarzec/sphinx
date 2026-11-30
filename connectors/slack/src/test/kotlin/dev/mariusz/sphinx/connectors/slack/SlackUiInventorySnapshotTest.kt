@@ -248,6 +248,8 @@ class SlackUiInventorySnapshotTest {
                 assertContains(serialized, "\"ariaLabelKind\":\"threads\"")
                 assertContains(serialized, "\"fontWeight\":700")
                 assertContains(serialized, "\"fontWeight\":400")
+                assertContains(serialized, "\"unreadMarkerDetected\":true")
+                assertContains(serialized, "\"unreadMarkerDetected\":false")
                 assertContains(serialized, "\"color\":\"rgb(255, 255, 255)\"")
                 assertContains(serialized, "\"backgroundColor\":\"rgb(24, 24, 24)\"")
                 assertFalse(serialized.contains(privateEntryLabel))
