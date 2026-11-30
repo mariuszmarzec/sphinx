@@ -4,8 +4,8 @@ import java.time.Instant
 
 /**
  * Read state of the global Slack Threads navigation item or one entry in its
- * aggregated Threads view. UNKNOWN is intentional: visual styling is not
- * treated as proof until the live DOM evidence establishes a reliable signal.
+ * aggregated Threads view. UNKNOWN is intentional for incomplete/partial observations. The live reader uses
+ * an explicit, list-scoped Unread divider; visual styling is never used as evidence.
  */
 enum class SlackUnreadState {
     READ,
