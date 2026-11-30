@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 
 class PlaywrightSlackThreadsViewDomReaderTest {
     @Test
-    fun `global Threads list maps roots and latest visible replies without inferring unread state`() {
+    fun `global Threads list maps entries and classifies latest replies without an unread divider as read`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
