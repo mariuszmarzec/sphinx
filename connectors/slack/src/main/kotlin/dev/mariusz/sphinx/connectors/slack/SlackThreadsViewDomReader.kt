@@ -214,7 +214,7 @@ internal object SlackThreadsViewDomReader {
                 rows => {
                   if (!rows.length) return [[], false];
                   const unreadPattern =
-                    /(^|[\\s_-])unread([\\s_-]|$)|unread[_-](badge|count|indicator)/;
+                    /(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/;
                   const isUnreadMarker = element => {
                     for (let current = element, depth = 0;
                          current && depth < 5;
