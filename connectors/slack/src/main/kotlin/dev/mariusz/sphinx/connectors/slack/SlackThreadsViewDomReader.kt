@@ -195,10 +195,9 @@ internal object SlackThreadsViewDomReader {
         )
     }
 
-
     /**
      * Finds explicit unread markers in the same visible list, including Slack's
-     * portal-rendered divider that can sit between two [role=listitem] rows.
+     * portal-rendered divider that can sit between two `[role=listitem]` rows.
      *
      * A marker inside a row belongs to that row. A marker rendered between rows
      * belongs to the first following row. The document-order range guard excludes
@@ -213,18 +212,13 @@ internal object SlackThreadsViewDomReader {
                   const unreadPattern =
                     /(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/;
                   const isUnreadMarker = element => {
-                    for (let current = element, depth = 0;
-                         current && depth < 5;
-                         current = current.parentElement, depth += 1) {
-                      const marker = [
-                        current.getAttribute('aria-label') || '',
-                        current.getAttribute('data-qa') || '',
-                        current.getAttribute('data-testid') || '',
-                        typeof current.className === 'string' ? current.className : ''
-                      ].join(' ').toLowerCase();
-                      if (unreadPattern.test(marker)) return true;
-                    }
-                    return false;
+                    const marker = [
+                      element.getAttribute('aria-label') || '',
+                      element.getAttribute('data-qa') || '',
+                      element.getAttribute('data-testid') || '',
+                      typeof element.className === 'string' ? element.className : ''
+                    ].join(' ').toLowerCase();
+                    return unreadPattern.test(marker);
                   };
                   const isBefore = (left, right) =>
                     Boolean(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING);
