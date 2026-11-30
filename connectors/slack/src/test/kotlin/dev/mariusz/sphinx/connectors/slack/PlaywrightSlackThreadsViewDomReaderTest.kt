@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 
 class PlaywrightSlackThreadsViewDomReaderTest {
     @Test
-    fun `global Threads list maps entries and classifies latest replies without an unread divider as read`() {
+    fun `global Threads list keeps read state unknown until an unread marker is observed`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
@@ -51,7 +51,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                     first.latestReply?.permalink,
                 )
                 assertEquals(null, first.replyCount)
-                assertEquals(SlackUnreadState.READ, first.unreadState)
+                assertEquals(SlackUnreadState.UNKNOWN, first.unreadState)
 
                 val second = actual.entries[1]
                 assertEquals("D1234567", second.conversationId)
@@ -66,7 +66,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
 
 
     @Test
-    fun `explicit unread divider between virtual rows marks only its containing thread unread`() {
+    fun `explicit unread divider marks its thread unread and confirms sibling thread read`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
