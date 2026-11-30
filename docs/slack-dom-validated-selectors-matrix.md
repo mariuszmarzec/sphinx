@@ -88,14 +88,14 @@ The #84 schema-v6 global Threads capture contains 12 visible list rows and three
 
 ## 9. Read / unread state
 
-- No trustworthy explicit unread marker, row-level `aria-selected/current` signal, or independently known READ + UNREAD pair was established for global Threads entries.
+- No trustworthy explicit unread marker or row-level `aria-selected/current` signal has been validated for global Threads entries. The 2026-11-30 schema-v6 capture did not contain a READ/UNREAD pair.
 - Do not infer unread from boldness, font weight, foreground/background color, generic badges or sender-name styling.
 - When duplicate rows share a root identity, conflicting unread observations (including a known state paired with `UNKNOWN`) normalize to `UNKNOWN`; identical observations preserve their shared state. Offline regression: `SlackThreadsViewSnapshotTest.duplicate root observations with conflicting unread states collapse to unknown`. This is defensive data normalization only and is not evidence of a live Slack unread signal.
-- Real Slack read/unread remains **UNKNOWN**. Mock-only `data-sphinx-read-state` values are fixture controls, not production Slack selectors.
+- Schema v7 capture adds `unreadMarkerDetected`, a per-node boolean indicating that an explicit `unread` token was found in the element or one of its five nearest ancestors (`aria-label`, `data-qa`, `data-testid` or class). It deliberately exports no raw label/class. `false` is absence of a detected marker, not a READ signal; the runtime model therefore remains **UNKNOWN** until live evidence correlates a marker with operator-labelled states. Mock-only `data-sphinx-read-state` values are fixture controls, not production Slack selectors.
 - The model deliberately defaults unobserved state to UNKNOWN: `SlackThreadsViewSnapshotTest.unobserved unread state defaults to unknown rather than read`.
 - Message-level unread filtering is unsupported: `SlackMessagingConnectorTest.unread only returns typed unsupported because validated message unread state is unavailable`.
 - Offline fail-closed regression: `PlaywrightSlackThreadsViewDomReaderTest.typography and unrelated badges never promote unknown Threads state` varies bold/white versus normal/light typography and includes an unrelated generic navigation badge; both global navigation and entry state must remain `UNKNOWN`. This prevents false positives but does not identify a real Slack unread signal.
-- No test should open an unread entry or mutate read state to create evidence.
+- The live reader and capture utility must remain passive: they must not open an unread entry or mutate read state. A human may prepare a labelled test pair in the disposable Sphinx Lab workspace before capture; this setup is documented in [the Threads read-state capture runbook](slack-threads-read-unread-capture.md).
 
 ## 10. History, virtualization and pagination
 
