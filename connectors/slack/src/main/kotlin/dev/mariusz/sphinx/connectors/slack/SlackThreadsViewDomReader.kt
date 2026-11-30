@@ -110,6 +110,10 @@ internal object SlackThreadsViewDomReader {
         if (matchingLists.size != 1) return null
 
         val rows = matchingLists.single().locator(selectors.listItems)
+        // Slack can render the explicit Unread divider as a portal/sibling between
+        // virtual list rows. Correlate only markers that fall inside this list's
+        // document-order range; sidebar badges and unrelated unread UI are ignored.
+        val unreadRowIndexes = unreadListRowIndexes(rows)
         val entries = mutableListOf<SlackThreadListEntrySnapshot>()
         var current: ThreadGroup? = null
 
@@ -130,7 +134,7 @@ internal object SlackThreadsViewDomReader {
                 rootMessagePermalink = group.rootMessagePermalink,
                 latestReply = latestReply,
                 replyCount = null,
-                unreadState = SlackUnreadState.UNKNOWN,
+                unreadState = if (group.unreadMarkerDetected) SlackUnreadState.UNREAD else SlackUnreadState.UNKNOWN,
             )
             current = null
         }
@@ -150,11 +154,13 @@ internal object SlackThreadsViewDomReader {
                         expectedConversationId = root.conversationId,
                         expectedMessageTimestamp = root.rootMessageTs,
                     ),
+                    unreadMarkerDetected = index in unreadRowIndexes,
                 )
                 continue
             }
 
             val group = current ?: continue
+            if (index in unreadRowIndexes) group.unreadMarkerDetected = true
             val composers = row.locator(selectors.replyComposerSelector)
             if (composers.count() > 0) {
                 val composer = composers.first()
@@ -187,6 +193,64 @@ internal object SlackThreadsViewDomReader {
             entries = entries.distinctBy { it.conversationId to it.rootMessageTs },
             hasMore = null,
         )
+    }
+
+
+    /**
+     * Finds explicit unread markers in the same visible list, including Slack's
+     * portal-rendered divider that can sit between two [role=listitem] rows.
+     *
+     * A marker inside a row belongs to that row. A marker rendered between rows
+     * belongs to the first following row. The document-order range guard excludes
+     * unrelated sidebar unread badges elsewhere in the workspace shell.
+     */
+    private fun unreadListRowIndexes(rows: Locator): Set<Int> {
+        val values = runCatching {
+            rows.evaluateAll(
+                """
+                rows => {
+                  if (!rows.length) return [];
+                  const unreadPattern =
+                    /(^|[\\s_-])unread([\\s_-]|$)|unread[_-](badge|count|indicator)/;
+                  const isUnreadMarker = element => {
+                    for (let current = element, depth = 0;
+                         current && depth < 5;
+                         current = current.parentElement, depth += 1) {
+                      const marker = [
+                        current.getAttribute('aria-label') || '',
+                        current.getAttribute('data-qa') || '',
+                        current.getAttribute('data-testid') || '',
+                        typeof current.className === 'string' ? current.className : ''
+                      ].join(' ').toLowerCase();
+                      if (unreadPattern.test(marker)) return true;
+                    }
+                    return false;
+                  };
+                  const isBefore = (left, right) =>
+                    Boolean(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING);
+                  const first = rows[0];
+                  const last = rows[rows.length - 1];
+                  const markers = Array.from(document.querySelectorAll('body *')).filter(isUnreadMarker);
+                  const matched = new Set();
+
+                  for (const marker of markers) {
+                    const containingRow = rows.findIndex(row => row === marker || row.contains(marker));
+                    if (containingRow >= 0) {
+                      matched.add(containingRow);
+                      continue;
+                    }
+                    // Ignore sidebar badges and markers outside the selected list's
+                    // first/last row range, even if they also contain "unread".
+                    if (!isBefore(first, marker) || !isBefore(marker, last)) continue;
+                    const followingRow = rows.findIndex(row => isBefore(marker, row));
+                    if (followingRow >= 0) matched.add(followingRow);
+                  }
+                  return Array.from(matched);
+                }
+                """.trimIndent(),
+            ) as? List<*> ?: emptyList<Any>()
+        }.getOrDefault(emptyList())
+        return values.mapNotNull { (it as? Number)?.toInt() }.toSet()
     }
 
     private fun readRootIdentity(row: Locator, selectors: SlackThreadsDomSelectors): RootIdentity? =
@@ -307,6 +371,7 @@ internal object SlackThreadsViewDomReader {
         val conversationName: String?,
         val rootMessageTs: String,
         val rootMessagePermalink: String?,
+        var unreadMarkerDetected: Boolean = false,
         val messages: MutableList<SlackThreadMessageSnapshot> = mutableListOf(),
     )
 }
