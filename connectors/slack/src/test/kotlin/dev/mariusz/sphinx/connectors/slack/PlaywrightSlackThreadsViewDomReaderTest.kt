@@ -73,6 +73,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 val page = browser.newPage()
                 page.setContent(
                     """
+                        <nav><div class="sidebar-unread-badge">Unread</div></nav>
                         <div role="group" aria-label="Threads"><h1>Threads</h1></div>
                         <div role="list">
                           <div role="listitem" data-qa="virtual-list-item">
@@ -150,7 +151,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 assertEquals(2, snapshot.entries.size)
                 assertEquals("1794935736.924989", snapshot.entries[0].rootMessageTs)
                 assertEquals("1794936841.942579", snapshot.entries[0].latestReply?.messageId)
-                assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries[0].unreadState)
+                assertEquals(SlackUnreadState.READ, snapshot.entries[0].unreadState)
                 assertEquals("1794935682.674949", snapshot.entries[1].rootMessageTs)
                 assertEquals("1794935694.518399", snapshot.entries[1].latestReply?.messageId)
                 assertEquals(SlackUnreadState.UNREAD, snapshot.entries[1].unreadState)
