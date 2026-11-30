@@ -216,19 +216,31 @@ internal object SlackThreadsViewDomReader {
                   const unreadPattern =
                     /(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/;
                   const isUnreadMarker = element => {
-                    const marker = [
-                      element.getAttribute('aria-label') || '',
-                      element.getAttribute('data-qa') || '',
-                      element.getAttribute('data-testid') || '',
-                      typeof element.className === 'string' ? element.className : ''
-                    ].join(' ').toLowerCase();
-                    return unreadPattern.test(marker);
+                    for (let current = element, depth = 0;
+                         current && depth < 5;
+                         current = current.parentElement, depth += 1) {
+                      const marker = [
+                        current.getAttribute('aria-label') || '',
+                        current.getAttribute('data-qa') || '',
+                        current.getAttribute('data-testid') || '',
+                        typeof current.className === 'string' ? current.className : ''
+                      ].join(' ').toLowerCase();
+                      if (unreadPattern.test(marker)) return true;
+                    }
+                    return false;
+                  };
+                  const isVisible = element => {
+                    const rect = element.getBoundingClientRect();
+                    const style = window.getComputedStyle(element);
+                    return rect.width > 0 && rect.height > 0 &&
+                      style.visibility !== 'hidden' && style.display !== 'none';
                   };
                   const isBefore = (left, right) =>
                     Boolean(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING);
                   const first = rows[0];
                   const last = rows[rows.length - 1];
-                  const markers = Array.from(document.querySelectorAll('body *')).filter(isUnreadMarker);
+                  const markers = Array.from(document.querySelectorAll('body *'))
+                    .filter(element => isVisible(element) && isUnreadMarker(element));
                   const matched = new Set();
 
                   for (const marker of markers) {
