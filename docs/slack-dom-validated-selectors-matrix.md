@@ -88,7 +88,7 @@ The #84 schema-v6 global Threads capture contains 12 visible list rows and three
 
 ## 9. Read / unread state
 
-- No trustworthy explicit unread marker or row-level `aria-selected/current` signal has been validated for global Threads entries. The 2026-11-30 schema-v6 capture did not contain a READ/UNREAD pair.
+- The 2026-11-30 schema-v6 capture did not contain a labelled READ/UNREAD pair. The follow-up schema-v7 capture now supplies the independently labelled READ cat thread and UNREAD “wale w chuja” thread, with an explicit Unread divider between the latter's root and reply rows.
 - Do not infer unread from boldness, font weight, foreground/background color, generic badges or sender-name styling.
 - When duplicate rows share a root identity, conflicting unread observations (including a known state paired with `UNKNOWN`) normalize to `UNKNOWN`; identical observations preserve their shared state. Offline regression: `SlackThreadsViewSnapshotTest.duplicate root observations with conflicting unread states collapse to unknown`. This is defensive data normalization only and is not evidence of a live Slack unread signal.
 - Schema v7 capture adds `unreadMarkerDetected`, a per-node boolean indicating that an explicit `unread` token was found in the element or one of its four nearest ancestors (`aria-label`, `data-qa`, `data-testid` or class). It deliberately exports no raw label/class. A false value is absence of a detected marker on that DOM node, not a standalone READ signal.
