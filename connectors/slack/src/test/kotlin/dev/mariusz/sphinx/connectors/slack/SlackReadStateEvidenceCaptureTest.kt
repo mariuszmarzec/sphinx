@@ -27,6 +27,10 @@ class SlackReadStateEvidenceCaptureTest {
                             <div data-qa="message_container" data-msg-ts="1794935736.924989">
                               <div data-qa="message_content">Private message body must not be exported</div>
                               <button data-qa="message_sender_name">Private sender name</button>
+                              <div data-qa="PrivateSenderName"
+                                   data-testid="ConfidentialProjectAlpha"
+                                   class="PrivatePersonName"
+                                   role="PrivateRole">Additional private value</div>
                             </div>
                           </div>
                         </div>
@@ -48,6 +52,23 @@ class SlackReadStateEvidenceCaptureTest {
                 assertFalse(serialized.contains("Private cat title"))
                 assertFalse(serialized.contains("Private message body"))
                 assertFalse(serialized.contains("Private sender name"))
+                assertFalse(serialized.contains("PrivateSenderName"))
+                assertFalse(serialized.contains("ConfidentialProjectAlpha"))
+                assertFalse(serialized.contains("PrivatePersonName"))
+                assertFalse(serialized.contains("PrivateRole"))
+                assertFalse(serialized.contains("Additional private value"))
+
+                val structuralNode = row["structuralNodes"]?.jsonArray
+                    ?.first { node ->
+                        val names = node.jsonObject["attributeNames"]?.jsonArray
+                            ?.map { it.jsonPrimitive.content }.orEmpty()
+                        "data-qa" in names && "data-testid" in names
+                    }?.jsonObject
+                    ?: error("Expected the sanitized structural node")
+                assertEquals("null", structuralNode["dataQa"].toString())
+                assertEquals("null", structuralNode["dataTestId"].toString())
+                assertEquals("null", structuralNode["role"].toString())
+                assertEquals(0, structuralNode["classFingerprints"]?.jsonArray?.size ?: -1)
                 assertFalse(serialized.contains("C1234567"))
                 assertFalse(serialized.contains("1794935736.924989"))
                 assertFalse(serialized.contains("/archives/"))

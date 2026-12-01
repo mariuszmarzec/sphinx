@@ -346,22 +346,62 @@ object SlackReadStateEvidenceCapture {
             if (/(^|\W)read(\W|$)/.test(normalized)) return 'contains-read';
             return 'other-or-absent';
           };
+          // Match the strict structural-token allowlist used by the general UI
+          // inventory. A syntactically valid data-qa/test-id value is not
+          // necessarily structural and may encode a user- or message-derived name.
+          const structuralWords = new Set([
+            'workspace','sidebar','channel','conversation','message','thread','search',
+            'notification','list','item','button','input','composer','header','panel',
+            'dialog','modal','toolbar','menu','nav','content','scroll','container',
+            'member','user','mention','attachment','reaction','unread','history',
+            'row','section','tab','link','icon','avatar','virtual','view','listbox',
+            'badge','pane','root','reply','replies','group','direct','dm','field',
+            'sender','author','name','timestamp','date','time','permalink',
+            'file','emoji','broadcast','count','download','metadata','send','submit'
+          ]);
+          const safeStructuralToken = value => {
+            if (!value || value.length > 64 || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(value)) return null;
+            const parts = value.toLowerCase().split(/[-_]/);
+            return parts.length <= 5 && parts.every(part => structuralWords.has(part))
+              ? value
+              : null;
+          };
+          const safeRoles = new Set([
+            'alert','alertdialog','application','article','banner','button','cell','checkbox',
+            'columnheader','combobox','complementary','contentinfo','definition','dialog',
+            'directory','document','feed','figure','form','grid','gridcell','group','heading',
+            'img','link','list','listbox','listitem','log','main','marquee','math','menu',
+            'menubar','menuitem','menuitemcheckbox','menuitemradio','navigation','none','note',
+            'option','presentation','progressbar','radio','radiogroup','region','row','rowgroup',
+            'rowheader','scrollbar','search','searchbox','separator','slider','spinbutton','status',
+            'switch','tab','table','tablist','tabpanel','term','textbox','timer','toolbar','tooltip',
+            'tree','treegrid','treeitem'
+          ]);
+          const allowedAttributeName = name =>
+            name.length <= 64 &&
+            /^(?:id|href|datetime|role|type|tabindex|contenteditable|data-[a-z0-9_-]+|aria-[a-z0-9_-]+)$/.test(name);
           const rows = lists.length === 1
             ? [...lists[0].querySelectorAll('[role="listitem"][data-qa="virtual-list-item"]')]
                 .filter(visible).map((row, index) => {
                   const nodes = [row, ...row.querySelectorAll('*')].filter(visible).slice(0, 100);
                   const structuralNodes = nodes.map(node => {
-                    const attrs = [...node.attributes].map(attribute => attribute.name).sort();
-                    const qa = node.getAttribute('data-qa') || '';
-                    const testId = node.getAttribute('data-testid') || '';
+                    const attrs = [...node.attributes]
+                      .map(attribute => attribute.name.toLowerCase())
+                      .filter(allowedAttributeName)
+                      .sort();
+                    const dataQa = safeStructuralToken(node.getAttribute('data-qa'));
+                    const dataTestId = safeStructuralToken(node.getAttribute('data-testid'));
                     const classNames = typeof node.className === 'string'
-                      ? node.className.split(/\s+/).filter(Boolean) : [];
+                      ? node.className.split(/\s+/).map(safeStructuralToken).filter(Boolean).slice(0, 8)
+                      : [];
+                    const rawRole = (node.getAttribute('role') || '').toLowerCase();
+                    const role = safeRoles.has(rawRole) ? rawRole : null;
                     const style = getComputedStyle(node);
                     return {
                       tag: node.tagName.toLowerCase(),
-                      role: node.getAttribute('role') || null,
-                      dataQa: /^[a-zA-Z0-9_.:-]{1,80}$/.test(qa) ? qa : null,
-                      dataTestId: /^[a-zA-Z0-9_.:-]{1,80}$/.test(testId) ? testId : null,
+                      role,
+                      dataQa,
+                      dataTestId,
                       attributeNames: attrs,
                       ariaSelected: ['true', 'false'].includes(node.getAttribute('aria-selected'))
                         ? node.getAttribute('aria-selected') : null,
