@@ -126,7 +126,7 @@ object SlackReadStateEvidenceCapture {
                     put("schemaVersion", 1)
                     put("capturedAt", Instant.now().toString())
                     put("workspaceId", options.workspaceId)
-                    put("currentRoute", safePath(page.url(), options.workspaceId))
+                    put("currentRoute", "global-threads-view")
                     put("captureMode", "passive-visible-global-threads-dom")
                     put("messageTextExported", false)
                     put("userFacingLabelsExported", false)
@@ -263,12 +263,6 @@ object SlackReadStateEvidenceCapture {
         val uri = URI(url)
         uri.scheme + "://" + uri.host + uri.path.orEmpty()
     }.getOrDefault("<unavailable>")
-
-    private fun safePath(url: String, workspaceId: String): String = runCatching {
-        val path = URI(url).path.orEmpty()
-        require(path == "/client/$workspaceId" || path.startsWith("/client/$workspaceId/"))
-        path.substringBefore('?')
-    }.getOrDefault("/client/$workspaceId")
 
     private fun parseArgs(args: Array<String>): Options {
         var workspaceUrl = DEFAULT_WORKSPACE_URL
