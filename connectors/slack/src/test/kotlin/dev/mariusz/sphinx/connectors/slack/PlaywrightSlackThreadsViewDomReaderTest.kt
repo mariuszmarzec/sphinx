@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 
 class PlaywrightSlackThreadsViewDomReaderTest {
     @Test
-    fun `global Threads list maps roots and latest visible replies without inferring unread state`() {
+    fun `global Threads list keeps read state unknown until an unread marker is observed`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
@@ -58,6 +58,130 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 assertEquals("1794935000.100200", second.rootMessageTs)
                 assertNull(second.latestReply)
                 assertEquals(SlackUnreadState.UNKNOWN, second.unreadState)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+
+    @Test
+    fun `explicit unread divider marks its thread unread and confirms sibling thread read`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <nav><div class="sidebar-unread-badge">Unread</div></nav>
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <div role="list">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#channel-one</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794935736.924989"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Known READ root</div>
+                              <button data-qa="message_sender_name" data-message-sender="U1234567">Root author</button>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794936841.942579"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Known READ reply</div>
+                              <button data-qa="message_sender_name" data-message-sender="U1234568">Reply author</button>
+                              <a data-ts="1794936841.942579" href="/archives/C1234567/p1794936841942579">time</a>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C1234567"
+                                   data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935682674949">
+                              <span data-channel-id="C1234567">#channel-one</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794935682.674949"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Unread thread root</div>
+                              <button data-qa="message_sender_name" data-message-sender="U1234567">Root author</button>
+                            </div>
+                          </div>
+                          <!-- Slack renders the unread divider between list rows. -->
+                          <hr class="c-threads__unread-divider" aria-hidden="true">
+                          <span class="c-threads__unread-label">Unread</span>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794935694.518399"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Known UNREAD reply</div>
+                              <button data-qa="message_sender_name" data-message-sender="U1234568">Reply author</button>
+                              <a data-ts="1794935694.518399" href="/archives/C1234567/p1794935694518399">time</a>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C1234567"
+                                   data-thread-ts="1794935682.674949"></div>
+                            </div>
+                          </div>
+
+                          <!-- Visible tail of the viewport: this thread has no matching composer boundary. -->
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935651840789">
+                              <span data-channel-id="C1234567">#channel-one</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794935651.840789"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Partial thread root</div>
+                              <button data-qa="message_sender_name" data-message-sender="U1234567">Root author</button>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794935669.458449"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Visible partial reply</div>
+                              <button data-qa="message_sender_name" data-message-sender="U1234568">Reply author</button>
+                              <a data-ts="1794935669.458449" href="/archives/C1234567/p1794935669458449">time</a>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val snapshot = assertNotNull(
+                    SlackThreadsViewDomReader.capture(
+                        page = page,
+                        currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                        selectors = SlackThreadsDomSelectors(),
+                    ),
+                )
+
+                assertEquals(3, snapshot.entries.size)
+                assertEquals("1794935736.924989", snapshot.entries[0].rootMessageTs)
+                assertEquals("1794936841.942579", snapshot.entries[0].latestReply?.messageId)
+                assertEquals(SlackUnreadState.READ, snapshot.entries[0].unreadState)
+                assertEquals("1794935682.674949", snapshot.entries[1].rootMessageTs)
+                assertEquals("1794935694.518399", snapshot.entries[1].latestReply?.messageId)
+                assertEquals(SlackUnreadState.UNREAD, snapshot.entries[1].unreadState)
+                assertEquals("1794935651.840789", snapshot.entries[2].rootMessageTs)
+                assertEquals("1794935669.458449", snapshot.entries[2].latestReply?.messageId)
+                assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries[2].unreadState)
             } finally {
                 browser.close()
             }
@@ -417,6 +541,8 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             assertEquals("C1234567", snapshot.entries.single().conversationId)
             assertEquals("1794936841.942579", snapshot.entries.single().latestReply?.messageId)
             assertEquals("Latest reply", snapshot.entries.single().latestReply?.text)
+            // This integration fixture has no explicit unread divider in the selected
+            // Threads list, so the conservative read-state contract must keep it UNKNOWN.
             assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries.single().unreadState)
 
             val connectorRead = diagnosticEvents.single {

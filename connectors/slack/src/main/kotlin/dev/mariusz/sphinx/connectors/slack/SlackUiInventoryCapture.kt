@@ -233,7 +233,7 @@ object SlackUiInventoryCapture {
     ) {
         val manifest = buildJsonObject {
             put("schemaVersion", 1)
-            put("snapshotSchemaVersion", 6)
+            put("snapshotSchemaVersion", 7)
             put("captureStartedAt", startedAt.toString())
             put("manifestCreatedAt", Instant.now().toString())
             put("workspaceId", options.workspaceId)

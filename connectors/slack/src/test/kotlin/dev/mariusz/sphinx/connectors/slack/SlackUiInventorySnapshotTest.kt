@@ -143,7 +143,7 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\"schemaVersion\":6")
+                assertContains(serialized, "\"schemaVersion\":7")
                 assertContains(serialized, "\"data-message-id\":\"$messageTs\"")
                 assertContains(serialized, "\"data-user-id\":\"$senderId\"")
                 assertContains(serialized, "\"data-mention-id\":\"$mentionId\"")
@@ -244,10 +244,12 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\"schemaVersion\":6")
+                assertContains(serialized, "\"schemaVersion\":7")
                 assertContains(serialized, "\"ariaLabelKind\":\"threads\"")
                 assertContains(serialized, "\"fontWeight\":700")
                 assertContains(serialized, "\"fontWeight\":400")
+                assertContains(serialized, "\"unreadMarkerDetected\":true")
+                assertContains(serialized, "\"unreadMarkerDetected\":false")
                 assertContains(serialized, "\"color\":\"rgb(255, 255, 255)\"")
                 assertContains(serialized, "\"backgroundColor\":\"rgb(24, 24, 24)\"")
                 assertFalse(serialized.contains(privateEntryLabel))
@@ -287,7 +289,7 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\"schemaVersion\":6")
+                assertContains(serialized, "\"schemaVersion\":7")
                 assertContains(serialized, "\"dataQa\":\"message_input\"")
                 assertContains(serialized, "\"dataQa\":\"message_send_button\"")
                 assertContains(serialized, "\"ariaLabelKind\":\"message-composer\"")

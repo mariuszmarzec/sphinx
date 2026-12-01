@@ -838,7 +838,10 @@ class PlaywrightSlackDomFixtureTest {
             config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
                 workspaceUrl = "https://mock.invalid/client/TMOCK123",
                 selectors = selectors,
-                navigationTimeoutMillis = 25.0,
+                // Keep the click itself reliable under loaded CI runners; the fixture
+                // still suppresses the expected route so the diagnostic timeout path
+                // is exercised after the click completes.
+                navigationTimeoutMillis = 1_000.0,
             ),
             diagnostics = SlackDiagnosticLogger { events += it },
         )

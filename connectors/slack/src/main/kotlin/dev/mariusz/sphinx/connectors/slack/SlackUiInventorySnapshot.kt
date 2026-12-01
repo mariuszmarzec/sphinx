@@ -264,6 +264,9 @@ internal object SlackUiInventorySnapshot {
               attributeNames,
               safeAttributes,
               ariaLabelKind: labelKind(label),
+              // Boolean only: retain marker presence without serializing its raw label/class.
+              // This is reconnaissance evidence, not a READ/UNREAD classification.
+              unreadMarkerDetected: unreadDetected(element),
               navigationAriaLabelKind,
               navigationTitleKind,
               navigationTextKind,
@@ -331,7 +334,7 @@ internal object SlackUiInventorySnapshot {
             .slice(0, 30);
 
           return JSON.stringify({
-            schemaVersion: 6,
+            schemaVersion: 7,
             routePath: safeRoutePath,
             titlePresent: Boolean(document.title),
             visibleNodeCount: nodes.length,
