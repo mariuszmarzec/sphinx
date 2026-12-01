@@ -136,6 +136,30 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                                    data-thread-ts="1794935682.674949"></div>
                             </div>
                           </div>
+
+                          <!-- Visible tail of the viewport: this thread has no matching composer boundary. -->
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935651840789">
+                              <span data-channel-id="C1234567">#channel-one</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794935651.840789"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Partial thread root</div>
+                              <button data-qa="message_sender_name" data-message-sender="U1234567">Root author</button>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794935669.458449"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Visible partial reply</div>
+                              <button data-qa="message_sender_name" data-message-sender="U1234568">Reply author</button>
+                              <a data-ts="1794935669.458449" href="/archives/C1234567/p1794935669458449">time</a>
+                            </div>
+                          </div>
                         </div>
                     """.trimIndent(),
                 )
@@ -148,13 +172,16 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                     ),
                 )
 
-                assertEquals(2, snapshot.entries.size)
+                assertEquals(3, snapshot.entries.size)
                 assertEquals("1794935736.924989", snapshot.entries[0].rootMessageTs)
                 assertEquals("1794936841.942579", snapshot.entries[0].latestReply?.messageId)
                 assertEquals(SlackUnreadState.READ, snapshot.entries[0].unreadState)
                 assertEquals("1794935682.674949", snapshot.entries[1].rootMessageTs)
                 assertEquals("1794935694.518399", snapshot.entries[1].latestReply?.messageId)
                 assertEquals(SlackUnreadState.UNREAD, snapshot.entries[1].unreadState)
+                assertEquals("1794935651.840789", snapshot.entries[2].rootMessageTs)
+                assertEquals("1794935669.458449", snapshot.entries[2].latestReply?.messageId)
+                assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries[2].unreadState)
             } finally {
                 browser.close()
             }

@@ -136,7 +136,7 @@ internal object SlackThreadsViewDomReader {
                 replyCount = null,
                 unreadState = when {
                     group.unreadMarkerDetected -> SlackUnreadState.UNREAD
-                    latestReply != null && unreadMarkerScan.hasExplicitMarkerInSelectedList -> SlackUnreadState.READ
+                    latestReply != null && group.hasConfirmedBoundary && unreadMarkerScan.hasExplicitMarkerInSelectedList -> SlackUnreadState.READ
                     else -> SlackUnreadState.UNKNOWN
                 },
             )
@@ -173,6 +173,7 @@ internal object SlackThreadsViewDomReader {
                 // Only a composer carrying the same root identity closes this
                 // group. A mismatched sentinel is ignored rather than merged.
                 if (composerChannelId == group.conversationId && composerRootTs == group.rootMessageTs) {
+                    group.hasConfirmedBoundary = true
                     flush()
                 }
                 continue
@@ -396,6 +397,7 @@ internal object SlackThreadsViewDomReader {
         val rootMessageTs: String,
         val rootMessagePermalink: String?,
         var unreadMarkerDetected: Boolean = false,
+        var hasConfirmedBoundary: Boolean = false,
         val messages: MutableList<SlackThreadMessageSnapshot> = mutableListOf(),
     )
 }
