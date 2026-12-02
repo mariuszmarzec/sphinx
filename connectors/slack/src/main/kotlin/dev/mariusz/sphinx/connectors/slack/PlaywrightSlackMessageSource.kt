@@ -128,6 +128,11 @@ class PlaywrightSlackMessageSource(
             config.selectors.directMessagePeerMemberSelector != null &&
             config.selectors.directMessagePeerMemberIdAttribute != null
 
+    override val supportsConversationReadState: Boolean
+        get() = config.selectors.conversationReadStateAttribute != null &&
+            config.selectors.conversationReadValue != null &&
+            config.selectors.conversationUnreadValue != null
+
     override val sourceName: String = "slack-playwright"
 
     override val sourceMode: String
@@ -1433,6 +1438,7 @@ class PlaywrightSlackMessageSource(
                         name = name,
                         kind = parseConversationKind(kindText),
                         hasHref = href != null,
+                        readState = explicitConversationReadState(item, selectors),
                     ),
                 )
             }
@@ -1451,7 +1457,15 @@ class PlaywrightSlackMessageSource(
             null
         }
 
-        for (target in targets.distinctBy { it.id }) {
+        val uniqueTargets = targets.groupBy { it.id }.map { (_, matches) ->
+            val states = matches.map { it.readState }.distinct()
+            matches.first().copy(
+                hasHref = matches.any { it.hasHref },
+                readState = if (states.size == 1) states.single() else SlackConversationReadState.UNKNOWN,
+            )
+        }
+
+        for (target in uniqueTargets) {
             val expectedRouteWorkspaceId = expectedWorkspaceId ?: expectedMockWorkspaceId
             emitDiagnostic(
                 traceId = traceId,
@@ -1670,6 +1684,7 @@ class PlaywrightSlackMessageSource(
                     attachments = attachments,
                     traceId = traceId,
                     sourceMode = if (config.mockFixturePath != null) "MOCK" else "LIVE",
+                    conversationReadState = target.readState,
                 )
                 collected += rootSnapshot
                 emitDiagnostic(
@@ -1866,6 +1881,7 @@ class PlaywrightSlackMessageSource(
         val name: String,
         val kind: ConversationKind,
         val hasHref: Boolean,
+        val readState: SlackConversationReadState = SlackConversationReadState.UNKNOWN,
     )
 
     private data class ConversationItemLookup(
@@ -1968,8 +1984,15 @@ class PlaywrightSlackMessageSource(
             leaveUnseenMessagesUnreadPreferenceConfirmed = config.leaveUnseenMessagesUnreadPreferenceConfirmed,
         )
 
-    private fun conversationReadState(item: Locator, selectors: SlackDomSelectors): SlackConversationReadState {
-        if (hasUnreadOrBadgeMarker(item)) return SlackConversationReadState.UNREAD
+    /**
+     * User-visible conversation state must come only from the explicitly configured
+     * attribute and exact operator-supplied values. Generic badges and styling are
+     * intentionally excluded; they are used only by the separate navigation guard.
+     */
+    private fun explicitConversationReadState(
+        item: Locator,
+        selectors: SlackDomSelectors,
+    ): SlackConversationReadState {
         val attribute = selectors.conversationReadStateAttribute ?: return SlackConversationReadState.UNKNOWN
         val value = runCatching { item.getAttribute(attribute) }.getOrNull()
             ?: return SlackConversationReadState.UNKNOWN
@@ -1978,6 +2001,11 @@ class PlaywrightSlackMessageSource(
             selectors.conversationUnreadValue -> SlackConversationReadState.UNREAD
             else -> SlackConversationReadState.UNKNOWN
         }
+    }
+
+    private fun conversationReadState(item: Locator, selectors: SlackDomSelectors): SlackConversationReadState {
+        if (hasUnreadOrBadgeMarker(item)) return SlackConversationReadState.UNREAD
+        return explicitConversationReadState(item, selectors)
     }
 
     private fun hasUnreadOrBadgeMarker(item: Locator): Boolean = runCatching {
