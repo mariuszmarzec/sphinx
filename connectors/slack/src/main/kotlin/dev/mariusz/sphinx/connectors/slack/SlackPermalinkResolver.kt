@@ -38,20 +38,15 @@ internal object SlackPermalinkResolver {
         if (targetHost != configuredHost) return null
         if (target.rawQuery != null || target.rawFragment != null) return null
         if (target.rawUserInfo != null || target.rawAuthority?.contains('@') == true) return null
-        val match = archivePath.matchEntire(target.path.orEmpty()) ?: return null
+        val rawPath = target.rawPath ?: return null
+        val match = archivePath.matchEntire(rawPath) ?: return null
         val conversationId = match.groupValues[1]
         val digits = match.groupValues[2].removePrefix("p")
         if (digits.length <= 10) return null
         val timestamp = digits.take(10) + "." + digits.drop(10)
-        val canonical = URI(
-            "https",
-            null,
-            targetHost,
-            -1,
-            target.path,
-            null,
-            null,
-        ).toASCIIString()
+        // The raw path has already matched an ASCII-only exact pattern, so it
+        // can be preserved without re-encoding or accepting encoded separators.
+        val canonical = "https://$targetHost$rawPath"
         ParsedSlackMessagePermalink(conversationId, timestamp, canonical)
     }.getOrNull()
 
@@ -69,7 +64,7 @@ internal object SlackPermalinkResolver {
         val target = current.resolve(rawHref)
         if (!isAllowedSlackUri(target)) return null
 
-        val match = archivePath.matchEntire(target.path.orEmpty()) ?: return null
+        val match = archivePath.matchEntire(target.rawPath.orEmpty()) ?: return null
         val targetConversationId = match.groupValues[1]
         val targetMessageTimestamp = match.groupValues[2].removePrefix("p")
         val expectedTimestamp = expectedMessageTimestamp.replace(".", "")
