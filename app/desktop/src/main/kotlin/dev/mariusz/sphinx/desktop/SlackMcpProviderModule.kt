@@ -89,6 +89,14 @@ class SlackMcpProviderModule(
         ) { request -> callConversationHistory(connector, request) }
 
         server.addTool(
+            name = MESSAGE_BY_PERMALINK_TOOL,
+            title = "Read a Slack message by permalink",
+            description = "Read the exact message identified by a Slack archive permalink, including available thread context. The link must use the exact configured workspace-specific Slack hostname and exact archive path. Shared app.slack.com links are rejected because their path does not prove which workspace owns the message. Invalid, foreign, ambiguous or unavailable links fail closed. Refresh may scan Slack through the browser and is subject to the normal read-safety gate.",
+            inputSchema = messageByPermalinkSchema(),
+            toolAnnotations = LIVE_SCAN_ANNOTATIONS,
+        ) { request -> callMessageByPermalink(connector, request) }
+
+        server.addTool(
             name = GLOBAL_THREADS_VIEW_TOOL,
             title = "Read Slack global Threads view",
             description = "Read the currently open global Threads view from Slack's left sidebar, including thread roots and latest visible replies. The operator must open Threads in the dedicated browser first. This tool is passive: it does not navigate, open entries, scroll, mark read or trigger Manul.",
@@ -190,6 +198,22 @@ class SlackMcpProviderModule(
         )
         return when (val result = connector.getConversationHistory(query)) {
             is ConnectorResult.Success -> pageResult(result.value)
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
+    private suspend fun callMessageByPermalink(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val permalink = args.string("permalink")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_PERMALINK")
+        val refresh = args.bool("refresh") ?: true
+        return when (val result = connector.readMessageByPermalink(permalink, refresh)) {
+            is ConnectorResult.Success -> success(messageJson(result.value))
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
@@ -474,6 +498,7 @@ class SlackMcpProviderModule(
             ),
         )
         put("readState", message.readState.name)
+        put("conversationReadState", message.conversationReadState.name)
         put("operatorRelevance", message.operatorRelevance?.let(::JsonPrimitive) ?: JsonNull)
         put(
             "threadContext",
@@ -608,6 +633,16 @@ class SlackMcpProviderModule(
         required = listOf("conversationId", "conversationKind"),
     )
 
+    private fun messageByPermalinkSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("permalink", stringSchema("Exact Slack message archive permalink from the configured workspace-specific hostname", "uri"))
+            put("refresh", booleanSchema("Refresh Slack through the browser before reading; defaults to true. This may navigate between conversations and affect read state.", true))
+        },
+        required = listOf("permalink"),
+    )
+
     private fun globalThreadsViewSchema() = ToolSchema(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
@@ -680,6 +715,7 @@ class SlackMcpProviderModule(
     private companion object {
         const val RECENT_MESSAGES_TOOL = "sphinx_recent_messages"
         const val CONVERSATION_HISTORY_TOOL = "sphinx_conversation_history"
+        const val MESSAGE_BY_PERMALINK_TOOL = "sphinx_message_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
         const val NAVIGATE_GLOBAL_THREADS_VIEW_TOOL = "sphinx_navigate_threads_view"
