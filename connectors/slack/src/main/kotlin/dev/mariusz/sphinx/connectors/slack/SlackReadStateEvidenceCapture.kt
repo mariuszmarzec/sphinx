@@ -529,5 +529,5 @@ object SlackReadStateEvidenceCapture {
             }
           });
         }
-    """"
+    """
 }
