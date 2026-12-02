@@ -11,6 +11,10 @@ fun interface SlackSnapshotReader {
     val sourceMode: String
         get() = "UNKNOWN"
 
+    /** True only when the source has a configured, explicit read-state attribute and exact values. */
+    val supportsConversationReadState: Boolean
+        get() = false
+
     suspend fun readSnapshotsNow(): List<SlackMessageSnapshot>
 
     /** Optional correlation hook; readers that do not support it keep their original behavior. */
