@@ -173,6 +173,63 @@ class SlackReadStateEvidenceCaptureTest {
     }
 
     @Test
+    fun `capture identifies a rendered Threads list when its root heading is outside the viewport`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setViewportSize(1280, 800)
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="position:relative;width:500px;height:60px">
+                          <div role="listitem" data-qa="virtual-list-item"
+                               style="position:absolute;top:1200px;left:0;width:400px;height:40px">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">Private thread title</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item"
+                               style="position:absolute;top:0;left:0;width:400px;height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794935736.924989"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Private message</div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(
+                    page = page,
+                    workspacePageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                )
+
+                assertEquals(1, capture.candidateListCount)
+                assertEquals(1, capture.rows.size)
+                assertEquals(
+                    1,
+                    capture.diagnostics["rootHeadingCandidateCount"]?.toString()?.toInt(),
+                )
+                assertEquals(
+                    0,
+                    capture.diagnostics["visibleRootHeadingCandidateCount"]?.toString()?.toInt(),
+                )
+                assertEquals(
+                    2,
+                    capture.diagnostics["renderedListItemCount"]?.toString()?.toInt(),
+                )
+                assertEquals(
+                    1,
+                    capture.diagnostics["visibleListItemCount"]?.toString()?.toInt(),
+                )
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `capture waits for the Threads list to finish rendering after operator confirmation`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
