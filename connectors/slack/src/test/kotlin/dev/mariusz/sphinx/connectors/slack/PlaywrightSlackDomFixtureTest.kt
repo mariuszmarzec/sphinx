@@ -642,6 +642,52 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `conflicting duplicate sidebar read states remain unknown`() = runBlocking {
+        val originalFixture = Files.readString(
+            Path.of(requireNotNull(javaClass.getResource("/slack/mock-real-sidebar.html")).toURI()),
+        )
+        val duplicateRow = """
+            <div role="treeitem" data-qa="virtual-list-item" id="CMOCK123-DUP" data-item-key="CMOCK123-DUP">
+              <div data-qa="channel-sidebar-channel"
+                   data-qa-channel-sidebar-channel-id="CMOCK123"
+                   data-qa-channel-sidebar-channel-type="channel"
+                   data-sphinx-read-state="unread"
+                   data-route="#/client/TMOCK123/CMOCK123">conflicting duplicate</div>
+            </div>
+        """.trimIndent()
+        val fixture = Files.createTempFile("sphinx-slack-conflicting-read-state", ".html")
+        Files.writeString(fixture, originalFixture.replace("</nav>", "$duplicateRow\n</nav>"))
+
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-conflicting-read-state-test")
+        val selectors = fixtureSelectors().copy(
+            conversationItems = "[data-qa='channel-sidebar-channel']",
+            conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
+            conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+            conversationReadStateAttribute = "data-sphinx-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
+        )
+        val config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+            workspaceUrl = "https://mock.invalid/client/TMOCK123",
+            selectors = selectors,
+        )
+        val source = PlaywrightSlackMessageSource(config)
+        val states = try {
+            source.readSnapshotsNow()
+            source.readConversationReadStatesNow()
+        } finally {
+            source.close()
+            Files.deleteIfExists(fixture)
+        }
+
+        assertEquals(
+            SlackConversationReadState.UNKNOWN,
+            states.single { it.conversationId == "CMOCK123" }.readState,
+        )
+        assertFalse(Files.exists(config.cursorFile), "The read-state inspection must not advance the watcher cursor")
+    }
+
+    @Test
     fun `configuration rejects a conversation permalink as workspace URL`() {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
