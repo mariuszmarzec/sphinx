@@ -10,6 +10,15 @@ allprojects {
 }
 
 subprojects {
+    // Preserve actionable JUnit details in CI logs so E2E failures can be
+    // diagnosed from exact assertion messages and stack traces.
+    tasks.withType<Test>().configureEach {
+        testLogging {
+            events("failed")
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
+
     plugins.withId("org.jetbrains.kotlin.jvm") {
         // Keep javac and kotlinc on the same JDK and bytecode target.
         // Kotlin is explicitly configured for JVM 21 below, so Java must use
