@@ -471,7 +471,7 @@ object SlackReadStateEvidenceCapture {
           // reader. Inspect the same privacy-safe marker sources, but export only
           // booleans and row indexes - never class names, labels or message text.
           const unreadPattern =
-            /(^|[\\s_-])unread([\\s_-]|$)|unread[_-](badge|count|indicator)/;
+            /(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/;
           const isUnreadMarker = element => {
             for (let current = element, depth = 0;
                  current && depth < 5;
