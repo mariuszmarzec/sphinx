@@ -1966,8 +1966,11 @@ class PlaywrightSlackMessageSource(
         target: SlackConversationTarget,
         expectedWorkspaceId: String,
     ): Boolean {
-        if (!mayNavigateToConversation(item, config.selectors)) return false
+        // Reading the conversation already active in the dedicated mock page is
+        // passive and must not be blocked as a navigation to an unread target.
+        // The guard remains mandatory before switching to any other conversation.
         if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return true
+        if (!mayNavigateToConversation(item, config.selectors)) return false
         return try {
             item.scrollIntoViewIfNeeded()
             item.click(Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis))
