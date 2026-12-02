@@ -9,6 +9,55 @@ class SlackPermalinkResolverTest {
     private val conversationId = "C1234567"
     private val messageTimestamp = "1794852000.000100"
 
+
+    @Test
+    fun `parses a message permalink only on the exact workspace specific hostname`() {
+        val parsed = SlackPermalinkResolver.parseWorkspaceMessageUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C1234567/p1794852000000100",
+        )
+
+        assertEquals("C1234567", parsed?.conversationId)
+        assertEquals("1794852000.000100", parsed?.messageTimestamp)
+        assertEquals(
+            "https://sphinx-lab.slack.com/archives/C1234567/p1794852000000100",
+            parsed?.canonicalUrl,
+        )
+    }
+
+    @Test
+    fun `rejects shared app host because it cannot prove the workspace`() {
+        assertNull(
+            SlackPermalinkResolver.parseWorkspaceMessageUrl(
+                configuredWorkspaceUrl = "https://app.slack.com/client/T0CJ373PAR1",
+                rawUrl = "https://app.slack.com/archives/C1234567/p1794852000000100",
+            ),
+        )
+    }
+
+    @Test
+    fun `rejects foreign workspace host query fragment credentials and malformed paths`() {
+        val configured = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val invalidUrls = listOf(
+            "https://another-workspace.slack.com/archives/C1234567/p1794852000000100",
+            "https://sphinx-lab.slack.com/archives/C1234567/p1794852000000100?origin=thread",
+            "https://sphinx-lab.slack.com/archives/C1234567/p1794852000000100#message",
+            "https://user:pass@sphinx-lab.slack.com/archives/C1234567/p1794852000000100",
+            "http://sphinx-lab.slack.com/archives/C1234567/p1794852000000100",
+            "https://sphinx-lab.slack.com:8443/archives/C1234567/p1794852000000100",
+            "https://sphinx-lab.slack.com/archives/C1234567",
+            "https://sphinx-lab.slack.com/archives/C1234567/pbad",
+            "https://sphinx-lab.slack.com/archives/C1234567/p1794852000000100/extra",
+        )
+
+        invalidUrls.forEach { raw ->
+            assertNull(
+                SlackPermalinkResolver.parseWorkspaceMessageUrl(configured, raw),
+                raw,
+            )
+        }
+    }
+
     @Test
     fun `resolves the observed relative archive path against the current Slack page`() {
         val permalink = SlackPermalinkResolver.resolve(
