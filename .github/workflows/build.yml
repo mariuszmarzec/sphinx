@@ -24,3 +24,14 @@ jobs:
         run: gradle :connectors:slack:installSlackBrowser
       - name: Build and test
         run: gradle check assemble
+
+      - name: Upload Gradle test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-test-reports-${{ github.run_id }}
+          path: |
+            **/build/test-results/**/*.xml
+            **/build/reports/tests/**
+          if-no-files-found: warn
+          retention-days: 7
