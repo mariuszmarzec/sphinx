@@ -364,13 +364,21 @@ object SlackReadStateEvidenceCapture {
           const configuredWorkspaceHost = configuredUrl.hostname.toLowerCase();
           const isSlackHost = host =>
             host === 'slack.com' || host.endsWith('.slack.com');
-          const visible = element => {
+          // Match the inventory's rendered-element test for DOM discovery.
+          // A virtualized list item can have a real layout box while lying outside
+          // the window viewport; use the stricter viewport test only for rows
+          // that the operator can annotate on screen.
+          const rendered = element => {
             const rect = element.getBoundingClientRect();
             const style = getComputedStyle(element);
             return rect.width > 0 && rect.height > 0 &&
-              rect.bottom > 0 && rect.top < window.innerHeight &&
-              rect.right > 0 && rect.left < window.innerWidth &&
               style.display !== 'none' && style.visibility !== 'hidden';
+          };
+          const visible = element => {
+            if (!rendered(element)) return false;
+            const rect = element.getBoundingClientRect();
+            return rect.bottom > 0 && rect.top < window.innerHeight &&
+              rect.right > 0 && rect.left < window.innerWidth;
           };
           const marker = [...document.querySelectorAll('[role="group"][aria-label="Threads"]')]
             .filter(visible);
@@ -413,24 +421,36 @@ object SlackReadStateEvidenceCapture {
             });
           };
           const allLists = [...document.querySelectorAll('[role="list"]')];
+          const renderedLists = allLists.filter(rendered);
           const visibleLists = allLists.filter(visible);
-          const listDetails = visibleLists.map(list => {
+          const listDetails = renderedLists.map(list => {
             const allRows = [...list.querySelectorAll(listItemSelector)];
-            const visibleRows = allRows.filter(visible);
-            const rootRows = visibleRows.filter(hasThreadsRootHeading);
-            const archiveLinkRows = visibleRows.filter(row =>
+            const renderedRows = allRows.filter(rendered);
+            const visibleRows = renderedRows.filter(visible);
+            const renderedRootRows = renderedRows.filter(hasThreadsRootHeading);
+            const visibleRootRows = visibleRows.filter(hasThreadsRootHeading);
+            const archiveLinkRows = renderedRows.filter(row =>
               [...row.querySelectorAll('a[href]')].some(link =>
                 archiveIdentity(link.getAttribute('href') || '') !== null
               )
             );
-            return { list, visibleRows, rootRows, archiveLinkRows };
+            return { list, renderedRows, visibleRows, renderedRootRows, visibleRootRows, archiveLinkRows };
           });
-          const lists = listDetails.filter(detail => detail.rootRows.length > 0);
+          // Identify the correct virtualized Threads list from all rendered
+          // rows, not just rows currently intersecting the browser viewport.
+          // Only visible rows are emitted for operator annotation below.
+          const lists = listDetails.filter(detail => detail.renderedRootRows.length > 0);
+          const renderedListItemCount = listDetails.reduce(
+            (total, detail) => total + detail.renderedRows.length, 0
+          );
           const visibleListItemCount = listDetails.reduce(
             (total, detail) => total + detail.visibleRows.length, 0
           );
           const rootHeadingCandidateCount = listDetails.reduce(
-            (total, detail) => total + detail.rootRows.length, 0
+            (total, detail) => total + detail.renderedRootRows.length, 0
+          );
+          const visibleRootHeadingCandidateCount = listDetails.reduce(
+            (total, detail) => total + detail.visibleRootRows.length, 0
           );
           const archiveLinkRowCount = listDetails.reduce(
             (total, detail) => total + detail.archiveLinkRows.length, 0
@@ -533,9 +553,12 @@ object SlackReadStateEvidenceCapture {
             rows,
             diagnostics: {
               totalListCount: allLists.length,
+              renderedListCount: renderedLists.length,
               visibleListCount: visibleLists.length,
+              renderedListItemCount,
               visibleListItemCount,
               rootHeadingCandidateCount,
+              visibleRootHeadingCandidateCount,
               archiveLinkRowCount
             }
           });
