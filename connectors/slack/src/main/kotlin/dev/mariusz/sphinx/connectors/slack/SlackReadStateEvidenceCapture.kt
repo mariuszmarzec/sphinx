@@ -101,6 +101,7 @@ object SlackReadStateEvidenceCapture {
                 val captured = captureVisibleThreads(
                     page = page,
                     workspacePageUrl = page.url(),
+                    configuredWorkspaceUrl = options.workspaceUrl,
                     waitTimeoutMillis = 15_000,
                 )
                 val markerCount = captured.threadsMarkerCount
@@ -173,6 +174,7 @@ object SlackReadStateEvidenceCapture {
     internal fun captureVisibleThreads(
         page: Page,
         workspacePageUrl: String,
+        configuredWorkspaceUrl: String = workspacePageUrl,
         waitTimeoutMillis: Long = 0,
     ): VisibleThreadsCapture {
         require(waitTimeoutMillis in 0..30_000) {
@@ -185,7 +187,7 @@ object SlackReadStateEvidenceCapture {
         var rows: kotlinx.serialization.json.JsonArray
         var diagnostics: JsonObject
         do {
-            val raw = page.evaluate(CAPTURE_SCRIPT, workspacePageUrl) as? String
+            val raw = page.evaluate(CAPTURE_SCRIPT, workspacePageUrl, configuredWorkspaceUrl) as? String
                 ?: error("Slack DOM capture did not return JSON.")
             captured = json.parseToJsonElement(raw).jsonObject
             markerCount = captured["threadsMarkerCount"]?.toString()?.toIntOrNull() ?: 0
@@ -349,9 +351,11 @@ object SlackReadStateEvidenceCapture {
     )
 
     private const val CAPTURE_SCRIPT = """
-        (workspacePageUrl) => {
+        (workspacePageUrl, configuredWorkspaceUrl) => {
           const workspaceUrl = new URL(workspacePageUrl);
+          const configuredUrl = new URL(configuredWorkspaceUrl);
           const workspaceHost = workspaceUrl.hostname.toLowerCase();
+          const configuredWorkspaceHost = configuredUrl.hostname.toLowerCase();
           const isSlackHost = host =>
             host === 'slack.com' || host.endsWith('.slack.com');
           const visible = element => {
@@ -374,7 +378,8 @@ object SlackReadStateEvidenceCapture {
               // app.slack.com links. Resolve both against the validated workspace.
               const url = new URL(rawHref, workspaceUrl);
               const host = url.hostname.toLowerCase();
-              const sameWorkspaceHost = host === workspaceHost || host === 'app.slack.com';
+              const sameWorkspaceHost = host === workspaceHost ||
+                host === configuredWorkspaceHost || host === 'app.slack.com';
               if (url.protocol !== 'https:' || !isSlackHost(host) || !sameWorkspaceHost ||
                   url.username || url.password || (url.port && url.port !== '443')) return null;
               const match = url.pathname.match(
