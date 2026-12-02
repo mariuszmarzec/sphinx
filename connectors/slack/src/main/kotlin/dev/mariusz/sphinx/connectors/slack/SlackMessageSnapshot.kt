@@ -51,6 +51,8 @@ data class SlackMessageSnapshot(
     /** Correlates this snapshot with the Playwright scan and downstream intake diagnostics. */
     val traceId: String? = null,
     val sourceMode: String = "UNKNOWN",
+    /** Derived only from the optional configured read-state attribute, never from generic badges or styling. */
+    val conversationReadState: SlackConversationReadState = SlackConversationReadState.UNKNOWN,
 )
 
 class SlackMessageMapper(
