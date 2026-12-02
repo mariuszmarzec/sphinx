@@ -76,6 +76,33 @@ class SlackPermalinkResolverTest {
     }
 
     @Test
+    fun `resolves absolute canonical app links from the workspace vanity host`() {
+        val permalink = SlackPermalinkResolver.resolve(
+            currentPageUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1/C1234567",
+            rawHref = "https://app.slack.com/archives/C1234567/p1794852000000100",
+            expectedConversationId = conversationId,
+            expectedMessageTimestamp = messageTimestamp,
+        )
+
+        assertEquals(
+            "https://app.slack.com/archives/C1234567/p1794852000000100",
+            permalink,
+        )
+    }
+
+    @Test
+    fun `rejects an absolute archive link on a different Slack workspace host`() {
+        assertNull(
+            SlackPermalinkResolver.resolve(
+                currentPageUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1/C1234567",
+                rawHref = "https://another-workspace.slack.com/archives/C1234567/p1794852000000100",
+                expectedConversationId = conversationId,
+                expectedMessageTimestamp = messageTimestamp,
+            ),
+        )
+    }
+
+    @Test
     fun `rejects an archive link for another conversation`() {
         assertNull(
             SlackPermalinkResolver.resolve(
