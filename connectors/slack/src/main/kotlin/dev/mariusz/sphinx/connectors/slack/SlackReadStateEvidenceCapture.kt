@@ -212,9 +212,12 @@ object SlackReadStateEvidenceCapture {
             diagnostics[name]?.toString()?.toIntOrNull() ?: 0
         val diagnosticSummary =
             "DOM counts: visibleLists=${diagnosticCount("visibleListCount")}, " +
+                "renderedLists=${diagnosticCount("renderedListCount")}, " +
                 "allLists=${diagnosticCount("totalListCount")}, " +
                 "visibleListItems=${diagnosticCount("visibleListItemCount")}, " +
+                "renderedListItems=${diagnosticCount("renderedListItemCount")}, " +
                 "rootHeadingRows=${diagnosticCount("rootHeadingCandidateCount")}, " +
+                "visibleRootHeadingRows=${diagnosticCount("visibleRootHeadingCandidateCount")}, " +
                 "archiveLinkRows=${diagnosticCount("archiveLinkRowCount")}. " +
                 "No message text, names, URLs or identifiers are included."
         require(markerCount == 1) {
