@@ -241,10 +241,11 @@ class PlaywrightSlackMessageSource(
             withContext(browserDispatcher) {
                 val activePage = page?.takeIf {
                     runCatching { !it.isClosed }.getOrDefault(false)
-                } ?: return@withContext emptyList()
+                } ?: error("SLACK_CONVERSATION_SIDEBAR_NOT_AVAILABLE")
 
                 val selectors = config.selectors
                 val rows = activePage.locator(selectors.conversationItems)
+                require(rows.count() > 0) { "SLACK_CONVERSATION_SIDEBAR_NOT_AVAILABLE" }
                 val captured = buildList {
                     for (index in 0 until rows.count()) {
                         val row = rows.nth(index)
