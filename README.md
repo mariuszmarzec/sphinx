@@ -178,3 +178,7 @@ The desktop app refreshes the Inbox periodically. The detailed recovery log is s
 The Inbox database and JSONL log contain message bodies and discussion context in plaintext. POSIX permissions are restricted where supported; Windows relies on the user's application-data directory ACLs. There is no database/log encryption yet. Do not use the collector for sensitive company content until storage and browser-automation policies have been reviewed.
 
 See [docs/operations-runbook.md](docs/operations-runbook.md) for setup, recovery and troubleshooting, plus docs/architecture.md, docs/roadmap.md, and SECURITY.md.
+
+## Slack READ/UNREAD evidence capture
+
+To collect sanitized evidence from the real Slack global Threads view without opening entries or changing read state, run `gradle :connectors:slack:captureSlackReadStateEvidence`. Follow the terminal prompts and annotate only states you independently know; otherwise leave them `UNKNOWN`. See [the READ/UNREAD evidence capture guide](docs/slack-read-state-evidence-capture.md) for the exact steps and output location.

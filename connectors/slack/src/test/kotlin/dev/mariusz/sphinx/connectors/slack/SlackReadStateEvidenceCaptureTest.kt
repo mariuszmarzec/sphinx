@@ -1,0 +1,230 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import com.microsoft.playwright.Playwright
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class SlackReadStateEvidenceCaptureTest {
+    @Test
+    fun `capture returns structural metadata without message content labels urls or identifiers`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="min-height:1px">
+                          <!-- Dedicated root-heading row: permalink ID matches data-channel-id. -->
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <a href="/archives/C1234567/p1794935736924989"
+                               aria-label="Unread cat thread with private title">
+                              <span data-channel-id="C1234567">Private cat title</span>
+                            </a>
+                          </div>
+                          <!-- Message content is in its own row, as in the captured Threads DOM. -->
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794935736.924989">
+                              <div data-qa="message_content">Private message body must not be exported</div>
+                              <button data-qa="message_sender_name">Private sender name</button>
+                              <div data-qa="PrivateSenderName"
+                                   data-testid="ConfidentialProjectAlpha"
+                                   class="PrivatePersonName"
+                                   role="PrivateRole">Additional private value</div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                assertEquals(1, capture.threadsMarkerCount)
+                assertEquals(1, capture.candidateListCount)
+                assertEquals(2, capture.rows.size)
+
+                val rootRow = capture.rows.first().jsonObject
+                assertEquals(1, rootRow["visibleIndex"]?.jsonPrimitive?.content?.toInt())
+                assertEquals(0, rootRow["messageContainerCount"]?.jsonPrimitive?.content?.toInt())
+                assertEquals(1, rootRow["archiveLinkCount"]?.jsonPrimitive?.content?.toInt())
+
+                val messageRow = capture.rows.last().jsonObject
+                assertEquals(1, messageRow["messageContainerCount"]?.jsonPrimitive?.content?.toInt())
+                assertEquals(0, messageRow["archiveLinkCount"]?.jsonPrimitive?.content?.toInt())
+
+                val serialized = capture.rows.toString()
+                assertTrue(serialized.contains("contains-unread"))
+                assertFalse(serialized.contains("Private cat title"))
+                assertFalse(serialized.contains("Private message body"))
+                assertFalse(serialized.contains("Private sender name"))
+                assertFalse(serialized.contains("PrivateSenderName"))
+                assertFalse(serialized.contains("ConfidentialProjectAlpha"))
+                assertFalse(serialized.contains("PrivatePersonName"))
+                assertFalse(serialized.contains("PrivateRole"))
+                assertFalse(serialized.contains("Additional private value"))
+
+                val structuralNode = capture.rows
+                    .flatMap { it.jsonObject["structuralNodes"]?.jsonArray.orEmpty() }
+                    .first { node ->
+                        val names = node.jsonObject["attributeNames"]?.jsonArray
+                            ?.map { it.jsonPrimitive.content }.orEmpty()
+                        "data-qa" in names && "data-testid" in names
+                    }.jsonObject
+                assertEquals("null", structuralNode["dataQa"].toString())
+                assertEquals("null", structuralNode["dataTestId"].toString())
+                assertEquals("null", structuralNode["role"].toString())
+                assertEquals(0, structuralNode["classFingerprints"]?.jsonArray?.size ?: -1)
+                assertFalse(serialized.contains("C1234567"))
+                assertFalse(serialized.contains("1794935736.924989"))
+                assertFalse(serialized.contains("/archives/"))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `capture fails closed when the global Threads marker is missing or ambiguous`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="display:none"></div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:20px">
+                            <div data-qa="message_container">
+                              <a href="/archives/C1234567/p1794935736924989"
+                                 data-msg-channel-id="C1234567">ordinary channel message</a>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                }
+
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:20px">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567"></span>
+                            </a>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                }
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `capture rejects an ordinary channel message list when the shell Threads marker is present`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <!-- The global shell marker alone does not prove that the selected view is Threads. -->
+                        <div role="group" aria-label="Threads" style="min-height:1px">
+                          <div role="toolbar" data-qa="view_header"></div>
+                        </div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:20px">
+                            <div data-qa="message_container" data-msg-channel-id="C1234567">
+                              <a href="/archives/C1234567/p1794935736924989">ordinary message permalink</a>
+                              <div data-qa="message_content">Private channel message</div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                assertFailsWith<IllegalArgumentException> {
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                }
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `capture rejects a root permalink whose channel identity does not match`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:20px">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="D7654321"></span>
+                            </a>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                assertFailsWith<IllegalArgumentException> {
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                }
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `capture fails closed when multiple candidate Threads lists are visible`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:20px">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567"></span>
+                            </a>
+                          </div>
+                        </div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:20px">
+                            <a href="/archives/D7654321/p1794935736924990">
+                              <span data-channel-id="D7654321"></span>
+                            </a>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                assertFailsWith<IllegalArgumentException> {
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                }
+            } finally {
+                browser.close()
+            }
+        }
+    }
+}

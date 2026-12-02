@@ -56,3 +56,28 @@ tasks.register<JavaExec>("captureSlackUiInventory") {
         setArgs(cliArgs)
     }
 }
+
+tasks.register<JavaExec>("captureSlackReadStateEvidence") {
+    group = "playwright"
+    description = "Passively capture sanitized READ/UNREAD evidence from the already-open Slack Threads view."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("dev.mariusz.sphinx.connectors.slack.SlackReadStateEvidenceCapture")
+    standardInput = System.`in`
+
+    doFirst {
+        val cliArgs = mutableListOf<String>()
+        project.providers.gradleProperty("slackWorkspaceUrl").orNull?.let {
+            cliArgs += listOf("--workspace-url", it)
+        }
+        project.providers.gradleProperty("slackWorkspaceId").orNull?.let {
+            cliArgs += listOf("--workspace-id", it)
+        }
+        project.providers.gradleProperty("slackReadStateEvidenceOutput").orNull?.let {
+            cliArgs += listOf("--output-dir", it)
+        }
+        project.providers.gradleProperty("slackReadStateEvidenceProfile").orNull?.let {
+            cliArgs += listOf("--profile-dir", it)
+        }
+        setArgs(cliArgs)
+    }
+}
