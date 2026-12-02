@@ -457,7 +457,7 @@ class SlackMcpProviderModuleTest {
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
                         "unreadOnly" to true,
-                        "refresh" to false,
+                        "refresh" to true,
                     ),
                 )
                 assertFalse(unreadMessages.isError == true)
