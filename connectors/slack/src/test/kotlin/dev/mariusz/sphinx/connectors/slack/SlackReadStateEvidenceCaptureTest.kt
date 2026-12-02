@@ -146,6 +146,26 @@ class SlackReadStateEvidenceCaptureTest {
                     )
                 }
                 assertTrue(error.message.orEmpty().contains("rootHeadingRows=0"))
+
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <a href="https://sphinx-lab.slack.com/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">Private thread title</span>
+                            </a>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+                val vanityHostCapture = SlackReadStateEvidenceCapture.captureVisibleThreads(
+                    page = page,
+                    workspacePageUrl = "https://app.slack.com/client/T1234567",
+                    configuredWorkspaceUrl = "https://sphinx-lab.slack.com",
+                )
+                assertEquals(1, vanityHostCapture.candidateListCount)
+                assertEquals(1, vanityHostCapture.rows.size)
             } finally {
                 browser.close()
             }
