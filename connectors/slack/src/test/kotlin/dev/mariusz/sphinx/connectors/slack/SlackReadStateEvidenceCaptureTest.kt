@@ -43,7 +43,7 @@ class SlackReadStateEvidenceCaptureTest {
                     """.trimIndent(),
                 )
 
-                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(page, "https://sphinx-lab.slack.com/client/T1234567")
                 assertEquals(1, capture.threadsMarkerCount)
                 assertEquals(1, capture.candidateListCount)
                 assertEquals(2, capture.rows.size)
@@ -89,6 +89,70 @@ class SlackReadStateEvidenceCaptureTest {
     }
 
     @Test
+    fun `capture recognizes absolute canonical Slack archive links and rejects foreign workspace hosts`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <a href="https://app.slack.com/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">Private thread title</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794935736.924989">
+                              <div data-qa="message_content">Private message body</div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(
+                    page,
+                    "https://sphinx-lab.slack.com/client/T1234567",
+                )
+                assertEquals(1, capture.candidateListCount)
+                assertEquals(2, capture.rows.size)
+                assertEquals(
+                    1,
+                    capture.diagnostics["rootHeadingCandidateCount"]?.toString()?.toInt(),
+                )
+                assertEquals(
+                    1,
+                    capture.diagnostics["visibleListCount"]?.toString()?.toInt(),
+                )
+
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <a href="https://another-workspace.slack.com/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">Private thread title</span>
+                            </a>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+                val error = assertFailsWith<IllegalArgumentException> {
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(
+                        page,
+                        "https://sphinx-lab.slack.com/client/T1234567",
+                    )
+                }
+                assertTrue(error.message.orEmpty().contains("rootHeadingRows=0"))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `capture fails closed when the global Threads marker is missing or ambiguous`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
@@ -108,7 +172,7 @@ class SlackReadStateEvidenceCaptureTest {
                     """.trimIndent(),
                 )
                 assertFailsWith<IllegalArgumentException> {
-                    SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(page, "https://sphinx-lab.slack.com/client/T1234567")
                 }
 
                 page.setContent(
@@ -125,7 +189,7 @@ class SlackReadStateEvidenceCaptureTest {
                     """.trimIndent(),
                 )
                 assertFailsWith<IllegalArgumentException> {
-                    SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(page, "https://sphinx-lab.slack.com/client/T1234567")
                 }
             } finally {
                 browser.close()
@@ -157,7 +221,7 @@ class SlackReadStateEvidenceCaptureTest {
                 )
 
                 assertFailsWith<IllegalArgumentException> {
-                    SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(page, "https://sphinx-lab.slack.com/client/T1234567")
                 }
             } finally {
                 browser.close()
@@ -185,7 +249,7 @@ class SlackReadStateEvidenceCaptureTest {
                 )
 
                 assertFailsWith<IllegalArgumentException> {
-                    SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(page, "https://sphinx-lab.slack.com/client/T1234567")
                 }
             } finally {
                 browser.close()
@@ -220,7 +284,7 @@ class SlackReadStateEvidenceCaptureTest {
                 )
 
                 assertFailsWith<IllegalArgumentException> {
-                    SlackReadStateEvidenceCapture.captureVisibleThreads(page)
+                    SlackReadStateEvidenceCapture.captureVisibleThreads(page, "https://sphinx-lab.slack.com/client/T1234567")
                 }
             } finally {
                 browser.close()
