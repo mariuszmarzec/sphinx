@@ -352,7 +352,8 @@ object SlackReadStateEvidenceCapture {
         (workspacePageUrl) => {
           const workspaceUrl = new URL(workspacePageUrl);
           const workspaceHost = workspaceUrl.hostname.toLowerCase();
-          const isSlackHost = host => /(^|\\.)slack\\.com$/i.test(host);
+          const isSlackHost = host =>
+            host === 'slack.com' || host.endsWith('.slack.com');
           const visible = element => {
             const rect = element.getBoundingClientRect();
             const style = getComputedStyle(element);
@@ -369,15 +370,16 @@ object SlackReadStateEvidenceCapture {
           const archiveIdentity = rawHref => {
             if (!rawHref || rawHref !== rawHref.trim()) return null;
             try {
-              // Slack has emitted both relative archive paths and absolute
-              // app.slack.com links. Resolve both against the already-validated
-              // current workspace page, while rejecting unrelated Slack tenants.
+              // Slack exposes both relative archive paths and absolute
+              // app.slack.com links. Resolve both against the validated workspace.
               const url = new URL(rawHref, workspaceUrl);
               const host = url.hostname.toLowerCase();
               const sameWorkspaceHost = host === workspaceHost || host === 'app.slack.com';
               if (url.protocol !== 'https:' || !isSlackHost(host) || !sameWorkspaceHost ||
                   url.username || url.password || (url.port && url.port !== '443')) return null;
-              const match = /^\\/archives\\/([CDG][A-Z0-9]{4,30})\\/p([0-9]{11,20})$/.exec(url.pathname);
+              const match = url.pathname.match(
+                new RegExp('^/archives/([CDG][A-Z0-9]{4,30})/p([0-9]{11,20})$')
+              );
               if (!match) return null;
               return { conversationId: match[1], timestamp: match[2] };
             } catch (_) {
@@ -432,8 +434,8 @@ object SlackReadStateEvidenceCapture {
           };
           const classifyLabel = value => {
             const normalized = (value || '').toLowerCase();
-            if (/(^|\\W)unread(\\W|$)/.test(normalized)) return 'contains-unread';
-            if (/(^|\\W)read(\\W|$)/.test(normalized)) return 'contains-read';
+            if (/(^|\W)unread(\W|$)/.test(normalized)) return 'contains-unread';
+            if (/(^|\W)read(\W|$)/.test(normalized)) return 'contains-read';
             return 'other-or-absent';
           };
           // Match the strict structural-token allowlist used by the general UI
@@ -481,7 +483,7 @@ object SlackReadStateEvidenceCapture {
                   const dataQa = safeStructuralToken(node.getAttribute('data-qa'));
                   const dataTestId = safeStructuralToken(node.getAttribute('data-testid'));
                   const classNames = typeof node.className === 'string'
-                    ? node.className.split(/\\s+/).map(safeStructuralToken).filter(Boolean).slice(0, 8)
+                    ? node.className.split(/\s+/).map(safeStructuralToken).filter(Boolean).slice(0, 8)
                     : [];
                   const rawRole = (node.getAttribute('role') || '').toLowerCase();
                   const role = safeRoles.has(rawRole) ? rawRole : null;
