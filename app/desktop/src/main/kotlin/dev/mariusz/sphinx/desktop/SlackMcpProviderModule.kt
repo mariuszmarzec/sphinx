@@ -73,6 +73,14 @@ class SlackMcpProviderModule(
         val connector = checkNotNull(connectorProvider()) { "Slack connector is not configured" }
 
         server.addTool(
+            name = UNREAD_CONVERSATIONS_TOOL,
+            title = "List Slack conversations with explicit unread state",
+            description = "Passively inspect the already-visible Slack sidebar and return conversations whose explicitly configured read-state attribute is UNREAD. Also report how many conversations remain UNKNOWN. This never opens a channel or DM, clicks, scrolls, marks read, navigates, or advances the watcher cursor. It is unavailable unless an explicit read-state selector and exact values are configured; generic badges, typography and color are never used.",
+            inputSchema = globalThreadsViewSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callUnreadConversations(connector, request) }
+
+        server.addTool(
             name = RECENT_MESSAGES_TOOL,
             title = "Recent messages addressed to the operator",
             description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. This tool never creates tasks or sends messages. Its default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
@@ -129,6 +137,43 @@ class SlackMcpProviderModule(
             inputSchema = resolveDestinationSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(connector, request) }
+    }
+
+    private suspend fun callUnreadConversations(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        if (!connector.descriptor.capabilities.supports(ConnectorCapability.READ_UNREAD_STATE)) {
+            return toolError("UNSUPPORTED_CAPABILITY", ConnectorCapability.READ_UNREAD_STATE.name)
+        }
+        return when (val result = connector.readConversationReadStatesNow()) {
+            is ConnectorResult.Success -> {
+                val unread = result.value.filter { it.readState.name == "UNREAD" }
+                val unknownCount = result.value.count { it.readState.name == "UNKNOWN" }
+                val readCount = result.value.count { it.readState.name == "READ" }
+                success(
+                    buildJsonObject {
+                        put("capturedAt", Instant.now().toString())
+                        put("unreadConversations", JsonArray(unread.map { conversation ->
+                            buildJsonObject {
+                                put("conversationId", conversation.conversationId)
+                                put("conversationName", conversation.conversationName?.let(::JsonPrimitive) ?: JsonNull)
+                                put("conversationKind", conversation.conversationKind.name)
+                                put("readState", conversation.readState.name)
+                            }
+                        }))
+                        put("readConversationCount", readCount)
+                        put("unknownConversationCount", unknownCount)
+                        put("openedAnyConversation", false)
+                        put("cursorPersisted", false)
+                    },
+                )
+            }
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
     }
 
     private suspend fun callRecentMessages(
@@ -714,6 +759,7 @@ class SlackMcpProviderModule(
 
     private companion object {
         const val RECENT_MESSAGES_TOOL = "sphinx_recent_messages"
+        const val UNREAD_CONVERSATIONS_TOOL = "sphinx_unread_conversations"
         const val CONVERSATION_HISTORY_TOOL = "sphinx_conversation_history"
         const val MESSAGE_BY_PERMALINK_TOOL = "sphinx_message_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
