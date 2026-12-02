@@ -72,8 +72,16 @@ class SlackMcpProviderModuleTest {
                                 senderId = "U-REPLY",
                                 senderName = "Thread Reply",
                                 sentAt = "2026-11-19T10:02:00Z",
-                                text = "Reply available from permalink lookup",
+                                text = "First reply available from permalink lookup",
                                 permalink = "https://sphinx-lab.slack.com/archives/C1234567/p1794935737000001",
+                            ),
+                            dev.mariusz.sphinx.connectors.slack.SlackThreadMessageSnapshot(
+                                messageId = "1794935737.000002",
+                                senderId = "U-REPLY-2",
+                                senderName = "Second Reply",
+                                sentAt = "2026-11-19T10:03:00Z",
+                                text = "Second reply available from permalink lookup",
+                                permalink = "https://sphinx-lab.slack.com/archives/C1234567/p1794935737000002",
                             ),
                         ),
                     ),
@@ -220,10 +228,13 @@ class SlackMcpProviderModuleTest {
                 assertEquals("UNKNOWN", permalinkJson.getValue("conversationReadState").jsonPrimitive.content)
                 val replyContext = permalinkJson.getValue("threadContext").jsonObject
                     .getValue("replies").jsonArray
-                assertEquals(1, replyContext.size)
+                assertEquals(2, replyContext.size)
                 assertEquals(
-                    "Reply available from permalink lookup",
-                    replyContext.single().jsonObject.getValue("body").jsonPrimitive.content,
+                    listOf(
+                        "First reply available from permalink lookup",
+                        "Second reply available from permalink lookup",
+                    ),
+                    replyContext.map { it.jsonObject.getValue("body").jsonPrimitive.content },
                 )
 
                 val invalidWorkspacePermalink = client.callTool(
