@@ -571,14 +571,35 @@ class PlaywrightSlackDomFixtureTest {
             diagnostics = SlackDiagnosticLogger { events += it },
         )
 
-        val snapshots = try {
-            source.readSnapshotsNow()
+        val (snapshots, conversationStates) = try {
+            val messages = source.readSnapshotsNow()
+            messages to source.readConversationReadStatesNow()
         } finally {
             source.close()
         }
 
+        assertTrue(source.supportsConversationReadState)
         assertEquals(2, snapshots.size)
         assertEquals(setOf("CMOCK123", "DMOCK123"), snapshots.map { it.conversationId }.toSet())
+        assertEquals(
+            SlackConversationReadState.READ,
+            snapshots.single { it.conversationId == "CMOCK123" }.conversationReadState,
+        )
+        assertEquals(
+            SlackConversationReadState.READ,
+            snapshots.single { it.conversationId == "DMOCK123" }.conversationReadState,
+        )
+        val statesByConversation = conversationStates.associateBy { it.conversationId }
+        assertEquals(SlackConversationReadState.UNREAD, statesByConversation.getValue("GUNREAD1").readState)
+        assertEquals(SlackConversationReadState.UNKNOWN, statesByConversation.getValue("DUNREAD2").readState)
+        assertEquals(SlackConversationReadState.UNKNOWN, statesByConversation.getValue("DUNREAD3").readState)
+        assertEquals(SlackConversationReadState.UNKNOWN, statesByConversation.getValue("DUNKNOWN4").readState)
+        assertEquals(
+            setOf("GUNREAD1"),
+            conversationStates.filter { it.readState == SlackConversationReadState.UNREAD }
+                .map { it.conversationId }.toSet(),
+            "Generic unread-looking decorations are not user-facing unread evidence",
+        )
         assertEquals("Channel message", snapshots.single { it.conversationId == "CMOCK123" }.text)
         assertEquals("Direct message", snapshots.single { it.conversationId == "DMOCK123" }.text)
         assertFalse(
