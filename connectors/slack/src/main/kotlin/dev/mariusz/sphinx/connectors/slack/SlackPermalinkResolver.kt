@@ -67,18 +67,25 @@ internal object SlackPermalinkResolver {
     fun parseCapturedArchiveLink(
         currentPageUrl: String,
         rawHref: String?,
+        configuredWorkspaceUrl: String? = null,
     ): ParsedSlackMessagePermalink? = runCatching {
         if (rawHref.isNullOrBlank() || rawHref != rawHref.trim()) return null
 
         val current = URI(currentPageUrl)
         if (!isAllowedSlackUri(current)) return null
+        val configuredWorkspace = configuredWorkspaceUrl?.let(::URI)
+        if (configuredWorkspace != null && !isAllowedSlackUri(configuredWorkspace)) return null
 
         val target = current.resolve(rawHref)
         if (!isAllowedSlackUri(target)) return null
 
         val currentHost = current.host.orEmpty().lowercase()
+        val configuredHost = configuredWorkspace?.host?.lowercase()
         val targetHost = target.host.orEmpty().lowercase()
-        if (targetHost != currentHost && targetHost != "app.slack.com") return null
+        if (targetHost != currentHost &&
+            targetHost != configuredHost &&
+            targetHost != "app.slack.com"
+        ) return null
         if (target.rawUserInfo != null || target.rawAuthority?.contains('@') == true) return null
 
         val rawPath = target.rawPath ?: return null
@@ -104,8 +111,13 @@ internal object SlackPermalinkResolver {
         rawHref: String?,
         expectedConversationId: String,
         expectedMessageTimestamp: String,
+        configuredWorkspaceUrl: String? = null,
     ): String? {
-        val parsed = parseCapturedArchiveLink(currentPageUrl, rawHref) ?: return null
+        val parsed = parseCapturedArchiveLink(
+            currentPageUrl = currentPageUrl,
+            rawHref = rawHref,
+            configuredWorkspaceUrl = configuredWorkspaceUrl,
+        ) ?: return null
         val expectedTimestamp = expectedMessageTimestamp.replace(".", "")
         if (parsed.conversationId != expectedConversationId ||
             parsed.messageTimestamp.replace(".", "") != expectedTimestamp
