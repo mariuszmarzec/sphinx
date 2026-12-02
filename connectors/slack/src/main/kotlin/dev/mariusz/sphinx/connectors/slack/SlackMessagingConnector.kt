@@ -327,6 +327,50 @@ class SlackMessagingConnector(
         return result
     }
 
+    /**
+     * Reads exactly one message identified by a workspace-scoped Slack archive permalink.
+     * The URL is validated before any refresh. Shared app.slack.com links are rejected
+     * because the archive path contains no workspace ID and cannot prove workspace scope.
+     */
+    suspend fun readMessageByPermalink(
+        permalink: String,
+        refresh: Boolean = true,
+    ): ConnectorResult<NormalizedMessage> {
+        val parsed = SlackPermalinkResolver.parseWorkspaceMessageUrl(
+            configuredWorkspaceUrl = configuredWorkspaceUrl,
+            rawUrl = permalink,
+        ) ?: return invalidQuery("INVALID_OR_UNSUPPORTED_PERMALINK")
+
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val loaded = loadSnapshots(refresh, traceId)
+            ?: return unavailableReadResult()
+        val matches = loaded.snapshots.filter {
+            it.conversationId == parsed.conversationId && it.messageTs == parsed.messageTimestamp
+        }
+        val snapshot = when (matches.size) {
+            0 -> return invalidQuery("MESSAGE_NOT_FOUND")
+            1 -> matches.single()
+            else -> return invalidQuery("PERMALINK_MATCH_AMBIGUOUS")
+        }.copy(permalink = parsed.canonicalUrl)
+        val message = toNormalizedMessage(
+            snapshot = snapshot,
+            relevance = intakePolicy.classifyForPersonalRead(snapshot)?.name,
+            includeThreadContext = true,
+        )
+        diagnosticRead(
+            traceId = traceId,
+            operation = "sphinx_message_by_permalink",
+            outcome = "SUCCEEDED",
+            sourceMode = loaded.sourceMode,
+            sourceTraceId = loaded.sourceTraceId,
+            conversationCount = 1,
+            messageCount = 1,
+            durationMillis = elapsedMillis(startedAt),
+        )
+        return ConnectorResult.Success(message)
+    }
+
     override suspend fun resolve(query: DestinationQuery): ConnectorResult<DestinationResolution> {
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
