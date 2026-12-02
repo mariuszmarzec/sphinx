@@ -28,6 +28,8 @@ The task opens a dedicated persistent Chromium profile. Sign in interactively if
 4. Keep the visible list unchanged. Return to the terminal and type `CAPTURE`.
 5. For each visible row, annotate `R` only if you independently know it is READ, `U` only if you independently know it is UNREAD, or `?` if you do not know. Pressing Enter records UNKNOWN.
 
+After `CAPTURE`, the utility waits up to 15 seconds for the visible Threads list to finish rendering. The detector accepts relative `/archives/...` links and absolute `https://app.slack.com/archives/...` links, while rejecting unrelated Slack workspace subdomains. If detection still fails, the error includes privacy-safe counts for visible lists, rows, root headings and archive-link rows. The evidence JSON stores the same counts in `domDiagnostics`; no message text, names, raw URLs or IDs are added.
+
 The row numbers follow the current top-to-bottom visible order. Keep the Slack view unchanged while answering. Do not label a row based on boldness, color, a generic badge, or a guess. If you cannot independently identify a known READ/UNREAD example, mark every row UNKNOWN; do not create an unread example by opening or manipulating messages.
 
 ## Output
