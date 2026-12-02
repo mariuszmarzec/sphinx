@@ -115,7 +115,7 @@ class PlaywrightSlackMessageSource(
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
-) : MessageSource, SlackSnapshotReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, AutoCloseable {
+) : MessageSource, SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, AutoCloseable {
     override val supportsManualSend: Boolean
         get() = config.selectors.sendComposerRootSelector != null &&
             config.selectors.sendComposerSelector != null &&
@@ -127,6 +127,11 @@ class PlaywrightSlackMessageSource(
             config.selectors.directMessagePeerRowSelector != null &&
             config.selectors.directMessagePeerMemberSelector != null &&
             config.selectors.directMessagePeerMemberIdAttribute != null
+
+    override val supportsConversationReadState: Boolean
+        get() = config.selectors.conversationReadStateAttribute != null &&
+            config.selectors.conversationReadValue != null &&
+            config.selectors.conversationUnreadValue != null
 
     override val sourceName: String = "slack-playwright"
 
@@ -220,6 +225,54 @@ class PlaywrightSlackMessageSource(
             )
             reportScanError(error)
             throw error
+        }
+    }
+
+    /**
+     * Reads explicit conversation read states from already-rendered sidebar rows only.
+     *
+     * This passive operation does not click, scroll, open conversations, navigate,
+     * advance the watcher cursor or invoke intake. Generic badges and styling are
+     * excluded; only the configured attribute and exact configured values are used.
+     */
+    override suspend fun readConversationReadStatesNow(): List<SlackConversationReadStateSnapshot> {
+        if (!supportsConversationReadState) return emptyList()
+        return profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                val activePage = page?.takeIf {
+                    runCatching { !it.isClosed }.getOrDefault(false)
+                } ?: error("SLACK_CONVERSATION_SIDEBAR_NOT_AVAILABLE")
+
+                val selectors = config.selectors
+                val rows = activePage.locator(selectors.conversationItems)
+                require(rows.count() > 0) { "SLACK_CONVERSATION_SIDEBAR_NOT_AVAILABLE" }
+                val captured = buildList {
+                    for (index in 0 until rows.count()) {
+                        val row = rows.nth(index)
+                        if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                        val id = row.getAttribute(selectors.conversationIdAttribute)
+                            ?.takeIf(::isValidConversationId) ?: continue
+                        val kindText = row.getAttribute(selectors.conversationKindAttribute)
+                            ?.takeIf(String::isNotBlank) ?: continue
+                        val name = runCatching { row.innerText().trim() }
+                            .getOrNull()?.takeIf(String::isNotBlank)
+                        add(
+                            SlackConversationReadStateSnapshot(
+                                conversationId = id,
+                                conversationName = name,
+                                conversationKind = parseConversationKind(kindText),
+                                readState = explicitConversationReadState(row, selectors),
+                            ),
+                        )
+                    }
+                }
+                captured.groupBy { it.conversationId }.map { (_, matches) ->
+                    val states = matches.map { it.readState }.distinct()
+                    matches.first().copy(
+                        readState = if (states.size == 1) states.single() else SlackConversationReadState.UNKNOWN,
+                    )
+                }
+            }
         }
     }
 
@@ -1433,6 +1486,7 @@ class PlaywrightSlackMessageSource(
                         name = name,
                         kind = parseConversationKind(kindText),
                         hasHref = href != null,
+                        readState = explicitConversationReadState(item, selectors),
                     ),
                 )
             }
@@ -1451,7 +1505,15 @@ class PlaywrightSlackMessageSource(
             null
         }
 
-        for (target in targets.distinctBy { it.id }) {
+        val uniqueTargets = targets.groupBy { it.id }.map { (_, matches) ->
+            val states = matches.map { it.readState }.distinct()
+            matches.first().copy(
+                hasHref = matches.any { it.hasHref },
+                readState = if (states.size == 1) states.single() else SlackConversationReadState.UNKNOWN,
+            )
+        }
+
+        for (target in uniqueTargets) {
             val expectedRouteWorkspaceId = expectedWorkspaceId ?: expectedMockWorkspaceId
             emitDiagnostic(
                 traceId = traceId,
@@ -1670,6 +1732,7 @@ class PlaywrightSlackMessageSource(
                     attachments = attachments,
                     traceId = traceId,
                     sourceMode = if (config.mockFixturePath != null) "MOCK" else "LIVE",
+                    conversationReadState = target.readState,
                 )
                 collected += rootSnapshot
                 emitDiagnostic(
@@ -1866,6 +1929,7 @@ class PlaywrightSlackMessageSource(
         val name: String,
         val kind: ConversationKind,
         val hasHref: Boolean,
+        val readState: SlackConversationReadState = SlackConversationReadState.UNKNOWN,
     )
 
     private data class ConversationItemLookup(
@@ -1902,8 +1966,11 @@ class PlaywrightSlackMessageSource(
         target: SlackConversationTarget,
         expectedWorkspaceId: String,
     ): Boolean {
-        if (!mayNavigateToConversation(item, config.selectors)) return false
+        // Reading the conversation already active in the dedicated mock page is
+        // passive and must not be blocked as a navigation to an unread target.
+        // The guard remains mandatory before switching to any other conversation.
         if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return true
+        if (!mayNavigateToConversation(item, config.selectors)) return false
         return try {
             item.scrollIntoViewIfNeeded()
             item.click(Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis))
@@ -1968,8 +2035,15 @@ class PlaywrightSlackMessageSource(
             leaveUnseenMessagesUnreadPreferenceConfirmed = config.leaveUnseenMessagesUnreadPreferenceConfirmed,
         )
 
-    private fun conversationReadState(item: Locator, selectors: SlackDomSelectors): SlackConversationReadState {
-        if (hasUnreadOrBadgeMarker(item)) return SlackConversationReadState.UNREAD
+    /**
+     * User-visible conversation state must come only from the explicitly configured
+     * attribute and exact operator-supplied values. Generic badges and styling are
+     * intentionally excluded; they are used only by the separate navigation guard.
+     */
+    private fun explicitConversationReadState(
+        item: Locator,
+        selectors: SlackDomSelectors,
+    ): SlackConversationReadState {
         val attribute = selectors.conversationReadStateAttribute ?: return SlackConversationReadState.UNKNOWN
         val value = runCatching { item.getAttribute(attribute) }.getOrNull()
             ?: return SlackConversationReadState.UNKNOWN
@@ -1978,6 +2052,11 @@ class PlaywrightSlackMessageSource(
             selectors.conversationUnreadValue -> SlackConversationReadState.UNREAD
             else -> SlackConversationReadState.UNKNOWN
         }
+    }
+
+    private fun conversationReadState(item: Locator, selectors: SlackDomSelectors): SlackConversationReadState {
+        if (hasUnreadOrBadgeMarker(item)) return SlackConversationReadState.UNREAD
+        return explicitConversationReadState(item, selectors)
     }
 
     private fun hasUnreadOrBadgeMarker(item: Locator): Boolean = runCatching {

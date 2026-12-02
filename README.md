@@ -179,6 +179,10 @@ The Inbox database and JSONL log contain message bodies and discussion context i
 
 See [docs/operations-runbook.md](docs/operations-runbook.md) for setup, recovery and troubleshooting, plus docs/architecture.md, docs/roadmap.md, and SECURITY.md.
 
+## Slack MCP workflows
+
+See [Slack MCP workflows](docs/slack-mcp-workflows.md) for recent messages, conversation history, exact message-permalink lookup, passive unread conversation discovery, global Threads, and the guarded channel/user send workflow.
+
 ## Slack READ/UNREAD evidence capture
 
 To collect sanitized evidence from the real Slack global Threads view without opening entries or changing read state, run `gradle :connectors:slack:captureSlackReadStateEvidence`. Follow the terminal prompts and annotate only states you independently know; otherwise leave them `UNKNOWN`. See [the READ/UNREAD evidence capture guide](docs/slack-read-state-evidence-capture.md) for the exact steps and output location.

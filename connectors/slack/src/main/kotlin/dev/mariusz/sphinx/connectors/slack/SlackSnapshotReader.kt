@@ -6,10 +6,31 @@ package dev.mariusz.sphinx.connectors.slack
  * Implementations must serialize browser access with the background watcher and must not
  * persist/advance the watcher cursor or invoke downstream intake processors.
  */
+
+/** A workspace-scoped conversation state read passively from the visible sidebar. */
+data class SlackConversationReadStateSnapshot(
+    val conversationId: String,
+    val conversationName: String?,
+    val conversationKind: dev.mariusz.sphinx.domain.ConversationKind,
+    val readState: SlackConversationReadState,
+)
+
+/**
+ * Reads only the already-rendered conversation/sidebar rows. Implementations must not
+ * click, scroll, open unread conversations, or change provider read state.
+ */
+fun interface SlackConversationReadStateReader {
+    suspend fun readConversationReadStatesNow(): List<SlackConversationReadStateSnapshot>
+}
+
 fun interface SlackSnapshotReader {
     /** Source mode is available even when a successful scan returns no snapshots. */
     val sourceMode: String
         get() = "UNKNOWN"
+
+    /** True only when the source has a configured, explicit read-state attribute and exact values. */
+    val supportsConversationReadState: Boolean
+        get() = false
 
     suspend fun readSnapshotsNow(): List<SlackMessageSnapshot>
 

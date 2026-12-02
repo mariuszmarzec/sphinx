@@ -107,11 +107,16 @@ class SlackMessagingConnector(
         globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
         sendMessagesSupported = sendMessagesEnabled &&
             (source as? SlackUiMessageSender)?.supportsManualSend == true,
+        conversationReadStateSupported = source.supportsConversationReadState &&
+            source is SlackConversationReadStateReader,
     ),
     outboundPolicy = outboundPolicy,
     outboundAuditRecorder = outboundAuditRecorder,
     outboundDenialNotifier = outboundDenialNotifier,
 ) {
+    private val configuredWorkspaceUrl = workspaceUrl
+    private val conversationReadStateSupported = source.supportsConversationReadState &&
+        source is SlackConversationReadStateReader
     private val provider = descriptor.provider
     private val workspace = providerWorkspace(descriptor, workspaceName, workspaceUrl)
     private val operator = UserReference(workspace, UserId(currentUserId))
@@ -190,6 +195,34 @@ class SlackMessagingConnector(
         return result
     }
 
+    /**
+     * Reads read-state labels from the already-visible sidebar only. This never opens
+     * an unread channel and never advances the background watcher cursor.
+     */
+    suspend fun readConversationReadStatesNow(): ConnectorResult<List<SlackConversationReadStateSnapshot>> {
+        if (!conversationReadStateSupported) {
+            return ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.READ_UNREAD_STATE),
+            )
+        }
+        val reader = source as? SlackConversationReadStateReader
+            ?: return ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.READ_UNREAD_STATE),
+            )
+        return try {
+            ConnectorResult.Success(reader.readConversationReadStatesNow())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            ConnectorResult.Failure(
+                ConnectorError.ProviderUnavailable(
+                    detail = error::class.simpleName ?: "CONVERSATION_READ_STATE_UNAVAILABLE",
+                    retryable = true,
+                ),
+            )
+        }
+    }
+
     val providerReference: ProviderReference get() = provider
     val workspaceReference: WorkspaceReference get() = workspace
     val operatorReference: UserReference get() = operator
@@ -216,7 +249,7 @@ class SlackMessagingConnector(
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
         val operation = "sphinx_recent_messages"
-        if (query.unreadOnly) {
+        if (query.unreadOnly && !conversationReadStateSupported) {
             diagnosticRead(traceId, operation, "UNSUPPORTED", reasonCode = "READ_UNREAD_STATE_UNSUPPORTED", durationMillis = elapsedMillis(startedAt))
             return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_UNREAD_STATE))
         }
@@ -242,12 +275,16 @@ class SlackMessagingConnector(
             return unavailableReadResult()
         }
         val relevant = loaded.snapshots.mapNotNull { snapshot ->
-            val reason = intakePolicy.classifyForPersonalRead(snapshot) ?: return@mapNotNull null
+            if (query.unreadOnly && snapshot.conversationReadState != SlackConversationReadState.UNREAD) {
+                return@mapNotNull null
+            }
+            val relevance = intakePolicy.classifyForPersonalRead(snapshot)
+            if (!query.unreadOnly && relevance == null) return@mapNotNull null
             if (query.since != null && snapshot.sentAt.isBefore(query.since)) return@mapNotNull null
             val conversationIdFilter = query.conversationIdFilter
             if (conversationIdFilter != null && snapshot.conversationId != conversationIdFilter.value) return@mapNotNull null
             if (query.conversationKindFilter != null && snapshot.conversationKind != query.conversationKindFilter) return@mapNotNull null
-            toNormalizedMessage(snapshot, reason.name)
+            toNormalizedMessage(snapshot, relevance?.name)
         }.distinctBy { it.reference }
         val result = page(
             messages = relevant,
@@ -318,6 +355,50 @@ class SlackMessagingConnector(
             durationMillis = elapsedMillis(startedAt),
         )
         return result
+    }
+
+    /**
+     * Reads exactly one message identified by a workspace-scoped Slack archive permalink.
+     * The URL is validated before any refresh. Shared app.slack.com links are rejected
+     * because the archive path contains no workspace ID and cannot prove workspace scope.
+     */
+    suspend fun readMessageByPermalink(
+        permalink: String,
+        refresh: Boolean = true,
+    ): ConnectorResult<NormalizedMessage> {
+        val parsed = SlackPermalinkResolver.parseWorkspaceMessageUrl(
+            configuredWorkspaceUrl = configuredWorkspaceUrl,
+            rawUrl = permalink,
+        ) ?: return invalidQuery("INVALID_OR_UNSUPPORTED_PERMALINK")
+
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val loaded = loadSnapshots(refresh, traceId)
+            ?: return unavailableReadResult()
+        val matches = loaded.snapshots.filter {
+            it.conversationId == parsed.conversationId && it.messageTs == parsed.messageTimestamp
+        }
+        val snapshot = when (matches.size) {
+            0 -> return invalidQuery("MESSAGE_NOT_FOUND")
+            1 -> matches.single()
+            else -> return invalidQuery("PERMALINK_MATCH_AMBIGUOUS")
+        }.copy(permalink = parsed.canonicalUrl)
+        val message = toNormalizedMessage(
+            snapshot = snapshot,
+            relevance = intakePolicy.classifyForPersonalRead(snapshot)?.name,
+            includeThreadContext = true,
+        )
+        diagnosticRead(
+            traceId = traceId,
+            operation = "sphinx_message_by_permalink",
+            outcome = "SUCCEEDED",
+            sourceMode = loaded.sourceMode,
+            sourceTraceId = loaded.sourceTraceId,
+            conversationCount = 1,
+            messageCount = 1,
+            durationMillis = elapsedMillis(startedAt),
+        )
+        return ConnectorResult.Success(message)
     }
 
     override suspend fun resolve(query: DestinationQuery): ConnectorResult<DestinationResolution> {
@@ -884,6 +965,11 @@ class SlackMessagingConnector(
             operatorRelevance = relevance,
             threadContext = threadContext,
             mutationStateAvailable = null,
+            conversationReadState = when (snapshot.conversationReadState) {
+                SlackConversationReadState.READ -> MessageReadState.READ
+                SlackConversationReadState.UNREAD -> MessageReadState.UNREAD
+                SlackConversationReadState.UNKNOWN -> MessageReadState.UNKNOWN
+            },
         )
     }
 
@@ -1026,6 +1112,7 @@ class SlackMessagingConnector(
             globalThreadsViewSupported: Boolean,
             globalThreadsNavigationSupported: Boolean,
             sendMessagesSupported: Boolean,
+            conversationReadStateSupported: Boolean,
         ): ConnectorDescriptor {
             val provider = ProviderReference(ProviderId("slack"), "Slack")
             val capabilities = buildSet {
@@ -1037,6 +1124,7 @@ class SlackMessagingConnector(
                 if (globalThreadsViewSupported) add(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)
                 if (globalThreadsNavigationSupported) add(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)
                 if (sendMessagesSupported) add(ConnectorCapability.SEND_MESSAGES)
+                if (conversationReadStateSupported) add(ConnectorCapability.READ_UNREAD_STATE)
             }
             return ConnectorDescriptor(provider, ConnectorCapabilities(capabilities))
         }

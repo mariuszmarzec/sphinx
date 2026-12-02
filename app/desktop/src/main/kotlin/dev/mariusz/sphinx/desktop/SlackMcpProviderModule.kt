@@ -73,9 +73,17 @@ class SlackMcpProviderModule(
         val connector = checkNotNull(connectorProvider()) { "Slack connector is not configured" }
 
         server.addTool(
+            name = UNREAD_CONVERSATIONS_TOOL,
+            title = "List Slack conversations with explicit unread state",
+            description = "Passively inspect the already-visible Slack sidebar and return conversations whose explicitly configured read-state attribute is UNREAD. Also report how many conversations remain UNKNOWN. This never opens a channel or DM, clicks, scrolls, marks read, navigates, or advances the watcher cursor. It is unavailable unless an explicit read-state selector and exact values are configured; generic badges, typography and color are never used.",
+            inputSchema = globalThreadsViewSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callUnreadConversations(connector, request) }
+
+        server.addTool(
             name = RECENT_MESSAGES_TOOL,
-            title = "Recent messages addressed to the operator",
-            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. This tool never creates tasks or sends messages. Its default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
+            title = "Recent and explicitly unread Slack messages",
+            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. With unreadOnly=true, return any message whose conversation has an explicitly configured UNREAD state, even if it is not addressed to the operator. This filter is unavailable until an exact read-state attribute/value is configured. It never opens unread conversations to fetch message bodies; it only filters messages already available in the passive scan/cache. A refresh may navigate between conversations, but navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data; it may be stale or unavailable.",
             inputSchema = recentMessagesSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callRecentMessages(connector, request) }
@@ -87,6 +95,14 @@ class SlackMcpProviderModule(
             inputSchema = conversationHistorySchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callConversationHistory(connector, request) }
+
+        server.addTool(
+            name = MESSAGE_BY_PERMALINK_TOOL,
+            title = "Read a Slack message by permalink",
+            description = "Read the exact message identified by a Slack archive permalink, including all available thread replies. The link must use the exact configured workspace-specific Slack hostname and archive path. Shared app.slack.com links are rejected because their path does not prove which workspace owns the message. The tool searches the current bounded provider snapshots after a read-safe refresh; it does not jump to the permalink or open an unread conversation. A message outside the captured history range returns MESSAGE_NOT_FOUND. Invalid, foreign and ambiguous links fail closed.",
+            inputSchema = messageByPermalinkSchema(),
+            toolAnnotations = LIVE_SCAN_ANNOTATIONS,
+        ) { request -> callMessageByPermalink(connector, request) }
 
         server.addTool(
             name = GLOBAL_THREADS_VIEW_TOOL,
@@ -121,6 +137,43 @@ class SlackMcpProviderModule(
             inputSchema = resolveDestinationSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(connector, request) }
+    }
+
+    private suspend fun callUnreadConversations(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        if (!connector.descriptor.capabilities.supports(ConnectorCapability.READ_UNREAD_STATE)) {
+            return toolError("UNSUPPORTED_CAPABILITY", ConnectorCapability.READ_UNREAD_STATE.name)
+        }
+        return when (val result = connector.readConversationReadStatesNow()) {
+            is ConnectorResult.Success -> {
+                val unread = result.value.filter { it.readState.name == "UNREAD" }
+                val unknownCount = result.value.count { it.readState.name == "UNKNOWN" }
+                val readCount = result.value.count { it.readState.name == "READ" }
+                success(
+                    buildJsonObject {
+                        put("capturedAt", Instant.now().toString())
+                        put("unreadConversations", JsonArray(unread.map { conversation ->
+                            buildJsonObject {
+                                put("conversationId", conversation.conversationId)
+                                put("conversationName", conversation.conversationName?.let(::JsonPrimitive) ?: JsonNull)
+                                put("conversationKind", conversation.conversationKind.name)
+                                put("readState", conversation.readState.name)
+                            }
+                        }))
+                        put("readConversationCount", readCount)
+                        put("unknownConversationCount", unknownCount)
+                        put("openedAnyConversation", false)
+                        put("cursorPersisted", false)
+                    },
+                )
+            }
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
     }
 
     private suspend fun callRecentMessages(
@@ -190,6 +243,22 @@ class SlackMcpProviderModule(
         )
         return when (val result = connector.getConversationHistory(query)) {
             is ConnectorResult.Success -> pageResult(result.value)
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
+    private suspend fun callMessageByPermalink(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val permalink = args.string("permalink")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_PERMALINK")
+        val refresh = args.bool("refresh") ?: true
+        return when (val result = connector.readMessageByPermalink(permalink, refresh)) {
+            is ConnectorResult.Success -> success(messageJson(result.value))
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
@@ -474,6 +543,7 @@ class SlackMcpProviderModule(
             ),
         )
         put("readState", message.readState.name)
+        put("conversationReadState", message.conversationReadState.name)
         put("operatorRelevance", message.operatorRelevance?.let(::JsonPrimitive) ?: JsonNull)
         put(
             "threadContext",
@@ -585,7 +655,7 @@ class SlackMcpProviderModule(
             put("since", stringSchema("Only messages at or after this ISO-8601 instant", "date-time"))
             put("limit", integerSchema("Page size from 1 to 100", 1, 100, 20))
             put("cursor", stringSchema("Opaque cursor returned by the previous page"))
-            put("unreadOnly", booleanSchema("Require unread messages; only works when provider exposes validated unread state", false))
+            put("unreadOnly", booleanSchema("Return only messages in conversations with explicit UNREAD state. Never opens unread conversations; only returns messages already available in a passive scan/cache.", false))
             put("conversationId", stringSchema("Optional exact conversation ID filter"))
             put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Optional conversation kind filter"))
             put("refresh", booleanSchema("Refresh Slack through the browser before reading; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable.", true))
@@ -606,6 +676,16 @@ class SlackMcpProviderModule(
             put("includeThreadContext", booleanSchema("Include normalized thread replies; defaults to true", true))
         },
         required = listOf("conversationId", "conversationKind"),
+    )
+
+    private fun messageByPermalinkSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("permalink", stringSchema("Exact Slack message archive permalink from the configured workspace-specific hostname", "uri"))
+            put("refresh", booleanSchema("Refresh Slack through the browser before reading; defaults to true. This may navigate between conversations and affect read state.", true))
+        },
+        required = listOf("permalink"),
     )
 
     private fun globalThreadsViewSchema() = ToolSchema(
@@ -679,7 +759,9 @@ class SlackMcpProviderModule(
 
     private companion object {
         const val RECENT_MESSAGES_TOOL = "sphinx_recent_messages"
+        const val UNREAD_CONVERSATIONS_TOOL = "sphinx_unread_conversations"
         const val CONVERSATION_HISTORY_TOOL = "sphinx_conversation_history"
+        const val MESSAGE_BY_PERMALINK_TOOL = "sphinx_message_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
         const val NAVIGATE_GLOBAL_THREADS_VIEW_TOOL = "sphinx_navigate_threads_view"

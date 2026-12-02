@@ -49,6 +49,84 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `configured data unread attribute reports unread conversation and filters unread messages`() = runBlocking {
+        val original = Files.readString(
+            Path.of(requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI()),
+        )
+        val unreadChannel = original.replace(
+            """data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
+       href="/client/T-MOCK/C-MOCK-CHANNEL" aria-current="page" data-unread="false"""",
+            """data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
+       href="/client/T-MOCK/C-MOCK-CHANNEL" aria-current="page" data-unread="true"""",
+        ).replace(
+            """data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"
+       href="/client/T-MOCK/G-MOCK-GROUP" data-unread="false"""",
+            """data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"
+       href="/client/T-MOCK/G-MOCK-GROUP"""",
+        )
+        assertTrue(unreadChannel != original, "The fixture must exercise the configured mock data-unread selector")
+        val fixture = Files.createTempFile("sphinx-slack-explicit-unread", ".html")
+        Files.writeString(fixture, unreadChannel)
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-explicit-unread-test")
+        val config = fixtureConfig(fixture, 60_000L, temporaryDirectory)
+        val source = PlaywrightSlackMessageSource(config)
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Mock",
+            workspaceUrl = "https://mock.invalid/client/T-MOCK",
+            currentUserId = "U-MARIUSZ",
+            threadContextSupported = true,
+        )
+
+        val unreadMessages: dev.mariusz.sphinx.domain.MessagePage
+        val readStates: List<SlackConversationReadStateSnapshot>
+        try {
+            val result = connector.getRecentMessages(
+                dev.mariusz.sphinx.domain.RecentMessagesQuery(
+                    workspace = connector.workspaceReference,
+                    operatorUser = connector.operatorReference,
+                    page = dev.mariusz.sphinx.domain.MessagePageRequest(limit = 20),
+                    unreadOnly = true,
+                    refresh = true,
+                ),
+            )
+            unreadMessages = (result as dev.mariusz.sphinx.domain.ConnectorResult.Success<dev.mariusz.sphinx.domain.MessagePage>).value
+            readStates = (connector.readConversationReadStatesNow() as
+                dev.mariusz.sphinx.domain.ConnectorResult.Success<List<SlackConversationReadStateSnapshot>>).value
+        } finally {
+            source.close()
+            Files.deleteIfExists(fixture)
+        }
+
+        assertTrue(connector.descriptor.capabilities.supports(dev.mariusz.sphinx.domain.ConnectorCapability.READ_UNREAD_STATE))
+        // One unread root plus both captured thread replies are separate messages.
+        assertEquals(3, unreadMessages.messages.size)
+        assertEquals(
+            setOf("C-MOCK-CHANNEL"),
+            unreadMessages.messages.map { it.reference.conversation.id.value }.toSet(),
+        )
+        assertEquals(
+            setOf(
+                "1794852000.000100",
+                "1794852050.000100",
+                "1794852100.000100",
+            ),
+            unreadMessages.messages.map { it.reference.id.value }.toSet(),
+        )
+        assertTrue(
+            unreadMessages.messages.all {
+                it.conversationReadState == dev.mariusz.sphinx.domain.MessageReadState.UNREAD
+            },
+        )
+
+        val stateById = readStates.associateBy { it.conversationId }
+        assertEquals(SlackConversationReadState.UNREAD, stateById.getValue("C-MOCK-CHANNEL").readState)
+        assertEquals(SlackConversationReadState.READ, stateById.getValue("D-MOCK-DM").readState)
+        assertEquals(SlackConversationReadState.UNKNOWN, stateById.getValue("G-MOCK-GROUP").readState)
+        assertFalse(Files.exists(config.cursorFile), "The passive read must never advance the watcher cursor")
+    }
+
+    @Test
     fun `source reports scan lifecycle and cursor persistence`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
@@ -571,14 +649,35 @@ class PlaywrightSlackDomFixtureTest {
             diagnostics = SlackDiagnosticLogger { events += it },
         )
 
-        val snapshots = try {
-            source.readSnapshotsNow()
+        val (snapshots, conversationStates) = try {
+            val messages = source.readSnapshotsNow()
+            messages to source.readConversationReadStatesNow()
         } finally {
             source.close()
         }
 
+        assertTrue(source.supportsConversationReadState)
         assertEquals(2, snapshots.size)
         assertEquals(setOf("CMOCK123", "DMOCK123"), snapshots.map { it.conversationId }.toSet())
+        assertEquals(
+            SlackConversationReadState.READ,
+            snapshots.single { it.conversationId == "CMOCK123" }.conversationReadState,
+        )
+        assertEquals(
+            SlackConversationReadState.READ,
+            snapshots.single { it.conversationId == "DMOCK123" }.conversationReadState,
+        )
+        val statesByConversation = conversationStates.associateBy { it.conversationId }
+        assertEquals(SlackConversationReadState.UNREAD, statesByConversation.getValue("GUNREAD1").readState)
+        assertEquals(SlackConversationReadState.UNKNOWN, statesByConversation.getValue("DUNREAD2").readState)
+        assertEquals(SlackConversationReadState.UNKNOWN, statesByConversation.getValue("DUNREAD3").readState)
+        assertEquals(SlackConversationReadState.UNKNOWN, statesByConversation.getValue("DUNKNOWN4").readState)
+        assertEquals(
+            setOf("GUNREAD1"),
+            conversationStates.filter { it.readState == SlackConversationReadState.UNREAD }
+                .map { it.conversationId }.toSet(),
+            "Generic unread-looking decorations are not user-facing unread evidence",
+        )
         assertEquals("Channel message", snapshots.single { it.conversationId == "CMOCK123" }.text)
         assertEquals("Direct message", snapshots.single { it.conversationId == "DMOCK123" }.text)
         assertFalse(
@@ -618,6 +717,52 @@ class PlaywrightSlackDomFixtureTest {
             "Wrong same-workspace route must be observable without recording its URL",
         )
         assertFalse(Files.exists(config.cursorFile), "Read-only navigation must not advance the watcher cursor")
+    }
+
+    @Test
+    fun `conflicting duplicate sidebar read states remain unknown`() = runBlocking {
+        val originalFixture = Files.readString(
+            Path.of(requireNotNull(javaClass.getResource("/slack/mock-real-sidebar.html")).toURI()),
+        )
+        val duplicateRow = """
+            <div role="treeitem" data-qa="virtual-list-item" id="CMOCK123-DUP" data-item-key="CMOCK123-DUP">
+              <div data-qa="channel-sidebar-channel"
+                   data-qa-channel-sidebar-channel-id="CMOCK123"
+                   data-qa-channel-sidebar-channel-type="channel"
+                   data-sphinx-read-state="unread"
+                   data-route="#/client/TMOCK123/CMOCK123">conflicting duplicate</div>
+            </div>
+        """.trimIndent()
+        val fixture = Files.createTempFile("sphinx-slack-conflicting-read-state", ".html")
+        Files.writeString(fixture, originalFixture.replace("</nav>", "$duplicateRow\n</nav>"))
+
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-conflicting-read-state-test")
+        val selectors = fixtureSelectors().copy(
+            conversationItems = "[data-qa='channel-sidebar-channel']",
+            conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
+            conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+            conversationReadStateAttribute = "data-sphinx-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
+        )
+        val config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+            workspaceUrl = "https://mock.invalid/client/TMOCK123",
+            selectors = selectors,
+        )
+        val source = PlaywrightSlackMessageSource(config)
+        val states = try {
+            source.readSnapshotsNow()
+            source.readConversationReadStatesNow()
+        } finally {
+            source.close()
+            Files.deleteIfExists(fixture)
+        }
+
+        assertEquals(
+            SlackConversationReadState.UNKNOWN,
+            states.single { it.conversationId == "CMOCK123" }.readState,
+        )
+        assertFalse(Files.exists(config.cursorFile), "The read-state inspection must not advance the watcher cursor")
     }
 
     @Test
