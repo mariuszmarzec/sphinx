@@ -10,9 +10,10 @@ internal data class ParsedSlackMessagePermalink(
 
 /**
  * Resolves a captured Slack archive link only when it identifies the exact
- * conversation and message currently being read. Slack DOM evidence contains
- * relative /archives/... paths, so they must be resolved against the live page
- * before the provider-neutral connector can expose an HTTPS permalink.
+ * conversation and message currently being read. Slack DOM evidence may contain
+ * relative /archives/... paths or absolute app.slack.com archive URLs. Both forms
+ * are resolved against the validated live workspace page before a canonical HTTPS
+ * permalink is exposed by the provider-neutral connector.
  */
 internal object SlackPermalinkResolver {
     private val archivePath = Regex("^/archives/([CDG][A-Z0-9]{4,30})/(p[0-9]{10,20})$")
