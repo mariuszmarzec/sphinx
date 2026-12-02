@@ -153,6 +153,43 @@ class SlackReadStateEvidenceCaptureTest {
     }
 
     @Test
+    fun `capture waits for the Threads list to finish rendering after operator confirmation`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <script>
+                          setTimeout(() => {
+                            const list = document.createElement('div');
+                            list.setAttribute('role', 'list');
+                            list.innerHTML =
+                              '<div role="listitem" data-qa="virtual-list-item" style="min-height:40px">' +
+                              '<a href="https://app.slack.com/archives/C1234567/p1794935736924989">' +
+                              '<span data-channel-id="C1234567">Thread title</span></a></div>';
+                            document.body.appendChild(list);
+                          }, 200);
+                        </script>
+                    """.trimIndent(),
+                )
+
+                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(
+                    page = page,
+                    workspacePageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                    waitTimeoutMillis = 2_000,
+                )
+
+                assertEquals(1, capture.candidateListCount)
+                assertEquals(1, capture.rows.size)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `capture fails closed when the global Threads marker is missing or ambiguous`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
