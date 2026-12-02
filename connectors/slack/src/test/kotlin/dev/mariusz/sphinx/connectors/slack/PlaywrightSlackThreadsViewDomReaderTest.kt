@@ -126,6 +126,63 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `reader accepts configured workspace vanity links from canonical app Slack page`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <div role="list">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="https://sphinx-lab.slack.com/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#channel-one</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794936841.942579"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Visible reply</div>
+                              <a data-ts="1794936841.942579"
+                                 href="https://sphinx-lab.slack.com/archives/C1234567/p1794936841942579">time</a>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C1234567"
+                                   data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val snapshot = assertNotNull(
+                    SlackThreadsViewDomReader.capture(
+                        page = page,
+                        currentPageUrl = "https://app.slack.com/client/T1234567",
+                        selectors = SlackThreadsDomSelectors(),
+                        configuredWorkspaceUrl = "https://sphinx-lab.slack.com",
+                    ),
+                )
+                val entry = snapshot.entries.single()
+                assertEquals(
+                    "https://sphinx-lab.slack.com/archives/C1234567/p1794935736924989",
+                    entry.rootMessagePermalink,
+                )
+                assertEquals(
+                    "https://sphinx-lab.slack.com/archives/C1234567/p1794936841942579",
+                    entry.latestReply?.permalink,
+                )
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `explicit unread divider marks its thread unread and confirms sibling thread read`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
