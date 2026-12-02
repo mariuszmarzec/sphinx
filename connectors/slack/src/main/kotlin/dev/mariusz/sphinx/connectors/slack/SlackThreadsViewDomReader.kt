@@ -79,6 +79,7 @@ internal object SlackThreadsViewDomReader {
         page: Page,
         currentPageUrl: String,
         selectors: SlackThreadsDomSelectors,
+        configuredWorkspaceUrl: String? = null,
     ): SlackThreadsViewSnapshot? {
         selectors.validate()
 
@@ -97,7 +98,7 @@ internal object SlackThreadsViewDomReader {
                 if (rows.count() == 0) continue
                 var hasRootHeading = false
                 for (rowIndex in 0 until rows.count()) {
-                    if (readRootIdentity(rows.nth(rowIndex), currentPageUrl, selectors) != null) {
+                    if (readRootIdentity(rows.nth(rowIndex), currentPageUrl, configuredWorkspaceUrl, selectors) != null) {
                         hasRootHeading = true
                         break
                     }
@@ -143,7 +144,7 @@ internal object SlackThreadsViewDomReader {
 
         for (index in 0 until rows.count()) {
             val row = rows.nth(index)
-            val root = readRootIdentity(row, currentPageUrl, selectors)
+            val root = readRootIdentity(row, currentPageUrl, configuredWorkspaceUrl, selectors)
             if (root != null) {
                 flush()
                 current = ThreadGroup(
@@ -155,6 +156,7 @@ internal object SlackThreadsViewDomReader {
                         rawHref = root.rawHref,
                         expectedConversationId = root.conversationId,
                         expectedMessageTimestamp = root.rootMessageTs,
+                        configuredWorkspaceUrl = configuredWorkspaceUrl,
                     ),
                     unreadMarkerDetected = index in unreadMarkerScan.rowIndexes,
                 )
@@ -183,6 +185,7 @@ internal object SlackThreadsViewDomReader {
                     messages.nth(messageIndex),
                     group.conversationId,
                     currentPageUrl,
+                    configuredWorkspaceUrl,
                     selectors,
                 ) ?: continue
                 group.messages += message
@@ -274,6 +277,7 @@ internal object SlackThreadsViewDomReader {
     private fun readRootIdentity(
         row: Locator,
         currentPageUrl: String,
+        configuredWorkspaceUrl: String?,
         selectors: SlackThreadsDomSelectors,
     ): RootIdentity? = runCatching {
         if (row.locator(selectors.messageContainer).count() > 0 ||
@@ -292,8 +296,11 @@ internal object SlackThreadsViewDomReader {
         }.getOrNull()
         for (index in 0 until links.count()) {
             val href = links.nth(index).getAttribute("href") ?: continue
-            val parsed = SlackPermalinkResolver.parseCapturedArchiveLink(currentPageUrl, href)
-                ?: continue
+            val parsed = SlackPermalinkResolver.parseCapturedArchiveLink(
+                currentPageUrl = currentPageUrl,
+                rawHref = href,
+                configuredWorkspaceUrl = configuredWorkspaceUrl,
+            ) ?: continue
             if (parsed.conversationId != channelId) continue
             if (parsed.messageTimestamp.toBigDecimalOrNull() == null) continue
             return RootIdentity(channelId, conversationName, parsed.messageTimestamp, href)
@@ -305,6 +312,7 @@ internal object SlackThreadsViewDomReader {
         message: Locator,
         expectedConversationId: String,
         currentPageUrl: String,
+        configuredWorkspaceUrl: String?,
         selectors: SlackThreadsDomSelectors,
     ): SlackThreadMessageSnapshot? = runCatching {
         val messageId = message.getAttribute(selectors.messageIdAttribute)
@@ -358,6 +366,7 @@ internal object SlackThreadsViewDomReader {
                 rawHref = rawPermalink,
                 expectedConversationId = expectedConversationId,
                 expectedMessageTimestamp = messageId,
+                configuredWorkspaceUrl = configuredWorkspaceUrl,
             ),
             mentionedUserIds = buildSet {
                 val mentions = message.locator(selectors.mentionTargetSelector)
