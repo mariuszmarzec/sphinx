@@ -322,9 +322,30 @@ object SlackReadStateEvidenceCapture {
           };
           const marker = [...document.querySelectorAll('[role="group"][aria-label="Threads"]')]
             .filter(visible);
+          const listItemSelector = '[role="listitem"][data-qa="virtual-list-item"]';
+          const replyComposerSelector =
+            '[data-qa="reply_container"] [data-qa="message_input"][data-thread-ts]';
+          const hasThreadsRootHeading = row => {
+            // A Threads root is a dedicated heading row: its archive permalink and
+            // data-channel-id identify the same conversation. Ordinary channel
+            // message rows and per-message thread-pane rows are never headings.
+            if (row.querySelector('[data-qa="message_container"]') ||
+                row.querySelector(replyComposerSelector)) return false;
+            const channelIds = [...row.querySelectorAll('[data-channel-id]')]
+              .map(node => node.getAttribute('data-channel-id'))
+              .filter(Boolean);
+            const archiveLinks = [...row.querySelectorAll('a[href]')];
+            return archiveLinks.some(link => {
+              const href = link.getAttribute('href') || '';
+              // Match the exact relative permalink shape used by
+              // SlackThreadsViewDomReader; reject absolute, queried or fragment URLs.
+              const match = /^\/archives\/([CDG][A-Z0-9]{4,30})\/p([0-9]{11,20})$/.exec(href);
+              return match !== null && channelIds.includes(match[1]);
+            });
+          };
           const lists = [...document.querySelectorAll('[role="list"]')].filter(list =>
-            visible(list) && [...list.querySelectorAll('[role="listitem"][data-qa="virtual-list-item"]')]
-              .some(row => visible(row) && row.querySelector('a[href*="/archives/"]'))
+            visible(list) && [...list.querySelectorAll(listItemSelector)]
+              .some(row => visible(row) && hasThreadsRootHeading(row))
           );
           const hash = value => {
             let result = 2166136261;
