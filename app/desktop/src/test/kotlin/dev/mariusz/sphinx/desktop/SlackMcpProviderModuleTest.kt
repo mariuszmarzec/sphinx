@@ -2,6 +2,9 @@ package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.connectors.slack.SlackAttachmentSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackMessageSnapshot
+import dev.mariusz.sphinx.connectors.slack.SlackConversationReadState
+import dev.mariusz.sphinx.connectors.slack.SlackConversationReadStateReader
+import dev.mariusz.sphinx.connectors.slack.SlackConversationReadStateSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.connectors.slack.SlackSnapshotReader
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewReader
@@ -129,6 +132,7 @@ class SlackMcpProviderModuleTest {
                     setOf(
                         "sphinx_providers_health",
                         "sphinx_recent_messages",
+                        "sphinx_unread_conversations",
                         "sphinx_conversation_history",
                         "sphinx_message_by_permalink",
                         "sphinx_resolve_destination",
@@ -149,6 +153,11 @@ class SlackMcpProviderModuleTest {
                     assertEquals(true, tool.annotations?.destructiveHint, tool.name)
                     assertEquals(false, tool.annotations?.idempotentHint, tool.name)
                 }
+                val unreadConversationsTool = tools.single { it.name == "sphinx_unread_conversations" }
+                assertEquals(true, unreadConversationsTool.annotations?.readOnlyHint)
+                assertEquals(false, unreadConversationsTool.annotations?.destructiveHint)
+                assertEquals(true, unreadConversationsTool.annotations?.idempotentHint)
+
                 val passiveThreadsTool = tools.single { it.name == "sphinx_threads_view" }
                 assertEquals(true, passiveThreadsTool.annotations?.readOnlyHint)
                 assertEquals(false, passiveThreadsTool.annotations?.destructiveHint)
@@ -333,6 +342,16 @@ class SlackMcpProviderModuleTest {
                 assertEquals("UNREAD", threadEntry.getValue("unreadState").jsonPrimitive.content)
                 assertEquals("latest reply", threadEntry.getValue("latestReply").jsonObject.getValue("text").jsonPrimitive.content)
 
+                val unreadConversations = client.callTool(
+                    name = "sphinx_unread_conversations",
+                    arguments = mapOf("workspaceId" to "T-TEST"),
+                )
+                assertTrue(unreadConversations.isError == true)
+                val unreadConversationsJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(unreadConversations.content.single()).text,
+                ).jsonObject
+                assertEquals("UNSUPPORTED_CAPABILITY", unreadConversationsJson.getValue("error").jsonPrimitive.content)
+
                 val unread = client.callTool(
                     name = "sphinx_recent_messages",
                     arguments = mapOf("workspaceId" to "T-TEST", "unreadOnly" to true),
@@ -340,6 +359,104 @@ class SlackMcpProviderModuleTest {
                 assertTrue(unread.isError == true)
                 val unreadJson = Json.parseToJsonElement(assertIs<TextContent>(unread.content.single()).text).jsonObject
                 assertEquals("UNSUPPORTED_CAPABILITY", unreadJson.getValue("error").jsonPrimitive.content)
+            } finally {
+                (client.transport as StreamableHttpClientTransport).terminateSession()
+                client.close()
+            }
+        } finally {
+            httpClient.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `reports explicit unread conversations and filters unread messages through MCP`() = runBlocking {
+        val unreadMessageId = "1794935736.924989"
+        val reader = FakeReader(
+            snapshots = listOf(
+                message(
+                    id = unreadMessageId,
+                    conversation = "C-TEST",
+                ).copy(conversationReadState = SlackConversationReadState.UNREAD),
+            ),
+            conversationStates = listOf(
+                SlackConversationReadStateSnapshot(
+                    conversationId = "C-TEST",
+                    conversationName = "#general",
+                    conversationKind = ConversationKind.PUBLIC_CHANNEL,
+                    readState = SlackConversationReadState.UNREAD,
+                ),
+                SlackConversationReadStateSnapshot(
+                    conversationId = "D-UNKNOWN",
+                    conversationName = "Alex",
+                    conversationKind = ConversationKind.DIRECT_MESSAGE,
+                    readState = SlackConversationReadState.UNKNOWN,
+                ),
+            ),
+            explicitReadStateSupported = true,
+        )
+        val connector = SlackMessagingConnector(
+            source = reader,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+        )
+        val module = SlackMcpProviderModule(connectorProvider = { connector })
+        val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+        val bearer = "sphinx-mcp-unread-" + "x".repeat(40)
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0),
+            tokenProvider = { bearer },
+            providerLifecycle = registry,
+            serverFactory = registry::create,
+        )
+        val httpClient = HttpClient(CIO)
+
+        try {
+            val diagnostics = host.start()
+            assertEquals("READY", diagnostics.providers.single().state.name)
+            val client = httpClient.mcpStreamableHttp(
+                url = requireNotNull(diagnostics.endpointUrl),
+                requestBuilder = { header("Authorization", "Bearer $bearer") },
+            )
+            try {
+                val tools = client.listTools().tools
+                assertTrue(tools.any { it.name == "sphinx_unread_conversations" })
+                assertTrue(tools.any { it.name == "sphinx_message_by_permalink" })
+
+                val unreadConversations = client.callTool(
+                    name = "sphinx_unread_conversations",
+                    arguments = mapOf("workspaceId" to "T-TEST"),
+                )
+                assertFalse(unreadConversations.isError == true)
+                val unreadJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(unreadConversations.content.single()).text,
+                ).jsonObject
+                val unreadRows = unreadJson.getValue("unreadConversations").jsonArray
+                assertEquals(1, unreadRows.size)
+                assertEquals("C-TEST", unreadRows.single().jsonObject.getValue("conversationId").jsonPrimitive.content)
+                assertEquals("UNREAD", unreadRows.single().jsonObject.getValue("readState").jsonPrimitive.content)
+                assertEquals(1, unreadJson.getValue("unknownConversationCount").jsonPrimitive.content.toInt())
+                assertEquals(false, unreadJson.getValue("openedAnyConversation").jsonPrimitive.content.toBoolean())
+                assertEquals(false, unreadJson.getValue("cursorPersisted").jsonPrimitive.content.toBoolean())
+
+                val unreadMessages = client.callTool(
+                    name = "sphinx_recent_messages",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "unreadOnly" to true,
+                        "refresh" to false,
+                    ),
+                )
+                assertFalse(unreadMessages.isError == true)
+                val unreadMessagesJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(unreadMessages.content.single()).text,
+                ).jsonObject
+                val rows = unreadMessagesJson.getValue("messages").jsonArray
+                assertEquals(1, rows.size)
+                val row = rows.single().jsonObject
+                assertEquals(unreadMessageId, row.getValue("messageId").jsonPrimitive.content)
+                assertEquals("UNREAD", row.getValue("conversationReadState").jsonPrimitive.content)
             } finally {
                 (client.transport as StreamableHttpClientTransport).terminateSession()
                 client.close()
@@ -366,8 +483,15 @@ class SlackMcpProviderModuleTest {
         private val navigationStatus: () -> SlackThreadsNavigationStatus = {
             SlackThreadsNavigationStatus.ALREADY_OPEN
         },
-    ) : SlackSnapshotReader, SlackThreadsViewReader, SlackThreadsNavigationReader {
+        private val conversationStates: List<SlackConversationReadStateSnapshot> = emptyList(),
+        private val explicitReadStateSupported: Boolean = false,
+    ) : SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader {
+        override val supportsConversationReadState: Boolean
+            get() = explicitReadStateSupported
+
         override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = snapshots
+        override suspend fun readConversationReadStatesNow(): List<SlackConversationReadStateSnapshot> =
+            conversationStates
         override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? = threadsView
         override suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult =
             SlackThreadsNavigationResult(navigationStatus())
