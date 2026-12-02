@@ -97,7 +97,13 @@ object SlackReadStateEvidenceCapture {
                     "The page left the expected Slack workspace."
                 }
 
-                val captured = captureVisibleThreads(page)
+                println("Waiting up to 15 seconds for the visible Threads list to finish rendering.")
+                val captured = captureVisibleThreads(
+                    page = page,
+                    workspacePageUrl = page.url(),
+                    configuredWorkspaceUrl = options.workspaceUrl,
+                    waitTimeoutMillis = 15_000,
+                )
                 val markerCount = captured.threadsMarkerCount
                 val listCount = captured.candidateListCount
                 val rows = captured.rows
@@ -141,6 +147,7 @@ object SlackReadStateEvidenceCapture {
                     put("threadsMarkerCount", JsonPrimitive(markerCount))
                     put("candidateListCount", JsonPrimitive(listCount))
                     put("rows", annotatedRows)
+                    put("domDiagnostics", captured.diagnostics)
                     put("interpretationWarning", JsonPrimitive(
                         "Operator labels are independent annotations, not DOM-derived truth. " +
                             "UNKNOWN must remain unknown. Styling and generic badges are not proof."
@@ -164,28 +171,69 @@ object SlackReadStateEvidenceCapture {
      * Threads list. Kept separate from the interactive runner so the browser capture
      * contract can be exercised against deterministic offline DOM fixtures.
      */
-    internal fun captureVisibleThreads(page: Page): VisibleThreadsCapture {
-        val raw = page.evaluate(CAPTURE_SCRIPT) as? String
-            ?: error("Slack DOM capture did not return JSON.")
-        val captured = json.parseToJsonElement(raw).jsonObject
-        val markerCount = captured["threadsMarkerCount"]?.toString()?.toIntOrNull() ?: 0
-        val listCount = captured["candidateListCount"]?.toString()?.toIntOrNull() ?: 0
-        val rows = captured["rows"] as? kotlinx.serialization.json.JsonArray
-            ?: error("Capture did not return a row array.")
+    internal fun captureVisibleThreads(
+        page: Page,
+        workspacePageUrl: String,
+        configuredWorkspaceUrl: String = workspacePageUrl,
+        waitTimeoutMillis: Long = 0,
+    ): VisibleThreadsCapture {
+        require(waitTimeoutMillis in 0..30_000) {
+            "Threads DOM wait timeout must be between 0 and 30000 milliseconds."
+        }
+        val deadline = System.nanoTime() + waitTimeoutMillis * 1_000_000L
+        var captured: JsonObject
+        var markerCount: Int
+        var listCount: Int
+        var rows: kotlinx.serialization.json.JsonArray
+        var diagnostics: JsonObject
+        do {
+            val raw = page.evaluate(
+                CAPTURE_SCRIPT,
+                mapOf(
+                    "workspacePageUrl" to workspacePageUrl,
+                    "configuredWorkspaceUrl" to configuredWorkspaceUrl,
+                ),
+            ) as? String
+                ?: error("Slack DOM capture did not return JSON.")
+            captured = json.parseToJsonElement(raw).jsonObject
+            markerCount = captured["threadsMarkerCount"]?.toString()?.toIntOrNull() ?: 0
+            listCount = captured["candidateListCount"]?.toString()?.toIntOrNull() ?: 0
+            rows = captured["rows"] as? kotlinx.serialization.json.JsonArray
+                ?: error("Capture did not return a row array.")
+            diagnostics = captured["diagnostics"] as? JsonObject
+                ?: buildJsonObject {}
+            val ready = markerCount == 1 && listCount == 1 && rows.isNotEmpty()
+            val remainingNanos = deadline - System.nanoTime()
+            if (ready || remainingNanos <= 0) break
+            page.waitForTimeout(minOf(250.0, remainingNanos / 1_000_000.0))
+        } while (true)
 
+        fun diagnosticCount(name: String): Int =
+            diagnostics[name]?.toString()?.toIntOrNull() ?: 0
+        val diagnosticSummary =
+            "DOM counts: visibleLists=${diagnosticCount("visibleListCount")}, " +
+                "renderedLists=${diagnosticCount("renderedListCount")}, " +
+                "allLists=${diagnosticCount("totalListCount")}, " +
+                "visibleListItems=${diagnosticCount("visibleListItemCount")}, " +
+                "renderedListItems=${diagnosticCount("renderedListItemCount")}, " +
+                "rootHeadingRows=${diagnosticCount("rootHeadingCandidateCount")}, " +
+                "visibleRootHeadingRows=${diagnosticCount("visibleRootHeadingCandidateCount")}, " +
+                "archiveLinkRows=${diagnosticCount("archiveLinkRowCount")}. " +
+                "No message text, names, URLs or identifiers are included."
         require(markerCount == 1) {
-            "Expected exactly one visible global Threads marker; found $markerCount. No evidence saved."
+            "Expected exactly one visible global Threads marker; found $markerCount. $diagnosticSummary"
         }
         require(listCount == 1) {
-            "Expected exactly one candidate Threads list; found $listCount. No evidence saved."
+            "Expected exactly one candidate Threads list; found $listCount. $diagnosticSummary"
         }
         require(rows.isNotEmpty()) {
-            "No visible Threads rows were found. Keep the list visible and retry."
+            "No visible Threads rows were found. $diagnosticSummary"
         }
         return VisibleThreadsCapture(
             threadsMarkerCount = markerCount,
             candidateListCount = listCount,
             rows = rows,
+            diagnostics = diagnostics,
         )
     }
 
@@ -193,6 +241,7 @@ object SlackReadStateEvidenceCapture {
         val threadsMarkerCount: Int,
         val candidateListCount: Int,
         val rows: kotlinx.serialization.json.JsonArray,
+        val diagnostics: JsonObject,
     )
 
     private fun promptState(row: Int): String {
@@ -311,20 +360,54 @@ object SlackReadStateEvidenceCapture {
     )
 
     private const val CAPTURE_SCRIPT = """
-        () => {
-          const visible = element => {
+        (options) => {
+          const workspaceUrl = new URL(options.workspacePageUrl);
+          const configuredUrl = new URL(options.configuredWorkspaceUrl);
+          const workspaceHost = workspaceUrl.hostname.toLowerCase();
+          const configuredWorkspaceHost = configuredUrl.hostname.toLowerCase();
+          const isSlackHost = host =>
+            host === 'slack.com' || host.endsWith('.slack.com');
+          // Match the inventory's rendered-element test for DOM discovery.
+          // A virtualized list item can have a real layout box while lying outside
+          // the window viewport; use the stricter viewport test only for rows
+          // that the operator can annotate on screen.
+          const rendered = element => {
             const rect = element.getBoundingClientRect();
             const style = getComputedStyle(element);
             return rect.width > 0 && rect.height > 0 &&
-              rect.bottom > 0 && rect.top < window.innerHeight &&
-              rect.right > 0 && rect.left < window.innerWidth &&
               style.display !== 'none' && style.visibility !== 'hidden';
+          };
+          const visible = element => {
+            if (!rendered(element)) return false;
+            const rect = element.getBoundingClientRect();
+            return rect.bottom > 0 && rect.top < window.innerHeight &&
+              rect.right > 0 && rect.left < window.innerWidth;
           };
           const marker = [...document.querySelectorAll('[role="group"][aria-label="Threads"]')]
             .filter(visible);
           const listItemSelector = '[role="listitem"][data-qa="virtual-list-item"]';
           const replyComposerSelector =
             '[data-qa="reply_container"] [data-qa="message_input"][data-thread-ts]';
+          const archiveIdentity = rawHref => {
+            if (!rawHref || rawHref !== rawHref.trim()) return null;
+            try {
+              // Slack exposes both relative archive paths and absolute
+              // app.slack.com links. Resolve both against the validated workspace.
+              const url = new URL(rawHref, workspaceUrl);
+              const host = url.hostname.toLowerCase();
+              const sameWorkspaceHost = host === workspaceHost ||
+                host === configuredWorkspaceHost || host === 'app.slack.com';
+              if (url.protocol !== 'https:' || !isSlackHost(host) || !sameWorkspaceHost ||
+                  url.username || url.password || (url.port && url.port !== '443')) return null;
+              const match = url.pathname.match(
+                new RegExp('^/archives/([CDG][A-Z0-9]{4,30})/p([0-9]{11,20})$')
+              );
+              if (!match) return null;
+              return { conversationId: match[1], timestamp: match[2] };
+            } catch (_) {
+              return null;
+            }
+          };
           const hasThreadsRootHeading = row => {
             // A Threads root is a dedicated heading row: its archive permalink and
             // data-channel-id identify the same conversation. Ordinary channel
@@ -336,16 +419,44 @@ object SlackReadStateEvidenceCapture {
               .filter(Boolean);
             const archiveLinks = [...row.querySelectorAll('a[href]')];
             return archiveLinks.some(link => {
-              const href = link.getAttribute('href') || '';
-              // Match the exact relative permalink shape used by
-              // SlackThreadsViewDomReader; reject absolute, queried or fragment URLs.
-              const match = /^\/archives\/([CDG][A-Z0-9]{4,30})\/p([0-9]{11,20})$/.exec(href);
-              return match !== null && channelIds.includes(match[1]);
+              const identity = archiveIdentity(link.getAttribute('href') || '');
+              return identity !== null && channelIds.includes(identity.conversationId);
             });
           };
-          const lists = [...document.querySelectorAll('[role="list"]')].filter(list =>
-            visible(list) && [...list.querySelectorAll(listItemSelector)]
-              .some(row => visible(row) && hasThreadsRootHeading(row))
+          const allLists = [...document.querySelectorAll('[role="list"]')];
+          const renderedLists = allLists.filter(rendered);
+          const visibleLists = allLists.filter(visible);
+          const listDetails = renderedLists.map(list => {
+            const allRows = [...list.querySelectorAll(listItemSelector)];
+            const renderedRows = allRows.filter(rendered);
+            const visibleRows = renderedRows.filter(visible);
+            const renderedRootRows = renderedRows.filter(hasThreadsRootHeading);
+            const visibleRootRows = visibleRows.filter(hasThreadsRootHeading);
+            const archiveLinkRows = renderedRows.filter(row =>
+              [...row.querySelectorAll('a[href]')].some(link =>
+                archiveIdentity(link.getAttribute('href') || '') !== null
+              )
+            );
+            return { list, renderedRows, visibleRows, renderedRootRows, visibleRootRows, archiveLinkRows };
+          });
+          // Identify the correct virtualized Threads list from all rendered
+          // rows, not just rows currently intersecting the browser viewport.
+          // Only visible rows are emitted for operator annotation below.
+          const lists = listDetails.filter(detail => detail.renderedRootRows.length > 0);
+          const renderedListItemCount = listDetails.reduce(
+            (total, detail) => total + detail.renderedRows.length, 0
+          );
+          const visibleListItemCount = listDetails.reduce(
+            (total, detail) => total + detail.visibleRows.length, 0
+          );
+          const rootHeadingCandidateCount = listDetails.reduce(
+            (total, detail) => total + detail.renderedRootRows.length, 0
+          );
+          const visibleRootHeadingCandidateCount = listDetails.reduce(
+            (total, detail) => total + detail.visibleRootRows.length, 0
+          );
+          const archiveLinkRowCount = listDetails.reduce(
+            (total, detail) => total + detail.archiveLinkRows.length, 0
           );
           const hash = value => {
             let result = 2166136261;
@@ -396,54 +507,63 @@ object SlackReadStateEvidenceCapture {
             name.length <= 64 &&
             /^(?:id|href|datetime|role|type|tabindex|contenteditable|data-[a-z0-9_-]+|aria-[a-z0-9_-]+)$/.test(name);
           const rows = lists.length === 1
-            ? [...lists[0].querySelectorAll('[role="listitem"][data-qa="virtual-list-item"]')]
-                .filter(visible).map((row, index) => {
-                  const nodes = [row, ...row.querySelectorAll('*')].filter(visible).slice(0, 100);
-                  const structuralNodes = nodes.map(node => {
-                    const attrs = [...node.attributes]
-                      .map(attribute => attribute.name.toLowerCase())
-                      .filter(allowedAttributeName)
-                      .sort();
-                    const dataQa = safeStructuralToken(node.getAttribute('data-qa'));
-                    const dataTestId = safeStructuralToken(node.getAttribute('data-testid'));
-                    const classNames = typeof node.className === 'string'
-                      ? node.className.split(/\s+/).map(safeStructuralToken).filter(Boolean).slice(0, 8)
-                      : [];
-                    const rawRole = (node.getAttribute('role') || '').toLowerCase();
-                    const role = safeRoles.has(rawRole) ? rawRole : null;
-                    const style = getComputedStyle(node);
-                    return {
-                      tag: node.tagName.toLowerCase(),
-                      role,
-                      dataQa,
-                      dataTestId,
-                      attributeNames: attrs,
-                      ariaSelected: ['true', 'false'].includes(node.getAttribute('aria-selected'))
-                        ? node.getAttribute('aria-selected') : null,
-                      ariaCurrent: ['true', 'false', 'page', 'step', 'location', 'date', 'time']
-                        .includes(node.getAttribute('aria-current'))
-                        ? node.getAttribute('aria-current') : null,
-                      ariaPressed: ['true', 'false'].includes(node.getAttribute('aria-pressed'))
-                        ? node.getAttribute('aria-pressed') : null,
-                      ariaLabelKind: classifyLabel(node.getAttribute('aria-label')),
-                      classFingerprints: classNames.map(hash).sort(),
-                      fontWeight: style.fontWeight,
-                      color: style.color,
-                      backgroundColor: style.backgroundColor
-                    };
-                  });
+            ? lists[0].visibleRows.map((row, index) => {
+                const nodes = [row, ...row.querySelectorAll('*')].filter(visible).slice(0, 100);
+                const structuralNodes = nodes.map(node => {
+                  const attrs = [...node.attributes]
+                    .map(attribute => attribute.name.toLowerCase())
+                    .filter(allowedAttributeName)
+                    .sort();
+                  const dataQa = safeStructuralToken(node.getAttribute('data-qa'));
+                  const dataTestId = safeStructuralToken(node.getAttribute('data-testid'));
+                  const classNames = typeof node.className === 'string'
+                    ? node.className.split(/\s+/).map(safeStructuralToken).filter(Boolean).slice(0, 8)
+                    : [];
+                  const rawRole = (node.getAttribute('role') || '').toLowerCase();
+                  const role = safeRoles.has(rawRole) ? rawRole : null;
+                  const style = getComputedStyle(node);
                   return {
-                    visibleIndex: index + 1,
-                    messageContainerCount: row.querySelectorAll('[data-qa="message_container"]').length,
-                    archiveLinkCount: row.querySelectorAll('a[href*="/archives/"]').length,
-                    structuralNodes
+                    tag: node.tagName.toLowerCase(),
+                    role,
+                    dataQa,
+                    dataTestId,
+                    attributeNames: attrs,
+                    ariaSelected: ['true', 'false'].includes(node.getAttribute('aria-selected'))
+                      ? node.getAttribute('aria-selected') : null,
+                    ariaCurrent: ['true', 'false', 'page', 'step', 'location', 'date', 'time']
+                      .includes(node.getAttribute('aria-current'))
+                      ? node.getAttribute('aria-current') : null,
+                    ariaPressed: ['true', 'false'].includes(node.getAttribute('aria-pressed'))
+                      ? node.getAttribute('aria-pressed') : null,
+                    ariaLabelKind: classifyLabel(node.getAttribute('aria-label')),
+                    classFingerprints: classNames.map(hash).sort(),
+                    fontWeight: style.fontWeight,
+                    color: style.color,
+                    backgroundColor: style.backgroundColor
                   };
-                })
+                });
+                return {
+                  visibleIndex: index + 1,
+                  messageContainerCount: row.querySelectorAll('[data-qa="message_container"]').length,
+                  archiveLinkCount: row.querySelectorAll('a[href*="/archives/"]').length,
+                  structuralNodes
+                };
+              })
             : [];
           return JSON.stringify({
             threadsMarkerCount: marker.length,
             candidateListCount: lists.length,
-            rows
+            rows,
+            diagnostics: {
+              totalListCount: allLists.length,
+              renderedListCount: renderedLists.length,
+              visibleListCount: visibleLists.length,
+              renderedListItemCount,
+              visibleListItemCount,
+              rootHeadingCandidateCount,
+              visibleRootHeadingCandidateCount,
+              archiveLinkRowCount
+            }
           });
         }
     """

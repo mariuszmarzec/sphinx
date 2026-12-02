@@ -2,7 +2,6 @@ package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Locator
 import com.microsoft.playwright.Page
-import java.net.URI
 import java.time.Instant
 
 /**
@@ -73,7 +72,6 @@ fun interface SlackThreadsViewReader {
  * reply message. Partial groups at the visible-list boundary are retained.
  */
 internal object SlackThreadsViewDomReader {
-    private val archiveRoot = Regex("^/archives/([CDG][A-Z0-9]{4,30})/p([0-9]{11,20})$")
     private val slackConversationId = Regex("^[CDG][A-Z0-9]{4,30}$")
     private val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
 
@@ -81,6 +79,7 @@ internal object SlackThreadsViewDomReader {
         page: Page,
         currentPageUrl: String,
         selectors: SlackThreadsDomSelectors,
+        configuredWorkspaceUrl: String? = null,
     ): SlackThreadsViewSnapshot? {
         selectors.validate()
 
@@ -99,7 +98,7 @@ internal object SlackThreadsViewDomReader {
                 if (rows.count() == 0) continue
                 var hasRootHeading = false
                 for (rowIndex in 0 until rows.count()) {
-                    if (readRootIdentity(rows.nth(rowIndex), selectors) != null) {
+                    if (readRootIdentity(rows.nth(rowIndex), currentPageUrl, configuredWorkspaceUrl, selectors) != null) {
                         hasRootHeading = true
                         break
                     }
@@ -145,7 +144,7 @@ internal object SlackThreadsViewDomReader {
 
         for (index in 0 until rows.count()) {
             val row = rows.nth(index)
-            val root = readRootIdentity(row, selectors)
+            val root = readRootIdentity(row, currentPageUrl, configuredWorkspaceUrl, selectors)
             if (root != null) {
                 flush()
                 current = ThreadGroup(
@@ -157,6 +156,7 @@ internal object SlackThreadsViewDomReader {
                         rawHref = root.rawHref,
                         expectedConversationId = root.conversationId,
                         expectedMessageTimestamp = root.rootMessageTs,
+                        configuredWorkspaceUrl = configuredWorkspaceUrl,
                     ),
                     unreadMarkerDetected = index in unreadMarkerScan.rowIndexes,
                 )
@@ -185,6 +185,7 @@ internal object SlackThreadsViewDomReader {
                     messages.nth(messageIndex),
                     group.conversationId,
                     currentPageUrl,
+                    configuredWorkspaceUrl,
                     selectors,
                 ) ?: continue
                 group.messages += message
@@ -273,46 +274,45 @@ internal object SlackThreadsViewDomReader {
         )
     }
 
-    private fun readRootIdentity(row: Locator, selectors: SlackThreadsDomSelectors): RootIdentity? =
-        runCatching {
-            if (row.locator(selectors.messageContainer).count() > 0 ||
-                row.locator(selectors.replyComposerSelector).count() > 0
-            ) return null
+    private fun readRootIdentity(
+        row: Locator,
+        currentPageUrl: String,
+        configuredWorkspaceUrl: String?,
+        selectors: SlackThreadsDomSelectors,
+    ): RootIdentity? = runCatching {
+        if (row.locator(selectors.messageContainer).count() > 0 ||
+            row.locator(selectors.replyComposerSelector).count() > 0
+        ) return null
 
-            val links = row.locator(selectors.rootLink)
-            val channelNodes = row.locator(selectors.channelIdSelector)
-            if (links.count() == 0 || channelNodes.count() == 0) return null
+        val links = row.locator(selectors.rootLink)
+        val channelNodes = row.locator(selectors.channelIdSelector)
+        if (links.count() == 0 || channelNodes.count() == 0) return null
 
-            val channelNode = channelNodes.first()
-            val channelId = channelNode.getAttribute(selectors.channelIdAttribute)
-                ?.takeIf(slackConversationId::matches) ?: return null
-            val conversationName = runCatching {
-                channelNode.innerText().trim().takeIf(String::isNotBlank)
-            }.getOrNull()
-            for (index in 0 until links.count()) {
-                val href = links.nth(index).getAttribute("href") ?: continue
-                val path = runCatching {
-                    val uri = URI(href)
-                    if (uri.isAbsolute || uri.rawAuthority != null || uri.rawQuery != null ||
-                        uri.rawFragment != null
-                    ) return@runCatching null
-                    uri.path
-                }.getOrNull() ?: continue
-                val match = archiveRoot.matchEntire(path) ?: continue
-                val linkConversationId = match.groupValues[1]
-                if (linkConversationId != channelId) continue
-                val digits = match.groupValues[2].removePrefix("p")
-                val timestamp = digits.take(10) + "." + digits.drop(10)
-                if (timestamp.toBigDecimalOrNull() == null) continue
-                return RootIdentity(channelId, conversationName, timestamp, href)
-            }
-            null
+        val channelNode = channelNodes.first()
+        val channelId = channelNode.getAttribute(selectors.channelIdAttribute)
+            ?.takeIf(slackConversationId::matches) ?: return null
+        val conversationName = runCatching {
+            channelNode.innerText().trim().takeIf(String::isNotBlank)
         }.getOrNull()
+        for (index in 0 until links.count()) {
+            val href = links.nth(index).getAttribute("href") ?: continue
+            val parsed = SlackPermalinkResolver.parseCapturedArchiveLink(
+                currentPageUrl = currentPageUrl,
+                rawHref = href,
+                configuredWorkspaceUrl = configuredWorkspaceUrl,
+            ) ?: continue
+            if (parsed.conversationId != channelId) continue
+            if (parsed.messageTimestamp.toBigDecimalOrNull() == null) continue
+            return RootIdentity(channelId, conversationName, parsed.messageTimestamp, href)
+        }
+        null
+    }.getOrNull()
 
     private fun readMessage(
         message: Locator,
         expectedConversationId: String,
         currentPageUrl: String,
+        configuredWorkspaceUrl: String?,
         selectors: SlackThreadsDomSelectors,
     ): SlackThreadMessageSnapshot? = runCatching {
         val messageId = message.getAttribute(selectors.messageIdAttribute)
@@ -366,6 +366,7 @@ internal object SlackThreadsViewDomReader {
                 rawHref = rawPermalink,
                 expectedConversationId = expectedConversationId,
                 expectedMessageTimestamp = messageId,
+                configuredWorkspaceUrl = configuredWorkspaceUrl,
             ),
             mentionedUserIds = buildSet {
                 val mentions = message.locator(selectors.mentionTargetSelector)
