@@ -82,8 +82,8 @@ class SlackMcpProviderModule(
 
         server.addTool(
             name = RECENT_MESSAGES_TOOL,
-            title = "Recent messages addressed to the operator",
-            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. This tool never creates tasks or sends messages. Its default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
+            title = "Recent and explicitly unread Slack messages",
+            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. With unreadOnly=true, return any message whose conversation has an explicitly configured UNREAD state, even if it is not addressed to the operator. This filter is unavailable until an exact read-state attribute/value is configured. It never opens unread conversations to fetch message bodies; it only filters messages already available in the passive scan/cache. A refresh may navigate between conversations, but navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data; it may be stale or unavailable.",
             inputSchema = recentMessagesSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callRecentMessages(connector, request) }
@@ -99,7 +99,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = MESSAGE_BY_PERMALINK_TOOL,
             title = "Read a Slack message by permalink",
-            description = "Read the exact message identified by a Slack archive permalink, including available thread context. The link must use the exact configured workspace-specific Slack hostname and exact archive path. Shared app.slack.com links are rejected because their path does not prove which workspace owns the message. Invalid, foreign, ambiguous or unavailable links fail closed. Refresh may scan Slack through the browser and is subject to the normal read-safety gate.",
+            description = "Read the exact message identified by a Slack archive permalink, including all available thread replies. The link must use the exact configured workspace-specific Slack hostname and archive path. Shared app.slack.com links are rejected because their path does not prove which workspace owns the message. The tool searches the current bounded provider snapshots after a read-safe refresh; it does not jump to the permalink or open an unread conversation. A message outside the captured history range returns MESSAGE_NOT_FOUND. Invalid, foreign and ambiguous links fail closed.",
             inputSchema = messageByPermalinkSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callMessageByPermalink(connector, request) }
@@ -655,7 +655,7 @@ class SlackMcpProviderModule(
             put("since", stringSchema("Only messages at or after this ISO-8601 instant", "date-time"))
             put("limit", integerSchema("Page size from 1 to 100", 1, 100, 20))
             put("cursor", stringSchema("Opaque cursor returned by the previous page"))
-            put("unreadOnly", booleanSchema("Require unread messages; only works when provider exposes validated unread state", false))
+            put("unreadOnly", booleanSchema("Return only messages in conversations with explicit UNREAD state. Never opens unread conversations; only returns messages already available in a passive scan/cache.", false))
             put("conversationId", stringSchema("Optional exact conversation ID filter"))
             put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Optional conversation kind filter"))
             put("refresh", booleanSchema("Refresh Slack through the browser before reading; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable.", true))
