@@ -467,6 +467,52 @@ object SlackReadStateEvidenceCapture {
           // rows, not just rows currently intersecting the browser viewport.
           // Only visible rows are emitted for operator annotation below.
           const lists = listDetails.filter(detail => detail.renderedRootRows.length > 0);
+          // Keep the READ/UNREAD evidence aligned with the production Threads
+          // reader. Inspect the same privacy-safe marker sources, but export only
+          // booleans and row indexes - never class names, labels or message text.
+          const unreadPattern =
+            /(^|[\\s_-])unread([\\s_-]|$)|unread[_-](badge|count|indicator)/;
+          const isUnreadMarker = element => {
+            for (let current = element, depth = 0;
+                 current && depth < 5;
+                 current = current.parentElement, depth += 1) {
+              const marker = [
+                current.getAttribute('aria-label') || '',
+                current.getAttribute('data-qa') || '',
+                current.getAttribute('data-testid') || '',
+                typeof current.className === 'string' ? current.className : ''
+              ].join(' ').toLowerCase();
+              if (unreadPattern.test(marker)) return true;
+            }
+            return false;
+          };
+          const isBefore = (left, right) =>
+            Boolean(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING);
+          const unreadMarkerRowIndexes = new Set();
+          let explicitUnreadMarkerInSelectedList = false;
+          if (lists.length === 1 && lists[0].renderedRows.length > 0) {
+            const selectedRows = lists[0].renderedRows;
+            const first = selectedRows[0];
+            const last = selectedRows[selectedRows.length - 1];
+            const markers = [...document.querySelectorAll('body *')]
+              .filter(element => rendered(element) && isUnreadMarker(element));
+            for (const marker of markers) {
+              const containingRow = selectedRows.findIndex(
+                row => row === marker || row.contains(marker)
+              );
+              if (containingRow >= 0) {
+                explicitUnreadMarkerInSelectedList = true;
+                unreadMarkerRowIndexes.add(containingRow);
+                continue;
+              }
+              // Match the production reader's document-order boundary: markers
+              // between the first and last list rows belong to the first row after it.
+              if (!isBefore(first, marker) || !isBefore(marker, last)) continue;
+              explicitUnreadMarkerInSelectedList = true;
+              const followingRow = selectedRows.findIndex(row => isBefore(marker, row));
+              if (followingRow >= 0) unreadMarkerRowIndexes.add(followingRow);
+            }
+          }
           const renderedListItemCount = listDetails.reduce(
             (total, detail) => total + detail.renderedRows.length, 0
           );
@@ -566,9 +612,11 @@ object SlackReadStateEvidenceCapture {
                     backgroundColor: style.backgroundColor
                   };
                 });
+                const renderedRowIndex = lists[0].renderedRows.indexOf(row);
                 return {
                   visibleIndex: index + 1,
                   threadRootHeading: hasThreadsRootHeading(row),
+                  unreadMarkerDetected: unreadMarkerRowIndexes.has(renderedRowIndex),
                   messageContainerCount: row.querySelectorAll('[data-qa="message_container"]').length,
                   archiveLinkCount: row.querySelectorAll('a[href*="/archives/"]').length,
                   structuralNodes
@@ -587,7 +635,9 @@ object SlackReadStateEvidenceCapture {
               visibleListItemCount,
               rootHeadingCandidateCount,
               visibleRootHeadingCandidateCount,
-              archiveLinkRowCount
+              archiveLinkRowCount,
+              unreadMarkerRowCount: unreadMarkerRowIndexes.size,
+              explicitUnreadMarkerInSelectedList
             }
           });
         }
