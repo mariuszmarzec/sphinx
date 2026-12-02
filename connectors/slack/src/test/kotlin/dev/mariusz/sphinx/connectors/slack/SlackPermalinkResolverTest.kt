@@ -48,6 +48,8 @@ class SlackPermalinkResolverTest {
             "https://sphinx-lab.slack.com/archives/C1234567",
             "https://sphinx-lab.slack.com/archives/C1234567/pbad",
             "https://sphinx-lab.slack.com/archives/C1234567/p1794852000000100/extra",
+            "https://sphinx-lab.slack.com/archives%2FC1234567%2Fp1794852000000100",
+            "https://sphinx-lab.slack.com/archives/C1234567%2Fp1794852000000100",
         )
 
         invalidUrls.forEach { raw ->
