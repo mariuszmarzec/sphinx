@@ -145,6 +145,8 @@ data class NormalizedMessage(
     val threadContext: ThreadContext? = null,
     /** Null means mutation state was not inspected by the provider. */
     val mutationStateAvailable: Boolean? = null,
+    /** Conversation-level state from an explicit provider signal; never inferred from styling. */
+    val conversationReadState: MessageReadState = MessageReadState.UNKNOWN,
 )
 
 enum class ConnectorCapability {
