@@ -90,9 +90,9 @@ class PlaywrightSlackDomFixtureTest {
                     refresh = true,
                 ),
             )
-            unreadMessages = (result as dev.mariusz.sphinx.domain.ConnectorResult.Success).value
+            unreadMessages = (result as dev.mariusz.sphinx.domain.ConnectorResult.Success<dev.mariusz.sphinx.domain.MessagePage>).value
             readStates = (connector.readConversationReadStatesNow() as
-                dev.mariusz.sphinx.domain.ConnectorResult.Success).value
+                dev.mariusz.sphinx.domain.ConnectorResult.Success<List<SlackConversationReadStateSnapshot>>).value
         } finally {
             source.close()
             Files.deleteIfExists(fixture)
