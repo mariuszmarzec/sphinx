@@ -72,7 +72,6 @@ fun interface SlackThreadsViewReader {
  * reply message. Partial groups at the visible-list boundary are retained.
  */
 internal object SlackThreadsViewDomReader {
-    private val archiveRoot = Regex("^/archives/([CDG][A-Z0-9]{4,30})/p([0-9]{11,20})$")
     private val slackConversationId = Regex("^[CDG][A-Z0-9]{4,30}$")
     private val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
 
