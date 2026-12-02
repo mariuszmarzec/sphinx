@@ -63,6 +63,7 @@ class SlackMcpProviderModuleTest {
                     message(
                         id = "1794935736.924989",
                         mentions = setOf("U-OPERATOR"),
+                        conversation = "C1234567",
                     ).copy(
                         threadRootTs = "1794935736.924989",
                         threadMessages = listOf(
@@ -72,7 +73,7 @@ class SlackMcpProviderModuleTest {
                                 senderName = "Thread Reply",
                                 sentAt = "2026-11-19T10:02:00Z",
                                 text = "Reply available from permalink lookup",
-                                permalink = "https://sphinx-lab.slack.com/archives/C-TEST/p1794935737000001",
+                                permalink = "https://sphinx-lab.slack.com/archives/C1234567/p1794935737000001",
                             ),
                         ),
                     ),
@@ -207,7 +208,7 @@ class SlackMcpProviderModuleTest {
                     name = "sphinx_message_by_permalink",
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
-                        "permalink" to "https://sphinx-lab.slack.com/archives/C-TEST/p1794935736924989",
+                        "permalink" to "https://sphinx-lab.slack.com/archives/C1234567/p1794935736924989",
                     ),
                 )
                 assertFalse(permalinkRead.isError == true)
@@ -229,7 +230,7 @@ class SlackMcpProviderModuleTest {
                     name = "sphinx_message_by_permalink",
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
-                        "permalink" to "https://another-workspace.slack.com/archives/C-TEST/p1794935736924989",
+                        "permalink" to "https://another-workspace.slack.com/archives/C1234567/p1794935736924989",
                     ),
                 )
                 assertTrue(invalidWorkspacePermalink.isError == true)
@@ -244,7 +245,7 @@ class SlackMcpProviderModuleTest {
                     name = "sphinx_message_by_permalink",
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
-                        "permalink" to "https://sphinx-lab.slack.com/archives/C-TEST/p1794935736924999",
+                        "permalink" to "https://sphinx-lab.slack.com/archives/C1234567/p1794935736924999",
                     ),
                 )
                 assertTrue(missingMessagePermalink.isError == true)
