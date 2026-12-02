@@ -107,14 +107,16 @@ class SlackMessagingConnector(
         globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
         sendMessagesSupported = sendMessagesEnabled &&
             (source as? SlackUiMessageSender)?.supportsManualSend == true,
-        conversationReadStateSupported = source.supportsConversationReadState,
+        conversationReadStateSupported = source.supportsConversationReadState &&
+            source is SlackConversationReadStateReader,
     ),
     outboundPolicy = outboundPolicy,
     outboundAuditRecorder = outboundAuditRecorder,
     outboundDenialNotifier = outboundDenialNotifier,
 ) {
     private val configuredWorkspaceUrl = workspaceUrl
-    private val conversationReadStateSupported = source.supportsConversationReadState
+    private val conversationReadStateSupported = source.supportsConversationReadState &&
+        source is SlackConversationReadStateReader
     private val provider = descriptor.provider
     private val workspace = providerWorkspace(descriptor, workspaceName, workspaceUrl)
     private val operator = UserReference(workspace, UserId(currentUserId))
@@ -191,6 +193,34 @@ class SlackMessagingConnector(
             durationMillis = elapsedMillis(startedAt),
         )
         return result
+    }
+
+    /**
+     * Reads read-state labels from the already-visible sidebar only. This never opens
+     * an unread channel and never advances the background watcher cursor.
+     */
+    suspend fun readConversationReadStatesNow(): ConnectorResult<List<SlackConversationReadStateSnapshot>> {
+        if (!conversationReadStateSupported) {
+            return ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.READ_UNREAD_STATE),
+            )
+        }
+        val reader = source as? SlackConversationReadStateReader
+            ?: return ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.READ_UNREAD_STATE),
+            )
+        return try {
+            ConnectorResult.Success(reader.readConversationReadStatesNow())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            ConnectorResult.Failure(
+                ConnectorError.ProviderUnavailable(
+                    detail = error::class.simpleName ?: "CONVERSATION_READ_STATE_UNAVAILABLE",
+                    retryable = true,
+                ),
+            )
+        }
     }
 
     val providerReference: ProviderReference get() = provider
