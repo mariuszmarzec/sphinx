@@ -107,29 +107,38 @@ object SlackReadStateEvidenceCapture {
                 val markerCount = captured.threadsMarkerCount
                 val listCount = captured.candidateListCount
                 val rows = captured.rows
+                val annotationIndexes = visibleThreadRootRowIndexes(rows)
+                require(annotationIndexes.isNotEmpty()) {
+                    "No visible Threads root-heading rows are available for READ/UNREAD annotation. " +
+                        "The capture found the list, but only visible root headings can be labelled. " +
+                        "No evidence saved."
+                }
 
                 println()
-                println("Captured ${rows.size} visible row(s). No message text or user-facing labels were collected.")
-                println("For each row, annotate only a state you already know independently.")
-                println("Use R = known READ, U = known UNREAD, ? = unknown/not sure.")
+                println("Captured ${rows.size} visible list row(s); found ${annotationIndexes.size} visible thread root heading(s).")
+                println("Only root heading rows are annotated. Message and reply-composer rows remain structural context.")
+                println("For each root heading, use R = known READ, U = known UNREAD, ? = unknown/not sure.")
                 println("Do not infer a state from boldness, color, badges, or this capture's output.")
                 println()
 
                 val annotations = mutableMapOf<Int, String>()
-                rows.forEachIndexed { index, _ ->
-                    val answer = promptState(index + 1)
-                    annotations[index] = answer
+                annotationIndexes.forEach { index ->
+                    val visibleRow = rows[index].jsonObject["visibleIndex"]?.toString()?.toIntOrNull()
+                        ?: index + 1
+                    annotations[index] = promptState(visibleRow)
                 }
 
                 val annotatedRows = kotlinx.serialization.json.buildJsonArray {
                     rows.forEachIndexed { index, element ->
                         val row = element.jsonObject.toMutableMap()
-                        row["operatorKnownState"] = JsonPrimitive(annotations[index] ?: "UNKNOWN")
+                        annotations[index]?.let { state ->
+                            row["operatorKnownThreadState"] = JsonPrimitive(state)
+                        }
                         add(JsonObject(row))
                     }
                 }
                 val evidence = buildJsonObject {
-                    put("schemaVersion", 1)
+                    put("schemaVersion", 2)
                     put("capturedAt", Instant.now().toString())
                     put("workspaceId", options.workspaceId)
                     put("currentRoute", "global-threads-view")
@@ -146,6 +155,8 @@ object SlackReadStateEvidenceCapture {
                     put("readStateMutated", false)
                     put("threadsMarkerCount", JsonPrimitive(markerCount))
                     put("candidateListCount", JsonPrimitive(listCount))
+                    put("annotationUnit", "visible-thread-root-heading")
+                    put("annotationTargetCount", JsonPrimitive(annotationIndexes.size))
                     put("rows", annotatedRows)
                     put("domDiagnostics", captured.diagnostics)
                     put("interpretationWarning", JsonPrimitive(
@@ -235,6 +246,19 @@ object SlackReadStateEvidenceCapture {
             rows = rows,
             diagnostics = diagnostics,
         )
+    }
+
+    /**
+     * Returns indexes of visible virtual rows that represent thread root headings.
+     * Message rows and reply composers are deliberately excluded from operator
+     * READ/UNREAD annotation; they remain in the artifact as structural context.
+     */
+    internal fun visibleThreadRootRowIndexes(
+        rows: kotlinx.serialization.json.JsonArray,
+    ): List<Int> = rows.mapIndexedNotNull { index, element ->
+        index.takeIf {
+            element.jsonObject["threadRootHeading"]?.toString() == "true"
+        }
     }
 
     internal data class VisibleThreadsCapture(
@@ -544,6 +568,7 @@ object SlackReadStateEvidenceCapture {
                 });
                 return {
                   visibleIndex: index + 1,
+                  threadRootHeading: hasThreadsRootHeading(row),
                   messageContainerCount: row.querySelectorAll('[data-qa="message_container"]').length,
                   archiveLinkCount: row.querySelectorAll('a[href*="/archives/"]').length,
                   structuralNodes
