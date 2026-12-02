@@ -115,7 +115,7 @@ class PlaywrightSlackMessageSource(
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
-) : MessageSource, SlackSnapshotReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, AutoCloseable {
+) : MessageSource, SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, AutoCloseable {
     override val supportsManualSend: Boolean
         get() = config.selectors.sendComposerRootSelector != null &&
             config.selectors.sendComposerSelector != null &&
@@ -225,6 +225,53 @@ class PlaywrightSlackMessageSource(
             )
             reportScanError(error)
             throw error
+        }
+    }
+
+    /**
+     * Reads explicit conversation read states from already-rendered sidebar rows only.
+     *
+     * This passive operation does not click, scroll, open conversations, navigate,
+     * advance the watcher cursor or invoke intake. Generic badges and styling are
+     * excluded; only the configured attribute and exact configured values are used.
+     */
+    override suspend fun readConversationReadStatesNow(): List<SlackConversationReadStateSnapshot> {
+        if (!supportsConversationReadState) return emptyList()
+        return profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                val activePage = page?.takeIf {
+                    runCatching { !it.isClosed }.getOrDefault(false)
+                } ?: return@withContext emptyList()
+
+                val selectors = config.selectors
+                val rows = activePage.locator(selectors.conversationItems)
+                val captured = buildList {
+                    for (index in 0 until rows.count()) {
+                        val row = rows.nth(index)
+                        if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                        val id = row.getAttribute(selectors.conversationIdAttribute)
+                            ?.takeIf(::isValidConversationId) ?: continue
+                        val kindText = row.getAttribute(selectors.conversationKindAttribute)
+                            ?.takeIf(String::isNotBlank) ?: continue
+                        val name = runCatching { row.innerText().trim() }
+                            .getOrNull()?.takeIf(String::isNotBlank)
+                        add(
+                            SlackConversationReadStateSnapshot(
+                                conversationId = id,
+                                conversationName = name,
+                                conversationKind = parseConversationKind(kindText),
+                                readState = explicitConversationReadState(row, selectors),
+                            ),
+                        )
+                    }
+                }
+                captured.groupBy { it.conversationId }.map { (_, matches) ->
+                    val states = matches.map { it.readState }.distinct()
+                    matches.first().copy(
+                        readState = if (states.size == 1) states.single() else SlackConversationReadState.UNKNOWN,
+                    )
+                }
+            }
         }
     }
 
