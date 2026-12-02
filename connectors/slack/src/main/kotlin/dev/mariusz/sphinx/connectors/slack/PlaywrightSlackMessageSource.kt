@@ -355,6 +355,7 @@ class PlaywrightSlackMessageSource(
                     page = activePage,
                     currentPageUrl = currentPageUrl,
                     selectors = threadSelectors,
+                    configuredWorkspaceUrl = config.workspaceUrl,
                 )
             }
         }
@@ -446,7 +447,12 @@ class PlaywrightSlackMessageSource(
                     )
                 }
 
-                if (SlackThreadsViewDomReader.capture(activePage, currentPageUrl, selectors) != null) {
+                if (SlackThreadsViewDomReader.capture(
+                    page = activePage,
+                    currentPageUrl = currentPageUrl,
+                    selectors = selectors,
+                    configuredWorkspaceUrl = config.workspaceUrl,
+                ) != null) {
                     return@withContext SlackThreadsNavigationResult(
                         status = SlackThreadsNavigationStatus.ALREADY_OPEN,
                         routePath = runCatching { java.net.URI(currentPageUrl).path }.getOrNull(),
@@ -607,7 +613,12 @@ class PlaywrightSlackMessageSource(
                     )
                 }
 
-                if (SlackThreadsViewDomReader.capture(activePage, confirmedPageUrl, selectors) == null) {
+                if (SlackThreadsViewDomReader.capture(
+                    page = activePage,
+                    currentPageUrl = confirmedPageUrl,
+                    selectors = selectors,
+                    configuredWorkspaceUrl = config.workspaceUrl,
+                ) == null) {
                     return@withContext SlackThreadsNavigationResult(
                         status = SlackThreadsNavigationStatus.VIEW_NOT_CONFIRMED,
                         candidateCount = 1,
