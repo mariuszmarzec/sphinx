@@ -187,7 +187,13 @@ object SlackReadStateEvidenceCapture {
         var rows: kotlinx.serialization.json.JsonArray
         var diagnostics: JsonObject
         do {
-            val raw = page.evaluate(CAPTURE_SCRIPT, workspacePageUrl, configuredWorkspaceUrl) as? String
+            val raw = page.evaluate(
+                CAPTURE_SCRIPT,
+                mapOf(
+                    "workspacePageUrl" to workspacePageUrl,
+                    "configuredWorkspaceUrl" to configuredWorkspaceUrl,
+                ),
+            ) as? String
                 ?: error("Slack DOM capture did not return JSON.")
             captured = json.parseToJsonElement(raw).jsonObject
             markerCount = captured["threadsMarkerCount"]?.toString()?.toIntOrNull() ?: 0
@@ -351,9 +357,9 @@ object SlackReadStateEvidenceCapture {
     )
 
     private const val CAPTURE_SCRIPT = """
-        (workspacePageUrl, configuredWorkspaceUrl) => {
-          const workspaceUrl = new URL(workspacePageUrl);
-          const configuredUrl = new URL(configuredWorkspaceUrl);
+        (options) => {
+          const workspaceUrl = new URL(options.workspacePageUrl);
+          const configuredUrl = new URL(options.configuredWorkspaceUrl);
           const workspaceHost = workspaceUrl.hostname.toLowerCase();
           const configuredWorkspaceHost = configuredUrl.hostname.toLowerCase();
           const isSlackHost = host =>
