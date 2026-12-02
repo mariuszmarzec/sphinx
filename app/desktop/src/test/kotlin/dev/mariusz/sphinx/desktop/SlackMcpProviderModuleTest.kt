@@ -58,8 +58,20 @@ class SlackMcpProviderModuleTest {
                         conversation = "G-ALEX-2",
                     ),
                     message(
-                        id = "200.3",
+                        id = "1794935736.924989",
                         mentions = setOf("U-OPERATOR"),
+                    ).copy(
+                        threadRootTs = "1794935736.924989",
+                        threadMessages = listOf(
+                            dev.mariusz.sphinx.connectors.slack.SlackThreadMessageSnapshot(
+                                messageId = "1794935737.000001",
+                                senderId = "U-REPLY",
+                                senderName = "Thread Reply",
+                                sentAt = "2026-11-19T10:02:00Z",
+                                text = "Reply available from permalink lookup",
+                                permalink = "https://sphinx-lab.slack.com/archives/C-TEST/p1794935737000001",
+                            ),
+                        ),
                     ),
                 ),
                 threadsView = SlackThreadsViewSnapshot(
@@ -85,7 +97,7 @@ class SlackMcpProviderModuleTest {
                 navigationStatus = { navigationStatus },
             ),
             workspaceName = "Sphinx Test",
-            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
             currentUserId = "U-OPERATOR",
             threadContextSupported = true,
         )
@@ -118,6 +130,7 @@ class SlackMcpProviderModuleTest {
                         "sphinx_providers_health",
                         "sphinx_recent_messages",
                         "sphinx_conversation_history",
+                        "sphinx_message_by_permalink",
                         "sphinx_resolve_destination",
                         "sphinx_threads_view",
                         "sphinx_navigate_threads_view",
@@ -128,6 +141,7 @@ class SlackMcpProviderModuleTest {
                 val liveScanToolNames = setOf(
                     "sphinx_recent_messages",
                     "sphinx_conversation_history",
+                    "sphinx_message_by_permalink",
                     "sphinx_resolve_destination",
                 )
                 tools.filter { it.name in liveScanToolNames }.forEach { tool ->
@@ -179,6 +193,58 @@ class SlackMcpProviderModuleTest {
                     historyMessage.getValue("threadContext").jsonObject.getValue("replies").jsonArray.size,
                 )
                 assertEquals(JsonNull, historyMessage.getValue("mutationStateAvailable"))
+
+                val permalinkRead = client.callTool(
+                    name = "sphinx_message_by_permalink",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "permalink" to "https://sphinx-lab.slack.com/archives/C-TEST/p1794935736924989",
+                    ),
+                )
+                assertFalse(permalinkRead.isError == true)
+                val permalinkJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(permalinkRead.content.single()).text,
+                ).jsonObject
+                assertEquals("1794935736.924989", permalinkJson.getValue("messageId").jsonPrimitive.content)
+                assertEquals("Message 1794935736.924989", permalinkJson.getValue("body").jsonPrimitive.content)
+                assertEquals("UNKNOWN", permalinkJson.getValue("conversationReadState").jsonPrimitive.content)
+                val replyContext = permalinkJson.getValue("threadContext").jsonObject
+                    .getValue("replies").jsonArray
+                assertEquals(1, replyContext.size)
+                assertEquals(
+                    "Reply available from permalink lookup",
+                    replyContext.single().jsonObject.getValue("body").jsonPrimitive.content,
+                )
+
+                val invalidWorkspacePermalink = client.callTool(
+                    name = "sphinx_message_by_permalink",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "permalink" to "https://another-workspace.slack.com/archives/C-TEST/p1794935736924989",
+                    ),
+                )
+                assertTrue(invalidWorkspacePermalink.isError == true)
+                assertEquals(
+                    "INVALID_OR_UNSUPPORTED_PERMALINK",
+                    Json.parseToJsonElement(
+                        assertIs<TextContent>(invalidWorkspacePermalink.content.single()).text,
+                    ).jsonObject.getValue("error").jsonPrimitive.content,
+                )
+
+                val missingMessagePermalink = client.callTool(
+                    name = "sphinx_message_by_permalink",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "permalink" to "https://sphinx-lab.slack.com/archives/C-TEST/p1794935736924999",
+                    ),
+                )
+                assertTrue(missingMessagePermalink.isError == true)
+                assertEquals(
+                    "MESSAGE_NOT_FOUND",
+                    Json.parseToJsonElement(
+                        assertIs<TextContent>(missingMessagePermalink.content.single()).text,
+                    ).jsonObject.getValue("error").jsonPrimitive.content,
+                )
 
                 val resolution = client.callTool(
                     name = "sphinx_resolve_destination",
@@ -316,7 +382,7 @@ class SlackMcpProviderModuleTest {
         conversation: String = "C-TEST",
     ) = SlackMessageSnapshot(
         workspaceName = "Sphinx Test",
-        workspaceUrl = "https://app.slack.com/client/T-TEST",
+        workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
         conversationId = conversation,
         conversationName = "general",
         conversationKind = kind,
