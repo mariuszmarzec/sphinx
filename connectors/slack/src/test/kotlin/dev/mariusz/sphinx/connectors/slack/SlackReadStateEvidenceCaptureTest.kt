@@ -52,10 +52,16 @@ class SlackReadStateEvidenceCaptureTest {
                 assertEquals(1, rootRow["visibleIndex"]?.jsonPrimitive?.content?.toInt())
                 assertEquals(0, rootRow["messageContainerCount"]?.jsonPrimitive?.content?.toInt())
                 assertEquals(1, rootRow["archiveLinkCount"]?.jsonPrimitive?.content?.toInt())
+                assertEquals("true", rootRow["threadRootHeading"]?.jsonPrimitive?.content)
 
                 val messageRow = capture.rows.last().jsonObject
                 assertEquals(1, messageRow["messageContainerCount"]?.jsonPrimitive?.content?.toInt())
                 assertEquals(0, messageRow["archiveLinkCount"]?.jsonPrimitive?.content?.toInt())
+                assertEquals("false", messageRow["threadRootHeading"]?.jsonPrimitive?.content)
+                assertEquals(
+                    listOf(0),
+                    SlackReadStateEvidenceCapture.visibleThreadRootRowIndexes(capture.rows),
+                )
 
                 val serialized = capture.rows.toString()
                 assertTrue(serialized.contains("contains-unread"))
