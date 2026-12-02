@@ -197,7 +197,7 @@ class SlackMcpProviderModuleTest {
                     name = "sphinx_conversation_history",
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
-                        "conversationId" to "C-TEST",
+                        "conversationId" to "C1234567",
                         "conversationKind" to "PUBLIC_CHANNEL",
                         "limit" to 10,
                     ),
@@ -207,7 +207,7 @@ class SlackMcpProviderModuleTest {
                 assertEquals(1, historyJson.getValue("messages").jsonArray.size)
                 val historyMessage = historyJson.getValue("messages").jsonArray.single().jsonObject
                 assertEquals(
-                    0,
+                    2,
                     historyMessage.getValue("threadContext").jsonObject.getValue("replies").jsonArray.size,
                 )
                 assertEquals(JsonNull, historyMessage.getValue("mutationStateAvailable"))
