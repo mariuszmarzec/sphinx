@@ -12,7 +12,7 @@ allprojects {
 subprojects {
     // Preserve actionable JUnit details in CI logs so E2E failures can be
     // diagnosed from exact assertion messages and stack traces.
-    tasks.withType<Test>().configureEach {
+    tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
         testLogging {
             events("failed")
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
