@@ -212,6 +212,30 @@ class SlackMcpProviderModuleTest {
                 )
                 assertEquals(JsonNull, historyMessage.getValue("mutationStateAvailable"))
 
+                val dmHistory = client.callTool(
+                    name = "sphinx_conversation_history",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "conversationId" to "D-ALEX-1",
+                        "conversationKind" to "DIRECT_MESSAGE",
+                        "limit" to 10,
+                    ),
+                )
+                assertFalse(dmHistory.isError == true)
+                val dmHistoryJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(dmHistory.content.single()).text,
+                ).jsonObject
+                val dmMessages = dmHistoryJson.getValue("messages").jsonArray
+                assertEquals(1, dmMessages.size)
+                assertEquals(
+                    "200.1",
+                    dmMessages.single().jsonObject.getValue("messageId").jsonPrimitive.content,
+                )
+                assertEquals(
+                    "Message 200.1",
+                    dmMessages.single().jsonObject.getValue("body").jsonPrimitive.content,
+                )
+
                 val permalinkRead = client.callTool(
                     name = "sphinx_message_by_permalink",
                     arguments = mapOf(
