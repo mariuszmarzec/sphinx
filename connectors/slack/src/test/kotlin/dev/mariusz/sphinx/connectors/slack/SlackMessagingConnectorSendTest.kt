@@ -189,6 +189,44 @@ class SlackMessagingConnectorSendTest {
         assertTrue(records.all { it.bodyDigest == REDACTED_BODY_DIGEST && it.bodyLength == 0 })
     }
 
+    @Test
+    fun `allowlisted channel send uses the exact workspace scoped channel address`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val source = FakeSendSource { command ->
+            ConnectorResult.Success(sentChannelMessage(command.body))
+        }
+        val connector = connector(
+            source = source,
+            sendMessagesEnabled = true,
+            policy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(listOf("^slack://T-TEST/channel/C-TEST\\$")),
+            ),
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { },
+        )
+        val command = SendMessageCommand(
+            destination = MessagingDestination.Channel(
+                workspace = workspace,
+                conversationId = ConversationId("C-TEST"),
+                displayName = "#general",
+            ),
+            body = "Exact approved channel payload",
+            requestId = "manual-channel-allowlist-test",
+        )
+
+        val result = connector.sendMessage(command)
+
+        val sent = assertIs<ConnectorResult.Success<SentMessage>>(result)
+        assertEquals("Exact approved channel payload", sent.value.message.body)
+        assertEquals("C-TEST", sent.value.message.reference.conversation.id.value)
+        assertEquals(1, source.sendCalls)
+        assertEquals(
+            listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT),
+            records.map { it.outcome },
+        )
+        assertTrue(records.all { it.bodyDigest == REDACTED_BODY_DIGEST && it.bodyLength == 0 })
+    }
+
     private fun connector(
         source: SlackSnapshotReader,
         sendMessagesEnabled: Boolean = false,
@@ -210,6 +248,22 @@ class SlackMessagingConnectorSendTest {
         destination = MessagingDestination.User(workspace, UserId("U-TESTER"), "Tester"),
         body = "Exact approved payload",
         requestId = "manual-send-connector-test",
+    )
+
+    private fun sentChannelMessage(body: String) = SentMessage(
+        NormalizedMessage(
+            reference = MessageReference(
+                ScopedConversationReference(
+                    workspace = workspace,
+                    id = ConversationId("C-TEST"),
+                    kind = ConversationKind.PUBLIC_CHANNEL,
+                ),
+                MessageId("1795560000.123456"),
+            ),
+            author = UserReference(workspace, UserId("U-OPERATOR"), "Operator"),
+            sentAt = Instant.parse("2026-11-24T12:00:00Z"),
+            body = body,
+        ),
     )
 
     private fun sentMessage(body: String) = SentMessage(
