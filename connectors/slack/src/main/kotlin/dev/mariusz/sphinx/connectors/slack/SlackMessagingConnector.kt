@@ -107,11 +107,14 @@ class SlackMessagingConnector(
         globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
         sendMessagesSupported = sendMessagesEnabled &&
             (source as? SlackUiMessageSender)?.supportsManualSend == true,
+        conversationReadStateSupported = source.supportsConversationReadState,
     ),
     outboundPolicy = outboundPolicy,
     outboundAuditRecorder = outboundAuditRecorder,
     outboundDenialNotifier = outboundDenialNotifier,
 ) {
+    private val configuredWorkspaceUrl = workspaceUrl
+    private val conversationReadStateSupported = source.supportsConversationReadState
     private val provider = descriptor.provider
     private val workspace = providerWorkspace(descriptor, workspaceName, workspaceUrl)
     private val operator = UserReference(workspace, UserId(currentUserId))
@@ -216,7 +219,7 @@ class SlackMessagingConnector(
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
         val operation = "sphinx_recent_messages"
-        if (query.unreadOnly) {
+        if (query.unreadOnly && !conversationReadStateSupported) {
             diagnosticRead(traceId, operation, "UNSUPPORTED", reasonCode = "READ_UNREAD_STATE_UNSUPPORTED", durationMillis = elapsedMillis(startedAt))
             return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_UNREAD_STATE))
         }
@@ -242,12 +245,16 @@ class SlackMessagingConnector(
             return unavailableReadResult()
         }
         val relevant = loaded.snapshots.mapNotNull { snapshot ->
-            val reason = intakePolicy.classifyForPersonalRead(snapshot) ?: return@mapNotNull null
+            if (query.unreadOnly && snapshot.conversationReadState != SlackConversationReadState.UNREAD) {
+                return@mapNotNull null
+            }
+            val relevance = intakePolicy.classifyForPersonalRead(snapshot)
+            if (!query.unreadOnly && relevance == null) return@mapNotNull null
             if (query.since != null && snapshot.sentAt.isBefore(query.since)) return@mapNotNull null
             val conversationIdFilter = query.conversationIdFilter
             if (conversationIdFilter != null && snapshot.conversationId != conversationIdFilter.value) return@mapNotNull null
             if (query.conversationKindFilter != null && snapshot.conversationKind != query.conversationKindFilter) return@mapNotNull null
-            toNormalizedMessage(snapshot, reason.name)
+            toNormalizedMessage(snapshot, relevance?.name)
         }.distinctBy { it.reference }
         val result = page(
             messages = relevant,
@@ -884,6 +891,11 @@ class SlackMessagingConnector(
             operatorRelevance = relevance,
             threadContext = threadContext,
             mutationStateAvailable = null,
+            conversationReadState = when (snapshot.conversationReadState) {
+                SlackConversationReadState.READ -> MessageReadState.READ
+                SlackConversationReadState.UNREAD -> MessageReadState.UNREAD
+                SlackConversationReadState.UNKNOWN -> MessageReadState.UNKNOWN
+            },
         )
     }
 
@@ -1026,6 +1038,7 @@ class SlackMessagingConnector(
             globalThreadsViewSupported: Boolean,
             globalThreadsNavigationSupported: Boolean,
             sendMessagesSupported: Boolean,
+            conversationReadStateSupported: Boolean,
         ): ConnectorDescriptor {
             val provider = ProviderReference(ProviderId("slack"), "Slack")
             val capabilities = buildSet {
@@ -1037,6 +1050,7 @@ class SlackMessagingConnector(
                 if (globalThreadsViewSupported) add(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)
                 if (globalThreadsNavigationSupported) add(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)
                 if (sendMessagesSupported) add(ConnectorCapability.SEND_MESSAGES)
+                if (conversationReadStateSupported) add(ConnectorCapability.READ_UNREAD_STATE)
             }
             return ConnectorDescriptor(provider, ConnectorCapabilities(capabilities))
         }
