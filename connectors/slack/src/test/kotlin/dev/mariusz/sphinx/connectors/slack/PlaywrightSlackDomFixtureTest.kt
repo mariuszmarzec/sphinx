@@ -99,9 +99,25 @@ class PlaywrightSlackDomFixtureTest {
         }
 
         assertTrue(connector.descriptor.capabilities.supports(dev.mariusz.sphinx.domain.ConnectorCapability.READ_UNREAD_STATE))
-        assertEquals(1, unreadMessages.messages.size)
-        assertEquals("C-MOCK-CHANNEL", unreadMessages.messages.single().reference.conversation.id.value)
-        assertEquals(dev.mariusz.sphinx.domain.MessageReadState.UNREAD, unreadMessages.messages.single().conversationReadState)
+        // One unread root plus both captured thread replies are separate messages.
+        assertEquals(3, unreadMessages.messages.size)
+        assertEquals(
+            setOf("C-MOCK-CHANNEL"),
+            unreadMessages.messages.map { it.reference.conversation.id.value }.toSet(),
+        )
+        assertEquals(
+            setOf(
+                "1794852000.000100",
+                "1794852050.000100",
+                "1794852100.000100",
+            ),
+            unreadMessages.messages.map { it.reference.id.value }.toSet(),
+        )
+        assertTrue(
+            unreadMessages.messages.all {
+                it.conversationReadState == dev.mariusz.sphinx.domain.MessageReadState.UNREAD
+            },
+        )
 
         val stateById = readStates.associateBy { it.conversationId }
         assertEquals(SlackConversationReadState.UNREAD, stateById.getValue("C-MOCK-CHANNEL").readState)
