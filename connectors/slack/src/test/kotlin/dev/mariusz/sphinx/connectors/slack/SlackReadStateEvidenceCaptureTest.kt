@@ -52,10 +52,16 @@ class SlackReadStateEvidenceCaptureTest {
                 assertEquals(1, rootRow["visibleIndex"]?.jsonPrimitive?.content?.toInt())
                 assertEquals(0, rootRow["messageContainerCount"]?.jsonPrimitive?.content?.toInt())
                 assertEquals(1, rootRow["archiveLinkCount"]?.jsonPrimitive?.content?.toInt())
+                assertEquals("true", rootRow["threadRootHeading"]?.jsonPrimitive?.content)
 
                 val messageRow = capture.rows.last().jsonObject
                 assertEquals(1, messageRow["messageContainerCount"]?.jsonPrimitive?.content?.toInt())
                 assertEquals(0, messageRow["archiveLinkCount"]?.jsonPrimitive?.content?.toInt())
+                assertEquals("false", messageRow["threadRootHeading"]?.jsonPrimitive?.content)
+                assertEquals(
+                    listOf(0),
+                    SlackReadStateEvidenceCapture.visibleThreadRootRowIndexes(capture.rows),
+                )
 
                 val serialized = capture.rows.toString()
                 assertTrue(serialized.contains("contains-unread"))
@@ -223,6 +229,110 @@ class SlackReadStateEvidenceCaptureTest {
                     1,
                     capture.diagnostics["visibleListItemCount"]?.toString()?.toInt(),
                 )
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `capture exports explicit unread marker matches as booleans and ignores sidebar badges`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <nav>
+                          <span class="p-unread-badge"
+                                style="display:inline-block;width:20px;height:20px">Unread</span>
+                        </nav>
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="width:500px;height:150px">
+                          <div role="listitem" data-qa="virtual-list-item"
+                               style="width:400px;height:40px">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">Private thread title</span>
+                            </a>
+                          </div>
+                          <hr class="c-threads__unread-divider"
+                              style="width:400px;height:2px"/>
+                          <div role="listitem" data-qa="virtual-list-item"
+                               style="width:400px;height:40px">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794936841.942579"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Private message text</div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(
+                    page = page,
+                    workspacePageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                )
+
+                assertEquals(
+                    true,
+                    capture.diagnostics["explicitUnreadMarkerInSelectedList"]?.toString()?.toBoolean(),
+                )
+                assertEquals(
+                    1,
+                    capture.diagnostics["unreadMarkerRowCount"]?.toString()?.toInt(),
+                )
+                assertEquals(
+                    "false",
+                    capture.rows[0].jsonObject["unreadMarkerDetected"]?.toString(),
+                )
+                assertEquals(
+                    "true",
+                    capture.rows[1].jsonObject["unreadMarkerDetected"]?.toString(),
+                )
+
+                val serialized = capture.rows.toString() + capture.diagnostics.toString()
+                assertFalse(serialized.contains("c-threads__unread-divider"))
+                assertFalse(serialized.contains("p-unread-badge"))
+                assertFalse(serialized.contains("Private thread title"))
+                assertFalse(serialized.contains("Private message text"))
+
+                page.setContent(
+                    """
+                        <nav>
+                          <span class="p-unread-badge"
+                                style="display:inline-block;width:20px;height:20px">Unread</span>
+                        </nav>
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="width:500px;height:150px">
+                          <div role="listitem" data-qa="virtual-list-item"
+                               style="width:400px;height:40px">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">Private thread title</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item"
+                               style="width:400px;height:40px">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794936841.942579"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Private message text</div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+                val sidebarOnly = SlackReadStateEvidenceCapture.captureVisibleThreads(
+                    page = page,
+                    workspacePageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                )
+                assertEquals(
+                    "false",
+                    sidebarOnly.diagnostics["explicitUnreadMarkerInSelectedList"]?.toString(),
+                )
+                assertTrue(sidebarOnly.rows.none {
+                    it.jsonObject["unreadMarkerDetected"]?.toString() == "true"
+                })
             } finally {
                 browser.close()
             }
