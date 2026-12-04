@@ -53,6 +53,10 @@ Prefer exact recipient/channel rules. An empty or invalid ruleset denies every s
 
 The merged implementation has offline regression evidence (196/196 focused tests passed, and `check assemble` / `build` succeeded on the exact tested PR head). That evidence is not a live Slack send test. No live automatic or manual message send has been performed as part of this delivery. Keep all sending switches off and the allowlist empty until the isolated Sphinx Lab validation in #10/#12/#13 has been separately approved and completed.
 
+## Future Slack observation direction
+
+A possible optional LLM-driven Slack observer is documented in the [Slack LLM observer proposal](docs/proposals/slack-llm-observer.md). This is a parked idea for future exploration, not an implementation commitment: the existing deterministic Playwright capture remains the default and is not being replaced.
+
 ## Automated Slack UI inventory (Sphinx Lab)
 
 The UI inventory collector opens its own headed Chromium window with a dedicated persistent profile. It does not reuse everyday Chrome, Sphinx's runtime profile or Manul's browser. The collector is passive: it captures only the currently visible Slack view.
