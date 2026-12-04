@@ -121,6 +121,78 @@ class SlackReadStateEvidenceCaptureTest {
     }
 
     @Test
+    fun `capture keeps messages grouped under the correct visible thread heading`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">First thread</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794935736.924989">
+                              <button data-qa="message_sender_name">Alice</button>
+                              <div data-qa="message_content">First thread message</div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <a href="/archives/C7654321/p1794936841942579">
+                              <span data-channel-id="C7654321">Second thread</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794936841.942579">
+                              <button data-qa="message_sender_name">Bob</button>
+                              <div data-qa="message_content">Second thread message</div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(
+                    page,
+                    "https://sphinx-lab.slack.com/client/T1234567",
+                )
+
+                assertEquals(2, capture.threads.size)
+                val first = capture.threads[0].jsonObject
+                val second = capture.threads[1].jsonObject
+                assertEquals("First thread", first["headingText"]?.jsonPrimitive?.content)
+                assertEquals("Second thread", second["headingText"]?.jsonPrimitive?.content)
+                assertEquals(
+                    "First thread message",
+                    first["messages"]?.jsonArray?.single()?.jsonObject
+                        ?.get("text")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "Second thread message",
+                    second["messages"]?.jsonArray?.single()?.jsonObject
+                        ?.get("text")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "Alice",
+                    first["messages"]?.jsonArray?.single()?.jsonObject
+                        ?.get("sender")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "Bob",
+                    second["messages"]?.jsonArray?.single()?.jsonObject
+                        ?.get("sender")?.jsonPrimitive?.content,
+                )
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `capture recognizes absolute canonical Slack archive links and rejects foreign workspace hosts`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
