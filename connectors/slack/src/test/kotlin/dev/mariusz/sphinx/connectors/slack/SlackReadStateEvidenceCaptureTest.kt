@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 
 class SlackReadStateEvidenceCaptureTest {
     @Test
-    fun \`capture groups visible Slack messages with content metadata while keeping structural identifiers sanitized\`() {
+    fun `capture groups visible Slack messages with content metadata while keeping structural identifiers sanitized`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
