@@ -10,7 +10,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -214,9 +213,9 @@ object SlackReadStateEvidenceCapture {
     }
 
     /**
-     * Extracts only the sanitized structural representation of the currently visible
-     * Threads list. Kept separate from the interactive runner so the browser capture
-     * contract can be exercised against deterministic offline DOM fixtures.
+     * Extracts the structural representation and visible message content from the
+     * currently visible Threads list. Kept separate from the interactive runner so
+     * the browser capture contract can be exercised against offline DOM fixtures.
      */
     internal fun captureVisibleThreads(
         page: Page,
@@ -265,8 +264,9 @@ object SlackReadStateEvidenceCapture {
                 "renderedListItems=${diagnosticCount("renderedListItemCount")}, " +
                 "rootHeadingRows=${diagnosticCount("rootHeadingCandidateCount")}, " +
                 "visibleRootHeadingRows=${diagnosticCount("visibleRootHeadingCandidateCount")}, " +
-                "archiveLinkRows=${diagnosticCount("archiveLinkRowCount")}. " +
-                "No message text, names, URLs or identifiers are included."
+                "archiveLinkRows=${diagnosticCount("archiveLinkRowCount")}, " +
+                "visibleThreads=${diagnosticCount("visibleThreadCount")}, " +
+                "visibleMessages=${diagnosticCount("visibleMessageCount")}."
         require(markerCount == 1) {
             "Expected exactly one visible global Threads marker; found $markerCount. $diagnosticSummary"
         }
@@ -276,11 +276,13 @@ object SlackReadStateEvidenceCapture {
         require(rows.isNotEmpty()) {
             "No visible Threads rows were found. $diagnosticSummary"
         }
+        val threads = captured["threads"] as? JsonArray
+            ?: error("Capture did not return grouped visible thread content.")
         return VisibleThreadsCapture(
             threadsMarkerCount = markerCount,
             candidateListCount = listCount,
             rows = rows,
-            threads = captured["threads"] as? JsonArray ?: JsonArray(emptyList()),
+            threads = threads,
             diagnostics = diagnostics,
         )
     }
@@ -615,7 +617,7 @@ object SlackReadStateEvidenceCapture {
           const allowedAttributeName = name =>
             name.length <= 64 &&
             /^(?:id|href|datetime|role|type|tabindex|contenteditable|data-[a-z0-9_-]+|aria-[a-z0-9_-]+)$/.test(name);
-          const cleanText = element => (element?.innerText || element?.textContent || '')
+          const cleanText = element => (element?.innerText ?? element?.textContent ?? '')
             .replace(/\u00a0/g, ' ')
             .replace(/[ \t]+\n/g, '\n')
             .replace(/\n{3,}/g, '\n\n')
