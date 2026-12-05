@@ -143,6 +143,13 @@ class SlackReadStateEvidenceCaptureTest {
                             </div>
                           </div>
                           <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794936840.000001">
+                              <button data-qa="message_sender_name">Sphinx Tester</button>
+                              <time data-qa="message_timestamp">Nov 17th at 6:34 PM</time>
+                              <div data-qa="message_content">First thread reply</div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
                             <a href="/archives/C7654321/p1794936841942579">
                               <span data-channel-id="C7654321">Second thread</span>
                             </a>
@@ -152,6 +159,13 @@ class SlackReadStateEvidenceCaptureTest {
                               <button data-qa="message_sender_name">Bob</button>
                               <time data-qa="message_timestamp">Nov 17th at 6:14 PM</time>
                               <div data-qa="message_content">Second thread message</div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794936842.000001">
+                              <button data-qa="message_sender_name">Sphinx Tester</button>
+                              <time data-qa="message_timestamp">Nov 17th at 6:14 PM</time>
+                              <div data-qa="message_content">Second thread reply</div>
                             </div>
                           </div>
                         </div>
@@ -169,21 +183,21 @@ class SlackReadStateEvidenceCaptureTest {
                 assertEquals("First thread", first["headingText"]?.jsonPrimitive?.content)
                 assertEquals("Second thread", second["headingText"]?.jsonPrimitive?.content)
                 assertEquals(
-                    "First thread\\n  Alice · Nov 17th at 6:15 PM: First thread message",
+                    "First thread\n  Alice · Nov 17th at 6:15 PM: First thread message\n  Sphinx Tester · Nov 17th at 6:34 PM: First thread reply",
                     SlackReadStateEvidenceCapture.threadPromptContext(first),
                 )
                 assertEquals(
-                    "Second thread\\n  Bob · Nov 17th at 6:14 PM: Second thread message",
+                    "Second thread\n  Bob · Nov 17th at 6:14 PM: Second thread message\n  Sphinx Tester · Nov 17th at 6:14 PM: Second thread reply",
                     SlackReadStateEvidenceCapture.threadPromptContext(second),
                 )
                 assertEquals(
                     "First thread message",
-                    first["messages"]?.jsonArray?.single()?.jsonObject
+                    first["messages"]?.jsonArray?.firstOrNull()?.jsonObject
                         ?.get("text")?.jsonPrimitive?.content,
                 )
                 assertEquals(
                     "Second thread message",
-                    second["messages"]?.jsonArray?.single()?.jsonObject
+                    second["messages"]?.jsonArray?.firstOrNull()?.jsonObject
                         ?.get("text")?.jsonPrimitive?.content,
                 )
                 assertEquals(
