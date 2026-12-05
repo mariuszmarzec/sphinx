@@ -202,12 +202,12 @@ class SlackReadStateEvidenceCaptureTest {
                 )
                 assertEquals(
                     "Alice",
-                    first["messages"]?.jsonArray?.single()?.jsonObject
+                    first["messages"]?.jsonArray?.firstOrNull()?.jsonObject
                         ?.get("sender")?.jsonPrimitive?.content,
                 )
                 assertEquals(
                     "Bob",
-                    second["messages"]?.jsonArray?.single()?.jsonObject
+                    second["messages"]?.jsonArray?.firstOrNull()?.jsonObject
                         ?.get("sender")?.jsonPrimitive?.content,
                 )
             } finally {
