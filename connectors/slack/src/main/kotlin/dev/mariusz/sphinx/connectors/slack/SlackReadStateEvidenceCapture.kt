@@ -318,29 +318,40 @@ object SlackReadStateEvidenceCapture {
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(100)
-        val firstMessage = (thread["messages"] as? JsonArray)?.firstOrNull()?.jsonObject
-        val sender = (firstMessage?.get("sender") as? JsonPrimitive)?.contentOrNull
-            .orEmpty()
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .take(60)
-        val message = (firstMessage?.get("text") as? JsonPrimitive)?.contentOrNull
-            .orEmpty()
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .take(180)
-        val messagePreview = listOf(sender, message)
-            .filter(String::isNotBlank)
-            .joinToString(": ")
-        return listOf(heading, messagePreview)
-            .filter(String::isNotBlank)
-            .joinToString(" | ")
-            .take(300)
+        val messages = (thread["messages"] as? JsonArray).orEmpty().mapNotNull { element ->
+            val message = element.jsonObject
+            val sender = (message["sender"] as? JsonPrimitive)?.contentOrNull
+                .orEmpty()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(48)
+            val timestamp = (message["timestampText"] as? JsonPrimitive)?.contentOrNull
+                .orEmpty()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(32)
+            val body = (message["text"] as? JsonPrimitive)?.contentOrNull
+                .orEmpty()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(120)
+            val content = listOf(sender, timestamp).filter(String::isNotBlank).joinToString(" · ")
+            val line = listOf(content, body).filter(String::isNotBlank).joinToString(": ")
+            line.takeIf(String::isNotBlank)
+        }
+        val visibleConversation = when {
+            messages.size <= 2 -> messages
+            else -> listOf(messages.first(), messages.last())
+        }
+        return (listOf(heading).filter(String::isNotBlank) + visibleConversation.map { "  $it" })
+            .joinToString("\\n")
     }
 
     private fun promptState(threadNumber: Int, context: String): String {
         while (true) {
-            print("Thread #$threadNumber${if (context.isNotBlank()) " [$context]" else ""} — R / U / ? (Enter = ?): ")
+            println("Thread #$threadNumber")
+            if (context.isNotBlank()) println(context)
+            print("Known state R / U / ? (Enter = ?): ")
             when (readlnOrNull()?.trim()?.uppercase()) {
                 null, "", "?" -> return "UNKNOWN"
                 "R" -> return "READ"
