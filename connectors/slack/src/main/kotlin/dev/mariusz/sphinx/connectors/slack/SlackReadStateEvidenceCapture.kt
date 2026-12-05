@@ -342,7 +342,7 @@ object SlackReadStateEvidenceCapture {
                 .take(2)
             val bodyWithAttachments = listOf(
                 body,
-                attachments.takeIf(List<String>::isNotEmpty)?.joinToString(
+                attachments.takeIf { it.isNotEmpty() }?.joinToString(
                     prefix = " [",
                     postfix = "]",
                 ),
