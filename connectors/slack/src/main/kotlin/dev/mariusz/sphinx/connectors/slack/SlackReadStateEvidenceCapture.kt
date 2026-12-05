@@ -344,7 +344,7 @@ object SlackReadStateEvidenceCapture {
             else -> listOf(messages.first(), messages.last())
         }
         return (listOf(heading).filter(String::isNotBlank) + visibleConversation.map { "  $it" })
-            .joinToString("\\n")
+            .joinToString("\n")
     }
 
     private fun promptState(threadNumber: Int, context: String): String {
