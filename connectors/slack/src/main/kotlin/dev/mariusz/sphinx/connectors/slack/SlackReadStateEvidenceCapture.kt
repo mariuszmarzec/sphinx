@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -130,16 +131,19 @@ object SlackReadStateEvidenceCapture {
                 println("Do not infer a state from boldness, color, badges, or this capture's output.")
                 println()
 
-                val headingByRow = threads.associate { thread ->
+                val promptContextByRow = threads.mapIndexedNotNull { threadIndex, thread ->
                     val threadObject = thread.jsonObject
-                    val visibleRootRow = threadObject["rootVisibleRowIndex"]?.jsonPrimitive?.content?.toIntOrNull() ?: -1
-                    visibleRootRow to (threadObject["headingText"]?.jsonPrimitive?.content.orEmpty())
-                }
+                    val visibleRootRow = threadObject["rootVisibleRowIndex"]
+                        ?.jsonPrimitive?.content?.toIntOrNull() ?: return@mapIndexedNotNull null
+                    visibleRootRow to (threadIndex + 1 to threadPromptContext(threadObject))
+                }.toMap()
                 val annotations = mutableMapOf<Int, String>()
                 annotationIndexes.forEach { index ->
                     val visibleRow = rows[index].jsonObject["visibleIndex"]?.jsonPrimitive?.content?.toIntOrNull()
                         ?: index + 1
-                    annotations[index] = promptState(visibleRow, headingByRow[visibleRow].orEmpty())
+                    val (threadNumber, context) = promptContextByRow[visibleRow]
+                        ?: (index + 1 to "thread preview unavailable")
+                    annotations[index] = promptState(threadNumber, context)
                 }
 
                 val annotatedRows = kotlinx.serialization.json.buildJsonArray {
@@ -308,10 +312,35 @@ object SlackReadStateEvidenceCapture {
         val diagnostics: JsonObject,
     )
 
-    private fun promptState(row: Int, heading: String): String {
+    internal fun threadPromptContext(thread: JsonObject): String {
+        val heading = (thread["headingText"] as? JsonPrimitive)?.contentOrNull
+            .orEmpty()
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(100)
+        val firstMessage = (thread["messages"] as? JsonArray)?.firstOrNull()?.jsonObject
+        val sender = (firstMessage?.get("sender") as? JsonPrimitive)?.contentOrNull
+            .orEmpty()
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(60)
+        val message = (firstMessage?.get("text") as? JsonPrimitive)?.contentOrNull
+            .orEmpty()
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(180)
+        val messagePreview = listOf(sender, message)
+            .filter(String::isNotBlank)
+            .joinToString(": ")
+        return listOf(heading, messagePreview)
+            .filter(String::isNotBlank)
+            .joinToString(" | ")
+            .take(300)
+    }
+
+    private fun promptState(threadNumber: Int, context: String): String {
         while (true) {
-            val context = heading.replace(Regex("\\s+"), " ").take(140)
-            print("Thread at visible row $row${if (context.isNotBlank()) " [$context]" else ""} — R / U / ? (Enter = ?): ")
+            print("Thread #$threadNumber${if (context.isNotBlank()) " [$context]" else ""} — R / U / ? (Enter = ?): ")
             when (readlnOrNull()?.trim()?.uppercase()) {
                 null, "", "?" -> return "UNKNOWN"
                 "R" -> return "READ"
