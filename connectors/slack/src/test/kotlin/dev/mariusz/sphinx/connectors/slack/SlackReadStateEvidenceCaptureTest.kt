@@ -167,6 +167,14 @@ class SlackReadStateEvidenceCaptureTest {
                 assertEquals("First thread", first["headingText"]?.jsonPrimitive?.content)
                 assertEquals("Second thread", second["headingText"]?.jsonPrimitive?.content)
                 assertEquals(
+                    "First thread | Alice: First thread message",
+                    SlackReadStateEvidenceCapture.threadPromptContext(first),
+                )
+                assertEquals(
+                    "Second thread | Bob: Second thread message",
+                    SlackReadStateEvidenceCapture.threadPromptContext(second),
+                )
+                assertEquals(
                     "First thread message",
                     first["messages"]?.jsonArray?.single()?.jsonObject
                         ?.get("text")?.jsonPrimitive?.content,
