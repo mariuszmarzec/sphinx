@@ -335,8 +335,20 @@ object SlackReadStateEvidenceCapture {
                 .replace(Regex("\\s+"), " ")
                 .trim()
                 .take(120)
+            val attachments = (message["attachmentNames"] as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                .map { it.replace(Regex("\\s+"), " ").trim() }
+                .filter(String::isNotBlank)
+                .take(2)
+            val bodyWithAttachments = listOf(
+                body,
+                attachments.takeIf(List<String>::isNotEmpty)?.joinToString(
+                    prefix = " [",
+                    postfix = "]",
+                ),
+            ).filter(String::isNotBlank).joinToString("")
             val content = listOf(sender, timestamp).filter(String::isNotBlank).joinToString(" · ")
-            val line = listOf(content, body).filter(String::isNotBlank).joinToString(": ")
+            val line = listOf(content, bodyWithAttachments).filter(String::isNotBlank).joinToString(": ")
             line.takeIf(String::isNotBlank)
         }
         val visibleConversation = when {
