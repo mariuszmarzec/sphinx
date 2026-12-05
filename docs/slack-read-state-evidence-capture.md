@@ -11,7 +11,7 @@ Schema version 3 contains two complementary views:
 
 Each visible message may include:
 
-- message text;
+- message body text, excluding sender/time headers, attachment-name labels, and reaction controls;
 - sender display name;
 - Slack message timestamp and visible timestamp label;
 - channel identifier;
