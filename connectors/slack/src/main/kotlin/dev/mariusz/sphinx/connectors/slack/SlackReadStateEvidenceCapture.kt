@@ -346,7 +346,7 @@ object SlackReadStateEvidenceCapture {
                     prefix = " [",
                     postfix = "]",
                 ),
-            ).filter(String::isNotBlank).joinToString("")
+            ).filterNotNull().filter { it.isNotBlank() }.joinToString("")
             val content = listOf(sender, timestamp).filter(String::isNotBlank).joinToString(" · ")
             val line = listOf(content, bodyWithAttachments).filter(String::isNotBlank).joinToString(": ")
             line.takeIf(String::isNotBlank)
