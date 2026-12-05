@@ -51,7 +51,7 @@ The task opens a dedicated persistent Chromium profile. Sign in interactively if
 5. The utility reports separate counts for thread groups, messages, and raw DOM rows.
 6. For each thread heading, enter `R` only if you independently know it is READ, `U` only if you independently know it is UNREAD, or `?` if unknown. Pressing Enter records UNKNOWN.
 
-The terminal prompts identify each thread by its root heading **and a preview of its first visible message**, including the sender and message text. For example: `Thread #1 [#all-sphinx-lab | MarcuTester: obadajcie kota]`. This is intended to distinguish multiple threads in the same channel; the visible row index is not used as the only identifier. Do not infer a state from boldness, color, a generic badge, or the capture's own unread-marker output.
+The terminal prompts identify each thread by its root heading and previews of the **first and last visible messages**, including sender, visible timestamp and message text. For example, the two sample conversations appear as separate multi-line prompts: `Thread #1` with `MarcuTester · 6:15 PM: obadajcie kota (edited)` and `Sphinx Tester · 6:34 PM: piekny kot`; and `Thread #2` with `MarcuTester · 6:14 PM: @Sphinx Tester co u ciebie?` and `Sphinx Tester · 6:14 PM: wale w chuja`. If more than two messages are visible, the prompt shows the first and most recent visible message. This distinguishes threads sharing the same channel; the virtual-list row number is not used as the only identifier. Do not infer a state from boldness, color, a generic badge, or the capture's own unread-marker output.
 
 ## Output
 
