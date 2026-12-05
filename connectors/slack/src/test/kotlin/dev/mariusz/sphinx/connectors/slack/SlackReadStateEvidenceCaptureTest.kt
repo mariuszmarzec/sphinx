@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 
 class SlackReadStateEvidenceCaptureTest {
     @Test
-    fun `capture returns structural metadata without message content labels urls or identifiers`() {
+    fun `capture groups visible Slack messages with content metadata while keeping structural identifiers sanitized`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
@@ -30,9 +30,15 @@ class SlackReadStateEvidenceCaptureTest {
                           </div>
                           <!-- Message content is in its own row, as in the captured Threads DOM. -->
                           <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
-                            <div data-qa="message_container" data-msg-ts="1794935736.924989">
-                              <div data-qa="message_content">Private message body must not be exported</div>
-                              <button data-qa="message_sender_name">Private sender name</button>
+                            <div data-qa="message_container" data-msg-ts="1794935736.924989"
+                                 data-msg-channel-id="C1234567">
+                              <button data-qa="message_sender_name" data-message-sender="U123">Private sender name</button>
+                              <time data-qa="message_timestamp" datetime="2026-12-04T10:00:00Z">Today at 10:00 AM</time>
+                              <div data-qa="message_content">
+                                Private message body <a href="https://example.com/issues/WAG-123">WAG-123</a>
+                              </div>
+                              <div data-qa="file_name">spec.pdf</div>
+                              <div data-qa="reaction" title="thumbs up">👍 2</div>
                               <div data-qa="PrivateSenderName"
                                    data-testid="ConfidentialProjectAlpha"
                                    class="PrivatePersonName"
@@ -43,7 +49,10 @@ class SlackReadStateEvidenceCaptureTest {
                     """.trimIndent(),
                 )
 
-                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(page, "https://sphinx-lab.slack.com/client/T1234567")
+                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(
+                    page,
+                    "https://sphinx-lab.slack.com/client/T1234567",
+                )
                 assertEquals(1, capture.threadsMarkerCount)
                 assertEquals(1, capture.candidateListCount)
                 assertEquals(2, capture.rows.size)
@@ -63,31 +72,120 @@ class SlackReadStateEvidenceCaptureTest {
                     SlackReadStateEvidenceCapture.visibleThreadRootRowIndexes(capture.rows),
                 )
 
-                val serialized = capture.rows.toString()
-                assertTrue(serialized.contains("contains-unread"))
-                assertFalse(serialized.contains("Private cat title"))
-                assertFalse(serialized.contains("Private message body"))
-                assertFalse(serialized.contains("Private sender name"))
-                assertFalse(serialized.contains("PrivateSenderName"))
-                assertFalse(serialized.contains("ConfidentialProjectAlpha"))
-                assertFalse(serialized.contains("PrivatePersonName"))
-                assertFalse(serialized.contains("PrivateRole"))
-                assertFalse(serialized.contains("Additional private value"))
+                val thread = capture.threads.single().jsonObject
+                assertEquals(1, thread["rootVisibleRowIndex"]?.jsonPrimitive?.content?.toInt())
+                assertEquals("Private cat title", thread["headingText"]?.jsonPrimitive?.content)
+                assertEquals(1, thread["messages"]?.jsonArray?.size)
+                val message = thread["messages"]!!.jsonArray.single().jsonObject
+                assertEquals("Private sender name", message["sender"]?.jsonPrimitive?.content)
+                assertEquals("1794935736.924989", message["timestamp"]?.jsonPrimitive?.content)
+                assertEquals("C1234567", message["channelId"]?.jsonPrimitive?.content)
+                assertEquals("Today at 10:00 AM", message["timestampText"]?.jsonPrimitive?.content)
+                assertTrue(message["text"]?.jsonPrimitive?.content.orEmpty().contains("Private message body"))
+                assertEquals(
+                    "https://example.com/issues/WAG-123",
+                    message["links"]?.jsonArray?.single()?.jsonObject?.get("url")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "spec.pdf",
+                    message["attachmentNames"]?.jsonArray?.single()?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "👍 2",
+                    message["reactions"]?.jsonArray?.single()?.jsonObject?.get("text")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    1,
+                    capture.diagnostics["visibleMessageCount"]?.toString()?.toInt(),
+                )
 
-                val structuralNode = capture.rows
-                    .flatMap { it.jsonObject["structuralNodes"]?.jsonArray.orEmpty() }
-                    .first { node ->
-                        val names = node.jsonObject["attributeNames"]?.jsonArray
-                            ?.map { it.jsonPrimitive.content }.orEmpty()
-                        "data-qa" in names && "data-testid" in names
-                    }.jsonObject
-                assertEquals("null", structuralNode["dataQa"].toString())
-                assertEquals("null", structuralNode["dataTestId"].toString())
-                assertEquals("null", structuralNode["role"].toString())
-                assertEquals(0, structuralNode["classFingerprints"]?.jsonArray?.size ?: -1)
-                assertFalse(serialized.contains("C1234567"))
-                assertFalse(serialized.contains("1794935736.924989"))
-                assertFalse(serialized.contains("/archives/"))
+                // Content is intentionally exported in the thread payload, while arbitrary
+                // raw DOM attributes/classes/roles remain excluded from structural evidence.
+                val serializedRows = capture.rows.toString()
+                assertTrue(serializedRows.contains("contains-unread"))
+                assertFalse(serializedRows.contains("Private cat title"))
+                assertFalse(serializedRows.contains("Private message body"))
+                assertFalse(serializedRows.contains("Private sender name"))
+                assertFalse(serializedRows.contains("PrivateSenderName"))
+                assertFalse(serializedRows.contains("ConfidentialProjectAlpha"))
+                assertFalse(serializedRows.contains("PrivatePersonName"))
+                assertFalse(serializedRows.contains("PrivateRole"))
+                assertFalse(serializedRows.contains("Additional private value"))
+                assertFalse(serializedRows.contains("C1234567"))
+                assertFalse(serializedRows.contains("1794935736.924989"))
+                assertFalse(serializedRows.contains("/archives/"))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `capture keeps messages grouped under the correct visible thread heading`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="min-height:1px"></div>
+                        <div role="list" style="min-height:1px">
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">First thread</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794935736.924989">
+                              <button data-qa="message_sender_name">Alice</button>
+                              <div data-qa="message_content">First thread message</div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <a href="/archives/C7654321/p1794936841942579">
+                              <span data-channel-id="C7654321">Second thread</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794936841.942579">
+                              <button data-qa="message_sender_name">Bob</button>
+                              <div data-qa="message_content">Second thread message</div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val capture = SlackReadStateEvidenceCapture.captureVisibleThreads(
+                    page,
+                    "https://sphinx-lab.slack.com/client/T1234567",
+                )
+
+                assertEquals(2, capture.threads.size)
+                val first = capture.threads[0].jsonObject
+                val second = capture.threads[1].jsonObject
+                assertEquals("First thread", first["headingText"]?.jsonPrimitive?.content)
+                assertEquals("Second thread", second["headingText"]?.jsonPrimitive?.content)
+                assertEquals(
+                    "First thread message",
+                    first["messages"]?.jsonArray?.single()?.jsonObject
+                        ?.get("text")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "Second thread message",
+                    second["messages"]?.jsonArray?.single()?.jsonObject
+                        ?.get("text")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "Alice",
+                    first["messages"]?.jsonArray?.single()?.jsonObject
+                        ?.get("sender")?.jsonPrimitive?.content,
+                )
+                assertEquals(
+                    "Bob",
+                    second["messages"]?.jsonArray?.single()?.jsonObject
+                        ?.get("sender")?.jsonPrimitive?.content,
+                )
             } finally {
                 browser.close()
             }

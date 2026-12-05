@@ -6,10 +6,12 @@ import com.microsoft.playwright.Playwright
 import com.microsoft.playwright.options.WaitUntilState
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.net.URI
 import java.nio.file.Files
@@ -19,8 +21,9 @@ import java.time.Instant
 /**
  * Passive, operator-annotated evidence capture for Slack READ/UNREAD discovery.
  *
- * It only inspects the already-visible global Threads list. It never clicks,
- * hovers, scrolls, opens an entry, changes read state, or reads message text.
+ * It inspects the already-visible global Threads list and exports visible message
+ * text and metadata for operator analysis. It never clicks, hovers, scrolls, opens
+ * an entry, or changes read state. The artifact can contain confidential workspace content.
  */
 object SlackReadStateEvidenceCapture {
     private const val DEFAULT_WORKSPACE_URL = "https://sphinx-lab.slack.com"
@@ -51,7 +54,8 @@ object SlackReadStateEvidenceCapture {
         println("Dedicated browser profile: ${options.profileDirectory}")
         println("Output directory: ${options.outputDirectory}")
         println()
-        println("Safety: passive capture only. Do not open any thread or click any message.")
+        println("Capture: visible thread/message content, authors, timestamps, links, attachments and reactions.")
+        println("The evidence may contain confidential workspace content. Review it before sharing.")
         println("Do not share passwords, one-time codes, browser profiles, cookies or tokens.")
 
         val playwright = Playwright.create()
@@ -107,6 +111,7 @@ object SlackReadStateEvidenceCapture {
                 val markerCount = captured.threadsMarkerCount
                 val listCount = captured.candidateListCount
                 val rows = captured.rows
+                val threads = captured.threads
                 val annotationIndexes = visibleThreadRootRowIndexes(rows)
                 require(annotationIndexes.isNotEmpty()) {
                     "No visible Threads root-heading rows are available for READ/UNREAD annotation. " +
@@ -115,17 +120,26 @@ object SlackReadStateEvidenceCapture {
                 }
 
                 println()
-                println("Captured ${rows.size} visible list row(s); found ${annotationIndexes.size} visible thread root heading(s).")
-                println("Only root heading rows are annotated. Message and reply-composer rows remain structural context.")
-                println("For each root heading, use R = known READ, U = known UNREAD, ? = unknown/not sure.")
+                val messageCount = threads.sumOf { thread ->
+                    (thread.jsonObject["messages"] as? JsonArray)?.size ?: 0
+                }
+                println("Captured ${threads.size} visible thread(s), $messageCount visible message(s), across ${rows.size} DOM row(s).")
+                println("Message text, sender names, timestamps, links, attachment names and reactions are included in the evidence.")
+                println("Only thread root headings are annotated; message rows and reply composers are not annotation targets.")
+                println("For each thread, use R = known READ, U = known UNREAD, ? = unknown/not sure.")
                 println("Do not infer a state from boldness, color, badges, or this capture's output.")
                 println()
 
+                val headingByRow = threads.associate { thread ->
+                    val threadObject = thread.jsonObject
+                    val visibleRootRow = threadObject["rootVisibleRowIndex"]?.jsonPrimitive?.content?.toIntOrNull() ?: -1
+                    visibleRootRow to (threadObject["headingText"]?.jsonPrimitive?.content.orEmpty())
+                }
                 val annotations = mutableMapOf<Int, String>()
                 annotationIndexes.forEach { index ->
-                    val visibleRow = rows[index].jsonObject["visibleIndex"]?.toString()?.toIntOrNull()
+                    val visibleRow = rows[index].jsonObject["visibleIndex"]?.jsonPrimitive?.content?.toIntOrNull()
                         ?: index + 1
-                    annotations[index] = promptState(visibleRow)
+                    annotations[index] = promptState(visibleRow, headingByRow[visibleRow].orEmpty())
                 }
 
                 val annotatedRows = kotlinx.serialization.json.buildJsonArray {
@@ -137,14 +151,34 @@ object SlackReadStateEvidenceCapture {
                         add(JsonObject(row))
                     }
                 }
+                val annotatedThreads = kotlinx.serialization.json.buildJsonArray {
+                    threads.forEach { thread ->
+                        val threadObject = thread.jsonObject.toMutableMap()
+                        val rootRow = threadObject["rootVisibleRowIndex"]?.jsonPrimitive?.content?.toIntOrNull()
+                        val rowIndex = rows.indexOfFirst { row ->
+                            row.jsonObject["visibleIndex"]?.jsonPrimitive?.content?.toIntOrNull() == rootRow
+                        }
+                        if (rowIndex >= 0) {
+                            annotations[rowIndex]?.let { state ->
+                                threadObject["operatorKnownThreadState"] = JsonPrimitive(state)
+                            }
+                        }
+                        add(JsonObject(threadObject))
+                    }
+                }
                 val evidence = buildJsonObject {
-                    put("schemaVersion", 2)
+                    put("schemaVersion", 3)
                     put("capturedAt", Instant.now().toString())
                     put("workspaceId", options.workspaceId)
                     put("currentRoute", "global-threads-view")
                     put("captureMode", "passive-visible-global-threads-dom")
-                    put("messageTextExported", false)
-                    put("userFacingLabelsExported", false)
+                    put("contentExportMode", "visible-thread-messages-with-metadata")
+                    put("messageTextExported", true)
+                    put("senderNamesExported", true)
+                    put("userFacingLabelsExported", true)
+                    put("linksExported", true)
+                    put("attachmentNamesExported", true)
+                    put("reactionsExported", true)
                     put("screenshotsCaptured", false)
                     put("networkRequestsInspected", false)
                     put("slackActionsPerformed", false)
@@ -158,6 +192,7 @@ object SlackReadStateEvidenceCapture {
                     put("annotationUnit", "visible-thread-root-heading")
                     put("annotationTargetCount", JsonPrimitive(annotationIndexes.size))
                     put("rows", annotatedRows)
+                    put("threads", annotatedThreads)
                     put("domDiagnostics", captured.diagnostics)
                     put("interpretationWarning", JsonPrimitive(
                         "Operator labels are independent annotations, not DOM-derived truth. " +
@@ -168,7 +203,7 @@ object SlackReadStateEvidenceCapture {
                 Files.writeString(output, json.encodeToString(evidence))
                 println()
                 println("Evidence saved: $output")
-                println("Review the JSON before sharing it. Do not share the browser profile.")
+                println("The JSON includes visible Slack message content. Do not share the browser profile.")
             } finally {
                 context.close()
             }
@@ -178,9 +213,9 @@ object SlackReadStateEvidenceCapture {
     }
 
     /**
-     * Extracts only the sanitized structural representation of the currently visible
-     * Threads list. Kept separate from the interactive runner so the browser capture
-     * contract can be exercised against deterministic offline DOM fixtures.
+     * Extracts the structural representation and visible message content from the
+     * currently visible Threads list. Kept separate from the interactive runner so
+     * the browser capture contract can be exercised against offline DOM fixtures.
      */
     internal fun captureVisibleThreads(
         page: Page,
@@ -229,8 +264,9 @@ object SlackReadStateEvidenceCapture {
                 "renderedListItems=${diagnosticCount("renderedListItemCount")}, " +
                 "rootHeadingRows=${diagnosticCount("rootHeadingCandidateCount")}, " +
                 "visibleRootHeadingRows=${diagnosticCount("visibleRootHeadingCandidateCount")}, " +
-                "archiveLinkRows=${diagnosticCount("archiveLinkRowCount")}. " +
-                "No message text, names, URLs or identifiers are included."
+                "archiveLinkRows=${diagnosticCount("archiveLinkRowCount")}, " +
+                "visibleThreads=${diagnosticCount("visibleThreadCount")}, " +
+                "visibleMessages=${diagnosticCount("visibleMessageCount")}."
         require(markerCount == 1) {
             "Expected exactly one visible global Threads marker; found $markerCount. $diagnosticSummary"
         }
@@ -240,10 +276,13 @@ object SlackReadStateEvidenceCapture {
         require(rows.isNotEmpty()) {
             "No visible Threads rows were found. $diagnosticSummary"
         }
+        val threads = captured["threads"] as? JsonArray
+            ?: error("Capture did not return grouped visible thread content.")
         return VisibleThreadsCapture(
             threadsMarkerCount = markerCount,
             candidateListCount = listCount,
             rows = rows,
+            threads = threads,
             diagnostics = diagnostics,
         )
     }
@@ -264,13 +303,15 @@ object SlackReadStateEvidenceCapture {
     internal data class VisibleThreadsCapture(
         val threadsMarkerCount: Int,
         val candidateListCount: Int,
-        val rows: kotlinx.serialization.json.JsonArray,
+        val rows: JsonArray,
+        val threads: JsonArray,
         val diagnostics: JsonObject,
     )
 
-    private fun promptState(row: Int): String {
+    private fun promptState(row: Int, heading: String): String {
         while (true) {
-            print("Visible row $row — R / U / ? (Enter = ?): ")
+            val context = heading.replace(Regex("\\s+"), " ").take(140)
+            print("Thread at visible row $row${if (context.isNotBlank()) " [$context]" else ""} — R / U / ? (Enter = ?): ")
             when (readlnOrNull()?.trim()?.uppercase()) {
                 null, "", "?" -> return "UNKNOWN"
                 "R" -> return "READ"
@@ -576,6 +617,62 @@ object SlackReadStateEvidenceCapture {
           const allowedAttributeName = name =>
             name.length <= 64 &&
             /^(?:id|href|datetime|role|type|tabindex|contenteditable|data-[a-z0-9_-]+|aria-[a-z0-9_-]+)$/.test(name);
+          const cleanText = element => (element?.innerText ?? element?.textContent ?? '')
+            .replace(/\u00a0/g, ' ')
+            .replace(/[ \t]+\n/g, '\n')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+          const safeMessageLink = link => {
+            const rawHref = link.getAttribute('href');
+            if (!rawHref) return null;
+            try {
+              const url = new URL(rawHref, workspaceUrl);
+              if (!['https:', 'http:', 'mailto:'].includes(url.protocol)) return null;
+              return { text: cleanText(link), url: url.href };
+            } catch (_) {
+              return null;
+            }
+          };
+          const extractMessage = container => {
+            const senderNode = container.querySelector(
+              '[data-qa="message_sender_name"], [data-qa="message_sender"]'
+            );
+            const contentNode = container.querySelector('[data-qa="message_content"]');
+            const timestampNode = container.querySelector(
+              '[data-qa*="timestamp"], time[datetime], time, [data-ts]'
+            );
+            const links = [...(contentNode || container).querySelectorAll('a[href]')]
+              .map(safeMessageLink).filter(Boolean);
+            const attachmentNames = [...container.querySelectorAll(
+              '[data-qa="file_name"], [data-qa*="attachment_name"], [data-qa*="file_name"]'
+            )].map(cleanText).filter(Boolean);
+            const images = [...container.querySelectorAll('img[alt], img[title]')]
+              .map(image => ({
+                alt: image.getAttribute('alt') || null,
+                title: image.getAttribute('title') || null
+              }))
+              .filter(image => image.alt || image.title);
+            const reactionNodes = [...container.querySelectorAll(
+              '[data-qa*="reaction" i], [data-testid*="reaction" i], button[aria-label*="reaction" i]'
+            )];
+            const reactions = reactionNodes.map(node => ({
+              text: cleanText(node),
+              label: node.getAttribute('aria-label'),
+              title: node.getAttribute('title')
+            })).filter(reaction => reaction.text || reaction.label || reaction.title);
+            return {
+              timestamp: container.getAttribute('data-msg-ts'),
+              channelId: container.getAttribute('data-msg-channel-id'),
+              timestampText: cleanText(timestampNode) || null,
+              timestampDateTime: timestampNode?.getAttribute('datetime') || null,
+              sender: cleanText(senderNode) || senderNode?.getAttribute('data-message-sender') || null,
+              text: cleanText(contentNode),
+              links,
+              attachmentNames: [...new Set(attachmentNames)],
+              images,
+              reactions
+            };
+          };
           const rows = lists.length === 1
             ? lists[0].visibleRows.map((row, index) => {
                 const nodes = [row, ...row.querySelectorAll('*')].filter(visible).slice(0, 100);
@@ -613,20 +710,59 @@ object SlackReadStateEvidenceCapture {
                   };
                 });
                 const renderedRowIndex = lists[0].renderedRows.indexOf(row);
+                const threadRootHeading = hasThreadsRootHeading(row);
+                const messages = [...row.querySelectorAll('[data-qa="message_container"]')]
+                  .filter(rendered).map(extractMessage);
+                const rootLink = threadRootHeading
+                  ? [...row.querySelectorAll('a[href]')].find(link =>
+                      archiveIdentity(link.getAttribute('href') || '') !== null)
+                  : null;
                 return {
                   visibleIndex: index + 1,
-                  threadRootHeading: hasThreadsRootHeading(row),
+                  threadRootHeading,
+                  rootHeadingText: threadRootHeading ? cleanText(row) : null,
+                  rootPermalink: rootLink?.href || null,
                   unreadMarkerDetected: unreadMarkerRowIndexes.has(renderedRowIndex),
-                  messageContainerCount: row.querySelectorAll('[data-qa="message_container"]').length,
+                  messageContainerCount: messages.length,
                   archiveLinkCount: row.querySelectorAll('a[href*="/archives/"]').length,
+                  messages,
                   structuralNodes
                 };
               })
             : [];
+          const threads = [];
+          let currentThread = null;
+          for (const row of rows) {
+            if (row.threadRootHeading) {
+              currentThread = {
+                rootVisibleRowIndex: row.visibleIndex,
+                headingText: row.rootHeadingText,
+                rootPermalink: row.rootPermalink,
+                unreadMarkerDetected: Boolean(row.unreadMarkerDetected),
+                messages: []
+              };
+              threads.push(currentThread);
+            } else if (currentThread) {
+              currentThread.unreadMarkerDetected =
+                currentThread.unreadMarkerDetected || Boolean(row.unreadMarkerDetected);
+              currentThread.messages.push(...row.messages.map(message => ({
+                ...message,
+                visibleRowIndex: row.visibleIndex
+              })));
+            }
+          }
+          const structuralRows = rows.map(({messages, rootHeadingText, rootPermalink, ...row}) => ({
+            ...row,
+            messageCount: messages.length
+          }));
+          const visibleMessageCount = threads.reduce(
+            (total, thread) => total + thread.messages.length, 0
+          );
           return JSON.stringify({
             threadsMarkerCount: marker.length,
             candidateListCount: lists.length,
-            rows,
+            rows: structuralRows,
+            threads,
             diagnostics: {
               totalListCount: allLists.length,
               renderedListCount: renderedLists.length,
@@ -637,7 +773,9 @@ object SlackReadStateEvidenceCapture {
               visibleRootHeadingCandidateCount,
               archiveLinkRowCount,
               unreadMarkerRowCount: unreadMarkerRowIndexes.size,
-              explicitUnreadMarkerInSelectedList
+              explicitUnreadMarkerInSelectedList,
+              visibleThreadCount: threads.length,
+              visibleMessageCount
             }
           });
         }
