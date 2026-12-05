@@ -42,7 +42,7 @@ class SlackReadStateEvidenceCaptureTest {
                                 </div>
                                 <div data-qa="file_name">spec.pdf</div>
                                 <button aria-label="1 reaction, react with thumbs up emoji">
-                                  <img data-qa="emoji" alt="👍"/> 2
+                                  <span data-qa="emoji">👍</span> 2
                                 </button>
                               </div>
                               <div data-qa="PrivateSenderName"
