@@ -88,6 +88,11 @@ class SlackReadStateEvidenceCaptureTest {
                 assertEquals("C1234567", message["channelId"]?.jsonPrimitive?.content)
                 assertEquals("Today at 10:00 AM", message["timestampText"]?.jsonPrimitive?.content)
                 assertEquals("Private message body WAG-123", message["text"]?.jsonPrimitive?.content)
+                val messageBody = message["text"]?.jsonPrimitive?.content.orEmpty()
+                assertFalse(messageBody.contains("Private sender name"))
+                assertFalse(messageBody.contains("Today at 10:00 AM"))
+                assertFalse(messageBody.contains("spec.pdf"))
+                assertFalse(messageBody.contains("👍"))
                 assertEquals(
                     "https://example.com/issues/WAG-123",
                     message["links"]?.jsonArray?.single()?.jsonObject?.get("url")?.jsonPrimitive?.content,
