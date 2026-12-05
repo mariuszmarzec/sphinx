@@ -693,8 +693,29 @@ object SlackReadStateEvidenceCapture {
             const timestampNode = container.querySelector(
               '[data-qa*="timestamp"], time[datetime], time, [data-ts]'
             );
+            const messageChromeSelector = [
+              '[data-qa="message_sender"]',
+              '[data-qa="message_sender_name"]',
+              '[data-qa*="timestamp" i]',
+              'time',
+              'a[data-ts]',
+              '[data-qa="file_name"]',
+              '[data-qa*="reaction" i]',
+              '[data-testid*="reaction" i]',
+              'button[aria-label*="reaction" i]'
+            ].join(', ');
+            const bodyNode = contentNode?.cloneNode(true) || null;
+            if (bodyNode) {
+              bodyNode.querySelectorAll(messageChromeSelector).forEach(node => node.remove());
+              if (bodyNode.matches(messageChromeSelector)) bodyNode.remove();
+            }
             const links = [...(contentNode || container).querySelectorAll('a[href]')]
-              .map(safeMessageLink).filter(Boolean);
+              .filter(link => !link.matches('a[data-ts]'))
+              .filter(link => !link.closest(
+                '[data-qa*="reaction" i], [data-testid*="reaction" i], button[aria-label*="reaction" i]'
+              ))
+              .map(safeMessageLink)
+              .filter(link => link && (link.text || !link.url.includes('/files-pri/')));
             const attachmentNames = [...container.querySelectorAll(
               '[data-qa="file_name"], [data-qa*="attachment_name"], [data-qa*="file_name"]'
             )].map(cleanText).filter(Boolean);
@@ -718,7 +739,7 @@ object SlackReadStateEvidenceCapture {
               timestampText: cleanText(timestampNode) || null,
               timestampDateTime: timestampNode?.getAttribute('datetime') || null,
               sender: cleanText(senderNode) || senderNode?.getAttribute('data-message-sender') || null,
-              text: cleanText(contentNode),
+              text: cleanText(bodyNode),
               links,
               attachmentNames: [...new Set(attachmentNames)],
               images,
