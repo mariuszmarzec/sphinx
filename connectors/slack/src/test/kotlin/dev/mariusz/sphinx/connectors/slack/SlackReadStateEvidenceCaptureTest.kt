@@ -138,7 +138,16 @@ class SlackReadStateEvidenceCaptureTest {
                           <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
                             <div data-qa="message_container" data-msg-ts="1794935736.924989">
                               <button data-qa="message_sender_name">Alice</button>
+                              <time data-qa="message_timestamp">Nov 17th at 6:15 PM</time>
                               <div data-qa="message_content">First thread message</div>
+                              <div data-qa="file_name">obraz.png</div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794936840.000001">
+                              <button data-qa="message_sender_name">Sphinx Tester</button>
+                              <time data-qa="message_timestamp">Nov 17th at 6:34 PM</time>
+                              <div data-qa="message_content">First thread reply</div>
                             </div>
                           </div>
                           <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
@@ -149,7 +158,15 @@ class SlackReadStateEvidenceCaptureTest {
                           <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
                             <div data-qa="message_container" data-msg-ts="1794936841.942579">
                               <button data-qa="message_sender_name">Bob</button>
+                              <time data-qa="message_timestamp">Nov 17th at 6:14 PM</time>
                               <div data-qa="message_content">Second thread message</div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
+                            <div data-qa="message_container" data-msg-ts="1794936842.000001">
+                              <button data-qa="message_sender_name">Sphinx Tester</button>
+                              <time data-qa="message_timestamp">Nov 17th at 6:14 PM</time>
+                              <div data-qa="message_content">Second thread reply</div>
                             </div>
                           </div>
                         </div>
@@ -167,23 +184,31 @@ class SlackReadStateEvidenceCaptureTest {
                 assertEquals("First thread", first["headingText"]?.jsonPrimitive?.content)
                 assertEquals("Second thread", second["headingText"]?.jsonPrimitive?.content)
                 assertEquals(
+                    "First thread\n  Alice · Nov 17th at 6:15 PM: First thread message [obraz.png]\n  Sphinx Tester · Nov 17th at 6:34 PM: First thread reply",
+                    SlackReadStateEvidenceCapture.threadPromptContext(first),
+                )
+                assertEquals(
+                    "Second thread\n  Bob · Nov 17th at 6:14 PM: Second thread message\n  Sphinx Tester · Nov 17th at 6:14 PM: Second thread reply",
+                    SlackReadStateEvidenceCapture.threadPromptContext(second),
+                )
+                assertEquals(
                     "First thread message",
-                    first["messages"]?.jsonArray?.single()?.jsonObject
+                    first["messages"]?.jsonArray?.firstOrNull()?.jsonObject
                         ?.get("text")?.jsonPrimitive?.content,
                 )
                 assertEquals(
                     "Second thread message",
-                    second["messages"]?.jsonArray?.single()?.jsonObject
+                    second["messages"]?.jsonArray?.firstOrNull()?.jsonObject
                         ?.get("text")?.jsonPrimitive?.content,
                 )
                 assertEquals(
                     "Alice",
-                    first["messages"]?.jsonArray?.single()?.jsonObject
+                    first["messages"]?.jsonArray?.firstOrNull()?.jsonObject
                         ?.get("sender")?.jsonPrimitive?.content,
                 )
                 assertEquals(
                     "Bob",
-                    second["messages"]?.jsonArray?.single()?.jsonObject
+                    second["messages"]?.jsonArray?.firstOrNull()?.jsonObject
                         ?.get("sender")?.jsonPrimitive?.content,
                 )
             } finally {
