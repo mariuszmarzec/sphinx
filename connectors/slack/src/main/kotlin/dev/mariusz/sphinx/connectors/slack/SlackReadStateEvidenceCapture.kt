@@ -797,7 +797,9 @@ object SlackReadStateEvidenceCapture {
                   rootPermalink: rootLink?.href || null,
                   unreadMarkerDetected: unreadMarkerRowIndexes.has(renderedRowIndex),
                   messageContainerCount: messages.length,
-                  archiveLinkCount: row.querySelectorAll('a[href*="/archives/"]').length,
+                  archiveLinkCount: threadRootHeading
+                    ? row.querySelectorAll('a[href*="/archives/"]').length
+                    : 0,
                   messages,
                   structuralNodes
                 };
