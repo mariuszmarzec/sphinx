@@ -306,6 +306,110 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `leading unread thread stays unread and following confirmed sibling stays read`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <nav><div class="sidebar-unread-badge">Unread</div></nav>
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <div role="list">
+                          <!-- Mirrors the new live capture: unread is the first visible thread. -->
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1795900433979959">
+                              <span data-channel-id="C1234567">#thread-tests</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1795900433.979959"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Unread thread root</div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1795900729.203999"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Unread thread reply before divider</div>
+                            </div>
+                          </div>
+                          <!-- Slack renders the explicit divider between virtual-list rows. -->
+                          <hr class="c-threads__unread-divider" aria-hidden="true">
+                          <span class="c-threads__unread-label">Unread</span>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1795900733.318719"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Unread thread latest reply</div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C1234567"
+                                   data-thread-ts="1795900433.979959"></div>
+                            </div>
+                          </div>
+
+                          <!-- A following thread without its own unread divider is confirmed READ. -->
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C7654321/p1794935736924989">
+                              <span data-channel-id="C7654321">#all-sphinx-lab</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794935736.924989"
+                                 data-msg-channel-id="C7654321">
+                              <div data-qa="message_content">Read thread root</div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794936841.942579"
+                                 data-msg-channel-id="C7654321">
+                              <div data-qa="message_content">Read thread latest reply</div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C7654321"
+                                   data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val snapshot = assertNotNull(
+                    SlackThreadsViewDomReader.capture(
+                        page = page,
+                        currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                        selectors = SlackThreadsDomSelectors(),
+                    ),
+                )
+
+                assertEquals(SlackUnreadState.UNKNOWN, snapshot.navigationUnreadState)
+                assertEquals(2, snapshot.entries.size)
+
+                val unreadFirst = snapshot.entries[0]
+                assertEquals("1795900433.979959", unreadFirst.rootMessageTs)
+                assertEquals("1795900733.318719", unreadFirst.latestReply?.messageId)
+                assertEquals(SlackUnreadState.UNREAD, unreadFirst.unreadState)
+
+                val readSecond = snapshot.entries[1]
+                assertEquals("1794935736.924989", readSecond.rootMessageTs)
+                assertEquals("1794936841.942579", readSecond.latestReply?.messageId)
+                assertEquals(SlackUnreadState.READ, readSecond.unreadState)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `typography and unrelated badges never promote unknown Threads state`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
