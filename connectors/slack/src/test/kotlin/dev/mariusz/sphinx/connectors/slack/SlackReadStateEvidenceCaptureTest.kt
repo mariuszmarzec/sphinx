@@ -32,13 +32,19 @@ class SlackReadStateEvidenceCaptureTest {
                           <div role="listitem" data-qa="virtual-list-item" style="min-height:40px">
                             <div data-qa="message_container" data-msg-ts="1794935736.924989"
                                  data-msg-channel-id="C1234567">
-                              <button data-qa="message_sender_name" data-message-sender="U123">Private sender name</button>
-                              <time data-qa="message_timestamp" datetime="2026-12-04T10:00:00Z">Today at 10:00 AM</time>
                               <div data-qa="message_content">
-                                Private message body <a href="https://example.com/issues/WAG-123">WAG-123</a>
+                                <span data-qa="message_sender">Private sender name</span>
+                                <button data-qa="message_sender_name" data-message-sender="U123">Private sender name</button>
+                                <time data-qa="message_timestamp" datetime="2026-12-04T10:00:00Z">Today at 10:00 AM</time>
+                                <a data-ts="1794935736.924989" href="/archives/C1234567/p1794935736924989">Today at 10:00 AM</a>
+                                <div>
+                                  Private message body <a href="https://example.com/issues/WAG-123">WAG-123</a>
+                                </div>
+                                <div data-qa="file_name">spec.pdf</div>
+                                <button aria-label="1 reaction, react with thumbs up emoji">
+                                  <span data-qa="emoji">👍</span> 2
+                                </button>
                               </div>
-                              <div data-qa="file_name">spec.pdf</div>
-                              <div data-qa="reaction" title="thumbs up">👍 2</div>
                               <div data-qa="PrivateSenderName"
                                    data-testid="ConfidentialProjectAlpha"
                                    class="PrivatePersonName"
@@ -65,7 +71,9 @@ class SlackReadStateEvidenceCaptureTest {
 
                 val messageRow = capture.rows.last().jsonObject
                 assertEquals(1, messageRow["messageContainerCount"]?.jsonPrimitive?.content?.toInt())
-                assertEquals(0, messageRow["archiveLinkCount"]?.jsonPrimitive?.content?.toInt())
+                // The raw row diagnostic still counts the timestamp permalink,
+                // even though extractMessage excludes that UI link from message.links.
+                assertEquals(1, messageRow["archiveLinkCount"]?.jsonPrimitive?.content?.toInt())
                 assertEquals("false", messageRow["threadRootHeading"]?.jsonPrimitive?.content)
                 assertEquals(
                     listOf(0),
@@ -81,7 +89,12 @@ class SlackReadStateEvidenceCaptureTest {
                 assertEquals("1794935736.924989", message["timestamp"]?.jsonPrimitive?.content)
                 assertEquals("C1234567", message["channelId"]?.jsonPrimitive?.content)
                 assertEquals("Today at 10:00 AM", message["timestampText"]?.jsonPrimitive?.content)
-                assertTrue(message["text"]?.jsonPrimitive?.content.orEmpty().contains("Private message body"))
+                assertEquals("Private message body WAG-123", message["text"]?.jsonPrimitive?.content)
+                val messageBody = message["text"]?.jsonPrimitive?.content.orEmpty()
+                assertFalse(messageBody.contains("Private sender name"))
+                assertFalse(messageBody.contains("Today at 10:00 AM"))
+                assertFalse(messageBody.contains("spec.pdf"))
+                assertFalse(messageBody.contains("👍"))
                 assertEquals(
                     "https://example.com/issues/WAG-123",
                     message["links"]?.jsonArray?.single()?.jsonObject?.get("url")?.jsonPrimitive?.content,
