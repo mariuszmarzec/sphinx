@@ -71,7 +71,9 @@ class SlackReadStateEvidenceCaptureTest {
 
                 val messageRow = capture.rows.last().jsonObject
                 assertEquals(1, messageRow["messageContainerCount"]?.jsonPrimitive?.content?.toInt())
-                assertEquals(0, messageRow["archiveLinkCount"]?.jsonPrimitive?.content?.toInt())
+                // The raw row diagnostic still counts the timestamp permalink,
+                // even though extractMessage excludes that UI link from message.links.
+                assertEquals(1, messageRow["archiveLinkCount"]?.jsonPrimitive?.content?.toInt())
                 assertEquals("false", messageRow["threadRootHeading"]?.jsonPrimitive?.content)
                 assertEquals(
                     listOf(0),
