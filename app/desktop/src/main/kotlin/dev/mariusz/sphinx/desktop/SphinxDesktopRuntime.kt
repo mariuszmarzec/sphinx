@@ -459,9 +459,10 @@ class SphinxDesktopRuntime private constructor(
         internal fun defaultConfigFile(
             environment: Map<String, String> = System.getenv(),
             userHome: Path = Path.of(System.getProperty("user.home")),
+            isWindows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
         ): Path {
             val localAppData = environment["LOCALAPPDATA"]
-            return if (!localAppData.isNullOrBlank()) {
+            return if (isWindows && !localAppData.isNullOrBlank()) {
                 Path.of(localAppData, "Sphinx", "sphinx.json")
             } else {
                 userHome.resolve(".config").resolve("sphinx").resolve("sphinx.json")
