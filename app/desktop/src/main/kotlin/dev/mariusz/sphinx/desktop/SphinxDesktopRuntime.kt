@@ -145,7 +145,7 @@ class SphinxDesktopRuntime private constructor(
 
         private fun create(appDirectory: Path, configFile: Path): SphinxDesktopRuntime {
             Files.createDirectories(appDirectory)
-            configFile.parent?.let(Files::createDirectories)
+            configFile.parent?.let { Files.createDirectories(it) }
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
             val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
             var guardrailStore: SqliteAutomationGuardrailStore? = null
