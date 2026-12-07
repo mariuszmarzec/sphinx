@@ -147,12 +147,14 @@ Install the Playwright browser once:
 gradle :connectors:slack:installSlackBrowser
 ```
 
-For a synthetic no-Slack run, copy `config/sphinx.mock.json` to the application data directory as `sphinx.json`. It points the same Playwright collector at the checked-in mock HTML fixture, uses synthetic workspace/user IDs and emits the fixture history once. Keep this mode separate from a real workspace configuration; it is intended for local demos and E2E tests only.
+For a synthetic no-Slack run, copy `config/sphinx.mock.json` to the user configuration directory as `sphinx.json`. It points the same Playwright collector at the checked-in mock HTML fixture, uses synthetic workspace/user IDs and emits the fixture history once. Keep this mode separate from a real workspace configuration; it is intended for local demos and E2E tests only.
 
-Copy config/sphinx.example.json to the application data directory as sphinx.json:
+Copy config/sphinx.example.json to the user configuration directory as sphinx.json:
 
 - Windows: %LOCALAPPDATA%\Sphinx\sphinx.json
-- Linux/WSL: ~/.local/share/sphinx/sphinx.json
+- Linux/WSL: ~/.config/sphinx/sphinx.json
+
+On Linux/WSL, create the directory first with `mkdir -p ~/.config/sphinx`. Runtime state (Inbox DB, logs, browser profile and cursor) remains under `~/.local/share/sphinx`.
 
 Fill in workspaceName, workspaceUrl, and currentUserId. Selector values in the example are intentionally placeholders. Inspect a real Slack UI and replace them with selectors/attributes from that DOM before launching the watcher. Sphinx refuses to start when selector placeholders remain.
 
