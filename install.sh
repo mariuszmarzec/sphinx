@@ -108,6 +108,9 @@ if [[ -n "$LEGACY_CONFIG_FILE" && -f "$LEGACY_CONFIG_FILE" && -f "$CONFIG_FILE" 
 fi
 
 if [[ -s "$TOKEN_FILE" ]]; then
+  if ! LC_ALL=C awk 'NR == 1 { valid = (length($0) >= 32 && $0 !~ /[^ -~]/) } END { exit !(NR == 1 && valid) }' "$TOKEN_FILE"; then
+    fail "Existing MCP token must contain at least 32 printable ASCII characters on one line: $TOKEN_FILE"
+  fi
   if [[ "$IS_WINDOWS" == false ]]; then
     chmod 600 "$TOKEN_FILE"
   fi
@@ -157,7 +160,8 @@ SPHINX_SHELL_CONFIG
       say "Added persistent MCP token loading to $SHELL_RC"
     fi
   else
-    say "To expose the MCP token in your shell, run: export SPHINX_MCP_AUTH_TOKEN=\"$(cat \"$TOKEN_FILE\")\""
+    say 'To expose the MCP token in your shell, run:'
+    say '  export SPHINX_MCP_AUTH_TOKEN="$(cat "$HOME/.config/sphinx/mcp-token")"'
   fi
 else
   say "For Windows PowerShell, load the persistent token with:"

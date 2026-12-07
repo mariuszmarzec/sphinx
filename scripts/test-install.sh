@@ -43,4 +43,23 @@ HOME="$CONFLICT_HOME" SHELL=/bin/bash "$INSTALLER" --skip-browser >/dev/null
 grep -Fq '"new":true' "$CONFLICT_HOME/.config/sphinx/sphinx.json" || fail "Existing new config was overwritten."
 grep -Fq '"old":true' "$CONFLICT_HOME/.local/share/sphinx/sphinx.json" || fail "Legacy config was removed when both versions existed."
 
+OTHER_SHELL_HOME="$TEST_ROOT/other-shell-home"
+mkdir -p "$OTHER_SHELL_HOME"
+OTHER_SHELL_OUTPUT="$(HOME="$OTHER_SHELL_HOME" SHELL=/bin/fish "$INSTALLER" --skip-browser)"
+OTHER_SHELL_TOKEN="$(cat "$OTHER_SHELL_HOME/.config/sphinx/mcp-token")"
+[[ "$OTHER_SHELL_OUTPUT" != *"$OTHER_SHELL_TOKEN"* ]] || fail "Installer printed the MCP token."
+grep -Fq 'export SPHINX_MCP_AUTH_TOKEN="$(cat "$HOME/.config/sphinx/mcp-token")"' <<< "$OTHER_SHELL_OUTPUT" || fail "Non-Bash/Zsh shell setup hint is missing."
+
+BROWSER_HOME="$TEST_ROOT/browser-home"
+FAKE_BIN="$TEST_ROOT/fake-bin"
+mkdir -p "$BROWSER_HOME" "$FAKE_BIN"
+cat > "$FAKE_BIN/gradle" <<'FAKE_GRADLE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SPHINX_GRADLE_LOG"
+FAKE_GRADLE
+chmod +x "$FAKE_BIN/gradle"
+BROWSER_LOG="$TEST_ROOT/gradle.log"
+HOME="$BROWSER_HOME" SHELL=/bin/bash PATH="$FAKE_BIN:$PATH" SPHINX_GRADLE_LOG="$BROWSER_LOG" "$INSTALLER" >/dev/null
+grep -Fq ':connectors:slack:installSlackBrowser' "$BROWSER_LOG" || fail "Default install did not install Playwright Chromium."
+
 printf '[sphinx-install-test] All installer tests passed.\n'
