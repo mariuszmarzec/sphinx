@@ -30,6 +30,7 @@ import java.util.zip.ZipOutputStream
  */
 class DiagnosticSupportBundleExporter(
     private val appDirectory: Path,
+    private val configFile: Path = appDirectory.resolve("sphinx.json"),
     private val clock: Clock = Clock.systemUTC(),
 ) {
     fun export(destination: Path): Path {
@@ -87,7 +88,7 @@ class DiagnosticSupportBundleExporter(
         val playwrightVersion = runCatching {
             Class.forName("com.microsoft.playwright.Playwright").getPackage()?.implementationVersion
         }.getOrNull()?.let(::safeVersion)
-        val configFingerprint = configFingerprint(appDirectory.resolve("sphinx.json"))
+        val configFingerprint = configFingerprint(configFile)
         return buildJsonObject {
             put("schemaVersion", BUNDLE_SCHEMA_VERSION)
             put("diagnosticSchemaVersion", DIAGNOSTIC_SCHEMA_VERSION)
@@ -118,7 +119,7 @@ class DiagnosticSupportBundleExporter(
         }.toString()
     }
 
-    fun configurationFingerprint(): String? = configFingerprint(appDirectory.resolve("sphinx.json"))
+    fun configurationFingerprint(): String? = configFingerprint(configFile)
 
     private fun configFingerprint(configPath: Path): String? {
         if (!Files.isRegularFile(configPath)) return null

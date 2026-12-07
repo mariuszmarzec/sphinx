@@ -133,20 +133,23 @@ class SphinxDesktopRuntime private constructor(
     }
 
     companion object {
-        fun create(): SphinxDesktopRuntime = create(defaultAppDataDirectory())
+        fun create(): SphinxDesktopRuntime = create(defaultAppDataDirectory(), defaultConfigFile())
 
         /** Exports only privacy-filtered diagnostics; recovery payloads and browser state are never included. */
         fun exportDiagnostics(destination: Path): Path =
-            DiagnosticSupportBundleExporter(defaultAppDataDirectory()).export(destination)
+            DiagnosticSupportBundleExporter(defaultAppDataDirectory(), defaultConfigFile()).export(destination)
 
         /** Creates a runtime in an explicit application-data directory (also used by isolated lifecycle tests). */
-        internal fun create(appDirectory: Path): SphinxDesktopRuntime {
+        internal fun create(appDirectory: Path): SphinxDesktopRuntime =
+            create(appDirectory, appDirectory.resolve("sphinx.json"))
+
+        private fun create(appDirectory: Path, configFile: Path): SphinxDesktopRuntime {
             Files.createDirectories(appDirectory)
+            configFile.parent?.let { Files.createDirectories(it) }
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
             val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
             var guardrailStore: SqliteAutomationGuardrailStore? = null
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val configFile = appDirectory.resolve("sphinx.json")
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
             val diagnostics = JsonlSlackDiagnosticLogger(
                 logFile = appDirectory.resolve("logs/slack-diagnostics.jsonl"),
@@ -156,7 +159,7 @@ class SphinxDesktopRuntime private constructor(
                     )
                 },
             )
-            val startupExporter = DiagnosticSupportBundleExporter(appDirectory)
+            val startupExporter = DiagnosticSupportBundleExporter(appDirectory, configFile)
             val playwrightVersion = runCatching {
                 Class.forName("com.microsoft.playwright.Playwright").getPackage()?.implementationVersion
             }.getOrNull()?.takeIf { it.matches(Regex("^[A-Za-z0-9.+_:-]{1,48}$")) }
@@ -451,6 +454,19 @@ class SphinxDesktopRuntime private constructor(
                 primitive.content
             }
             return OutboundAllowlistConfig(rules)
+        }
+
+        internal fun defaultConfigFile(
+            environment: Map<String, String> = System.getenv(),
+            userHome: Path = Path.of(System.getProperty("user.home")),
+            isWindows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
+        ): Path {
+            val localAppData = environment["LOCALAPPDATA"]
+            return if (isWindows && !localAppData.isNullOrBlank()) {
+                Path.of(localAppData, "Sphinx", "sphinx.json")
+            } else {
+                userHome.resolve(".config").resolve("sphinx").resolve("sphinx.json")
+            }
         }
 
         private fun defaultAppDataDirectory(): Path {

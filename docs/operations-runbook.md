@@ -22,9 +22,23 @@ Do not copy browser cookies, credentials, local database files, logs or `sphinx.
    gradle :connectors:slack:installSlackBrowser
    ```
 
-2. Copy `config/sphinx.example.json` to the application data directory:
+2. Put the configuration file in the user configuration directory:
    - Windows: `%LOCALAPPDATA%\Sphinx\sphinx.json`
-   - Linux/WSL: `~/.local/share/sphinx/sphinx.json`
+   - Linux/WSL: `~/.config/sphinx/sphinx.json`
+
+   On Linux/WSL, run this from the repository root. It moves an existing legacy config from the old location instead of overwriting it, and copies the example only when no config exists yet:
+
+   ```bash
+   mkdir -p "$HOME/.config/sphinx"
+   if [ -f "$HOME/.local/share/sphinx/sphinx.json" ] && [ ! -e "$HOME/.config/sphinx/sphinx.json" ]; then
+     mv "$HOME/.local/share/sphinx/sphinx.json" "$HOME/.config/sphinx/sphinx.json"
+   fi
+   if [ ! -f "$HOME/.config/sphinx/sphinx.json" ]; then
+     cp config/sphinx.example.json "$HOME/.config/sphinx/sphinx.json"
+   fi
+   ```
+
+   On Windows, copy the example to the path above. Runtime state (Inbox DB, logs, browser profile and cursor) remains under `~/.local/share/sphinx` on Linux/WSL; only `sphinx.json` lives under `~/.config/sphinx`.
 
 3. Fill in `slack.workspaceName`, `slack.workspaceUrl`, and `slack.currentUserId`. Inspect the real Slack UI in the dedicated Sphinx Lab workspace and replace every selector placeholder with values verified against that DOM. Do not copy selectors from the mock fixture and assume they match Slack.
 
@@ -72,7 +86,7 @@ Review the manifest and snapshot before sharing. Attach only those sanitized JSO
 
 ## 3. Mock mode
 
-For a synthetic run with no Slack account, copy `config/sphinx.mock.json` to the application data directory as `sphinx.json`. It uses the checked-in HTML fixture, synthetic IDs and a dedicated mock profile. Do not combine mock settings with a real workspace configuration.
+For a synthetic run with no Slack account, copy `config/sphinx.mock.json` to the user configuration directory as `sphinx.json`. It uses the checked-in HTML fixture, synthetic IDs and a dedicated mock profile. Do not combine mock settings with a real workspace configuration.
 
 ## 4. Runtime data and diagnostics
 
@@ -80,7 +94,7 @@ Application data is stored outside the repository:
 
 | Data | Windows | Linux/WSL |
 | --- | --- | --- |
-| Config | `%LOCALAPPDATA%\Sphinx\sphinx.json` | `~/.local/share/sphinx/sphinx.json` |
+| Config | `%LOCALAPPDATA%\Sphinx\sphinx.json` | `~/.config/sphinx/sphinx.json` |
 | Inbox DB | `%LOCALAPPDATA%\Sphinx\inbox.db` | `~/.local/share/sphinx/inbox.db` |
 | Browser profile (default) | `%LOCALAPPDATA%\Sphinx\slack-browser-profile` | `~/.local/share/sphinx/slack-browser-profile` |
 | Intake/recovery log (sensitive) | `%LOCALAPPDATA%\Sphinx\logs\slack-intake.jsonl` | `~/.local/share/sphinx/logs/slack-intake.jsonl` |
@@ -137,7 +151,7 @@ Local application-data logs survive Slack workspace expiry only while the comput
 
 ### Sphinx reports that Slack is not configured
 
-- Confirm the file exists at the OS-specific application data path and is named exactly `sphinx.json`.
+- Confirm the file exists at the OS-specific configuration path and is named exactly `sphinx.json`.
 - Confirm it contains valid JSON and the required `slack` and `selectors` objects.
 - Replace workspace/user placeholders and all selector placeholders. The sample selectors are not verified Slack selectors.
 
@@ -169,7 +183,7 @@ Local application-data logs survive Slack workspace expiry only while the comput
 
 ## Local MCP host configuration
 
-Add this object to `sphinx.json` when enabling the host. The same structure is included in `config/sphinx.example.json`:
+Add this object to `~/.config/sphinx/sphinx.json` on Linux/WSL (or `%LOCALAPPDATA%\Sphinx\sphinx.json` on Windows) when enabling the host. The same structure is included in `config/sphinx.example.json`:
 
 ```json
 {
@@ -251,11 +265,21 @@ Use exact recipient/channel IDs rather than broad workspace-wide patterns. An em
   $env:SPHINX_MCP_AUTH_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
   gradle :app:desktop:run
   ```
-- Linux/WSL: generate and export a token without echoing it, then launch Sphinx from that shell:
+- Linux/WSL: keep the token next to `sphinx.json` so Sphinx and OpenCode can reuse the same value across restarts. Generate it once, then export it before launching Sphinx:
   ```bash
-  export SPHINX_MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
+  install -d -m 700 "$HOME/.config/sphinx"
+  if [ ! -s "$HOME/.config/sphinx/mcp-token" ]; then
+    (umask 077; openssl rand -hex 32 > "$HOME/.config/sphinx/mcp-token")
+  fi
+  chmod 600 "$HOME/.config/sphinx/mcp-token"
+  export SPHINX_MCP_AUTH_TOKEN="$(cat "$HOME/.config/sphinx/mcp-token")"
   gradle :app:desktop:run
   ```
+  Add the same export command to `~/.zshrc` if OpenCode should inherit it from new terminals:
+  ```bash
+  export SPHINX_MCP_AUTH_TOKEN="$(cat "$HOME/.config/sphinx/mcp-token")"
+  ```
+
 - The endpoint is `http://127.0.0.1:<port><endpointPath>` (default `http://127.0.0.1:38700/mcp`). Register it in an MCP client that supports **Streamable HTTP**, with an HTTP `Authorization: Bearer <token>` header. Never put the token in `sphinx.json`, command-line arguments, screenshots, issue comments or logs. Restart Sphinx after rotating the token.
 - If the token is missing or shorter than 32 printable ASCII characters, the MCP host fails closed and the Inbox shows a safe failure category. It does not prevent the Slack collector from running.
 - The local Streamable HTTP host/provider lifecycle are in PRs #48/#49; Slack read/Threads tools are in PRs #50/#66/#68/#75/#78/#87; the prepare-only proposal and desktop confirmation boundary are in PR #55; the capture-backed manual Playwright sender is in PR #90; autonomous replies/proactive messages and durable guardrails are in PR #99. Both outbound implementations are merged and covered by offline tests, but they remain default-off and no live Slack send has been performed. Keep the corresponding switches off and the allowlist empty until the separately approved isolated Sphinx Lab verification is complete. Broader real DOM/read-state validation remains in #12/#13/#59/#60.
