@@ -284,9 +284,6 @@ class PlaywrightSlackMessageSource(
      * must open Threads manually in the dedicated Sphinx browser first.
      */
     override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? =
-        readThreadsViewNow(UUID.randomUUID().toString())
-
-    override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? =
         inspectThreadsViewNow(UUID.randomUUID().toString()).snapshot
 
     override suspend fun readThreadsViewNow(traceId: String): SlackThreadsViewSnapshot? =
