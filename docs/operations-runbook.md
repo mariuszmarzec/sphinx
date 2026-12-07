@@ -22,9 +22,11 @@ Do not copy browser cookies, credentials, local database files, logs or `sphinx.
    gradle :connectors:slack:installSlackBrowser
    ```
 
-2. Copy `config/sphinx.example.json` to the application data directory:
+2. Copy `config/sphinx.example.json` to the user configuration directory:
    - Windows: `%LOCALAPPDATA%\Sphinx\sphinx.json`
-   - Linux/WSL: `~/.local/share/sphinx/sphinx.json`
+   - Linux/WSL: `~/.config/sphinx/sphinx.json`
+
+Create the Linux/WSL config directory with `mkdir -p ~/.config/sphinx` before copying the file. Runtime state (Inbox DB, logs, browser profile and cursor) remains under `~/.local/share/sphinx`.
 
 3. Fill in `slack.workspaceName`, `slack.workspaceUrl`, and `slack.currentUserId`. Inspect the real Slack UI in the dedicated Sphinx Lab workspace and replace every selector placeholder with values verified against that DOM. Do not copy selectors from the mock fixture and assume they match Slack.
 
@@ -72,7 +74,7 @@ Review the manifest and snapshot before sharing. Attach only those sanitized JSO
 
 ## 3. Mock mode
 
-For a synthetic run with no Slack account, copy `config/sphinx.mock.json` to the application data directory as `sphinx.json`. It uses the checked-in HTML fixture, synthetic IDs and a dedicated mock profile. Do not combine mock settings with a real workspace configuration.
+For a synthetic run with no Slack account, copy `config/sphinx.mock.json` to the user configuration directory as `sphinx.json`. It uses the checked-in HTML fixture, synthetic IDs and a dedicated mock profile. Do not combine mock settings with a real workspace configuration.
 
 ## 4. Runtime data and diagnostics
 
@@ -80,7 +82,7 @@ Application data is stored outside the repository:
 
 | Data | Windows | Linux/WSL |
 | --- | --- | --- |
-| Config | `%LOCALAPPDATA%\Sphinx\sphinx.json` | `~/.local/share/sphinx/sphinx.json` |
+| Config | `%LOCALAPPDATA%\Sphinx\sphinx.json` | `~/.config/sphinx/sphinx.json` |
 | Inbox DB | `%LOCALAPPDATA%\Sphinx\inbox.db` | `~/.local/share/sphinx/inbox.db` |
 | Browser profile (default) | `%LOCALAPPDATA%\Sphinx\slack-browser-profile` | `~/.local/share/sphinx/slack-browser-profile` |
 | Intake/recovery log (sensitive) | `%LOCALAPPDATA%\Sphinx\logs\slack-intake.jsonl` | `~/.local/share/sphinx/logs/slack-intake.jsonl` |
@@ -137,7 +139,7 @@ Local application-data logs survive Slack workspace expiry only while the comput
 
 ### Sphinx reports that Slack is not configured
 
-- Confirm the file exists at the OS-specific application data path and is named exactly `sphinx.json`.
+- Confirm the file exists at the OS-specific configuration path and is named exactly `sphinx.json`.
 - Confirm it contains valid JSON and the required `slack` and `selectors` objects.
 - Replace workspace/user placeholders and all selector placeholders. The sample selectors are not verified Slack selectors.
 
