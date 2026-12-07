@@ -10,8 +10,9 @@ class SphinxDesktopConfigLocationTest {
         assertEquals(
             Path.of("/home/test/.config/sphinx/sphinx.json"),
             SphinxDesktopRuntime.defaultConfigFile(
-                environment = emptyMap(),
+                environment = mapOf("LOCALAPPDATA" to "/windows/appdata"),
                 userHome = Path.of("/home/test"),
+                isWindows = false,
             ),
         )
     }
@@ -23,6 +24,7 @@ class SphinxDesktopConfigLocationTest {
             SphinxDesktopRuntime.defaultConfigFile(
                 environment = mapOf("LOCALAPPDATA" to "/appdata"),
                 userHome = Path.of("/home/test"),
+                isWindows = true,
             ),
         )
     }
