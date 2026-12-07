@@ -116,6 +116,18 @@ class DiagnosticSupportBundleExporterTest {
     }
 
     @Test
+    fun `configuration fingerprint reads config outside runtime state directory`() {
+        val appDirectory = Files.createTempDirectory("sphinx-config-fingerprint")
+        val configDirectory = Files.createDirectories(appDirectory.resolveSibling("sphinx-user-config"))
+        val configFile = configDirectory.resolve("sphinx.json")
+        Files.writeString(configFile, """{"mcp":{"enabled":true,"providers":["slack"]}}""")
+
+        val exporter = DiagnosticSupportBundleExporter(appDirectory, configFile)
+
+        assertTrue(exporter.configurationFingerprint() != null)
+    }
+
+    @Test
     fun `intake index retains trace-correlated automatic send outcomes and safe reason codes`() {
         val appDirectory = Files.createTempDirectory("sphinx-automatic-send-index")
         val logs = Files.createDirectories(appDirectory.resolve("logs"))
