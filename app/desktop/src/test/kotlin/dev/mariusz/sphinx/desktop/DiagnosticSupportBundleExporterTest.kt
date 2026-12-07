@@ -118,7 +118,7 @@ class DiagnosticSupportBundleExporterTest {
     @Test
     fun `configuration fingerprint reads config outside runtime state directory`() {
         val appDirectory = Files.createTempDirectory("sphinx-config-fingerprint")
-        val configDirectory = Files.createDirectories(appDirectory.resolveSibling("sphinx-user-config"))
+        val configDirectory = Files.createDirectories(appDirectory.resolve("separate-config"))
         val configFile = configDirectory.resolve("sphinx.json")
         Files.writeString(configFile, """{"mcp":{"enabled":true,"providers":["slack"]}}""")
 
