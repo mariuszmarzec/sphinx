@@ -184,6 +184,20 @@ class SlackMcpProviderModuleTest {
                 assertEquals(true, prepareTool.annotations?.destructiveHint)
                 assertEquals(false, prepareTool.annotations?.idempotentHint)
 
+                val threads = client.callTool(
+                    name = "sphinx_threads_view",
+                    arguments = mapOf("workspaceId" to "T-TEST"),
+                )
+                assertFalse(threads.isError == true)
+                val threadsJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(threads.content.single()).text,
+                ).jsonObject
+                assertEquals(1, threadsJson.getValue("entries").jsonArray.size)
+                assertEquals(
+                    "UNKNOWN",
+                    threadsJson.getValue("navigationUnreadState").jsonPrimitive.content,
+                )
+
                 val recent = client.callTool(
                     name = "sphinx_recent_messages",
                     arguments = mapOf("workspaceId" to "T-TEST", "limit" to 10),

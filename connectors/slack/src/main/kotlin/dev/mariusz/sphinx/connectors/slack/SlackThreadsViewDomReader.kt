@@ -51,6 +51,40 @@ data class SlackThreadsDomSelectors(
     }
 }
 
+/** Structural reason why a passive read of the currently open global Threads view is unavailable. */
+enum class SlackThreadsViewReadStatus {
+    AVAILABLE,
+    BROWSER_NOT_RUNNING,
+    THREAD_SELECTORS_NOT_CONFIGURED,
+    WORKSPACE_ID_NOT_CONFIGURED,
+    WRONG_WORKSPACE,
+    VIEW_MARKER_NOT_FOUND,
+    VIEW_MARKER_AMBIGUOUS,
+    THREADS_LIST_NOT_FOUND,
+    THREADS_LIST_AMBIGUOUS,
+    VIEW_UNAVAILABLE,
+}
+
+/** Structural-only diagnostics: never contains page text, message bodies, URLs or user labels. */
+data class SlackThreadsViewReadResult(
+    val status: SlackThreadsViewReadStatus,
+    val snapshot: SlackThreadsViewSnapshot? = null,
+    val viewMarkerCount: Int? = null,
+    val visibleViewMarkerCount: Int? = null,
+    val visibleListCount: Int? = null,
+    val matchingListCount: Int? = null,
+    val visibleThreadRowCount: Int? = null,
+) {
+    init {
+        require((status == SlackThreadsViewReadStatus.AVAILABLE) == (snapshot != null)) {
+            "Only an AVAILABLE Threads read result may contain a snapshot"
+        }
+        listOf(viewMarkerCount, visibleViewMarkerCount, visibleListCount, matchingListCount, visibleThreadRowCount)
+            .filterNotNull()
+            .forEach { require(it >= 0) { "Threads DOM diagnostic counts cannot be negative" } }
+    }
+}
+
 /** Read-only access to the currently open global Threads view. */
 fun interface SlackThreadsViewReader {
     /**
@@ -61,6 +95,16 @@ fun interface SlackThreadsViewReader {
 
     /** Optional correlation hook for connector → Playwright diagnostics. */
     suspend fun readThreadsViewNow(traceId: String): SlackThreadsViewSnapshot? = readThreadsViewNow()
+
+    /** Detailed read hook; legacy readers remain source-compatible. */
+    suspend fun inspectThreadsViewNow(traceId: String): SlackThreadsViewReadResult {
+        val snapshot = readThreadsViewNow(traceId)
+        return if (snapshot == null) {
+            SlackThreadsViewReadResult(SlackThreadsViewReadStatus.VIEW_UNAVAILABLE)
+        } else {
+            SlackThreadsViewReadResult(SlackThreadsViewReadStatus.AVAILABLE, snapshot)
+        }
+    }
 }
 
 /**
@@ -80,20 +124,58 @@ internal object SlackThreadsViewDomReader {
         currentPageUrl: String,
         selectors: SlackThreadsDomSelectors,
         configuredWorkspaceUrl: String? = null,
-    ): SlackThreadsViewSnapshot? {
+    ): SlackThreadsViewSnapshot? = inspect(
+        page = page,
+        currentPageUrl = currentPageUrl,
+        selectors = selectors,
+        configuredWorkspaceUrl = configuredWorkspaceUrl,
+    ).snapshot
+
+    /** Inspects the current DOM only; no navigation, clicks, scrolling or opening entries. */
+    fun inspect(
+        page: Page,
+        currentPageUrl: String,
+        selectors: SlackThreadsDomSelectors,
+        configuredWorkspaceUrl: String? = null,
+    ): SlackThreadsViewReadResult {
         selectors.validate()
 
-        // The capture showed the Threads view group and the virtualized list in
-        // separate DOM roots/portals. Verify the view marker first, then locate
-        // exactly one list containing the observed root-heading structure.
-        val view = page.locator(selectors.viewContainer)
-        if (view.count() != 1 || !runCatching { view.isVisible }.getOrDefault(false)) return null
+        // Ignore hidden duplicate portal nodes during a view transition, but fail
+        // closed if more than one matching marker is actually visible.
+        val viewMarkers = page.locator(selectors.viewContainer)
+        val viewMarkerCount = viewMarkers.count()
+        val visibleViewMarkers = buildList {
+            for (index in 0 until viewMarkerCount) {
+                val candidate = viewMarkers.nth(index)
+                if (runCatching { candidate.isVisible }.getOrDefault(false)) add(candidate)
+            }
+        }
+        if (visibleViewMarkers.isEmpty()) {
+            return SlackThreadsViewReadResult(
+                status = SlackThreadsViewReadStatus.VIEW_MARKER_NOT_FOUND,
+                viewMarkerCount = viewMarkerCount,
+                visibleViewMarkerCount = 0,
+            )
+        }
+        if (visibleViewMarkers.size != 1) {
+            return SlackThreadsViewReadResult(
+                status = SlackThreadsViewReadStatus.VIEW_MARKER_AMBIGUOUS,
+                viewMarkerCount = viewMarkerCount,
+                visibleViewMarkerCount = visibleViewMarkers.size,
+            )
+        }
 
+        // Slack renders the Threads list in a separate portal. Identify it by
+        // the evidence-backed root-row pattern, not by choosing the first list.
         val lists = page.locator(selectors.list)
-        val matchingLists = buildList {
+        val visibleLists = buildList {
             for (index in 0 until lists.count()) {
                 val candidate = lists.nth(index)
-                if (!runCatching { candidate.isVisible }.getOrDefault(false)) continue
+                if (runCatching { candidate.isVisible }.getOrDefault(false)) add(candidate)
+            }
+        }
+        val matchingLists = buildList {
+            for (candidate in visibleLists) {
                 val rows = candidate.locator(selectors.listItems)
                 if (rows.count() == 0) continue
                 var hasRootHeading = false
@@ -106,12 +188,27 @@ internal object SlackThreadsViewDomReader {
                 if (hasRootHeading) add(candidate)
             }
         }
-        if (matchingLists.size != 1) return null
+        if (matchingLists.isEmpty()) {
+            return SlackThreadsViewReadResult(
+                status = SlackThreadsViewReadStatus.THREADS_LIST_NOT_FOUND,
+                viewMarkerCount = viewMarkerCount,
+                visibleViewMarkerCount = visibleViewMarkers.size,
+                visibleListCount = visibleLists.size,
+                matchingListCount = 0,
+            )
+        }
+        if (matchingLists.size != 1) {
+            return SlackThreadsViewReadResult(
+                status = SlackThreadsViewReadStatus.THREADS_LIST_AMBIGUOUS,
+                viewMarkerCount = viewMarkerCount,
+                visibleViewMarkerCount = visibleViewMarkers.size,
+                visibleListCount = visibleLists.size,
+                matchingListCount = matchingLists.size,
+            )
+        }
 
         val rows = matchingLists.single().locator(selectors.listItems)
-        // Slack can render the explicit Unread divider as a portal/sibling between
-        // virtual list rows. Correlate only markers that fall inside this list's
-        // document-order range; sidebar badges and unrelated unread UI are ignored.
+        // The Unread divider may be a sibling/portal between virtual rows.
         val unreadMarkerScan = unreadListRowIndexes(rows)
         val entries = mutableListOf<SlackThreadListEntrySnapshot>()
         var current: ThreadGroup? = null
@@ -170,8 +267,6 @@ internal object SlackThreadsViewDomReader {
                 val composer = composers.first()
                 val composerChannelId = composer.getAttribute(selectors.replyComposerChannelIdAttribute)
                 val composerRootTs = composer.getAttribute(selectors.replyComposerRootTimestampAttribute)
-                // Only a composer carrying the same root identity closes this
-                // group. A mismatched sentinel is ignored rather than merged.
                 if (composerChannelId == group.conversationId && composerRootTs == group.rootMessageTs) {
                     group.hasConfirmedBoundary = true
                     flush()
@@ -193,11 +288,20 @@ internal object SlackThreadsViewDomReader {
         }
         flush()
 
-        return SlackThreadsViewSnapshot(
+        val snapshot = SlackThreadsViewSnapshot(
             capturedAt = Instant.now(),
             navigationUnreadState = SlackUnreadState.UNKNOWN,
             entries = entries.distinctBy { it.conversationId to it.rootMessageTs },
             hasMore = null,
+        )
+        return SlackThreadsViewReadResult(
+            status = SlackThreadsViewReadStatus.AVAILABLE,
+            snapshot = snapshot,
+            viewMarkerCount = viewMarkerCount,
+            visibleViewMarkerCount = visibleViewMarkers.size,
+            visibleListCount = visibleLists.size,
+            matchingListCount = matchingLists.size,
+            visibleThreadRowCount = rows.count(),
         )
     }
 

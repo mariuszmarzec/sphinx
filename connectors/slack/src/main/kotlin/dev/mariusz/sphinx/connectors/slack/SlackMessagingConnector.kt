@@ -130,11 +130,12 @@ class SlackMessagingConnector(
      * Reads the currently open global Threads view without navigating or changing read state.
      * Returns null when Threads is not currently open or the DOM cannot be identified safely.
      */
-    suspend fun readGlobalThreadsViewNow(): SlackThreadsViewSnapshot? {
+    suspend fun inspectGlobalThreadsViewNow(): SlackThreadsViewReadResult {
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
-        val snapshot = try {
-            threadsViewReader?.readThreadsViewNow(traceId)
+        val result = try {
+            threadsViewReader?.inspectThreadsViewNow(traceId)
+                ?: SlackThreadsViewReadResult(SlackThreadsViewReadStatus.VIEW_UNAVAILABLE)
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -151,15 +152,19 @@ class SlackMessagingConnector(
         diagnosticRead(
             traceId = traceId,
             operation = "sphinx_threads_view",
-            outcome = if (snapshot == null) "EMPTY" else "SUCCEEDED",
+            outcome = if (result.snapshot == null) result.status.name else "SUCCEEDED",
             sourceMode = source.sourceMode,
-            reasonCode = if (snapshot == null) "THREADS_VIEW_NOT_OPEN_OR_UNAVAILABLE" else null,
-            conversationCount = snapshot?.entries?.size,
-            messageCount = snapshot?.entries?.sumOf { if (it.latestReply == null) 1 else 2 },
+            reasonCode = result.status.name.takeIf { result.snapshot == null },
+            conversationCount = result.snapshot?.entries?.size,
+            messageCount = result.snapshot?.entries?.sumOf { if (it.latestReply == null) 1 else 2 },
             durationMillis = elapsedMillis(startedAt),
         )
-        return snapshot
+        return result
     }
+
+    /** Compatibility convenience for callers that need only the captured snapshot. */
+    suspend fun readGlobalThreadsViewNow(): SlackThreadsViewSnapshot? =
+        inspectGlobalThreadsViewNow().snapshot
 
     /** True only when this source implements explicit sidebar navigation and post-click verification. */
     val supportsGlobalThreadsNavigation: Boolean get() = threadsNavigationReader != null

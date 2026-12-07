@@ -676,6 +676,45 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `reader ignores a hidden duplicate active view marker`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads" style="display:none"></div>
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <div role="list">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#general</span>
+                            </a>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                    selectors = SlackThreadsDomSelectors(),
+                )
+
+                assertEquals(SlackThreadsViewReadStatus.AVAILABLE, result.status)
+                assertEquals(2, result.viewMarkerCount)
+                assertEquals(1, result.visibleViewMarkerCount)
+                assertEquals(1, result.visibleListCount)
+                assertEquals(1, result.matchingListCount)
+                assertEquals(1, result.visibleThreadRowCount)
+                assertEquals(1, result.snapshot?.entries?.size)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `reader returns null when the global Threads view is not open`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
@@ -683,13 +722,16 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 val page = browser.newPage()
                 page.setContent("<main><h1>Channel</h1></main>")
 
-                val snapshot = SlackThreadsViewDomReader.capture(
+                val result = SlackThreadsViewDomReader.inspect(
                     page = page,
                     currentPageUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
                     selectors = SlackThreadsDomSelectors(),
                 )
 
-                assertNull(snapshot)
+                assertEquals(SlackThreadsViewReadStatus.VIEW_MARKER_NOT_FOUND, result.status)
+                assertEquals(0, result.viewMarkerCount)
+                assertEquals(0, result.visibleViewMarkerCount)
+                assertNull(result.snapshot)
             } finally {
                 browser.close()
             }

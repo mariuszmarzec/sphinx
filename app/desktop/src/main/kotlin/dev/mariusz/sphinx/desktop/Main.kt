@@ -75,6 +75,8 @@ fun main(args: Array<String>) {
         return
     }
 
+    DesktopRendererBootstrap.applyWslDefault()
+
     application {
         Window(
             onCloseRequest = ::exitApplication,
