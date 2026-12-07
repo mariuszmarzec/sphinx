@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
@@ -31,9 +32,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -111,6 +114,10 @@ private fun InboxScreen(
     var suggestedReply by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val copyMessage: (String) -> Unit = { message ->
+        runCatching { copyToSystemClipboard(message) }
+            .onFailure { errorMessage = it.message ?: "Could not copy message to the clipboard." }
+    }
     var healthSnapshot by remember { mutableStateOf(healthTracker.snapshot()) }
     var outboundNotifications by remember { mutableStateOf<List<OutboundDenialNotification>>(emptyList()) }
     var notificationError by remember { mutableStateOf<String?>(null) }
@@ -173,10 +180,23 @@ private fun InboxScreen(
             }
 
             runtimeStatus?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CopyableMessage(
+                    text = it,
+                    onCopy = copyMessage,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
-            ConnectorHealthLine(snapshot = healthSnapshot, inboxItemCount = inboxItems.size)
-            LocalMcpHostStatusLine(host = mcpHost, diagnostics = mcpDiagnostics)
+            ConnectorHealthLine(
+                snapshot = healthSnapshot,
+                inboxItemCount = inboxItems.size,
+                onCopy = copyMessage,
+            )
+            LocalMcpHostStatusLine(
+                host = mcpHost,
+                diagnostics = mcpDiagnostics,
+                onCopy = copyMessage,
+            )
             OutboundDenialNotificationPanel(
                 notifications = outboundNotifications,
                 errorMessage = notificationError,
@@ -186,11 +206,13 @@ private fun InboxScreen(
                         refresh()
                     }
                 },
+                onCopy = copyMessage,
             )
             ManualSendProposalPanel(
                 proposals = manualSendProposals,
                 canConfirm = sendMessagesSupported,
                 statusMessage = manualSendStatus,
+                onCopy = copyMessage,
                 onConfirm = { confirmationId ->
                     scope.launch {
                         val service = manualSendConfirmationService
@@ -226,8 +248,8 @@ private fun InboxScreen(
                     }
                 },
             )
-            if (errorMessage != null) {
-                Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.error)
+            errorMessage?.let { message ->
+                CopyableMessage(text = message, onCopy = copyMessage, color = MaterialTheme.colorScheme.error)
             }
 
             Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -384,11 +406,43 @@ private fun InboxScreen(
 
 
 
+internal const val COPYABLE_MESSAGE_BUTTON_TAG = "copyable-message-copy-button"
+
+@Composable
+internal fun CopyableMessage(
+    text: String,
+    onCopy: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.error,
+    style: TextStyle = MaterialTheme.typography.bodySmall,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        SelectionContainer(modifier = Modifier.weight(1f)) {
+            Text(text, color = color, style = style)
+        }
+        OutlinedButton(
+            modifier = Modifier.testTag(COPYABLE_MESSAGE_BUTTON_TAG),
+            onClick = { onCopy(text) },
+        ) {
+            Text("Copy", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+private fun copyToSystemClipboard(text: String) {
+    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+}
+
 @Composable
 private fun OutboundDenialNotificationPanel(
     notifications: List<OutboundDenialNotification>,
     errorMessage: String?,
     onMarkRead: (String) -> Unit,
+    onCopy: (String) -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -412,8 +466,9 @@ private fun OutboundDenialNotificationPanel(
                 )
             }
             when {
-                errorMessage != null -> Text(
-                    errorMessage,
+                errorMessage != null -> CopyableMessage(
+                    text = errorMessage,
+                    onCopy = onCopy,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.labelSmall,
                 )
@@ -445,10 +500,11 @@ private fun OutboundDenialNotificationPanel(
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
                                 )
-                                Text(
-                                    "$denialReason · ${notification.createdAt}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                CopyableMessage(
+                                    text = denialReason + " · " + notification.createdAt,
+                                    onCopy = onCopy,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelSmall,
                                 )
                             }
                             OutlinedButton(onClick = { onMarkRead(notification.id) }) {
@@ -472,6 +528,7 @@ internal fun ManualSendProposalPanel(
     proposals: List<ManualSendProposal>,
     canConfirm: Boolean,
     statusMessage: String?,
+    onCopy: (String) -> Unit,
     onConfirm: (String) -> Unit,
     onCancel: (String) -> Unit,
 ) {
@@ -494,7 +551,12 @@ internal fun ManualSendProposalPanel(
                 )
             }
             statusMessage?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CopyableMessage(
+                    text = it,
+                    onCopy = onCopy,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
             if (proposals.isNotEmpty()) {
                 LazyColumn(
@@ -537,6 +599,7 @@ internal fun ManualSendProposalPanel(
 private fun LocalMcpHostStatusLine(
     host: LocalMcpHost?,
     diagnostics: McpHostDiagnostics?,
+    onCopy: (String) -> Unit,
 ) {
     val status = when {
         host == null -> "Local MCP disabled (set mcp.enabled=true to enable)."
@@ -564,8 +627,9 @@ private fun LocalMcpHostStatusLine(
             }
         }
     }
-    Text(
-        status,
+    CopyableMessage(
+        text = status,
+        onCopy = onCopy,
         style = MaterialTheme.typography.labelSmall,
         color = if (diagnostics?.state == dev.mariusz.sphinx.mcp.McpHostState.FAILED) {
             MaterialTheme.colorScheme.error
@@ -579,6 +643,7 @@ private fun LocalMcpHostStatusLine(
 private fun ConnectorHealthLine(
     snapshot: ConnectorHealthSnapshot,
     inboxItemCount: Int,
+    onCopy: (String) -> Unit,
 ) {
     val stateLabel = when (snapshot.state) {
         ConnectorHealthState.NOT_CONFIGURED -> "not configured"
@@ -591,8 +656,9 @@ private fun ConnectorHealthLine(
     val lastSuccess = snapshot.lastSuccessfulScanAt?.toString() ?: "never"
     val cursor = snapshot.lastCursorPersistedAt?.toString() ?: "not advanced"
     val error = snapshot.lastErrorCode?.let { " · error: $it" }.orEmpty()
-    Text(
-        "Slack collector: $stateLabel · last successful scan: $lastSuccess · cursor persisted: $cursor$error",
+    CopyableMessage(
+        text = "Slack collector: $stateLabel · last successful scan: $lastSuccess · cursor persisted: $cursor$error",
+        onCopy = onCopy,
         style = MaterialTheme.typography.labelSmall,
         color = if (snapshot.state == ConnectorHealthState.DEGRADED) {
             MaterialTheme.colorScheme.error

@@ -28,6 +28,7 @@ class ManualSendProposalPanelTest {
                     proposals = listOf(proposal),
                     canConfirm = false,
                     statusMessage = null,
+                    onCopy = {},
                     onConfirm = confirmations::add,
                     onCancel = cancellations::add,
                 )
@@ -66,6 +67,7 @@ class ManualSendProposalPanelTest {
                     proposals = listOf(proposal),
                     canConfirm = true,
                     statusMessage = null,
+                    onCopy = {},
                     onConfirm = confirmations::add,
                     onCancel = cancellations::add,
                 )
@@ -87,6 +89,7 @@ class ManualSendProposalPanelTest {
                     proposals = emptyList(),
                     canConfirm = false,
                     statusMessage = null,
+                    onCopy = {},
                     onConfirm = {},
                     onCancel = {},
                 )
