@@ -175,7 +175,7 @@ Add this object to `sphinx.json` when enabling the host. The same structure is i
 {
   "mcp": {
     "enabled": true,
-    "port": 38765,
+    "port": 38700,
     "endpointPath": "/mcp",
     "maxSessions": 128,
     "sessionIdleTimeoutMillis": 1800000,
@@ -256,7 +256,7 @@ Use exact recipient/channel IDs rather than broad workspace-wide patterns. An em
   export SPHINX_MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
   gradle :app:desktop:run
   ```
-- The endpoint is `http://127.0.0.1:<port><endpointPath>` (default `http://127.0.0.1:38765/mcp`). Register it in an MCP client that supports **Streamable HTTP**, with an HTTP `Authorization: Bearer <token>` header. Never put the token in `sphinx.json`, command-line arguments, screenshots, issue comments or logs. Restart Sphinx after rotating the token.
+- The endpoint is `http://127.0.0.1:<port><endpointPath>` (default `http://127.0.0.1:38700/mcp`). Register it in an MCP client that supports **Streamable HTTP**, with an HTTP `Authorization: Bearer <token>` header. Never put the token in `sphinx.json`, command-line arguments, screenshots, issue comments or logs. Restart Sphinx after rotating the token.
 - If the token is missing or shorter than 32 printable ASCII characters, the MCP host fails closed and the Inbox shows a safe failure category. It does not prevent the Slack collector from running.
 - The local Streamable HTTP host/provider lifecycle are in PRs #48/#49; Slack read/Threads tools are in PRs #50/#66/#68/#75/#78/#87; the prepare-only proposal and desktop confirmation boundary are in PR #55; the capture-backed manual Playwright sender is in PR #90; autonomous replies/proactive messages and durable guardrails are in PR #99. Both outbound implementations are merged and covered by offline tests, but they remain default-off and no live Slack send has been performed. Keep the corresponding switches off and the allowlist empty until the separately approved isolated Sphinx Lab verification is complete. Broader real DOM/read-state validation remains in #12/#13/#59/#60.
 - The shared outbound allowlist, explicit manual-send confirmation and autonomous-message/reply switches remain separate safety gates. Do not expose any ad-hoc send path or treat a draft/task as permission to send.

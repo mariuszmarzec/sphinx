@@ -36,6 +36,11 @@ import kotlin.test.assertFailsWith
 
 class LocalMcpHostTest {
     @Test
+    fun `defaults to the documented local MCP port`() {
+        assertEquals(38_700, McpHostConfig().port)
+    }
+
+    @Test
     fun `binds loopback and completes initialize tools list and call over Streamable HTTP`() = runBlocking {
         val secret = "sphinx-test-token-" + "x".repeat(40)
         val host = newHost(secret)

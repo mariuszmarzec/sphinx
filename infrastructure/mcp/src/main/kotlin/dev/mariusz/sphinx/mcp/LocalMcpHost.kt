@@ -62,7 +62,7 @@ private const val AUTH_REALM = "Sphinx local MCP"
 
 /** Runtime configuration. The bind address is deliberately not configurable. */
 data class McpHostConfig(
-    val port: Int = 38_765,
+    val port: Int = 38_700,
     val endpointPath: String = "/mcp",
     val maxSessions: Int = 128,
     val sessionIdleTimeoutMillis: Long = 30 * 60 * 1_000L,

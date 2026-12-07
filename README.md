@@ -88,7 +88,7 @@ Default example settings:
 {
   "mcp": {
     "enabled": false,
-    "port": 38765,
+    "port": 38700,
     "endpointPath": "/mcp",
     "maxSessions": 128,
     "sessionIdleTimeoutMillis": 1800000,

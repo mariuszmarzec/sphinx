@@ -376,7 +376,7 @@ class SphinxDesktopRuntime private constructor(
             if (!enabled) return null
 
             val config = McpHostConfig(
-                port = settings["port"]?.jsonPrimitive?.intOrNull ?: 38_765,
+                port = settings["port"]?.jsonPrimitive?.intOrNull ?: 38_700,
                 endpointPath = settings["endpointPath"]?.jsonPrimitive?.contentOrNull ?: "/mcp",
                 maxSessions = settings["maxSessions"]?.jsonPrimitive?.intOrNull ?: 128,
                 sessionIdleTimeoutMillis = settings["sessionIdleTimeoutMillis"]?.jsonPrimitive?.longOrNull
