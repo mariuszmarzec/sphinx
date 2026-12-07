@@ -14,43 +14,29 @@ Do not copy browser cookies, credentials, local database files, logs or `sphinx.
 
 ## 2. First-time setup
 
-1. Clone the private repository and install Chromium:
+1. Clone the private repository and run the installer from a Bash shell:
 
    ```bash
    git clone git@github.com:mariuszmarzec/sphinx.git
    cd sphinx
-   gradle :connectors:slack:installSlackBrowser
+   ./install.sh
    ```
 
-2. Put the configuration file in the user configuration directory:
-   - Windows: `%LOCALAPPDATA%\Sphinx\sphinx.json`
-   - Linux/WSL: `~/.config/sphinx/sphinx.json`
+   The installer creates the user configuration, a persistent MCP token, and the runtime data directory, then installs Playwright Chromium. On Linux/WSL, configuration lives at `~/.config/sphinx/sphinx.json`; Inbox DB, logs, browser profile and cursor remain under `~/.local/share/sphinx`. On Windows, run the Bash installer from Git Bash; it uses `%LOCALAPPDATA%\Sphinx`.
 
-   On Linux/WSL, run this from the repository root. It moves an existing legacy config from the old location instead of overwriting it, and copies the example only when no config exists yet:
+   The installer is safe to re-run. It preserves an existing config and token, migrates `~/.local/share/sphinx/sphinx.json` only when the new Linux/WSL config does not exist, and configures token loading in `~/.zshrc` or `~/.bashrc` for those shells. Use `./install.sh --skip-browser` when Chromium is already installed or only configuration setup is needed. Use `./install.sh --mock` for the synthetic no-Slack configuration.
 
-   ```bash
-   mkdir -p "$HOME/.config/sphinx"
-   if [ -f "$HOME/.local/share/sphinx/sphinx.json" ] && [ ! -e "$HOME/.config/sphinx/sphinx.json" ]; then
-     mv "$HOME/.local/share/sphinx/sphinx.json" "$HOME/.config/sphinx/sphinx.json"
-   fi
-   if [ ! -f "$HOME/.config/sphinx/sphinx.json" ]; then
-     cp config/sphinx.example.json "$HOME/.config/sphinx/sphinx.json"
-   fi
-   ```
+2. Fill in `slack.workspaceName`, `slack.workspaceUrl`, and `slack.currentUserId`. Inspect the real Slack UI in the dedicated Sphinx Lab workspace and replace every selector placeholder with values verified against that DOM. Do not copy selectors from the mock fixture and assume they match Slack.
 
-   On Windows, copy the example to the path above. Runtime state (Inbox DB, logs, browser profile and cursor) remains under `~/.local/share/sphinx` on Linux/WSL; only `sphinx.json` lives under `~/.config/sphinx`.
+3. Keep `slack.profileDirectory` empty to use the dedicated default profile under the Sphinx application data directory, or set a private absolute path. Sphinx must not reuse the user's everyday Chrome profile.
 
-3. Fill in `slack.workspaceName`, `slack.workspaceUrl`, and `slack.currentUserId`. Inspect the real Slack UI in the dedicated Sphinx Lab workspace and replace every selector placeholder with values verified against that DOM. Do not copy selectors from the mock fixture and assume they match Slack.
-
-4. Keep `slack.profileDirectory` empty to use the dedicated default profile under the Sphinx application data directory, or set a private absolute path. Sphinx must not reuse the user's everyday Chrome profile.
-
-5. Start Sphinx:
+4. Start Sphinx:
 
    ```bash
    gradle :app:desktop:run
    ```
 
-6. On first launch, sign in manually in the Chromium window opened by Sphinx. No existing browser cookies are imported.
+5. On first launch, sign in manually in the Chromium window opened by Sphinx. No existing browser cookies are imported.
 
 The first observation of each conversation establishes a baseline; it does not forward old history to Manul. Subsequent newly observed messages are collected according to the configured trigger policy.
 
@@ -260,26 +246,12 @@ Use exact recipient/channel IDs rather than broad workspace-wide patterns. An em
 - The local Streamable HTTP MCP host and provider lifecycle/health are merged in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48) and [PR #49](https://github.com/mariuszmarzec/sphinx/pull/49). The read-only Slack messaging tools are merged in [PR #50](https://github.com/mariuszmarzec/sphinx/pull/50) at `63df84a04abbe0475a1059f471ac71e688ba49d6`; its exact-head Build passed in [pull-request run 44632065261](https://github.com/mariuszmarzec/sphinx/actions/runs/44632065261) and [push run 44632052266](https://github.com/mariuszmarzec/sphinx/actions/runs/44632052266).
 - The host binds only to `127.0.0.1`, requires a bearer token from `SPHINX_MCP_AUTH_TOKEN` (at least 32 printable ASCII characters), validates loopback Host/Origin, and has no permissive CORS.
 - MCP is disabled by default. Add the `mcp` object shown below to the application config, set `enabled` to `true`, and include `"slack"` in `providers` to expose the built-in Slack read/navigation and prepare-only proposal tools; this does not enable message sending. No bind address is configurable.
-- Windows PowerShell: set the token only in the launching process, then start Sphinx from that same PowerShell session:
+- The repository installer creates the persistent token next to `sphinx.json` (Linux/WSL: `~/.config/sphinx/mcp-token`; Windows: `%LOCALAPPDATA%\Sphinx\mcp-token`). It creates the token only when missing/empty and never prints or rotates an existing value. On Linux/WSL, it adds a managed export block to `~/.zshrc` or `~/.bashrc`; open a new shell or run `source ~/.zshrc` / `source ~/.bashrc` after installation.
+- Windows PowerShell: load the persistent token created by the Git Bash installer into the current process before starting Sphinx or OpenCode:
   ```powershell
-  $env:SPHINX_MCP_AUTH_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+  $env:SPHINX_MCP_AUTH_TOKEN = (Get-Content -Raw "$env:LOCALAPPDATA\Sphinx\mcp-token").Trim()
   gradle :app:desktop:run
   ```
-- Linux/WSL: keep the token next to `sphinx.json` so Sphinx and OpenCode can reuse the same value across restarts. Generate it once, then export it before launching Sphinx:
-  ```bash
-  install -d -m 700 "$HOME/.config/sphinx"
-  if [ ! -s "$HOME/.config/sphinx/mcp-token" ]; then
-    (umask 077; openssl rand -hex 32 > "$HOME/.config/sphinx/mcp-token")
-  fi
-  chmod 600 "$HOME/.config/sphinx/mcp-token"
-  export SPHINX_MCP_AUTH_TOKEN="$(cat "$HOME/.config/sphinx/mcp-token")"
-  gradle :app:desktop:run
-  ```
-  Add the same export command to `~/.zshrc` if OpenCode should inherit it from new terminals:
-  ```bash
-  export SPHINX_MCP_AUTH_TOKEN="$(cat "$HOME/.config/sphinx/mcp-token")"
-  ```
-
 - The endpoint is `http://127.0.0.1:<port><endpointPath>` (default `http://127.0.0.1:38700/mcp`). Register it in an MCP client that supports **Streamable HTTP**, with an HTTP `Authorization: Bearer <token>` header. Never put the token in `sphinx.json`, command-line arguments, screenshots, issue comments or logs. Restart Sphinx after rotating the token.
 - If the token is missing or shorter than 32 printable ASCII characters, the MCP host fails closed and the Inbox shows a safe failure category. It does not prevent the Slack collector from running.
 - The local Streamable HTTP host/provider lifecycle are in PRs #48/#49; Slack read/Threads tools are in PRs #50/#66/#68/#75/#78/#87; the prepare-only proposal and desktop confirmation boundary are in PR #55; the capture-backed manual Playwright sender is in PR #90; autonomous replies/proactive messages and durable guardrails are in PR #99. Both outbound implementations are merged and covered by offline tests, but they remain default-off and no live Slack send has been performed. Keep the corresponding switches off and the allowlist empty until the separately approved isolated Sphinx Lab verification is complete. Broader real DOM/read-state validation remains in #12/#13/#59/#60.

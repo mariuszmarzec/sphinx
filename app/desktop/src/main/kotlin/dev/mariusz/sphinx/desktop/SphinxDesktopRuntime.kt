@@ -469,12 +469,17 @@ class SphinxDesktopRuntime private constructor(
             }
         }
 
-        private fun defaultAppDataDirectory(): Path {
-            val localAppData = System.getenv("LOCALAPPDATA")
-            return if (!localAppData.isNullOrBlank()) {
+        internal fun defaultAppDataDirectory(
+            environment: Map<String, String> = System.getenv(),
+            userHome: Path = Path.of(System.getProperty("user.home")),
+            isWindows: Boolean = System.getProperty("os.name").orEmpty()
+                .startsWith("Windows", ignoreCase = true),
+        ): Path {
+            val localAppData = environment["LOCALAPPDATA"]
+            return if (isWindows && !localAppData.isNullOrBlank()) {
                 Path.of(localAppData, "Sphinx")
             } else {
-                Path.of(System.getProperty("user.home"), ".local", "share", "sphinx")
+                userHome.resolve(".local").resolve("share").resolve("sphinx")
             }
         }
     }

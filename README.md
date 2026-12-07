@@ -141,20 +141,15 @@ Manual Slack sending is an optional, operator-confirmed UI capability and remain
 - Manul configured with automation.agentRuntime=opencode
 - Todo Desktop Local MCP available to Manul's OpenCode runtime for task creation
 
-Install the Playwright browser once:
+Initialize Sphinx from the repository root with the installer:
 
 ```bash
-gradle :connectors:slack:installSlackBrowser
+./install.sh
 ```
 
-For a synthetic no-Slack run, copy `config/sphinx.mock.json` to the user configuration directory as `sphinx.json`. It points the same Playwright collector at the checked-in mock HTML fixture, uses synthetic workspace/user IDs and emits the fixture history once. Keep this mode separate from a real workspace configuration; it is intended for local demos and E2E tests only.
+The installer creates the user config from `config/sphinx.example.json`, creates a persistent MCP token, configures token loading in `~/.zshrc` or `~/.bashrc` when applicable, creates the runtime data directory, and installs Playwright Chromium. On Linux/WSL, the config is stored at `~/.config/sphinx/sphinx.json` and runtime state (Inbox DB, logs, browser profile and cursor) at `~/.local/share/sphinx`. On Windows, run it from Git Bash; it uses `%LOCALAPPDATA%\Sphinx`.
 
-Copy config/sphinx.example.json to the user configuration directory as sphinx.json:
-
-- Windows: %LOCALAPPDATA%\Sphinx\sphinx.json
-- Linux/WSL: ~/.config/sphinx/sphinx.json
-
-On Linux/WSL, create the directory first with `mkdir -p ~/.config/sphinx`. Runtime state (Inbox DB, logs, browser profile and cursor) remains under `~/.local/share/sphinx`.
+The installer is safe to re-run: it never overwrites an existing config or rotates an existing MCP token. On Linux/WSL it moves the legacy `~/.local/share/sphinx/sphinx.json` only when the new config does not exist. Use `./install.sh --skip-browser` to initialize configuration without the Chromium download. Use `./install.sh --mock` for the synthetic no-Slack configuration in `config/sphinx.mock.json`; it is intended for local demos and E2E tests only.
 
 Fill in workspaceName, workspaceUrl, and currentUserId. Selector values in the example are intentionally placeholders. Inspect a real Slack UI and replace them with selectors/attributes from that DOM before launching the watcher. Sphinx refuses to start when selector placeholders remain.
 
