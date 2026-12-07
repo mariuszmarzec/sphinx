@@ -273,8 +273,19 @@ class SlackMcpProviderModule(
         if (!connector.descriptor.capabilities.supports(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)) {
             return toolError("UNSUPPORTED_CAPABILITY", ConnectorCapability.READ_GLOBAL_THREADS_VIEW.name)
         }
-        val snapshot = connector.readGlobalThreadsViewNow()
-            ?: return toolError("THREADS_VIEW_NOT_OPEN_OR_UNAVAILABLE")
+        val readResult = connector.inspectGlobalThreadsViewNow()
+        val snapshot = readResult.snapshot
+            ?: return toolError(
+                "THREADS_VIEW_NOT_OPEN_OR_UNAVAILABLE",
+                buildJsonObject {
+                    put("reason", readResult.status.name)
+                    readResult.viewMarkerCount?.let { put("viewMarkerCount", it) }
+                    readResult.visibleViewMarkerCount?.let { put("visibleViewMarkerCount", it) }
+                    readResult.visibleListCount?.let { put("visibleListCount", it) }
+                    readResult.matchingListCount?.let { put("matchingListCount", it) }
+                    readResult.visibleThreadRowCount?.let { put("visibleThreadRowCount", it) }
+                }.toString(),
+            )
         return success(globalThreadsViewJson(snapshot))
     }
 

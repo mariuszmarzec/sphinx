@@ -284,9 +284,12 @@ class PlaywrightSlackMessageSource(
      * must open Threads manually in the dedicated Sphinx browser first.
      */
     override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? =
-        readThreadsViewNow(UUID.randomUUID().toString())
+        inspectThreadsViewNow(UUID.randomUUID().toString()).snapshot
 
-    override suspend fun readThreadsViewNow(traceId: String): SlackThreadsViewSnapshot? {
+    override suspend fun readThreadsViewNow(traceId: String): SlackThreadsViewSnapshot? =
+        inspectThreadsViewNow(traceId).snapshot
+
+    override suspend fun inspectThreadsViewNow(traceId: String): SlackThreadsViewReadResult {
         require(traceId.isNotBlank()) { "traceId must not be blank" }
         val startedAt = System.nanoTime()
         emitDiagnostic(
@@ -295,8 +298,8 @@ class PlaywrightSlackMessageSource(
             outcome = "STARTED",
             operationName = "sphinx_threads_view",
         )
-        val snapshot = try {
-            readThreadsViewNowInternal()
+        val result = try {
+            inspectThreadsViewNowInternal()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -313,45 +316,47 @@ class PlaywrightSlackMessageSource(
         emitDiagnostic(
             traceId = traceId,
             stage = "THREADS_VIEW_READ_COMPLETED",
-            outcome = if (snapshot == null) "EMPTY" else "SUCCEEDED",
-            conversationCount = snapshot?.entries?.size,
-            messageCount = snapshot?.entries?.sumOf { if (it.latestReply == null) 1 else 2 },
+            outcome = if (result.snapshot == null) "UNAVAILABLE" else "SUCCEEDED",
+            reasonCode = result.status.name.takeIf { result.snapshot == null },
+            conversationCount = result.snapshot?.entries?.size,
+            messageCount = result.snapshot?.entries?.sumOf { if (it.latestReply == null) 1 else 2 },
             durationMillis = elapsedMillis(startedAt),
             operationName = "sphinx_threads_view",
         )
-        return snapshot
+        return result
     }
 
-    private suspend fun readThreadsViewNowInternal(): SlackThreadsViewSnapshot? =
+    private suspend fun inspectThreadsViewNowInternal(): SlackThreadsViewReadResult =
         profileScanMutex.withLock {
             withContext(browserDispatcher) {
-                // Passive reads must not create a session or navigate the page.
-                // The watcher/browser must already be running and the operator must
-                // have opened Threads manually in that dedicated window.
+                // A passive read never creates a browser session or navigates.
                 val activePage = page?.takeIf {
                     runCatching { !it.isClosed }.getOrDefault(false)
-                } ?: return@withContext null
-                val threadSelectors = config.selectors.threads ?: return@withContext null
+                } ?: return@withContext SlackThreadsViewReadResult(
+                    SlackThreadsViewReadStatus.BROWSER_NOT_RUNNING,
+                )
+                val threadSelectors = config.selectors.threads
+                    ?: return@withContext SlackThreadsViewReadResult(
+                        SlackThreadsViewReadStatus.THREAD_SELECTORS_NOT_CONFIGURED,
+                    )
                 val expectedWorkspaceId = config.workspaceId
                     ?: if (config.mockFixturePath != null) {
                         extractMockWorkspaceId(config.workspaceUrl)
                     } else {
                         extractSlackWorkspaceId(config.workspaceUrl)
                     }
-                    ?: return@withContext null
-                // Mock fixtures use about:blank plus a synthetic route fragment. Their
-                // configured workspace URL is the trusted URL base for permalink validation;
-                // production reads must validate the actual active Slack page URL.
+                    ?: return@withContext SlackThreadsViewReadResult(
+                        SlackThreadsViewReadStatus.WORKSPACE_ID_NOT_CONFIGURED,
+                    )
                 val currentPageUrl = if (config.mockFixturePath != null) {
-                    config.workspaceUrl.takeIf {
-                        extractMockWorkspaceId(it) == expectedWorkspaceId
-                    } ?: return@withContext null
+                    config.workspaceUrl.takeIf { extractMockWorkspaceId(it) == expectedWorkspaceId }
                 } else {
-                    activePage.url().takeIf {
-                        extractSlackWorkspaceId(it) == expectedWorkspaceId
-                    } ?: return@withContext null
-                }
-                SlackThreadsViewDomReader.capture(
+                    activePage.url().takeIf { extractSlackWorkspaceId(it) == expectedWorkspaceId }
+                } ?: return@withContext SlackThreadsViewReadResult(
+                    SlackThreadsViewReadStatus.WRONG_WORKSPACE,
+                )
+
+                SlackThreadsViewDomReader.inspect(
                     page = activePage,
                     currentPageUrl = currentPageUrl,
                     selectors = threadSelectors,
