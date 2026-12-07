@@ -655,7 +655,8 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                         it.component == "SLACK_PLAYWRIGHT" &&
                         it.operationName == "sphinx_threads_view" &&
                         it.stage == "THREADS_VIEW_READ_COMPLETED" &&
-                        it.outcome == "EMPTY"
+                        it.outcome == "UNAVAILABLE" &&
+                        it.reasonCode == "BROWSER_NOT_RUNNING"
                 },
                 "A passive Threads read emits a source event with the connector trace ID",
             )
