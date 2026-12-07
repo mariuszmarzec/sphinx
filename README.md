@@ -147,7 +147,7 @@ Initialize Sphinx from the repository root with the installer:
 ./install.sh
 ```
 
-The installer creates the user config from `config/sphinx.example.json`, creates a persistent MCP token, configures token loading in `~/.zshrc` or `~/.bashrc` when applicable, creates the runtime data directory, and installs Playwright Chromium. On Linux/WSL, the config is stored at `~/.config/sphinx/sphinx.json` and runtime state (Inbox DB, logs, browser profile and cursor) at `~/.local/share/sphinx`. On Windows, run it from Git Bash; it uses `%LOCALAPPDATA%\\Sphinx`.
+The installer creates the user config from `config/sphinx.example.json`, creates a persistent MCP token, configures token loading in `~/.zshrc` or `~/.bashrc` when applicable, creates the runtime data directory, and installs Playwright Chromium. On Linux/WSL, the config is stored at `~/.config/sphinx/sphinx.json` and runtime state (Inbox DB, logs, browser profile and cursor) at `~/.local/share/sphinx`. On Windows, run it from Git Bash; it uses `%LOCALAPPDATA%\Sphinx`.
 
 The installer is safe to re-run: it never overwrites an existing config or rotates an existing MCP token. On Linux/WSL it moves the legacy `~/.local/share/sphinx/sphinx.json` only when the new config does not exist. Use `./install.sh --skip-browser` to initialize configuration without the Chromium download. Use `./install.sh --mock` for the synthetic no-Slack configuration in `config/sphinx.mock.json`; it is intended for local demos and E2E tests only.
 
