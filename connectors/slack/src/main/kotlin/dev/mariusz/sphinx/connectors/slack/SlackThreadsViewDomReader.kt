@@ -519,7 +519,7 @@ internal object SlackThreadsViewDomReader {
                 val safeKey = key as? String ?: return@mapNotNull null
                 val count = (value as? Number)?.toInt() ?: return@mapNotNull null
                 safeKey to count
-            }?.toSortedMap().orEmpty()
+            }?.toMap()?.toSortedMap().orEmpty()
 
         SlackThreadsVisibleDomShape(
             markerTagName = string("markerTagName"),
