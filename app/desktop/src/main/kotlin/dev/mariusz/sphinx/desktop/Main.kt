@@ -17,7 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -63,6 +63,7 @@ import java.awt.datatransfer.StringSelection
 import java.net.URI
 
 fun main(args: Array<String>) {
+    DesktopCrashDiagnostics.install()
     if (args.firstOrNull() == "--export-diagnostics") {
         val destination = args.getOrNull(1)?.let { java.nio.file.Path.of(it) }
             ?: java.nio.file.Path.of(
@@ -268,7 +269,7 @@ private fun InboxScreen(
                             Text("Inbox", style = MaterialTheme.typography.titleMedium)
                             Text("${inboxItems.size}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Divider()
+                        HorizontalDivider()
                         when {
                             loading -> Text("Loading…", modifier = Modifier.padding(12.dp))
                             inboxItems.isEmpty() -> Text(
@@ -327,7 +328,7 @@ private fun InboxScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Divider()
+                            HorizontalDivider()
                             Text(selectedItem.message.text, style = MaterialTheme.typography.bodyLarge)
                             Spacer(Modifier.height(8.dp))
                             Text("Suggested reply", style = MaterialTheme.typography.titleMedium)
@@ -589,7 +590,7 @@ internal fun ManualSendProposalPanel(
                                 }
                             }
                         }
-                        Divider()
+                        HorizontalDivider()
                     }
                 }
             }

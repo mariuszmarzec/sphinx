@@ -59,6 +59,7 @@ enum class SlackThreadsViewReadStatus {
     WORKSPACE_ID_NOT_CONFIGURED,
     WRONG_WORKSPACE,
     VIEW_MARKER_NOT_FOUND,
+    VIEW_MARKER_ONLY_IN_NAVIGATION,
     VIEW_MARKER_AMBIGUOUS,
     THREADS_LIST_NOT_FOUND,
     THREADS_LIST_AMBIGUOUS,
@@ -74,13 +75,35 @@ data class SlackThreadsViewReadResult(
     val visibleListCount: Int? = null,
     val matchingListCount: Int? = null,
     val visibleThreadRowCount: Int? = null,
+    val navigationViewMarkerCount: Int? = null,
+    val activeNavigationViewMarkerCount: Int? = null,
+    val visibleContentViewMarkerCount: Int? = null,
+    val configuredListItemCount: Int? = null,
+    val semanticListItemCount: Int? = null,
+    val archiveLinkCount: Int? = null,
+    val channelIdNodeCount: Int? = null,
+    val validRootIdentityCount: Int? = null,
+    val usedSemanticListItems: Boolean? = null,
 ) {
     init {
         require((status == SlackThreadsViewReadStatus.AVAILABLE) == (snapshot != null)) {
             "Only an AVAILABLE Threads read result may contain a snapshot"
         }
-        listOf(viewMarkerCount, visibleViewMarkerCount, visibleListCount, matchingListCount, visibleThreadRowCount)
-            .filterNotNull()
+        listOf(
+            viewMarkerCount,
+            visibleViewMarkerCount,
+            visibleListCount,
+            matchingListCount,
+            visibleThreadRowCount,
+            navigationViewMarkerCount,
+            activeNavigationViewMarkerCount,
+            visibleContentViewMarkerCount,
+            configuredListItemCount,
+            semanticListItemCount,
+            archiveLinkCount,
+            channelIdNodeCount,
+            validRootIdentityCount,
+        ).filterNotNull()
             .forEach { require(it >= 0) { "Threads DOM diagnostic counts cannot be negative" } }
     }
 }
@@ -140,8 +163,9 @@ internal object SlackThreadsViewDomReader {
     ): SlackThreadsViewReadResult {
         selectors.validate()
 
-        // Ignore hidden duplicate portal nodes during a view transition, but fail
-        // closed if more than one matching marker is actually visible.
+        // The configured group marker can also be present in Slack's persistent
+        // sidebar. It is not evidence that the global Threads page is currently open.
+        // Count visible markers, but only accept one outside the navigation shell.
         val viewMarkers = page.locator(selectors.viewContainer)
         val viewMarkerCount = viewMarkers.count()
         val visibleViewMarkers = buildList {
@@ -150,23 +174,70 @@ internal object SlackThreadsViewDomReader {
                 if (runCatching { candidate.isVisible }.getOrDefault(false)) add(candidate)
             }
         }
-        if (visibleViewMarkers.isEmpty()) {
+        val navigationSelector = listOf(
+            "nav",
+            "[role='navigation']",
+            selectors.sidebarTree,
+            selectors.sidebarTabList,
+        ).joinToString(", ")
+        val navigationMarkers = visibleViewMarkers.filter { candidate ->
+            runCatching {
+                candidate.evaluate(
+                    "(element, selector) => Boolean(element.closest(selector))",
+                    navigationSelector,
+                ) as Boolean
+            }.getOrDefault(false)
+        }
+        // A selected navigation item is valid evidence that the route is active,
+        // but mere visibility of the persistent sidebar item is not.
+        val activeNavigationMarkers = navigationMarkers.filter { candidate ->
+            runCatching {
+                candidate.evaluate(
+                    """
+                    element => {
+                      const activeSelector =
+                        "[aria-current='page'], [aria-selected='true'], [aria-pressed='true'], " +
+                        "[data-state='active'], [data-active='true']";
+                      for (let current = element; current; current = current.parentElement) {
+                        if (current.matches(activeSelector)) return true;
+                        if (current.matches("nav, [role='navigation'], [role='tree'], [role='tablist']")) break;
+                      }
+                      return Boolean(element.querySelector(activeSelector));
+                    }
+                    """.trimIndent(),
+                ) as Boolean
+            }.getOrDefault(false)
+        }
+        val contentMarkers = visibleViewMarkers - navigationMarkers.toSet()
+        val activeMarkers = contentMarkers + activeNavigationMarkers
+        if (activeMarkers.isEmpty()) {
             return SlackThreadsViewReadResult(
-                status = SlackThreadsViewReadStatus.VIEW_MARKER_NOT_FOUND,
+                status = if (navigationMarkers.isNotEmpty()) {
+                    SlackThreadsViewReadStatus.VIEW_MARKER_ONLY_IN_NAVIGATION
+                } else {
+                    SlackThreadsViewReadStatus.VIEW_MARKER_NOT_FOUND
+                },
                 viewMarkerCount = viewMarkerCount,
-                visibleViewMarkerCount = 0,
+                visibleViewMarkerCount = visibleViewMarkers.size,
+                navigationViewMarkerCount = navigationMarkers.size,
+                activeNavigationViewMarkerCount = 0,
+                visibleContentViewMarkerCount = contentMarkers.size,
             )
         }
-        if (visibleViewMarkers.size != 1) {
+        if (activeMarkers.size != 1) {
             return SlackThreadsViewReadResult(
                 status = SlackThreadsViewReadStatus.VIEW_MARKER_AMBIGUOUS,
                 viewMarkerCount = viewMarkerCount,
                 visibleViewMarkerCount = visibleViewMarkers.size,
+                navigationViewMarkerCount = navigationMarkers.size,
+                activeNavigationViewMarkerCount = activeNavigationMarkers.size,
+                visibleContentViewMarkerCount = contentMarkers.size,
             )
         }
 
-        // Slack renders the Threads list in a separate portal. Identify it by
-        // the evidence-backed root-row pattern, not by choosing the first list.
+        // Slack may render the content list in a separate portal. Prefer the
+        // captured virtual-list selector, but fall back to semantic role=listitem
+        // rows only when they prove the same root permalink + channel identity.
         val lists = page.locator(selectors.list)
         val visibleLists = buildList {
             for (index in 0 until lists.count()) {
@@ -174,20 +245,52 @@ internal object SlackThreadsViewDomReader {
                 if (runCatching { candidate.isVisible }.getOrDefault(false)) add(candidate)
             }
         }
-        val matchingLists = buildList {
-            for (candidate in visibleLists) {
-                val rows = candidate.locator(selectors.listItems)
-                if (rows.count() == 0) continue
-                var hasRootHeading = false
+        var configuredListItemCount = 0
+        var semanticListItemCount = 0
+        var archiveLinkCount = 0
+        var channelIdNodeCount = 0
+        var validRootIdentityCount = 0
+        val matchingLists = mutableListOf<ThreadsListCandidate>()
+        for (candidate in visibleLists) {
+            val configuredRows = candidate.locator(selectors.listItems)
+            val semanticRows = candidate.locator("[role='listitem']")
+            val configuredCount = configuredRows.count()
+            val semanticCount = semanticRows.count()
+            configuredListItemCount += configuredCount
+            semanticListItemCount += semanticCount
+
+            val diagnosticRows = if (semanticCount > 0) semanticRows else configuredRows
+            archiveLinkCount += diagnosticRows.locator(selectors.rootLink).count()
+            channelIdNodeCount += diagnosticRows.locator(selectors.channelIdSelector).count()
+
+            fun countRootIdentities(rows: Locator): Int {
+                var count = 0
                 for (rowIndex in 0 until rows.count()) {
                     if (readRootIdentity(rows.nth(rowIndex), currentPageUrl, configuredWorkspaceUrl, selectors) != null) {
-                        hasRootHeading = true
-                        break
+                        count += 1
                     }
                 }
-                if (hasRootHeading) add(candidate)
+                return count
+            }
+
+            val configuredRootCount = if (configuredCount > 0) countRootIdentities(configuredRows) else 0
+            val semanticRootCount = if (semanticCount > 0) countRootIdentities(semanticRows) else 0
+            validRootIdentityCount += maxOf(configuredRootCount, semanticRootCount)
+
+            when {
+                configuredRootCount > 0 -> matchingLists += ThreadsListCandidate(
+                    locator = candidate,
+                    rows = configuredRows,
+                    usedSemanticRows = false,
+                )
+                semanticRootCount > 0 -> matchingLists += ThreadsListCandidate(
+                    locator = candidate,
+                    rows = semanticRows,
+                    usedSemanticRows = true,
+                )
             }
         }
+
         if (matchingLists.isEmpty()) {
             return SlackThreadsViewReadResult(
                 status = SlackThreadsViewReadStatus.THREADS_LIST_NOT_FOUND,
@@ -195,6 +298,14 @@ internal object SlackThreadsViewDomReader {
                 visibleViewMarkerCount = visibleViewMarkers.size,
                 visibleListCount = visibleLists.size,
                 matchingListCount = 0,
+                navigationViewMarkerCount = navigationMarkers.size,
+                activeNavigationViewMarkerCount = activeNavigationMarkers.size,
+                visibleContentViewMarkerCount = contentMarkers.size,
+                configuredListItemCount = configuredListItemCount,
+                semanticListItemCount = semanticListItemCount,
+                archiveLinkCount = archiveLinkCount,
+                channelIdNodeCount = channelIdNodeCount,
+                validRootIdentityCount = validRootIdentityCount,
             )
         }
         if (matchingLists.size != 1) {
@@ -204,10 +315,19 @@ internal object SlackThreadsViewDomReader {
                 visibleViewMarkerCount = visibleViewMarkers.size,
                 visibleListCount = visibleLists.size,
                 matchingListCount = matchingLists.size,
+                navigationViewMarkerCount = navigationMarkers.size,
+                activeNavigationViewMarkerCount = activeNavigationMarkers.size,
+                visibleContentViewMarkerCount = contentMarkers.size,
+                configuredListItemCount = configuredListItemCount,
+                semanticListItemCount = semanticListItemCount,
+                archiveLinkCount = archiveLinkCount,
+                channelIdNodeCount = channelIdNodeCount,
+                validRootIdentityCount = validRootIdentityCount,
             )
         }
 
-        val rows = matchingLists.single().locator(selectors.listItems)
+        val selectedList = matchingLists.single()
+        val rows = selectedList.rows
         // The Unread divider may be a sibling/portal between virtual rows.
         val unreadMarkerScan = unreadListRowIndexes(rows)
         val entries = mutableListOf<SlackThreadListEntrySnapshot>()
@@ -302,6 +422,15 @@ internal object SlackThreadsViewDomReader {
             visibleListCount = visibleLists.size,
             matchingListCount = matchingLists.size,
             visibleThreadRowCount = rows.count(),
+            navigationViewMarkerCount = navigationMarkers.size,
+            activeNavigationViewMarkerCount = activeNavigationMarkers.size,
+            visibleContentViewMarkerCount = contentMarkers.size,
+            configuredListItemCount = configuredListItemCount,
+            semanticListItemCount = semanticListItemCount,
+            archiveLinkCount = archiveLinkCount,
+            channelIdNodeCount = channelIdNodeCount,
+            validRootIdentityCount = validRootIdentityCount,
+            usedSemanticListItems = selectedList.usedSemanticRows,
         )
     }
 
@@ -494,6 +623,12 @@ internal object SlackThreadsViewDomReader {
         val conversationName: String?,
         val rootMessageTs: String,
         val rawHref: String,
+    )
+
+    private data class ThreadsListCandidate(
+        val locator: Locator,
+        val rows: Locator,
+        val usedSemanticRows: Boolean,
     )
 
     private data class ThreadGroup(

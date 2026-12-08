@@ -716,6 +716,134 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `sidebar Threads navigation marker is not mistaken for the open view`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <nav aria-label="Workspace navigation">
+                          <div role="tree">
+                            <div role="group" aria-label="Threads"><span>Threads</span></div>
+                          </div>
+                        </nav>
+                        <main>
+                          <div role="list">
+                            <div role="listitem" data-qa="virtual-list-item">
+                              <a href="/archives/C1234567/p1794935736924989">
+                                <span data-channel-id="C1234567">#general</span>
+                              </a>
+                            </div>
+                          </div>
+                        </main>
+                    """.trimIndent(),
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                    selectors = SlackThreadsDomSelectors(),
+                )
+
+                assertEquals(SlackThreadsViewReadStatus.VIEW_MARKER_ONLY_IN_NAVIGATION, result.status)
+                assertEquals(1, result.viewMarkerCount)
+                assertEquals(1, result.visibleViewMarkerCount)
+                assertEquals(1, result.navigationViewMarkerCount)
+                assertEquals(0, result.visibleContentViewMarkerCount)
+                assertNull(result.snapshot)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `reader accepts an explicitly active Threads sidebar item`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <nav aria-label="Workspace navigation">
+                          <div role="tree">
+                            <div role="group" aria-label="Threads" aria-current="page">
+                              <span>Threads</span>
+                            </div>
+                          </div>
+                        </nav>
+                        <main>
+                          <div role="list">
+                            <div role="listitem" data-qa="virtual-list-item">
+                              <a href="/archives/C1234567/p1794935736924989">
+                                <span data-channel-id="C1234567">#general</span>
+                              </a>
+                            </div>
+                          </div>
+                        </main>
+                    """.trimIndent(),
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                    selectors = SlackThreadsDomSelectors(),
+                )
+
+                assertEquals(SlackThreadsViewReadStatus.AVAILABLE, result.status)
+                assertEquals(1, result.navigationViewMarkerCount)
+                assertEquals(1, result.activeNavigationViewMarkerCount)
+                assertEquals(0, result.visibleContentViewMarkerCount)
+                assertEquals(1, result.snapshot?.entries?.size)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `reader falls back to semantic listitem when Slack omits the virtual list data qa`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <main>
+                          <div role="list">
+                            <div role="listitem">
+                              <a href="/archives/C1234567/p1794935736924989">
+                                <span data-channel-id="C1234567">#general</span>
+                              </a>
+                            </div>
+                          </div>
+                        </main>
+                    """.trimIndent(),
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                    selectors = SlackThreadsDomSelectors(),
+                )
+
+                assertEquals(SlackThreadsViewReadStatus.AVAILABLE, result.status)
+                assertEquals(0, result.configuredListItemCount)
+                assertEquals(1, result.semanticListItemCount)
+                assertEquals(1, result.archiveLinkCount)
+                assertEquals(1, result.channelIdNodeCount)
+                assertEquals(1, result.validRootIdentityCount)
+                assertEquals(true, result.usedSemanticListItems)
+                assertEquals(1, result.snapshot?.entries?.size)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `reader returns null when the global Threads view is not open`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()

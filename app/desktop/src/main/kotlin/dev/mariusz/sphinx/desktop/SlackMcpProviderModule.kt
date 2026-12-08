@@ -284,6 +284,15 @@ class SlackMcpProviderModule(
                     readResult.visibleListCount?.let { put("visibleListCount", it) }
                     readResult.matchingListCount?.let { put("matchingListCount", it) }
                     readResult.visibleThreadRowCount?.let { put("visibleThreadRowCount", it) }
+                    readResult.navigationViewMarkerCount?.let { put("navigationViewMarkerCount", it) }
+                    readResult.activeNavigationViewMarkerCount?.let { put("activeNavigationViewMarkerCount", it) }
+                    readResult.visibleContentViewMarkerCount?.let { put("visibleContentViewMarkerCount", it) }
+                    readResult.configuredListItemCount?.let { put("configuredListItemCount", it) }
+                    readResult.semanticListItemCount?.let { put("semanticListItemCount", it) }
+                    readResult.archiveLinkCount?.let { put("archiveLinkCount", it) }
+                    readResult.channelIdNodeCount?.let { put("channelIdNodeCount", it) }
+                    readResult.validRootIdentityCount?.let { put("validRootIdentityCount", it) }
+                    readResult.usedSemanticListItems?.let { put("usedSemanticListItems", it) }
                 }.toString(),
             )
         return success(globalThreadsViewJson(snapshot))
