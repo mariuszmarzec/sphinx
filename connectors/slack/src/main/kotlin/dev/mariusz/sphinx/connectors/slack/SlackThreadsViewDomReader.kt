@@ -76,6 +76,7 @@ data class SlackThreadsViewReadResult(
     val matchingListCount: Int? = null,
     val visibleThreadRowCount: Int? = null,
     val navigationViewMarkerCount: Int? = null,
+    val activeNavigationViewMarkerCount: Int? = null,
     val visibleContentViewMarkerCount: Int? = null,
     val configuredListItemCount: Int? = null,
     val semanticListItemCount: Int? = null,
@@ -95,6 +96,7 @@ data class SlackThreadsViewReadResult(
             matchingListCount,
             visibleThreadRowCount,
             navigationViewMarkerCount,
+            activeNavigationViewMarkerCount,
             visibleContentViewMarkerCount,
             configuredListItemCount,
             semanticListItemCount,
@@ -186,8 +188,29 @@ internal object SlackThreadsViewDomReader {
                 ) as Boolean
             }.getOrDefault(false)
         }
+        // A selected navigation item is valid evidence that the route is active,
+        // but mere visibility of the persistent sidebar item is not.
+        val activeNavigationMarkers = navigationMarkers.filter { candidate ->
+            runCatching {
+                candidate.evaluate(
+                    """
+                    element => {
+                      const activeSelector =
+                        "[aria-current='page'], [aria-selected='true'], [aria-pressed='true'], " +
+                        "[data-state='active'], [data-active='true']";
+                      for (let current = element; current; current = current.parentElement) {
+                        if (current.matches(activeSelector)) return true;
+                        if (current.matches("nav, [role='navigation'], [role='tree'], [role='tablist']")) break;
+                      }
+                      return Boolean(element.querySelector(activeSelector));
+                    }
+                    """.trimIndent(),
+                ) as Boolean
+            }.getOrDefault(false)
+        }
         val contentMarkers = visibleViewMarkers - navigationMarkers.toSet()
-        if (contentMarkers.isEmpty()) {
+        val activeMarkers = contentMarkers + activeNavigationMarkers
+        if (activeMarkers.isEmpty()) {
             return SlackThreadsViewReadResult(
                 status = if (navigationMarkers.isNotEmpty()) {
                     SlackThreadsViewReadStatus.VIEW_MARKER_ONLY_IN_NAVIGATION
@@ -197,15 +220,17 @@ internal object SlackThreadsViewDomReader {
                 viewMarkerCount = viewMarkerCount,
                 visibleViewMarkerCount = visibleViewMarkers.size,
                 navigationViewMarkerCount = navigationMarkers.size,
-                visibleContentViewMarkerCount = 0,
+                activeNavigationViewMarkerCount = 0,
+                visibleContentViewMarkerCount = contentMarkers.size,
             )
         }
-        if (contentMarkers.size != 1) {
+        if (activeMarkers.size != 1) {
             return SlackThreadsViewReadResult(
                 status = SlackThreadsViewReadStatus.VIEW_MARKER_AMBIGUOUS,
                 viewMarkerCount = viewMarkerCount,
                 visibleViewMarkerCount = visibleViewMarkers.size,
                 navigationViewMarkerCount = navigationMarkers.size,
+                activeNavigationViewMarkerCount = activeNavigationMarkers.size,
                 visibleContentViewMarkerCount = contentMarkers.size,
             )
         }
@@ -274,6 +299,7 @@ internal object SlackThreadsViewDomReader {
                 visibleListCount = visibleLists.size,
                 matchingListCount = 0,
                 navigationViewMarkerCount = navigationMarkers.size,
+                activeNavigationViewMarkerCount = activeNavigationMarkers.size,
                 visibleContentViewMarkerCount = contentMarkers.size,
                 configuredListItemCount = configuredListItemCount,
                 semanticListItemCount = semanticListItemCount,
@@ -290,6 +316,7 @@ internal object SlackThreadsViewDomReader {
                 visibleListCount = visibleLists.size,
                 matchingListCount = matchingLists.size,
                 navigationViewMarkerCount = navigationMarkers.size,
+                activeNavigationViewMarkerCount = activeNavigationMarkers.size,
                 visibleContentViewMarkerCount = contentMarkers.size,
                 configuredListItemCount = configuredListItemCount,
                 semanticListItemCount = semanticListItemCount,
@@ -396,6 +423,7 @@ internal object SlackThreadsViewDomReader {
             matchingListCount = matchingLists.size,
             visibleThreadRowCount = rows.count(),
             navigationViewMarkerCount = navigationMarkers.size,
+            activeNavigationViewMarkerCount = activeNavigationMarkers.size,
             visibleContentViewMarkerCount = contentMarkers.size,
             configuredListItemCount = configuredListItemCount,
             semanticListItemCount = semanticListItemCount,
