@@ -285,6 +285,7 @@ class SlackMcpProviderModule(
                     readResult.matchingListCount?.let { put("matchingListCount", it) }
                     readResult.visibleThreadRowCount?.let { put("visibleThreadRowCount", it) }
                     readResult.navigationViewMarkerCount?.let { put("navigationViewMarkerCount", it) }
+                    readResult.activeNavigationViewMarkerCount?.let { put("activeNavigationViewMarkerCount", it) }
                     readResult.visibleContentViewMarkerCount?.let { put("visibleContentViewMarkerCount", it) }
                     readResult.configuredListItemCount?.let { put("configuredListItemCount", it) }
                     readResult.semanticListItemCount?.let { put("semanticListItemCount", it) }
