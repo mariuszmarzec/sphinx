@@ -293,6 +293,33 @@ class SlackMcpProviderModule(
                     readResult.channelIdNodeCount?.let { put("channelIdNodeCount", it) }
                     readResult.validRootIdentityCount?.let { put("validRootIdentityCount", it) }
                     readResult.usedSemanticListItems?.let { put("usedSemanticListItems", it) }
+                    readResult.visibleDomShape?.let { shape ->
+                        put(
+                            "visibleDomShape",
+                            buildJsonObject {
+                                shape.markerTagName?.let { put("markerTagName", it) }
+                                shape.markerRole?.let { put("markerRole", it) }
+                                put("markerDescendantCount", shape.markerDescendantCount)
+                                put(
+                                    "visibleRoleCounts",
+                                    buildJsonObject {
+                                        shape.visibleRoleCounts.forEach { (role, count) -> put(role, count) }
+                                    },
+                                )
+                                put(
+                                    "visibleTagCounts",
+                                    buildJsonObject {
+                                        shape.visibleTagCounts.forEach { (tag, count) -> put(tag, count) }
+                                    },
+                                )
+                                put("visibleDataQaValues", JsonArray(shape.visibleDataQaValues.map(::JsonPrimitive)))
+                                put("visibleDataTestIdValues", JsonArray(shape.visibleDataTestIdValues.map(::JsonPrimitive)))
+                                put("visibleArchiveLinkCount", shape.visibleArchiveLinkCount)
+                                put("visibleChannelIdNodeCount", shape.visibleChannelIdNodeCount)
+                                put("visibleVirtualListItemCount", shape.visibleVirtualListItemCount)
+                            },
+                        )
+                    }
                 }.toString(),
             )
         return success(globalThreadsViewJson(snapshot))
