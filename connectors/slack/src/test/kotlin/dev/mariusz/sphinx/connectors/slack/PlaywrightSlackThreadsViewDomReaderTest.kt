@@ -688,6 +688,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                     <html>
                       <body>
                         <main>
+                          <div data-qa="outside-shell">Outside the Threads marker</div>
                           <div role="group" aria-label="Threads">
                             <section data-qa="threads-panel" data-testid="thread-cards">
                               <button data-qa="thread-card">
@@ -718,8 +719,69 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 assertTrue(shape.visibleDataQaValues.contains("thread-card"))
                 assertTrue(shape.visibleDataTestIdValues.contains("thread-cards"))
                 assertEquals(0, shape.visibleVirtualListItemCount)
+                assertTrue(shape.markerVisibleDataQaValues.contains("threads-panel"))
+                assertTrue(shape.markerVisibleDataQaValues.contains("thread-card"))
+                assertFalse(shape.markerVisibleDataQaValues.contains("outside-shell"))
+                assertEquals(0, shape.markerVisibleListCount)
                 assertFalse(shape.visibleDataQaValues.any { it.contains("Private", ignoreCase = true) })
                 assertFalse(shape.visibleDataTestIdValues.any { it.contains("Private", ignoreCase = true) })
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `reader explains why visible Slack rows do not prove root thread identity`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                    <!doctype html>
+                    <html>
+                      <body>
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <div role="list">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">Channel</span>
+                            </a>
+                            <div data-qa="message_container" data-msg-ts="1794935736.924989"></div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/thread/1794935736924989">
+                              <span data-channel-id="C1234567">Channel</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">Link without channel identity</a>
+                          </div>
+                        </div>
+                      </body>
+                    </html>
+                    """.trimIndent(),
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+                    selectors = SlackThreadsDomSelectors(),
+                )
+
+                assertEquals(SlackThreadsViewReadStatus.THREADS_LIST_NOT_FOUND, result.status)
+                assertEquals(0, result.validRootIdentityCount)
+                val diagnostics = assertNotNull(result.rootIdentityDiagnostics)
+                assertEquals(3, diagnostics.inspectedRows)
+                assertEquals(
+                    mapOf(
+                        "ARCHIVE_LINK_UNPARSEABLE" to 1,
+                        "ROW_HAS_MESSAGE_CONTAINER" to 1,
+                        "ROW_HAS_NO_CHANNEL_ID" to 1,
+                    ),
+                    diagnostics.reasonCounts,
+                )
             } finally {
                 browser.close()
             }
