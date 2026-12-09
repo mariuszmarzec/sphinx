@@ -293,6 +293,20 @@ class SlackMcpProviderModule(
                     readResult.channelIdNodeCount?.let { put("channelIdNodeCount", it) }
                     readResult.validRootIdentityCount?.let { put("validRootIdentityCount", it) }
                     readResult.usedSemanticListItems?.let { put("usedSemanticListItems", it) }
+                    readResult.rootIdentityDiagnostics?.let { diagnostics ->
+                        put(
+                            "rootIdentityDiagnostics",
+                            buildJsonObject {
+                                put("inspectedRows", diagnostics.inspectedRows)
+                                put(
+                                    "reasonCounts",
+                                    buildJsonObject {
+                                        diagnostics.reasonCounts.forEach { (reason, count) -> put(reason, count) }
+                                    },
+                                )
+                            },
+                        )
+                    }
                     readResult.visibleDomShape?.let { shape ->
                         put(
                             "visibleDomShape",
@@ -317,6 +331,25 @@ class SlackMcpProviderModule(
                                 put("visibleArchiveLinkCount", shape.visibleArchiveLinkCount)
                                 put("visibleChannelIdNodeCount", shape.visibleChannelIdNodeCount)
                                 put("visibleVirtualListItemCount", shape.visibleVirtualListItemCount)
+                                put(
+                                    "markerVisibleRoleCounts",
+                                    buildJsonObject {
+                                        shape.markerVisibleRoleCounts.forEach { (role, count) -> put(role, count) }
+                                    },
+                                )
+                                put(
+                                    "markerVisibleTagCounts",
+                                    buildJsonObject {
+                                        shape.markerVisibleTagCounts.forEach { (tag, count) -> put(tag, count) }
+                                    },
+                                )
+                                put("markerVisibleDataQaValues", JsonArray(shape.markerVisibleDataQaValues.map(::JsonPrimitive)))
+                                put("markerVisibleDataTestIdValues", JsonArray(shape.markerVisibleDataTestIdValues.map(::JsonPrimitive)))
+                                put("markerVisibleListCount", shape.markerVisibleListCount)
+                                put("markerVisibleListItemCount", shape.markerVisibleListItemCount)
+                                put("markerVisibleVirtualListItemCount", shape.markerVisibleVirtualListItemCount)
+                                put("markerVisibleArchiveLinkCount", shape.markerVisibleArchiveLinkCount)
+                                put("markerVisibleChannelIdNodeCount", shape.markerVisibleChannelIdNodeCount)
                             },
                         )
                     }
