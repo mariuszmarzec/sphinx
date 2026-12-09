@@ -307,9 +307,13 @@ internal object SlackThreadsViewDomReader {
                     )
                     if (inspected.identity != null) {
                         count += 1
-                        if (recordReasons) rootIdentityReasonCounts.merge("VALID_ROOT_IDENTITY", 1, Int::plus)
+                        if (recordReasons) {
+                            val reason = "VALID_ROOT_IDENTITY"
+                            rootIdentityReasonCounts[reason] = (rootIdentityReasonCounts[reason] ?: 0) + 1
+                        }
                     } else if (recordReasons) {
-                        rootIdentityReasonCounts.merge(inspected.rejectionReason, 1, Int::plus)
+                        val reason = inspected.rejectionReason
+                        rootIdentityReasonCounts[reason] = (rootIdentityReasonCounts[reason] ?: 0) + 1
                     }
                     if (recordReasons) inspectedRootRows += 1
                 }
@@ -689,7 +693,8 @@ internal object SlackThreadsViewDomReader {
         currentPageUrl: String,
         configuredWorkspaceUrl: String?,
         selectors: SlackThreadsDomSelectors,
-    ): RootIdentityInspection = try {
+    ): RootIdentityInspection {
+        return try {
         if (row.locator(selectors.messageContainer).count() > 0) {
             return RootIdentityInspection(null, "ROW_HAS_MESSAGE_CONTAINER")
         }
@@ -744,8 +749,9 @@ internal object SlackThreadsViewDomReader {
             else -> "ARCHIVE_LINK_NOT_USABLE"
         }
         RootIdentityInspection(null, reason)
-    } catch (_: Exception) {
-        RootIdentityInspection(null, "ROOT_IDENTITY_INSPECTION_ERROR")
+        } catch (_: Exception) {
+            RootIdentityInspection(null, "ROOT_IDENTITY_INSPECTION_ERROR")
+        }
     }
 
     private fun readMessage(
