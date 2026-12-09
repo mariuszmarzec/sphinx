@@ -381,6 +381,10 @@ internal object SlackThreadsViewDomReader {
                 archiveLinkCount = archiveLinkCount,
                 channelIdNodeCount = channelIdNodeCount,
                 validRootIdentityCount = validRootIdentityCount,
+                rootIdentityDiagnostics = SlackThreadsRootIdentityDiagnostics(
+                    inspectedRows = inspectedRootRows,
+                    reasonCounts = rootIdentityReasonCounts.toSortedMap(),
+                ),
             )
         }
 
