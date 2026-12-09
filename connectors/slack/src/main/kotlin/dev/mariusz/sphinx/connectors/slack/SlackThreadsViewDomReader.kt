@@ -719,7 +719,8 @@ internal object SlackThreadsViewDomReader {
                 currentPageUrl = currentPageUrl,
                 rawHref = href,
                 configuredWorkspaceUrl = configuredWorkspaceUrl,
-            ) ?: run {
+            )
+            if (parsed == null) {
                 sawUnparseableLink = true
                 continue
             }
