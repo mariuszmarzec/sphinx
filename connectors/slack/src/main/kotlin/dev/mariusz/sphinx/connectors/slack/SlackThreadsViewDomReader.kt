@@ -78,6 +78,21 @@ data class SlackThreadsVisibleDomShape(
     val visibleArchiveLinkCount: Int,
     val visibleChannelIdNodeCount: Int,
     val visibleVirtualListItemCount: Int,
+    val markerVisibleRoleCounts: Map<String, Int>,
+    val markerVisibleTagCounts: Map<String, Int>,
+    val markerVisibleDataQaValues: List<String>,
+    val markerVisibleDataTestIdValues: List<String>,
+    val markerVisibleListCount: Int,
+    val markerVisibleListItemCount: Int,
+    val markerVisibleVirtualListItemCount: Int,
+    val markerVisibleArchiveLinkCount: Int,
+    val markerVisibleChannelIdNodeCount: Int,
+)
+
+/** Counts only rejection categories for rows that were inspected as possible thread roots. */
+data class SlackThreadsRootIdentityDiagnostics(
+    val inspectedRows: Int,
+    val reasonCounts: Map<String, Int>,
 )
 
 /** Structural-only diagnostics: never contains page text, message bodies, URLs or user labels. */
@@ -99,6 +114,7 @@ data class SlackThreadsViewReadResult(
     val validRootIdentityCount: Int? = null,
     val usedSemanticListItems: Boolean? = null,
     val visibleDomShape: SlackThreadsVisibleDomShape? = null,
+    val rootIdentityDiagnostics: SlackThreadsRootIdentityDiagnostics? = null,
 ) {
     init {
         require((status == SlackThreadsViewReadStatus.AVAILABLE) == (snapshot != null)) {
@@ -265,6 +281,8 @@ internal object SlackThreadsViewDomReader {
         var archiveLinkCount = 0
         var channelIdNodeCount = 0
         var validRootIdentityCount = 0
+        val rootIdentityReasonCounts = linkedMapOf<String, Int>()
+        var inspectedRootRows = 0
         val matchingLists = mutableListOf<ThreadsListCandidate>()
         for (candidate in visibleLists) {
             val configuredRows = candidate.locator(selectors.listItems)
@@ -278,18 +296,34 @@ internal object SlackThreadsViewDomReader {
             archiveLinkCount += diagnosticRows.locator(selectors.rootLink).count()
             channelIdNodeCount += diagnosticRows.locator(selectors.channelIdSelector).count()
 
-            fun countRootIdentities(rows: Locator): Int {
+            fun countRootIdentities(rows: Locator, recordReasons: Boolean = false): Int {
                 var count = 0
                 for (rowIndex in 0 until rows.count()) {
-                    if (readRootIdentity(rows.nth(rowIndex), currentPageUrl, configuredWorkspaceUrl, selectors) != null) {
+                    val inspected = inspectRootIdentity(
+                        rows.nth(rowIndex),
+                        currentPageUrl,
+                        configuredWorkspaceUrl,
+                        selectors,
+                    )
+                    if (inspected.identity != null) {
                         count += 1
+                        if (recordReasons) rootIdentityReasonCounts.merge("VALID_ROOT_IDENTITY", 1, Int::plus)
+                    } else if (recordReasons) {
+                        rootIdentityReasonCounts.merge(inspected.rejectionReason, 1, Int::plus)
                     }
+                    if (recordReasons) inspectedRootRows += 1
                 }
                 return count
             }
 
+            // Semantic rows provide a complete explanation even when the configured
+            // data-qa selector matches only a subset of Slack's current markup.
+            val semanticRootCount = if (semanticCount > 0) {
+                countRootIdentities(semanticRows, recordReasons = true)
+            } else {
+                countRootIdentities(configuredRows, recordReasons = true)
+            }
             val configuredRootCount = if (configuredCount > 0) countRootIdentities(configuredRows) else 0
-            val semanticRootCount = if (semanticCount > 0) countRootIdentities(semanticRows) else 0
             validRootIdentityCount += maxOf(configuredRootCount, semanticRootCount)
 
             when {
@@ -321,6 +355,10 @@ internal object SlackThreadsViewDomReader {
                 archiveLinkCount = archiveLinkCount,
                 channelIdNodeCount = channelIdNodeCount,
                 validRootIdentityCount = validRootIdentityCount,
+                rootIdentityDiagnostics = SlackThreadsRootIdentityDiagnostics(
+                    inspectedRows = inspectedRootRows,
+                    reasonCounts = rootIdentityReasonCounts.toSortedMap(),
+                ),
                 visibleDomShape = visibleDomShape(activeMarkers.single()),
             )
         }
@@ -447,6 +485,10 @@ internal object SlackThreadsViewDomReader {
             channelIdNodeCount = channelIdNodeCount,
             validRootIdentityCount = validRootIdentityCount,
             usedSemanticListItems = selectedList.usedSemanticRows,
+            rootIdentityDiagnostics = SlackThreadsRootIdentityDiagnostics(
+                inspectedRows = inspectedRootRows,
+                reasonCounts = rootIdentityReasonCounts.toSortedMap(),
+            ),
         )
     }
 
@@ -475,36 +517,57 @@ internal object SlackThreadsViewDomReader {
                   style.visibility !== "hidden" && style.display !== "none";
               };
               const visible = Array.from(document.querySelectorAll("body *")).filter(isVisible);
+              const markerSubtree = [marker, ...marker.querySelectorAll("*")].filter(isVisible);
               const safeToken = value =>
                 /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(value || "") ? value : null;
-              const roleCounts = {};
-              const tagCounts = {};
-              const qaValues = new Set();
-              const testIdValues = new Set();
-              for (const element of visible) {
-                const role = safeToken(element.getAttribute("role"));
-                if (role) roleCounts[role] = (roleCounts[role] || 0) + 1;
-                const tag = element.tagName.toLowerCase();
-                tagCounts[tag] = (tagCounts[tag] || 0) + 1;
-                const qa = safeToken(element.getAttribute("data-qa"));
-                const testId = safeToken(element.getAttribute("data-testid"));
-                if (qa) qaValues.add(qa);
-                if (testId) testIdValues.add(testId);
-              }
-              const count = selector => visible.filter(element => element.matches(selector)).length;
+              const summarize = elements => {
+                const roleCounts = {};
+                const tagCounts = {};
+                const qaValues = new Set();
+                const testIdValues = new Set();
+                for (const element of elements) {
+                  const role = safeToken(element.getAttribute("role"));
+                  if (role) roleCounts[role] = (roleCounts[role] || 0) + 1;
+                  const tag = element.tagName.toLowerCase();
+                  tagCounts[tag] = (tagCounts[tag] || 0) + 1;
+                  const qa = safeToken(element.getAttribute("data-qa"));
+                  const testId = safeToken(element.getAttribute("data-testid"));
+                  if (qa) qaValues.add(qa);
+                  if (testId) testIdValues.add(testId);
+                }
+                return {
+                  roleCounts,
+                  tagCounts,
+                  qaValues: Array.from(qaValues).sort(),
+                  testIdValues: Array.from(testIdValues).sort()
+                };
+              };
+              const pageSummary = summarize(visible);
+              const markerSummary = summarize(markerSubtree);
+              const count = (elements, selector) => elements.filter(element => element.matches(selector)).length;
+              const archiveLinks = elements => elements.filter(element =>
+                element.tagName === "A" && (element.getAttribute("href") || "").includes("/archives/")
+              ).length;
               return {
                 markerTagName: marker.tagName.toLowerCase(),
                 markerRole: safeToken(marker.getAttribute("role")),
                 markerDescendantCount: marker.querySelectorAll("*").length,
-                visibleRoleCounts: roleCounts,
-                visibleTagCounts: tagCounts,
-                visibleDataQaValues: Array.from(qaValues).sort().slice(0, 40),
-                visibleDataTestIdValues: Array.from(testIdValues).sort().slice(0, 40),
-                visibleArchiveLinkCount: visible.filter(element =>
-                  element.tagName === "A" && (element.getAttribute("href") || "").includes("/archives/")
-                ).length,
-                visibleChannelIdNodeCount: count("[data-channel-id]"),
-                visibleVirtualListItemCount: count("[data-qa='virtual-list-item']")
+                visibleRoleCounts: pageSummary.roleCounts,
+                visibleTagCounts: pageSummary.tagCounts,
+                visibleDataQaValues: pageSummary.qaValues.slice(0, 40),
+                visibleDataTestIdValues: pageSummary.testIdValues.slice(0, 40),
+                visibleArchiveLinkCount: archiveLinks(visible),
+                visibleChannelIdNodeCount: count(visible, "[data-channel-id]"),
+                visibleVirtualListItemCount: count(visible, "[data-qa='virtual-list-item']"),
+                markerVisibleRoleCounts: markerSummary.roleCounts,
+                markerVisibleTagCounts: markerSummary.tagCounts,
+                markerVisibleDataQaValues: markerSummary.qaValues.slice(0, 160),
+                markerVisibleDataTestIdValues: markerSummary.testIdValues.slice(0, 80),
+                markerVisibleListCount: count(markerSubtree, "[role='list']"),
+                markerVisibleListItemCount: count(markerSubtree, "[role='listitem']"),
+                markerVisibleVirtualListItemCount: count(markerSubtree, "[data-qa='virtual-list-item']"),
+                markerVisibleArchiveLinkCount: archiveLinks(markerSubtree),
+                markerVisibleChannelIdNodeCount: count(markerSubtree, "[data-channel-id]")
               };
             }
             """.trimIndent(),
@@ -532,6 +595,15 @@ internal object SlackThreadsViewDomReader {
             visibleArchiveLinkCount = int("visibleArchiveLinkCount"),
             visibleChannelIdNodeCount = int("visibleChannelIdNodeCount"),
             visibleVirtualListItemCount = int("visibleVirtualListItemCount"),
+            markerVisibleRoleCounts = intMap("markerVisibleRoleCounts"),
+            markerVisibleTagCounts = intMap("markerVisibleTagCounts"),
+            markerVisibleDataQaValues = stringList("markerVisibleDataQaValues"),
+            markerVisibleDataTestIdValues = stringList("markerVisibleDataTestIdValues"),
+            markerVisibleListCount = int("markerVisibleListCount"),
+            markerVisibleListItemCount = int("markerVisibleListItemCount"),
+            markerVisibleVirtualListItemCount = int("markerVisibleVirtualListItemCount"),
+            markerVisibleArchiveLinkCount = int("markerVisibleArchiveLinkCount"),
+            markerVisibleChannelIdNodeCount = int("markerVisibleChannelIdNodeCount"),
         )
     }.getOrNull()
 
@@ -605,34 +677,75 @@ internal object SlackThreadsViewDomReader {
         currentPageUrl: String,
         configuredWorkspaceUrl: String?,
         selectors: SlackThreadsDomSelectors,
-    ): RootIdentity? = runCatching {
-        if (row.locator(selectors.messageContainer).count() > 0 ||
-            row.locator(selectors.replyComposerSelector).count() > 0
-        ) return null
+    ): RootIdentity? = inspectRootIdentity(
+        row = row,
+        currentPageUrl = currentPageUrl,
+        configuredWorkspaceUrl = configuredWorkspaceUrl,
+        selectors = selectors,
+    ).identity
+
+    private fun inspectRootIdentity(
+        row: Locator,
+        currentPageUrl: String,
+        configuredWorkspaceUrl: String?,
+        selectors: SlackThreadsDomSelectors,
+    ): RootIdentityInspection = try {
+        if (row.locator(selectors.messageContainer).count() > 0) {
+            return RootIdentityInspection(null, "ROW_HAS_MESSAGE_CONTAINER")
+        }
+        if (row.locator(selectors.replyComposerSelector).count() > 0) {
+            return RootIdentityInspection(null, "ROW_HAS_REPLY_COMPOSER")
+        }
 
         val links = row.locator(selectors.rootLink)
-        val channelNodes = row.locator(selectors.channelIdSelector)
-        if (links.count() == 0 || channelNodes.count() == 0) return null
+        if (links.count() == 0) return RootIdentityInspection(null, "ROW_HAS_NO_ARCHIVE_LINK")
 
-        val channelNode = channelNodes.first()
-        val channelId = channelNode.getAttribute(selectors.channelIdAttribute)
-            ?.takeIf(slackConversationId::matches) ?: return null
+        val channelNodes = row.locator(selectors.channelIdSelector)
+        if (channelNodes.count() == 0) return RootIdentityInspection(null, "ROW_HAS_NO_CHANNEL_ID")
+
+        val channelId = channelNodes.first().getAttribute(selectors.channelIdAttribute)
+            ?.takeIf(slackConversationId::matches)
+            ?: return RootIdentityInspection(null, "INVALID_CHANNEL_ID")
+
         val conversationName = runCatching {
-            channelNode.innerText().trim().takeIf(String::isNotBlank)
+            channelNodes.first().innerText().trim().takeIf(String::isNotBlank)
         }.getOrNull()
+        var sawUnparseableLink = false
+        var sawConversationMismatch = false
+        var sawInvalidTimestamp = false
         for (index in 0 until links.count()) {
-            val href = links.nth(index).getAttribute("href") ?: continue
+            val href = links.nth(index).getAttribute("href")
             val parsed = SlackPermalinkResolver.parseCapturedArchiveLink(
                 currentPageUrl = currentPageUrl,
                 rawHref = href,
                 configuredWorkspaceUrl = configuredWorkspaceUrl,
-            ) ?: continue
-            if (parsed.conversationId != channelId) continue
-            if (parsed.messageTimestamp.toBigDecimalOrNull() == null) continue
-            return RootIdentity(channelId, conversationName, parsed.messageTimestamp, href)
+            ) ?: run {
+                sawUnparseableLink = true
+                continue
+            }
+            if (parsed.conversationId != channelId) {
+                sawConversationMismatch = true
+                continue
+            }
+            if (parsed.messageTimestamp.toBigDecimalOrNull() == null) {
+                sawInvalidTimestamp = true
+                continue
+            }
+            return RootIdentityInspection(
+                RootIdentity(channelId, conversationName, parsed.messageTimestamp, href.orEmpty()),
+                "VALID_ROOT_IDENTITY",
+            )
         }
-        null
-    }.getOrNull()
+        val reason = when {
+            sawConversationMismatch -> "ARCHIVE_LINK_CHANNEL_ID_MISMATCH"
+            sawInvalidTimestamp -> "INVALID_ROOT_TIMESTAMP"
+            sawUnparseableLink -> "ARCHIVE_LINK_UNPARSEABLE"
+            else -> "ARCHIVE_LINK_NOT_USABLE"
+        }
+        RootIdentityInspection(null, reason)
+    } catch (_: Exception) {
+        RootIdentityInspection(null, "ROOT_IDENTITY_INSPECTION_ERROR")
+    }
 
     private fun readMessage(
         message: Locator,
@@ -716,6 +829,11 @@ internal object SlackThreadsViewDomReader {
         val conversationName: String?,
         val rootMessageTs: String,
         val rawHref: String,
+    )
+
+    private data class RootIdentityInspection(
+        val identity: RootIdentity?,
+        val rejectionReason: String,
     )
 
     private data class ThreadsListCandidate(
