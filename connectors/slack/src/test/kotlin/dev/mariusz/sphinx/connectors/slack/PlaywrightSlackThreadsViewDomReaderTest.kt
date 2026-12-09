@@ -677,6 +677,56 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `reader returns privacy-safe DOM shape when Threads list semantics are absent`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                    <!doctype html>
+                    <html>
+                      <body>
+                        <main>
+                          <div role="group" aria-label="Threads">
+                            <section data-qa="threads-panel" data-testid="thread-cards">
+                              <button data-qa="thread-card">
+                                Private message body must not enter diagnostics
+                              </button>
+                            </section>
+                          </div>
+                        </main>
+                      </body>
+                    </html>
+                    """.trimIndent(),
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+                    selectors = SlackThreadsDomSelectors(),
+                )
+
+                assertEquals(SlackThreadsViewReadStatus.THREADS_LIST_NOT_FOUND, result.status)
+                assertEquals(0, result.visibleListCount)
+                val shape = assertNotNull(result.visibleDomShape)
+                assertEquals("div", shape.markerTagName)
+                assertEquals("group", shape.markerRole)
+                assertEquals(0, shape.visibleRoleCounts["list"] ?: 0)
+                assertEquals(0, shape.visibleRoleCounts["listitem"] ?: 0)
+                assertTrue(shape.visibleDataQaValues.contains("threads-panel"))
+                assertTrue(shape.visibleDataQaValues.contains("thread-card"))
+                assertTrue(shape.visibleDataTestIdValues.contains("thread-cards"))
+                assertEquals(0, shape.visibleVirtualListItemCount)
+                assertFalse(shape.visibleDataQaValues.any { it.contains("Private", ignoreCase = true) })
+                assertFalse(shape.visibleDataTestIdValues.any { it.contains("Private", ignoreCase = true) })
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `reader ignores a hidden duplicate active view marker`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()

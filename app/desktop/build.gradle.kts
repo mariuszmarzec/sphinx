@@ -27,6 +27,23 @@ dependencies {
 
 val desktopTestRuntimeClasspath = sourceSets.named("test").map { it.runtimeClasspath }
 
+val sphinxJvmErrorLogDirectory = run {
+    val isWindows = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+    val localAppData = System.getenv("LOCALAPPDATA")
+    if (isWindows && !localAppData.isNullOrBlank()) {
+        file(localAppData).resolve("Sphinx").resolve("logs")
+    } else {
+        file(System.getProperty("user.home")).resolve(".local/share/sphinx/logs")
+    }
+}
+
+tasks.withType<org.gradle.api.tasks.JavaExec>().configureEach {
+    jvmArgs("-XX:ErrorFile=${sphinxJvmErrorLogDirectory.resolve("hs_err_pid%p.log").absolutePath}")
+    doFirst {
+        sphinxJvmErrorLogDirectory.mkdirs()
+    }
+}
+
 tasks.test {
     useJUnitPlatform()
     systemProperty("sphinx.test.runtimeClasspath", desktopTestRuntimeClasspath.get().asPath)

@@ -66,6 +66,20 @@ enum class SlackThreadsViewReadStatus {
     VIEW_UNAVAILABLE,
 }
 
+/** Structural-only DOM shape; deliberately excludes rendered text, URLs, and message content. */
+data class SlackThreadsVisibleDomShape(
+    val markerTagName: String?,
+    val markerRole: String?,
+    val markerDescendantCount: Int,
+    val visibleRoleCounts: Map<String, Int>,
+    val visibleTagCounts: Map<String, Int>,
+    val visibleDataQaValues: List<String>,
+    val visibleDataTestIdValues: List<String>,
+    val visibleArchiveLinkCount: Int,
+    val visibleChannelIdNodeCount: Int,
+    val visibleVirtualListItemCount: Int,
+)
+
 /** Structural-only diagnostics: never contains page text, message bodies, URLs or user labels. */
 data class SlackThreadsViewReadResult(
     val status: SlackThreadsViewReadStatus,
@@ -84,6 +98,7 @@ data class SlackThreadsViewReadResult(
     val channelIdNodeCount: Int? = null,
     val validRootIdentityCount: Int? = null,
     val usedSemanticListItems: Boolean? = null,
+    val visibleDomShape: SlackThreadsVisibleDomShape? = null,
 ) {
     init {
         require((status == SlackThreadsViewReadStatus.AVAILABLE) == (snapshot != null)) {
@@ -306,6 +321,7 @@ internal object SlackThreadsViewDomReader {
                 archiveLinkCount = archiveLinkCount,
                 channelIdNodeCount = channelIdNodeCount,
                 validRootIdentityCount = validRootIdentityCount,
+                visibleDomShape = visibleDomShape(activeMarkers.single()),
             )
         }
         if (matchingLists.size != 1) {
@@ -442,6 +458,83 @@ internal object SlackThreadsViewDomReader {
      * belongs to the first following row. The document-order range guard excludes
      * unrelated sidebar unread badges elsewhere in the workspace shell.
      */
+    /**
+     * Captures a privacy-safe shape of the currently visible page when the expected
+     * list selector is absent. Only tag/ARIA roles and allowlisted test-hook names
+     * are returned; rendered text, URLs, hrefs, labels, and message bodies are never read.
+     */
+    private fun visibleDomShape(marker: Locator): SlackThreadsVisibleDomShape? = runCatching {
+        @Suppress("UNCHECKED_CAST")
+        val facts = marker.evaluate(
+            """
+            marker => {
+              const isVisible = element => {
+                const rect = element.getBoundingClientRect();
+                const style = window.getComputedStyle(element);
+                return rect.width > 0 && rect.height > 0 &&
+                  style.visibility !== "hidden" && style.display !== "none";
+              };
+              const visible = Array.from(document.querySelectorAll("body *")).filter(isVisible);
+              const safeToken = value =>
+                /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(value || "") ? value : null;
+              const roleCounts = {};
+              const tagCounts = {};
+              const qaValues = new Set();
+              const testIdValues = new Set();
+              for (const element of visible) {
+                const role = safeToken(element.getAttribute("role"));
+                if (role) roleCounts[role] = (roleCounts[role] || 0) + 1;
+                const tag = element.tagName.toLowerCase();
+                tagCounts[tag] = (tagCounts[tag] || 0) + 1;
+                const qa = safeToken(element.getAttribute("data-qa"));
+                const testId = safeToken(element.getAttribute("data-testid"));
+                if (qa) qaValues.add(qa);
+                if (testId) testIdValues.add(testId);
+              }
+              const count = selector => visible.filter(element => element.matches(selector)).length;
+              return {
+                markerTagName: marker.tagName.toLowerCase(),
+                markerRole: safeToken(marker.getAttribute("role")),
+                markerDescendantCount: marker.querySelectorAll("*").length,
+                visibleRoleCounts: roleCounts,
+                visibleTagCounts: tagCounts,
+                visibleDataQaValues: Array.from(qaValues).sort().slice(0, 40),
+                visibleDataTestIdValues: Array.from(testIdValues).sort().slice(0, 40),
+                visibleArchiveLinkCount: visible.filter(element =>
+                  element.tagName === "A" && (element.getAttribute("href") || "").includes("/archives/")
+                ).length,
+                visibleChannelIdNodeCount: count("[data-channel-id]"),
+                visibleVirtualListItemCount: count("[data-qa='virtual-list-item']")
+              };
+            }
+            """.trimIndent(),
+        ) as? Map<String, Any?> ?: return null
+
+        fun int(name: String): Int = (facts[name] as? Number)?.toInt() ?: 0
+        fun string(name: String): String? = facts[name] as? String
+        fun stringList(name: String): List<String> =
+            (facts[name] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+        fun intMap(name: String): Map<String, Int> =
+            (facts[name] as? Map<*, *>)?.mapNotNull { (key, value) ->
+                val safeKey = key as? String ?: return@mapNotNull null
+                val count = (value as? Number)?.toInt() ?: return@mapNotNull null
+                safeKey to count
+            }?.toMap()?.toSortedMap().orEmpty()
+
+        SlackThreadsVisibleDomShape(
+            markerTagName = string("markerTagName"),
+            markerRole = string("markerRole"),
+            markerDescendantCount = int("markerDescendantCount"),
+            visibleRoleCounts = intMap("visibleRoleCounts"),
+            visibleTagCounts = intMap("visibleTagCounts"),
+            visibleDataQaValues = stringList("visibleDataQaValues"),
+            visibleDataTestIdValues = stringList("visibleDataTestIdValues"),
+            visibleArchiveLinkCount = int("visibleArchiveLinkCount"),
+            visibleChannelIdNodeCount = int("visibleChannelIdNodeCount"),
+            visibleVirtualListItemCount = int("visibleVirtualListItemCount"),
+        )
+    }.getOrNull()
+
     private fun unreadListRowIndexes(rows: Locator): UnreadMarkerScan {
         val values = runCatching {
             rows.evaluateAll(
