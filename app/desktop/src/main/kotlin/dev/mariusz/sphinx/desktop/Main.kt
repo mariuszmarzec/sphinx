@@ -76,11 +76,17 @@ fun main(args: Array<String>) {
         return
     }
 
+    DesktopCrashDiagnostics.recordLifecycleEvent("RENDERER_BOOTSTRAP_START")
     DesktopRendererBootstrap.applyWslDefault()
+    DesktopCrashDiagnostics.recordLifecycleEvent("RENDERER_BOOTSTRAP_COMPLETE")
+    DesktopCrashDiagnostics.recordLifecycleEvent("COMPOSE_APPLICATION_STARTING")
 
     application {
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                DesktopCrashDiagnostics.recordLifecycleEvent("WINDOW_CLOSE_REQUESTED")
+                exitApplication()
+            },
             title = "Sphinx — Slack Inbox",
         ) {
             MaterialTheme {
@@ -88,14 +94,26 @@ fun main(args: Array<String>) {
             }
         }
     }
+    DesktopCrashDiagnostics.recordLifecycleEvent("COMPOSE_APPLICATION_EXITED")
 }
 
 @Composable
 private fun SphinxRoot() {
-    val runtime = remember { SphinxDesktopRuntime.create() }
+    val runtime = remember {
+        DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_CREATE_STARTING")
+        SphinxDesktopRuntime.create().also {
+            DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_CREATED")
+        }
+    }
     DisposableEffect(runtime) {
+        DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_STARTING")
         runtime.start()
-        onDispose { runtime.close() }
+        DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_STARTED")
+        onDispose {
+            DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_DISPOSING")
+            runtime.close()
+            DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_CLOSED")
+        }
     }
     val inboxService = remember(runtime) { InboxService(runtime.repository) }
     InboxScreen(inboxService, runtime.startupMessage, runtime.healthTracker, runtime.outboundAuditStore, runtime.mcpHost, runtime.manualSendConfirmationService, runtime.sendMessagesSupported)
