@@ -1541,3 +1541,94 @@ class PlaywrightSlackThreadsViewDomReaderTest {
         </html>
     """.trimIndent()
 }
+
+// ==== Regression tests for REQ-SLACK-002: global Threads view on app.slack.com ====
+
+class PlaywrightSlackThreadsViewDomReaderGlobalAppHostTest {
+    @Test
+    fun `global Threads list on the shared app host with absolute workspace subdomain links succeeds`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    javaClass.getResource("/slack/fixtures/sphinx-lab-global-threads-app-host.html")!!
+                        .openStream().bufferedReader().use { it.readText() }
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://app.slack.com/client/T0CJ373PAR1",
+                    selectors = SlackThreadsDomSelectors(),
+                    configuredWorkspaceUrl = "https://app.slack.com/client/T0CJ373PAR1",
+                )
+
+                assertEquals(SlackThreadsViewReadStatus.AVAILABLE, result.status)
+                assertEquals(2, result.validRootIdentityCount)
+
+                val snapshot = assertNotNull(result.snapshot)
+                assertEquals(2, snapshot.entries.size)
+
+                // First root-heading row (row1)
+                val first = snapshot.entries[0]
+                assertEquals("C0CK3QVB8AC", first.conversationId)
+                assertEquals("1794935736.924989", first.rootMessageTs)
+                assertEquals(
+                    "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
+                    first.rootMessagePermalink,
+                )
+
+                // Second root-heading row (row5)
+                val second = snapshot.entries[1]
+                assertEquals("C0CK3QVB8AC", second.conversationId)
+                assertEquals("1794935682.674949", second.rootMessageTs)
+                assertEquals(
+                    "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+                    second.rootMessagePermalink,
+                )
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `global Threads list on the shared app host rejects CID mismatch in archive link`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                // Inline HTML with a root-heading row that has a CID mismatch
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <div role="list">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C99999999/p1794935736924989">
+                              <span data-channel-id="C1234567">Channel</span>
+                            </a>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://app.slack.com/client/T1234567",
+                    selectors = SlackThreadsDomSelectors(),
+                )
+
+                assertEquals(SlackThreadsViewReadStatus.THREADS_LIST_NOT_FOUND, result.status)
+                assertEquals(0, result.validRootIdentityCount)
+
+                val diagnostics = assertNotNull(result.rootIdentityDiagnostics)
+                assertEquals(
+                    mapOf("ARCHIVE_LINK_CHANNEL_ID_MISMATCH" to 1),
+                    diagnostics.reasonCounts,
+                )
+            } finally {
+                browser.close()
+            }
+        }
+    }
+}

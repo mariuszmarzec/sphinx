@@ -82,9 +82,33 @@ internal object SlackPermalinkResolver {
         val currentHost = current.host.orEmpty().lowercase()
         val configuredHost = configuredWorkspace?.host?.lowercase()
         val targetHost = target.host.orEmpty().lowercase()
+        // A DOM-captured archive link is trusted on the current workspace host,
+        // the configured workspace host, or the shared app.slack.com host. In
+        // addition, when the validated current page is itself on the shared
+        // app.slack.com host (which encodes no workspace identity), the live DOM
+        // legitimately renders the link on the workspace's own subdomain
+        // (<workspace>.slack.com); accept that subdomain here unless the
+        // configured workspace URL pins a concrete subdomain. When the current
+        // page is already on a specific workspace subdomain the workspace is
+        // pinned, so links on other Slack subdomains remain rejected above.
+        val targetIsSlackWorkspaceSubdomain =
+            targetHost != "slack.com" && targetHost.endsWith(".slack.com")
+        // The any-subdomain fallback below applies only when the configured
+        // workspace does not pin a concrete subdomain; a configured concrete
+        // subdomain already accepts its own host above (and nothing else).
+        val configuredPinsConcreteSubdomain =
+            configuredHost != null &&
+                configuredHost != "slack.com" &&
+                configuredHost != "app.slack.com" &&
+                configuredHost.endsWith(".slack.com")
+        val sharedHostSubdomainFallback =
+            currentHost == "app.slack.com" &&
+                !configuredPinsConcreteSubdomain &&
+                targetIsSlackWorkspaceSubdomain
         if (targetHost != currentHost &&
             targetHost != configuredHost &&
-            targetHost != "app.slack.com"
+            targetHost != "app.slack.com" &&
+            !sharedHostSubdomainFallback
         ) return null
         if (target.rawUserInfo != null || target.rawAuthority?.contains('@') == true) return null
 

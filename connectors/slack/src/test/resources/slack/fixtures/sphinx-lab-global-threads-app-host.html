@@ -1,0 +1,83 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title></title></head><body>
+<!-- Source: Live probe of authenticated global Threads view.
+      Sanitized: no personal names/handles.
+      9 virtual-list-item rows:
+      - row0: unread/divider (no message container, no archive link, no data-channel-id)
+      - row1: root-heading candidate (absolute sphinx-lab.slack.com archive link, data-channel-id=C0CK3QVB8AC)
+      - row2: message row (message_container present, has archive link)
+      - row3: message row (message_container present, has archive link)
+      - row4: reply-composer row (reply composer present, data-channel-id=C0CK3QVB8AC)
+      - row5: root-heading candidate (absolute sphinx-lab.slack.com archive link, data-channel-id=C0CK3QVB8AC)
+      - row6: message row (message_container present)
+      - row7: message row (message_container present)
+      - row8: reply-composer row (reply composer present, data-channel-id=C0CK3QVB8AC)
+      aria-label="Threads" is a normalized fixture literal. -->
+<div role="group" aria-label="Threads" style="min-height:1px"><div role="toolbar" data-qa="view_header"></div></div>
+<div role="list" style="min-height:1px">
+  <!-- Row 0: Unread/divider row - no containers, no link, no data-channel-id -->
+  <div role="listitem" data-qa="virtual-list-item">
+    <span class="c-threads__unread-label">Unread</span>
+  </div>
+  <!-- Row 1: Root-heading (valid root identity) -->
+  <div role="listitem" data-qa="virtual-list-item">
+    <a href="https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935736924989">
+      <span data-channel-id="C0CK3QVB8AC"></span>
+    </a>
+  </div>
+  <!-- Row 2: Message row -->
+  <div role="listitem" data-qa="virtual-list-item">
+    <div role="presentation" data-qa="message_container" data-msg-ts="1794935740.000001" data-msg-channel-id="C0CK3QVB8AC">
+      <div data-qa="message_content"></div>
+      <button data-qa="message_sender_name" data-message-sender="U0CJD7XMS12"></button>
+      <a data-ts="1794935740.000001" href="https://app.slack.com/archives/C0CK3QVB8AC/p1794935740000001">time</a>
+    </div>
+  </div>
+  <!-- Row 3: Message row -->
+  <div role="listitem" data-qa="virtual-list-item">
+    <div role="presentation" data-qa="message_container" data-msg-ts="1794935741.000002" data-msg-channel-id="C0CK3QVB8AC">
+      <div data-qa="message_content"></div>
+      <button data-qa="message_sender_name" data-message-sender="U0CJ98TCXPC"></button>
+      <a data-ts="1794935741.000002" href="/archives/C0CK3QVB8AC/p1794935741000002">time</a>
+    </div>
+  </div>
+  <!-- Row 4: Reply composer row -->
+  <div role="listitem" data-qa="virtual-list-item">
+    <div data-qa="reply_container">
+      <div data-qa="message_input" data-channel-id="C0CK3QVB8AC" data-thread-ts="1794935736.924989">
+        <div role="textbox" data-team-id="T0CJ373PAR1"></div>
+      </div>
+    </div>
+  </div>
+  <!-- Row 5: Root-heading (valid root identity) -->
+  <div role="listitem" data-qa="virtual-list-item">
+    <a href="https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949">
+      <span data-channel-id="C0CK3QVB8AC"></span>
+    </a>
+  </div>
+  <!-- Row 6: Message row -->
+  <div role="listitem" data-qa="virtual-list-item">
+    <div role="presentation" data-qa="message_container" data-msg-ts="1794935683.674949" data-msg-channel-id="C0CK3QVB8AC">
+      <div data-qa="message_content"></div>
+      <button data-qa="message_sender_name" data-message-sender="U0CJD7XMS12"></button>
+      <a data-ts="1794935683.674949" href="/archives/C0CK3QVB8AC/p1794935683674949">time</a>
+    </div>
+  </div>
+  <!-- Row 7: Message row -->
+  <div role="listitem" data-qa="virtual-list-item">
+    <div role="presentation" data-qa="message_container" data-msg-ts="1794935694.518399" data-msg-channel-id="C0CK3QVB8AC">
+      <div data-qa="message_content"></div>
+      <button data-qa="message_sender_name" data-message-sender="U0CJ98TCXPC"></button>
+      <a data-ts="1794935694.518399" href="/archives/C0CK3QVB8AC/p1794935694518399">time</a>
+    </div>
+  </div>
+  <!-- Row 8: Reply composer row -->
+  <div role="listitem" data-qa="virtual-list-item">
+    <div data-qa="reply_container">
+      <div data-qa="message_input" data-channel-id="C0CK3QVB8AC" data-thread-ts="1794935682.674949">
+        <div role="textbox" data-team-id="T0CJ373PAR1"></div>
+      </div>
+    </div>
+  </div>
+</div>
+</body></html>

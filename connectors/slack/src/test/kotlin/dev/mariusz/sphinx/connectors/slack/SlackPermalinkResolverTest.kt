@@ -166,19 +166,126 @@ class SlackPermalinkResolverTest {
     fun `rejects a Slack archive link with credentials or non standard port`() {
         assertNull(
             SlackPermalinkResolver.resolve(
-                currentPageUrl = pageUrl,
-                rawHref = "https://user:pass@app.slack.com/archives/C1234567/p1794852000000100",
-                expectedConversationId = conversationId,
-                expectedMessageTimestamp = messageTimestamp,
+                pageUrl,
+                "https://user:pass@app.slack.com/archives/C1234567/p1794852000000100",
+                conversationId,
+                messageTimestamp,
             ),
         )
         assertNull(
             SlackPermalinkResolver.resolve(
-                currentPageUrl = pageUrl,
-                rawHref = "https://app.slack.com:8443/archives/C1234567/p1794852000000100",
-                expectedConversationId = conversationId,
-                expectedMessageTimestamp = messageTimestamp,
+                pageUrl,
+                "https://app.slack.com:8443/archives/C1234567/p1794852000000100",
+                conversationId,
+                messageTimestamp,
             ),
         )
+    }
+
+    // ==== Regression tests for REQ-SLACK-002: global Threads view on app.slack.com ====
+
+    @Test
+    fun `shared app host accepts absolute workspace subdomain archive links`() {
+        // When the current page is on app.slack.com (no workspace identity pinned),
+        // live DOM renders archive links on the workspace's own subdomain
+        val parsed = SlackPermalinkResolver.parseCapturedArchiveLink(
+            "https://app.slack.com/client/T0CJ373PAR1",
+            "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
+            "https://app.slack.com/client/T0CJ373PAR1",
+        )
+
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1794935736.924989", parsed?.messageTimestamp)
+        assertEquals(
+            "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
+            parsed?.canonicalUrl,
+        )
+    }
+
+    @Test
+    fun `shared app host accepts relative archive links resolving onto the shared host`() {
+        // When the current page is on app.slack.com, a relative /archives/...
+        // href resolves back onto the app.slack.com host and still parses;
+        // live DOM may emit either relative paths or absolute subdomain hrefs.
+        val parsed = SlackPermalinkResolver.parseCapturedArchiveLink(
+            "https://app.slack.com/client/T0CJ373PAR1",
+            "/archives/C0CK3QVB8AC/p1794935736924989",
+            "https://app.slack.com/client/T0CJ373PAR1",
+        )
+
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1794935736.924989", parsed?.messageTimestamp)
+        // Relative path resolves to app.slack.com when current page is on app.slack.com
+        assertEquals(
+            "https://app.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
+            parsed?.canonicalUrl,
+        )
+    }
+
+    @Test
+    fun `shared app host rejects archive links on the slack root host`() {
+        // A target on bare slack.com (without workspace prefix) should be rejected
+        // because it's not a concrete workspace subdomain
+        assertNull(
+            SlackPermalinkResolver.parseCapturedArchiveLink(
+                "https://app.slack.com/client/T0CJ373PAR1",
+                "https://slack.com/archives/C0CK3QVB8AC/p1794935736924989",
+                "https://app.slack.com/client/T0CJ373PAR1",
+            ),
+        )
+    }
+
+    @Test
+    fun `shared app host rejects non-Slack archive targets`() {
+        // Non-Slack hosts should still be rejected
+        assertNull(
+            SlackPermalinkResolver.parseCapturedArchiveLink(
+                "https://app.slack.com/client/T0CJ373PAR1",
+                "https://evil.com/archives/C0CK3QVB8AC/p1794935736924989",
+                "https://app.slack.com/client/T0CJ373PAR1",
+            ),
+        )
+        assertNull(
+            SlackPermalinkResolver.parseCapturedArchiveLink(
+                "https://app.slack.com/client/T0CJ373PAR1",
+                "http://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
+                "https://app.slack.com/client/T0CJ373PAR1",
+            ),
+        )
+    }
+
+    @Test
+    fun `workspace subdomain page rejects cross-workspace archive links`() {
+        // When the current page is on a specific workspace subdomain,
+        // links on another-workspace.slack.com should be rejected
+        assertNull(
+            SlackPermalinkResolver.parseCapturedArchiveLink(
+                "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+                "https://other-workspace.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
+                "https://sphinx-lab.slack.com",
+            ),
+        )
+    }
+
+    @Test
+    fun `shared app host pins the configured workspace subdomain when one is configured`() {
+        // When the configured workspace URL pins a concrete subdomain, the
+        // any-subdomain fallback must not accept other subdomains; only the
+        // configured subdomain itself is trusted.
+        val configured = "https://sphinx-lab.slack.com"
+        assertNull(
+            SlackPermalinkResolver.parseCapturedArchiveLink(
+                "https://app.slack.com/client/T0CJ373PAR1",
+                "https://other-workspace.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
+                configured,
+            ),
+        )
+        val parsed = SlackPermalinkResolver.parseCapturedArchiveLink(
+            "https://app.slack.com/client/T0CJ373PAR1",
+            "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
+            configured,
+        )
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1794935736.924989", parsed?.messageTimestamp)
     }
 }
