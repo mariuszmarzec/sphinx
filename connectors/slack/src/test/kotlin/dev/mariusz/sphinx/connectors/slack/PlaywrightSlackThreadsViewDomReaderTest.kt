@@ -66,7 +66,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
 
 
     @Test
-    fun \`reader distinguishes a selected thread detail pane from the global root list\`() {
+    fun `reader distinguishes a selected thread detail pane from the global root list`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
