@@ -26,4 +26,24 @@ class DesktopCrashDiagnosticsTest {
         assertContains(content, "thread=AWT-EventQueue-0")
         assertContains(content, "IllegalStateException: desktop test failure")
     }
+
+    @Test
+    fun `records startup lifecycle events even when no uncaught exception occurs`() {
+        val directory = Files.createTempDirectory("sphinx-desktop-lifecycle")
+        val logFile = directory.resolve("logs/desktop-lifecycle.log")
+        val occurredAt = Instant.parse("2026-12-09T22:00:00Z")
+
+        val written = DesktopCrashDiagnostics.appendLifecycleEvent(
+            logFile = logFile,
+            event = "MAIN_ENTERED",
+            threadName = "main",
+            occurredAt = occurredAt,
+        )
+
+        assertTrue(Files.isRegularFile(written))
+        val content = Files.readString(written)
+        assertContains(content, "occurredAt=$occurredAt")
+        assertContains(content, "event=MAIN_ENTERED")
+        assertContains(content, "thread=main")
+    }
 }

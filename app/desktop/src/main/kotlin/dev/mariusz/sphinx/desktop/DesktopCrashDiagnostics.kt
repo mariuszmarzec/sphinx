@@ -22,6 +22,8 @@ internal object DesktopCrashDiagnostics {
         if (!installed.compareAndSet(false, true)) return
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching { recordLifecycleEvent("UNCAUGHT_EXCEPTION") }
+                .onFailure { loggingError -> error.addSuppressed(loggingError) }
             runCatching {
                 appendCrashReport(
                     logFile = SphinxDesktopRuntime.defaultAppDataDirectory()
@@ -42,6 +44,49 @@ internal object DesktopCrashDiagnostics {
                 error.printStackTrace(System.err)
             }
         }
+        runCatching {
+            val path = recordLifecycleEvent("MAIN_ENTERED")
+            System.err.println("Sphinx lifecycle diagnostics enabled: $path")
+        }.onFailure { loggingError ->
+            System.err.println("Sphinx could not write startup diagnostics: ${loggingError.message}")
+        }
+    }
+
+    internal fun recordLifecycleEvent(event: String): Path {
+        require(event.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle event must be a stable code" }
+        return appendLifecycleEvent(
+            logFile = SphinxDesktopRuntime.defaultAppDataDirectory()
+                .resolve("logs")
+                .resolve("desktop-lifecycle.log"),
+            event = event,
+            threadName = Thread.currentThread().name,
+        )
+    }
+
+    internal fun appendLifecycleEvent(
+        logFile: Path,
+        event: String,
+        threadName: String,
+        occurredAt: Instant = Instant.now(),
+    ): Path {
+        require(event.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle event must be a stable code" }
+        val record = buildString {
+            appendLine("occurredAt=$occurredAt")
+            appendLine("event=$event")
+            appendLine("thread=$threadName")
+            appendLine("processId=${ProcessHandle.current().pid()}")
+            appendLine("javaVersion=${System.getProperty("java.version").orEmpty()}")
+            appendLine()
+        }
+        Files.createDirectories(logFile.parent)
+        Files.writeString(
+            logFile,
+            record,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.WRITE,
+            StandardOpenOption.APPEND,
+        )
+        return logFile
     }
 
     internal fun appendCrashReport(
