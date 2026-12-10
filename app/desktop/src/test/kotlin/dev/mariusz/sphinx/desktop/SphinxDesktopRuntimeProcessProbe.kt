@@ -77,7 +77,7 @@ object SphinxDesktopRuntimeProcessProbe {
                 // Here we just ensure we don't leave coroutines running if the probe exits normally.
                 val hook = DesktopShutdownHook.getInstance()
                 if (hook != null) {
-                    hook.awaitShutdown()
+                    hook.getShutdownErrors()
                 }
             }
         }

@@ -227,20 +227,21 @@ internal object DesktopCrashDiagnostics {
  * - SIGTERM / SIGINT (process termination)
  * - Uncaught exception (crash)
  *
- * Uses AtomicBoolean for idempotency and aggregates cleanup errors with bounded waits.
+ * Uses AtomicBoolean for idempotency and aggregates cleanup errors.
+ * The close is performed synchronously in the shutdown hook thread to ensure
+ * the JVM waits for completion before exiting.
  */
 internal class DesktopShutdownHook private constructor(
     private val runtime: SphinxDesktopRuntime,
     private val logFile: Path = DesktopCrashDiagnostics.defaultLifecycleLogFile(),
-    private val shutdownTimeout: Duration = Duration.ofSeconds(10),
 ) {
     private val closeInvoked = AtomicBoolean(false)
     private val shutdownErrors = AtomicReference<List<Throwable>>(emptyList())
-    private val shutdownLatch = CountDownLatch(1)
 
     /**
      * Attempts to close the runtime. Returns true if this call performed the close,
      * false if close was already performed by another thread.
+     * Performs close synchronously to ensure JVM waits for completion.
      */
     @Synchronized
     fun attemptClose(): Boolean {
@@ -251,40 +252,27 @@ internal class DesktopShutdownHook private constructor(
         // Record shutdown start in lifecycle log
         DesktopCrashDiagnostics.recordShutdownStart(logFile = logFile)
 
-        // Run close in a separate coroutine scope to avoid blocking shutdown hook thread
-        val closeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        closeScope.launch {
-            val errors = mutableListOf<Throwable>()
-            try {
-                runtime.close()
-                DesktopCrashDiagnostics.recordShutdownComplete(logFile = logFile)
-            } catch (error: Throwable) {
-                errors += error
-                DesktopCrashDiagnostics.recordShutdownFailure(error = error, logFile = logFile)
-            } finally {
-                shutdownErrors.set(errors.toList())
-                shutdownLatch.countDown()
-            }
+        // Perform close synchronously in the shutdown hook thread.
+        // This ensures the JVM waits for this hook to complete before exiting.
+        val errors = mutableListOf<Throwable>()
+        try {
+            runtime.close()
+            DesktopCrashDiagnostics.recordShutdownComplete(logFile = logFile)
+        } catch (error: Throwable) {
+            errors += error
+            DesktopCrashDiagnostics.recordShutdownFailure(error = error, logFile = logFile)
+        } finally {
+            shutdownErrors.set(errors.toList())
         }
 
         return true
     }
 
     /**
-     * Waits for shutdown to complete with a bounded timeout.
      * Returns the list of errors that occurred during shutdown (empty if successful).
+     * Used by test probe to verify shutdown outcome.
      */
-    fun awaitShutdown(): List<Throwable> {
-        val completed = shutdownLatch.await(shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS)
-        if (!completed) {
-            val timeoutError = IllegalStateException(
-                "Shutdown hook timed out after ${shutdownTimeout.toSeconds()} seconds"
-            )
-            shutdownErrors.updateAndGet { it + timeoutError }
-            DesktopCrashDiagnostics.recordShutdownFailure(error = timeoutError, logFile = logFile)
-        }
-        return shutdownErrors.get()
-    }
+    fun getShutdownErrors(): List<Throwable> = shutdownErrors.get()
 
     companion object {
         @Volatile private var instance: DesktopShutdownHook? = null
