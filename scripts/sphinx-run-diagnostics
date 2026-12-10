@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+#
+# sphinx-run-diagnostics — Diagnostic launcher for Sphinx Desktop
+#
+# Wraps `gradle :app:desktop:run` and captures stdout, stderr, exit code, PIDs,
+# and timestamps to a timestamped log file. Preserves the real exit code through
+# pipelines using PIPESTATUS.
+#
+# Limitations:
+#   - Does NOT capture SIGKILL or native crashes (these terminate without JVM cleanup).
+#   - Does NOT intercept external process termination while running.
+#   - Exit code 0 does NOT guarantee successful application state; only that the JVM exited cleanly.
+#
+# Usage:
+#   sphinx-run-diagnostics [--args passed to gradle run task]
+#
+# Log location: ~/.local/share/sphinx/logs/diagnostics/run-<timestamp>-<pid>.log
+#
+# Record start epoch for elapsed time calculation
+START_EPOCH="$(date +%s)"
+
+REPO_ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
+SPHINX_LOGS="${SPHINX_LOGS:-$HOME/.local/share/sphinx/logs}"
+DIAG_DIR="$SPHINX_LOGS/diagnostics"
+mkdir -p "$DIAG_DIR"
+
+# Timestamp format: 20261210-234530
+TIMESTAMP="$(date -u +%Y%m%d-%H%M%S)"
+LOG_FILE="$DIAG_DIR/run-${TIMESTAMP}-${$}.log"
+
+# Record launcher metadata
+{
+  printf '# Sphinx Desktop Diagnostic Run\n'
+  printf '# Started: %s\n' "$(date -u -Iseconds)"
+  printf '# launcher-pid: %s\n' "$$"
+  printf '# shell: %s\n' "$SHELL"
+  printf '# java-version: %s\n' "$(java -version 2>&1 | head -1)"
+  printf '# gradle-version: %s\n' "$(gradle --version 2>&1 | head -1)"
+  printf '# log-file: %s\n' "$LOG_FILE"
+  printf '# ---\n'
+} >> "$LOG_FILE"
+
+# Execute gradle, piping through tee to capture stdout+stderr together
+# Use PIPESTATUS to preserve exit code through the pipe.
+# Note: the final `${PIPESTATUS[0]}` is the exit code from gradle.
+gradle :app:desktop:run "$@" 2>&1 | tee -a "$LOG_FILE"
+EXIT_CODE=${PIPESTATUS[0]}
+
+# Record completion metadata
+{
+  printf '# ---\n'
+  printf '# Finished: %s\n' "$(date -u -Iseconds)"
+  printf '# exit-code: %s\n' "$EXIT_CODE"
+  printf '# elapsed: %s\n' "$(awk -v start="$START_EPOCH" -v end="$(date +%s)" 'BEGIN{printf "%02d:%02d", (end-start)/60, (end-start)%60}')"
+} >> "$LOG_FILE"
+
+# Print summary and exit with original code (preserved via PIPESTATUS)
+printf '[sphinx-run-diagnostics] Completed with exit code %s\n' "$EXIT_CODE" >&2
+printf '[sphinx-run-diagnostics] Log: %s\n' "$LOG_FILE" >&2
+exit $EXIT_CODE
