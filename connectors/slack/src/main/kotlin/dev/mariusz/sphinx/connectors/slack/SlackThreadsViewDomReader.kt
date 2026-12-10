@@ -516,11 +516,6 @@ internal object SlackThreadsViewDomReader {
      * unrelated sidebar unread badges elsewhere in the workspace shell.
      */
     /**
-     * Captures a privacy-safe shape of the currently visible page when the expected
-     * list selector is absent. Only tag/ARIA roles and allowlisted test-hook names
-     * are returned; rendered text, URLs, hrefs, labels, and message bodies are never read.
-     */
-    /**
      * A selected thread detail pane is not the global root list. Treat it as a
      * distinct state only when the marker contains message rows, the reply
      * composer, and the Threads footer together. This keeps individual messages
@@ -533,6 +528,11 @@ internal object SlackThreadsViewDomReader {
                 marker.locator("[data-qa='threads_footer']").count() > 0
         }.getOrDefault(false)
 
+    /**
+     * Captures a privacy-safe shape of the currently visible page when the expected
+     * list selector is absent. Only tag/ARIA roles and allowlisted test-hook names
+     * are returned; rendered text, URLs, hrefs, labels, and message bodies are never read.
+     */
     private fun visibleDomShape(marker: Locator): SlackThreadsVisibleDomShape? = runCatching {
         @Suppress("UNCHECKED_CAST")
         val facts = marker.evaluate(
