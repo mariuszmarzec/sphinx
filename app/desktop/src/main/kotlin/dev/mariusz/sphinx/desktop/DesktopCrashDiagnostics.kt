@@ -4,8 +4,10 @@ import java.io.PrintWriter
 import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -16,7 +18,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal object DesktopCrashDiagnostics {
     private const val MAX_STACK_TRACE_CHARS = 64 * 1024
+    internal const val DEFAULT_ROTATION_SIZE_BYTES: Long = 5L * 1024 * 1024 // ~5 MiB
+    internal const val DEFAULT_MAX_RETAINED_FILES: Int = 10
     private val installed = AtomicBoolean(false)
+
+    // Correlation fields, each computed once per JVM launch and shared by every lifecycle record.
+    private val sessionUuid: UUID = UUID.randomUUID()
+    private val defaultParentPid: Long = ProcessHandle.current().parent().map { it.pid() }.orElse(-1L)
+    private val defaultBuildCommit: String = System.getenv("SPHINX_BUILD_COMMIT")
+        ?.takeIf { it.matches(Regex("^[a-fA-F0-9]{40}$")) }
+        ?: "unknown"
 
     fun install() {
         if (!installed.compareAndSet(false, true)) return
@@ -55,38 +66,116 @@ internal object DesktopCrashDiagnostics {
     internal fun recordLifecycleEvent(event: String): Path {
         require(event.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle event must be a stable code" }
         return appendLifecycleEvent(
-            logFile = SphinxDesktopRuntime.defaultAppDataDirectory()
-                .resolve("logs")
-                .resolve("desktop-lifecycle.log"),
+            logFile = defaultLifecycleLogFile(),
             event = event,
             threadName = Thread.currentThread().name,
+            sessionId = sessionUuid,
+            parentPid = defaultParentPid,
+            buildCommit = defaultBuildCommit,
         )
     }
+
+    internal fun recordShutdownStart(
+        sessionId: UUID = sessionUuid,
+        logFile: Path = defaultLifecycleLogFile(),
+    ): Path =
+        appendShutdownEvent("SHUTDOWN_START", sessionId = sessionId, logFile = logFile)
+
+    internal fun recordShutdownComplete(
+        sessionId: UUID = sessionUuid,
+        logFile: Path = defaultLifecycleLogFile(),
+    ): Path =
+        appendShutdownEvent("SHUTDOWN_COMPLETE", sessionId = sessionId, logFile = logFile)
+
+    internal fun recordShutdownFailure(
+        sessionId: UUID = sessionUuid,
+        error: Throwable,
+        logFile: Path = defaultLifecycleLogFile(),
+    ): Path =
+        appendShutdownEvent("SHUTDOWN_FAILURE", sessionId = sessionId, errorDetail = error.toString(), logFile = logFile)
+
+    private fun appendShutdownEvent(
+        event: String,
+        sessionId: UUID,
+        logFile: Path,
+        errorDetail: String? = null,
+    ): Path {
+        require(event.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle event must be a stable code" }
+        return appendLifecycleEvent(
+            logFile = logFile,
+            event = event,
+            threadName = Thread.currentThread().name,
+            sessionId = sessionId,
+            parentPid = defaultParentPid,
+            buildCommit = defaultBuildCommit,
+            errorDetail = errorDetail,
+        )
+    }
+
+    private fun defaultLifecycleLogFile(): Path =
+        SphinxDesktopRuntime.defaultAppDataDirectory()
+            .resolve("logs")
+            .resolve("desktop-lifecycle.log")
 
     internal fun appendLifecycleEvent(
         logFile: Path,
         event: String,
         threadName: String,
+        sessionId: UUID = sessionUuid,
+        parentPid: Long = -1L,
+        buildCommit: String = "unknown",
         occurredAt: Instant = Instant.now(),
+        rotationSize: Long = DEFAULT_ROTATION_SIZE_BYTES,
+        maxFiles: Int = DEFAULT_MAX_RETAINED_FILES,
+        errorDetail: String? = null,
     ): Path {
         require(event.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle event must be a stable code" }
         val record = buildString {
             appendLine("occurredAt=$occurredAt")
             appendLine("event=$event")
             appendLine("thread=$threadName")
+            appendLine("sessionId=$sessionId")
+            appendLine("parentPid=$parentPid")
+            appendLine("buildCommit=${if (buildCommit.isBlank()) "unknown" else buildCommit}")
             appendLine("processId=${ProcessHandle.current().pid()}")
             appendLine("javaVersion=${System.getProperty("java.version").orEmpty()}")
+            if (errorDetail != null) appendLine("error=$errorDetail")
             appendLine()
         }
-        Files.createDirectories(logFile.parent)
-        Files.writeString(
-            logFile,
-            record,
-            StandardOpenOption.CREATE,
-            StandardOpenOption.WRITE,
-            StandardOpenOption.APPEND,
-        )
+        // Serialize append + rotation on the singleton so concurrent appends from the
+        // main thread and the shutdown hook cannot race on file moves.
+        synchronized(this) {
+            Files.createDirectories(logFile.parent)
+            Files.writeString(
+                logFile,
+                record,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE,
+                StandardOpenOption.APPEND,
+            )
+            rotateIfNeeded(logFile, rotationSize, maxFiles)
+        }
         return logFile
+    }
+
+    /**
+     * Bounds [logFile] to [rotationSize] bytes and retains at most [maxFiles] rotated
+     * files (`<name>.1` newest through `<name>.maxFiles` oldest). The event just
+     * written is promoted to `.1` and therefore always survives rotation.
+     */
+    private fun rotateIfNeeded(logFile: Path, rotationSize: Long, maxFiles: Int) {
+        if (!Files.isRegularFile(logFile) || Files.size(logFile) <= rotationSize) return
+        val parent = logFile.parent
+        val base = logFile.fileName.toString()
+        val oldest = parent.resolve("$base.$maxFiles")
+        if (Files.isRegularFile(oldest)) Files.delete(oldest)
+        for (i in (maxFiles - 1) downTo 1) {
+            val current = parent.resolve("$base.$i")
+            if (Files.isRegularFile(current)) {
+                Files.move(current, parent.resolve("$base.${i + 1}"), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+        Files.move(logFile, parent.resolve("$base.1"), StandardCopyOption.REPLACE_EXISTING)
     }
 
     internal fun appendCrashReport(
