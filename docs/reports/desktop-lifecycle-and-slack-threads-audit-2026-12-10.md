@@ -1,4 +1,4 @@
-# Desktop Lifecycle and Slack Threads Reader — Audit and Bug Fix Report
+# Desktop Lifecycle and Slack Threads Reader — Audit and Evidence Reconciliation
 
 **Date:** 2026-12-10  
 **Repository:** mariuszmarzec/sphinx  
