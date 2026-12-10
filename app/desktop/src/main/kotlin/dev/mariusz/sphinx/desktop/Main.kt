@@ -101,8 +101,10 @@ fun main(args: Array<String>) {
 private fun SphinxRoot() {
     val runtime = remember {
         DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_CREATE_STARTING")
-        SphinxDesktopRuntime.create().also {
+        SphinxDesktopRuntime.create().also { rt ->
             DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_CREATED")
+            // Register shutdown hook for SIGTERM/SIGINT and uncaught exception paths
+            DesktopShutdownHook.register(rt)
         }
     }
     DisposableEffect(runtime) {
@@ -111,6 +113,7 @@ private fun SphinxRoot() {
         DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_STARTED")
         onDispose {
             DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_DISPOSING")
+            // The shutdown hook will also attempt close; close() is idempotent
             runtime.close()
             DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_CLOSED")
         }

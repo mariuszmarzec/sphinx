@@ -6,9 +6,19 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /**
  * Persists uncaught desktop/runtime failures locally before delegating to the JVM handler.
@@ -112,7 +122,7 @@ internal object DesktopCrashDiagnostics {
         )
     }
 
-    private fun defaultLifecycleLogFile(): Path =
+    internal fun defaultLifecycleLogFile(): Path =
         SphinxDesktopRuntime.defaultAppDataDirectory()
             .resolve("logs")
             .resolve("desktop-lifecycle.log")
@@ -207,5 +217,106 @@ internal object DesktopCrashDiagnostics {
             StandardOpenOption.APPEND,
         )
         return logFile
+    }
+}
+
+/**
+ * Shutdown hook that ensures SphinxDesktopRuntime.close() is called exactly once
+ * during JVM shutdown, regardless of whether shutdown is triggered by:
+ * - Compose Window.onCloseRequest (normal exit)
+ * - SIGTERM / SIGINT (process termination)
+ * - Uncaught exception (crash)
+ *
+ * Uses AtomicBoolean for idempotency and aggregates cleanup errors with bounded waits.
+ */
+internal class DesktopShutdownHook private constructor(
+    private val runtime: SphinxDesktopRuntime,
+    private val logFile: Path = DesktopCrashDiagnostics.defaultLifecycleLogFile(),
+    private val shutdownTimeout: Duration = Duration.ofSeconds(10),
+) {
+    private val closeInvoked = AtomicBoolean(false)
+    private val shutdownErrors = AtomicReference<List<Throwable>>(emptyList())
+    private val shutdownLatch = CountDownLatch(1)
+
+    /**
+     * Attempts to close the runtime. Returns true if this call performed the close,
+     * false if close was already performed by another thread.
+     */
+    @Synchronized
+    fun attemptClose(): Boolean {
+        if (!closeInvoked.compareAndSet(false, true)) {
+            return false // Already closed or closing
+        }
+
+        // Record shutdown start in lifecycle log
+        DesktopCrashDiagnostics.recordShutdownStart(logFile = logFile)
+
+        // Run close in a separate coroutine scope to avoid blocking shutdown hook thread
+        val closeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        closeScope.launch {
+            val errors = mutableListOf<Throwable>()
+            try {
+                runtime.close()
+                DesktopCrashDiagnostics.recordShutdownComplete(logFile = logFile)
+            } catch (error: Throwable) {
+                errors += error
+                DesktopCrashDiagnostics.recordShutdownFailure(error = error, logFile = logFile)
+            } finally {
+                shutdownErrors.set(errors.toList())
+                shutdownLatch.countDown()
+            }
+        }
+
+        return true
+    }
+
+    /**
+     * Waits for shutdown to complete with a bounded timeout.
+     * Returns the list of errors that occurred during shutdown (empty if successful).
+     */
+    fun awaitShutdown(): List<Throwable> {
+        val completed = shutdownLatch.await(shutdownTimeout.toMillis(), TimeUnit.MILLISECONDS)
+        if (!completed) {
+            val timeoutError = IllegalStateException(
+                "Shutdown hook timed out after ${shutdownTimeout.toSeconds()} seconds"
+            )
+            shutdownErrors.updateAndGet { it + timeoutError }
+            DesktopCrashDiagnostics.recordShutdownFailure(error = timeoutError, logFile = logFile)
+        }
+        return shutdownErrors.get()
+    }
+
+    companion object {
+        @Volatile private var instance: DesktopShutdownHook? = null
+
+        /**
+         * Registers the shutdown hook for the given runtime. Safe to call multiple times;
+         * only the first call registers the hook.
+         */
+        fun register(runtime: SphinxDesktopRuntime): DesktopShutdownHook {
+            return instance ?: synchronized(this) {
+                instance ?: DesktopShutdownHook(runtime).also {
+                    instance = it
+                    Runtime.getRuntime().addShutdownHook(Thread(it::attemptClose, "Sphinx-ShutdownHook"))
+                }
+            }
+        }
+
+        /**
+         * Registers the shutdown hook with a custom log file path (used by tests).
+         */
+        fun register(runtime: SphinxDesktopRuntime, logFile: Path): DesktopShutdownHook {
+            return instance ?: synchronized(this) {
+                instance ?: DesktopShutdownHook(runtime, logFile).also {
+                    instance = it
+                    Runtime.getRuntime().addShutdownHook(Thread(it::attemptClose, "Sphinx-ShutdownHook"))
+                }
+            }
+        }
+
+        /**
+         * Gets the registered instance, if any.
+         */
+        fun getInstance(): DesktopShutdownHook? = instance
     }
 }

@@ -22,6 +22,9 @@ object SphinxDesktopRuntimeProcessProbe {
 
         runBlocking {
             val runtime = SphinxDesktopRuntime.create(appDirectory)
+            // Register shutdown hook so lifecycle logs are written on SIGTERM
+            val logFile = appDirectory.resolve("logs/desktop-lifecycle.log")
+            DesktopShutdownHook.register(runtime, logFile)
             try {
                 runtime.start()
                 withTimeout(20_000) {
@@ -70,7 +73,12 @@ object SphinxDesktopRuntimeProcessProbe {
                 println("SPHINX_CURSOR_SHA256=$cursorSha256")
                 println("SPHINX_DISPATCH_ATTEMPTS=${dispatchAttempts.size}")
             } finally {
-                runtime.close()
+                // Shutdown hook will handle close on JVM termination.
+                // Here we just ensure we don't leave coroutines running if the probe exits normally.
+                val hook = DesktopShutdownHook.getInstance()
+                if (hook != null) {
+                    hook.awaitShutdown()
+                }
             }
         }
     }
