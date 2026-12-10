@@ -121,7 +121,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
-    fun \`reader resolves absolute app Slack root and reply permalinks\`() {
+    fun `reader resolves absolute app Slack root and reply permalinks`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
