@@ -33,8 +33,8 @@ The audit of `SphinxDesktopRuntime.kt` revealed the following gaps in JVM lifecy
 | Issue | Impact | Location |
 |-------|--------|----------|
 | Missing JVM shutdown hooks for graceful termination | Application could terminate without cleanup | `SphinxDesktopRuntime.close()` |
-| No lifecycle event logging (STARTUP, SHUTDOWN_START, SHUTDOWN_COMPLETE) | No operational visibility into runtime state transitions | `SphinxDesktopRuntime` |
-| No uncaught exception handler for crash diagnostics | Native crashes and unhandled exceptions lost | `DesktopCrashDiagnostics.kt` |
+| No process-correlated lifecycle logging or JVM shutdown event | Existing events show startup/runtime phases but cannot reliably correlate concurrent processes or explain an abnormal exit | `Main.kt`, `DesktopCrashDiagnostics.kt` |
+| No application-level uncaught-exception persistence | Unhandled Java exceptions were not persisted as application diagnostics | `DesktopCrashDiagnostics.kt` |
 | No crash log persistence | Post-mortem debugging impossible | `DesktopCrashDiagnostics.kt` |
 
 ### 1.2 Existing diagnostics in merged PRs #149–#152
@@ -273,7 +273,7 @@ All changes adhere to Sphinx privacy requirements:
 | Item | Reason |
 |------|--------|
 | Real external Manul/Todo outage E2E | Requires live Manul integration; tracked separately |
-| Live Slack DOM recovery | Requires dedicated isolated environment; tracked in #12/#59/#60 |
+| Live Slack DOM recovery | Requires an isolated Playwright BrowserContext and seeded scenarios; no successful global Threads root extraction is evidenced yet; tracked in #4/#12/#59/#60 |
 | Global Threads navigation unread | Unknown — no live evidence; tracked in REQ-SLACK-002 |
 | Per-message unread filtering | Unknown — no live evidence; tracked in REQ-SLACK-002 |
 | Group-DM live route | Unknown — no live evidence; tracked in REQ-SLACK-002 |
@@ -300,9 +300,7 @@ PR #154 currently delivers one test-fixture correction and documentation/SDD evi
 
 The PR should be treated as an evidence-reconciliation and test-fixture change, not as the implementation that resolves either live failure. Keep the affected SDD requirements at their current conservative states until each specified acceptance gate has linked evidence.
 
-**Prepared by:** Orchestrator (SDD implementation workflow)  
-**Approved Specification:** `c72d2d980ead342c2fb363aa97d81840a6307ea4`  
-**Verification Environment:** Temurin JDK 21.0.13, Gradle 9.7.0, Linux (WSL2)**Prepared by:** SDD audit / evidence reconciliation  
+**Prepared by:** SDD audit / evidence reconciliation  
 **Approved Specification:** `c72d2d980ead342c2fb363aa97d81840a6307ea4`  
 **Verification Environment (agent-reported):** Temurin JDK 21.0.13, Gradle 9.7.0, Linux (WSL2)  
 **Open issues:** Desktop exit-code-1 diagnosis; live Slack global Threads extraction and remaining REQ-SLACK-002 scenarios.
