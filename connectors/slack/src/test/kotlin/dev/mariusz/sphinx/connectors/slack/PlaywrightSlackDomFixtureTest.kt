@@ -52,16 +52,16 @@ class PlaywrightSlackDomFixtureTest {
     fun `configured data unread attribute reports unread conversation and filters unread messages`() = runBlocking {
         val original = Files.readString(
             Path.of(requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI()),
-        )
+        ).replace("\r\n", "\n")
         val unreadChannel = original.replace(
-            """data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
+            """data-sphinx="conversation" data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
        href="/client/T-MOCK/C-MOCK-CHANNEL" aria-current="page" data-unread="false"""",
-            """data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
+            """data-sphinx="conversation" data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
        href="/client/T-MOCK/C-MOCK-CHANNEL" aria-current="page" data-unread="true"""",
         ).replace(
-            """data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"
+            """data-sphinx="conversation" data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"
        href="/client/T-MOCK/G-MOCK-GROUP" data-unread="false"""",
-            """data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"
+            """data-sphinx="conversation" data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"
        href="/client/T-MOCK/G-MOCK-GROUP"""",
         )
         assertTrue(unreadChannel != original, "The fixture must exercise the configured mock data-unread selector")
