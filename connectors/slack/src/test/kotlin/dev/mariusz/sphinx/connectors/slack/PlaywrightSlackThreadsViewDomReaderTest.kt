@@ -66,7 +66,62 @@ class PlaywrightSlackThreadsViewDomReaderTest {
 
 
     @Test
-    fun `reader resolves absolute app Slack root and reply permalinks`() {
+    fun \`reader distinguishes a selected thread detail pane from the global root list\`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads">
+                          <div data-qa="threads_view_column">
+                            <div role="list">
+                              <div role="listitem" data-qa="virtual-list-item">
+                                <div data-qa="message_container"
+                                     data-msg-ts="1794936841.942579"
+                                     data-msg-channel-id="C1234567">
+                                  <div data-qa="message_content">Visible message</div>
+                                </div>
+                              </div>
+                              <div role="listitem" data-qa="virtual-list-item">
+                                <div data-qa="reply_container">
+                                  <div data-qa="message_input"
+                                       data-channel-id="C1234567"
+                                       data-thread-ts="1794935736.924989"></div>
+                                </div>
+                              </div>
+                            </div>
+                            <div data-qa="threads_footer"></div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+                    selectors = SlackThreadsDomSelectors(),
+                )
+
+                assertEquals(SlackThreadsViewReadStatus.THREAD_DETAIL_VIEW_ONLY, result.status)
+                assertNull(result.snapshot)
+                assertEquals(1, result.visibleListCount)
+                assertEquals(2, result.semanticListItemCount)
+                assertEquals(
+                    mapOf(
+                        "ROW_HAS_MESSAGE_CONTAINER" to 1,
+                        "ROW_HAS_REPLY_COMPOSER" to 1,
+                    ),
+                    result.rootIdentityDiagnostics?.reasonCounts,
+                )
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun \`reader resolves absolute app Slack root and reply permalinks\`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
