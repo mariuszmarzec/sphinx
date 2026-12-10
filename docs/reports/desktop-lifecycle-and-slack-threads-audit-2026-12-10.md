@@ -26,16 +26,19 @@ The PR #154 branch contains three changes: a correction to the offline Slack moc
 
 ## 1. Desktop Runtime Lifecycle Audit (REQ-OPS-001)
 
-### 1.1 Issues Identified
+### 1.1 Remaining diagnostic gaps
 
-The audit of `SphinxDesktopRuntime.kt` revealed the following gaps in JVM lifecycle management:
+The earlier PRs #149–#152 added startup/Compose lifecycle events, an uncaught-exception handler, and HotSpot fatal-error-file configuration. The following gaps remain in the current implementation:
 
-| Issue | Impact | Location |
-|-------|--------|----------|
-| Missing JVM shutdown hooks for graceful termination | Application could terminate without cleanup | `SphinxDesktopRuntime.close()` |
-| No process-correlated lifecycle logging or JVM shutdown event | Existing events show startup/runtime phases but cannot reliably correlate concurrent processes or explain an abnormal exit | `Main.kt`, `DesktopCrashDiagnostics.kt` |
-| No application-level uncaught-exception persistence | Unhandled Java exceptions were not persisted as application diagnostics | `DesktopCrashDiagnostics.kt` |
-| No crash log persistence | Post-mortem debugging impossible | `DesktopCrashDiagnostics.kt` |
+| Remaining gap | Impact | Evidence |
+|----------------|--------|----------|
+| No JVM shutdown hook or signal-triggered runtime cleanup | A JVM shutdown sequence initiated by SIGTERM or explicit exit does not currently have a dedicated hook that calls `SphinxDesktopRuntime.close()` | No `addShutdownHook` registration in the reviewed Desktop code |
+| No per-run correlation in lifecycle events | Two or more JVMs append to the same file, making it difficult to identify which run produced the last event | Current records include PID but no run ID, parent PID, or build commit |
+| Uncaught-exception handler has limited coverage | It does not generally observe explicit `System.exit`, SIGKILL, or every native fatal termination | Handler is registered with `Thread.setDefaultUncaughtExceptionHandler`; HotSpot fatal logs are configured separately |
+| No bounded rotation for the app-level logs | Repeated launches/failures can grow the append-only lifecycle/crash logs | No rotation or retention code found in `DesktopCrashDiagnostics` |
+| The reported exit-code-1 termination is unexplained | The application reached `RUNTIME_STARTED`, but the later reason for JVM termination is not known | No shutdown marker, uncaught-exception report, or HotSpot `hs_err` file was present in the supplied logs |
+
+The remainder of this section documents what instrumentation already exists and what it does not establish.
 
 ### 1.2 Existing diagnostics in merged PRs #149–#152
 
