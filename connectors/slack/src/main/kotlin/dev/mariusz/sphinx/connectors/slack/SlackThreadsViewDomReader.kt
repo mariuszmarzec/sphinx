@@ -62,6 +62,7 @@ enum class SlackThreadsViewReadStatus {
     VIEW_MARKER_ONLY_IN_NAVIGATION,
     VIEW_MARKER_AMBIGUOUS,
     THREADS_LIST_NOT_FOUND,
+    THREAD_DETAIL_VIEW_ONLY,
     THREADS_LIST_AMBIGUOUS,
     VIEW_UNAVAILABLE,
 }
@@ -345,8 +346,14 @@ internal object SlackThreadsViewDomReader {
         }
 
         if (matchingLists.isEmpty()) {
+            val activeMarker = activeMarkers.single()
+            val threadDetailOnly = isThreadDetailOnly(activeMarker, selectors)
             return SlackThreadsViewReadResult(
-                status = SlackThreadsViewReadStatus.THREADS_LIST_NOT_FOUND,
+                status = if (threadDetailOnly) {
+                    SlackThreadsViewReadStatus.THREAD_DETAIL_VIEW_ONLY
+                } else {
+                    SlackThreadsViewReadStatus.THREADS_LIST_NOT_FOUND
+                },
                 viewMarkerCount = viewMarkerCount,
                 visibleViewMarkerCount = visibleViewMarkers.size,
                 visibleListCount = visibleLists.size,
@@ -363,7 +370,7 @@ internal object SlackThreadsViewDomReader {
                     inspectedRows = inspectedRootRows,
                     reasonCounts = rootIdentityReasonCounts.toSortedMap(),
                 ),
-                visibleDomShape = visibleDomShape(activeMarkers.single()),
+                visibleDomShape = visibleDomShape(activeMarker),
             )
         }
         if (matchingLists.size != 1) {
@@ -513,6 +520,19 @@ internal object SlackThreadsViewDomReader {
      * list selector is absent. Only tag/ARIA roles and allowlisted test-hook names
      * are returned; rendered text, URLs, hrefs, labels, and message bodies are never read.
      */
+    /**
+     * A selected thread detail pane is not the global root list. Treat it as a
+     * distinct state only when the marker contains message rows, the reply
+     * composer, and the Threads footer together. This keeps individual messages
+     * from ever being promoted to thread roots.
+     */
+    private fun isThreadDetailOnly(marker: Locator, selectors: SlackThreadsDomSelectors): Boolean =
+        runCatching {
+            marker.locator(selectors.messageContainer).count() > 0 &&
+                marker.locator(selectors.replyComposerSelector).count() > 0 &&
+                marker.locator("[data-qa='threads_footer']").count() > 0
+        }.getOrDefault(false)
+
     private fun visibleDomShape(marker: Locator): SlackThreadsVisibleDomShape? = runCatching {
         @Suppress("UNCHECKED_CAST")
         val facts = marker.evaluate(
