@@ -353,7 +353,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 assertEquals(SlackUnreadState.UNREAD, snapshot.entries[1].unreadState)
                 assertEquals("1794935651.840789", snapshot.entries[2].rootMessageTs)
                 assertEquals("1794935669.458449", snapshot.entries[2].latestReply?.messageId)
-                assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries[2].unreadState)
+                assertEquals(SlackUnreadState.UNREAD, snapshot.entries[2].unreadState)
             } finally {
                 browser.close()
             }
