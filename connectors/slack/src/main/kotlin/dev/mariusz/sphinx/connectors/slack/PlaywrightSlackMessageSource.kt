@@ -1422,403 +1422,407 @@ class PlaywrightSlackMessageSource(
     }
 
     private fun scanOnce(traceId: String): SlackScanResult {
-        val scanStartedAt = System.nanoTime()
         val activePage = ensureBrowser(traceId)
         val originalPageUrl = runCatching { activePage.url() }.getOrDefault(config.workspaceUrl)
-        try {
-            emitDiagnostic(traceId, "BROWSER_READY", "SUCCEEDED")
-            val selectors = config.selectors
-            config.mockFixturePath?.let { fixture ->
-                require(Files.isRegularFile(fixture)) { "Configured Slack mock fixture does not exist: $fixture" }
-                activePage.setContent(Files.readString(fixture))
-                emitDiagnostic(traceId, "MOCK_FIXTURE_LOADED", "SUCCEEDED")
-            }
+        return try {
+            scanOnceOnPage(traceId, activePage)
+        } finally {
+            restoreOriginalWorkspacePage(activePage, originalPageUrl, traceId)
+        }
+    }
 
-            val navigation = activePage.locator(selectors.conversationItems)
-            val navigationCount = navigation.count()
+    private fun scanOnceOnPage(traceId: String, activePage: Page): SlackScanResult {
+        val scanStartedAt = System.nanoTime()
+        emitDiagnostic(traceId, "BROWSER_READY", "SUCCEEDED")
+        val selectors = config.selectors
+        config.mockFixturePath?.let { fixture ->
+            require(Files.isRegularFile(fixture)) { "Configured Slack mock fixture does not exist: $fixture" }
+            activePage.setContent(Files.readString(fixture))
+            emitDiagnostic(traceId, "MOCK_FIXTURE_LOADED", "SUCCEEDED")
+        }
+
+        val navigation = activePage.locator(selectors.conversationItems)
+        val navigationCount = navigation.count()
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "CONVERSATION_CANDIDATES_DISCOVERED",
+            outcome = "SUCCEEDED",
+            conversationCount = navigationCount,
+        )
+        if (navigationCount == 0) {
+            emitDiagnostic(traceId, "CONVERSATION_CANDIDATES_DISCOVERED", "FAILED", reasonCode = "NO_MATCHING_ROWS")
+            throw IllegalStateException(
+                "No Slack conversation items matched the configured DOM selector. Confirm that Slack is signed in and re-check the selector profile.",
+            )
+        }
+
+        val candidateLimit = minOf(navigationCount, config.maxConversationsPerCycle)
+        if (navigationCount > candidateLimit) {
             emitDiagnostic(
                 traceId = traceId,
-                stage = "CONVERSATION_CANDIDATES_DISCOVERED",
-                outcome = "SUCCEEDED",
+                stage = "CONVERSATION_SCAN_LIMIT",
+                outcome = "PARTIAL",
                 conversationCount = navigationCount,
+                messageCount = candidateLimit,
+                reasonCode = "MAX_CONVERSATIONS_PER_CYCLE",
             )
-            if (navigationCount == 0) {
-                emitDiagnostic(traceId, "CONVERSATION_CANDIDATES_DISCOVERED", "FAILED", reasonCode = "NO_MATCHING_ROWS")
-                throw IllegalStateException(
-                    "No Slack conversation items matched the configured DOM selector. Confirm that Slack is signed in and re-check the selector profile.",
-                )
-            }
-
-            val candidateLimit = minOf(navigationCount, config.maxConversationsPerCycle)
-            if (navigationCount > candidateLimit) {
-                emitDiagnostic(
-                    traceId = traceId,
-                    stage = "CONVERSATION_SCAN_LIMIT",
-                    outcome = "PARTIAL",
-                    conversationCount = navigationCount,
-                    messageCount = candidateLimit,
-                    reasonCode = "MAX_CONVERSATIONS_PER_CYCLE",
-                )
-            }
-            val targets = buildList {
-                for (index in 0 until candidateLimit) {
-                    val item = navigation.nth(index)
-                    val href = item.getAttribute("href")?.takeIf(String::isNotBlank)
-                    val id = item.getAttribute(selectors.conversationIdAttribute)
-                        ?.takeIf(String::isNotBlank)
-                        ?: href?.let { value ->
-                            runCatching {
-                                URI(config.workspaceUrl).resolve(value).path.substringAfterLast('/')
-                                    .takeIf(String::isNotBlank)
-                            }.getOrNull()
-                        }
-                    if (id == null) {
-                        emitDiagnostic(traceId, "CONVERSATION_CANDIDATE_SKIPPED", "SKIPPED", reasonCode = "MISSING_CONVERSATION_ID")
-                        continue
+        }
+        val targets = buildList {
+            for (index in 0 until candidateLimit) {
+                val item = navigation.nth(index)
+                val href = item.getAttribute("href")?.takeIf(String::isNotBlank)
+                val id = item.getAttribute(selectors.conversationIdAttribute)
+                    ?.takeIf(String::isNotBlank)
+                    ?: href?.let { value ->
+                        runCatching {
+                            URI(config.workspaceUrl).resolve(value).path.substringAfterLast('/')
+                                .takeIf(String::isNotBlank)
+                        }.getOrNull()
                     }
-                    if (!isValidConversationId(id)) {
-                        emitDiagnostic(
-                            traceId = traceId,
-                            stage = "CONVERSATION_CANDIDATE_SKIPPED",
-                            outcome = "SKIPPED",
-                            reasonCode = "INVALID_CONVERSATION_ID",
-                        )
-                        continue
-                    }
-                    val kindText = item.getAttribute(selectors.conversationKindAttribute)
-                        ?.takeIf(String::isNotBlank)
-                    if (kindText == null) {
-                        emitDiagnostic(
-                            traceId = traceId,
-                            stage = "CONVERSATION_CANDIDATE_SKIPPED",
-                            outcome = "SKIPPED",
-                            conversationId = id,
-                            reasonCode = "MISSING_CONVERSATION_KIND",
-                        )
-                        continue
-                    }
-                    val name = runCatching { item.innerText().trim() }.getOrDefault(id)
-                    add(
-                        SlackConversationTarget(
-                            id = id,
-                            name = name,
-                            kind = parseConversationKind(kindText),
-                            hasHref = href != null,
-                            readState = explicitConversationReadState(item, selectors),
-                        ),
-                    )
+                if (id == null) {
+                    emitDiagnostic(traceId, "CONVERSATION_CANDIDATE_SKIPPED", "SKIPPED", reasonCode = "MISSING_CONVERSATION_ID")
+                    continue
                 }
-            }
-
-            val collected = ArrayList<SlackMessageSnapshot>()
-            val visitedConversationIds = linkedSetOf<String>()
-            val expectedWorkspaceId = if (config.mockFixturePath == null) {
-                extractSlackWorkspaceId(config.workspaceUrl) ?: extractSlackWorkspaceId(activePage.url())
-            } else {
-                null
-            }
-            val expectedMockWorkspaceId = if (config.mockFixturePath != null) {
-                extractMockWorkspaceId(config.workspaceUrl)
-            } else {
-                null
-            }
-
-            val uniqueTargets = targets.groupBy { it.id }.map { (_, matches) ->
-                val states = matches.map { it.readState }.distinct()
-                matches.first().copy(
-                    hasHref = matches.any { it.hasHref },
-                    readState = if (states.size == 1) states.single() else SlackConversationReadState.UNKNOWN,
-                )
-            }
-
-            for (target in uniqueTargets) {
-                val expectedRouteWorkspaceId = expectedWorkspaceId ?: expectedMockWorkspaceId
-                emitDiagnostic(
-                    traceId = traceId,
-                    stage = "CONVERSATION_NAVIGATION",
-                    outcome = "STARTED",
-                    conversationId = target.id,
-                    expectedWorkspaceId = expectedRouteWorkspaceId,
-                    actualWorkspaceId = routeWorkspaceId(activePage.url()),
-                    expectedConversationId = target.id,
-                    actualConversationId = routeConversationId(activePage.url()),
-                )
-                val lookup = findConversationItem(activePage, target, selectors)
-                val item = lookup.item
-                if (lookup.reasonCode != null) {
+                if (!isValidConversationId(id)) {
                     emitDiagnostic(
                         traceId = traceId,
                         stage = "CONVERSATION_CANDIDATE_SKIPPED",
                         outcome = "SKIPPED",
-                        conversationId = target.id,
-                        reasonCode = lookup.reasonCode,
-                    )
-                }
-                val navigationSucceeded = when {
-                    item == null -> false
-                    config.mockFixturePath != null && target.hasHref -> true
-                    config.mockFixturePath != null -> expectedMockWorkspaceId?.let {
-                        activateMockFixtureConversation(traceId, activePage, item, target, it)
-                    } ?: false
-                    expectedWorkspaceId == null -> false
-                    else -> activateLiveConversation(traceId, activePage, item, target, expectedWorkspaceId)
-                }
-                val actualRouteWorkspaceId = routeWorkspaceId(activePage.url())
-                val actualRouteConversationId = routeConversationId(activePage.url())
-                val routeWorkspaceMismatch = expectedRouteWorkspaceId != null &&
-                    actualRouteWorkspaceId != null &&
-                    actualRouteWorkspaceId != expectedRouteWorkspaceId
-                val routeConversationMismatch = actualRouteConversationId != null &&
-                    actualRouteConversationId != target.id
-                if (!navigationSucceeded) {
-                    val readState = item?.let { conversationReadState(it, selectors) }
-                    val reasonCode = lookup.reasonCode ?: when {
-                        item == null -> "NAVIGATION_ITEM_NOT_FOUND"
-                        readState == SlackConversationReadState.UNREAD -> "READ_STATE_UNREAD_OR_BADGE"
-                        readState == SlackConversationReadState.UNKNOWN -> "READ_STATE_UNKNOWN"
-                        !config.leaveUnseenMessagesUnreadPreferenceConfirmed -> "LEAVE_UNSEEN_PREFERENCE_UNCONFIRMED"
-                        routeWorkspaceMismatch -> "ROUTE_WORKSPACE_MISMATCH"
-                        routeConversationMismatch -> "ROUTE_CONVERSATION_MISMATCH"
-                        else -> "ROUTE_NOT_VERIFIED_OR_CLICK_FAILED"
-                    }
-                    emitDiagnostic(
-                        traceId = traceId,
-                        stage = "CONVERSATION_NAVIGATION",
-                        outcome = "BLOCKED",
-                        conversationId = target.id,
-                        reasonCode = reasonCode,
-                        expectedWorkspaceId = expectedRouteWorkspaceId,
-                        actualWorkspaceId = actualRouteWorkspaceId,
-                        expectedConversationId = target.id,
-                        actualConversationId = actualRouteConversationId,
+                        reasonCode = "INVALID_CONVERSATION_ID",
                     )
                     continue
+                }
+                val kindText = item.getAttribute(selectors.conversationKindAttribute)
+                    ?.takeIf(String::isNotBlank)
+                if (kindText == null) {
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "CONVERSATION_CANDIDATE_SKIPPED",
+                        outcome = "SKIPPED",
+                        conversationId = id,
+                        reasonCode = "MISSING_CONVERSATION_KIND",
+                    )
+                    continue
+                }
+                val name = runCatching { item.innerText().trim() }.getOrDefault(id)
+                add(
+                    SlackConversationTarget(
+                        id = id,
+                        name = name,
+                        kind = parseConversationKind(kindText),
+                        hasHref = href != null,
+                        readState = explicitConversationReadState(item, selectors),
+                    ),
+                )
+            }
+        }
+
+        val collected = ArrayList<SlackMessageSnapshot>()
+        val visitedConversationIds = linkedSetOf<String>()
+        val expectedWorkspaceId = if (config.mockFixturePath == null) {
+            extractSlackWorkspaceId(config.workspaceUrl) ?: extractSlackWorkspaceId(activePage.url())
+        } else {
+            null
+        }
+        val expectedMockWorkspaceId = if (config.mockFixturePath != null) {
+            extractMockWorkspaceId(config.workspaceUrl)
+        } else {
+            null
+        }
+
+        val uniqueTargets = targets.groupBy { it.id }.map { (_, matches) ->
+            val states = matches.map { it.readState }.distinct()
+            matches.first().copy(
+                hasHref = matches.any { it.hasHref },
+                readState = if (states.size == 1) states.single() else SlackConversationReadState.UNKNOWN,
+            )
+        }
+
+        for (target in uniqueTargets) {
+            val expectedRouteWorkspaceId = expectedWorkspaceId ?: expectedMockWorkspaceId
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_NAVIGATION",
+                outcome = "STARTED",
+                conversationId = target.id,
+                expectedWorkspaceId = expectedRouteWorkspaceId,
+                actualWorkspaceId = routeWorkspaceId(activePage.url()),
+                expectedConversationId = target.id,
+                actualConversationId = routeConversationId(activePage.url()),
+            )
+            val lookup = findConversationItem(activePage, target, selectors)
+            val item = lookup.item
+            if (lookup.reasonCode != null) {
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "CONVERSATION_CANDIDATE_SKIPPED",
+                    outcome = "SKIPPED",
+                    conversationId = target.id,
+                    reasonCode = lookup.reasonCode,
+                )
+            }
+            val navigationSucceeded = when {
+                item == null -> false
+                config.mockFixturePath != null && target.hasHref -> true
+                config.mockFixturePath != null -> expectedMockWorkspaceId?.let {
+                    activateMockFixtureConversation(traceId, activePage, item, target, it)
+                } ?: false
+                expectedWorkspaceId == null -> false
+                else -> activateLiveConversation(traceId, activePage, item, target, expectedWorkspaceId)
+            }
+            val actualRouteWorkspaceId = routeWorkspaceId(activePage.url())
+            val actualRouteConversationId = routeConversationId(activePage.url())
+            val routeWorkspaceMismatch = expectedRouteWorkspaceId != null &&
+                actualRouteWorkspaceId != null &&
+                actualRouteWorkspaceId != expectedRouteWorkspaceId
+            val routeConversationMismatch = actualRouteConversationId != null &&
+                actualRouteConversationId != target.id
+            if (!navigationSucceeded) {
+                val readState = item?.let { conversationReadState(it, selectors) }
+                val reasonCode = lookup.reasonCode ?: when {
+                    item == null -> "NAVIGATION_ITEM_NOT_FOUND"
+                    readState == SlackConversationReadState.UNREAD -> "READ_STATE_UNREAD_OR_BADGE"
+                    readState == SlackConversationReadState.UNKNOWN -> "READ_STATE_UNKNOWN"
+                    !config.leaveUnseenMessagesUnreadPreferenceConfirmed -> "LEAVE_UNSEEN_PREFERENCE_UNCONFIRMED"
+                    routeWorkspaceMismatch -> "ROUTE_WORKSPACE_MISMATCH"
+                    routeConversationMismatch -> "ROUTE_CONVERSATION_MISMATCH"
+                    else -> "ROUTE_NOT_VERIFIED_OR_CLICK_FAILED"
                 }
                 emitDiagnostic(
                     traceId = traceId,
                     stage = "CONVERSATION_NAVIGATION",
-                    outcome = "SUCCEEDED",
+                    outcome = "BLOCKED",
                     conversationId = target.id,
+                    reasonCode = reasonCode,
                     expectedWorkspaceId = expectedRouteWorkspaceId,
                     actualWorkspaceId = actualRouteWorkspaceId,
                     expectedConversationId = target.id,
                     actualConversationId = actualRouteConversationId,
                 )
-                visitedConversationIds += target.id
-                activePage.setDefaultTimeout(config.navigationTimeoutMillis)
-                val allContainers = activePage.locator(selectors.messageContainers)
-                val containers = buildList {
-                    for (index in 0 until allContainers.count()) {
-                        val candidate = allContainers.nth(index)
-                        val conversationAttribute = selectors.messageConversationIdAttribute
-                        if (conversationAttribute == null ||
-                            candidate.getAttribute(conversationAttribute) == target.id
-                        ) {
-                            add(candidate)
-                        }
-                    }
-                }
-                val count = containers.size
-                if (count == 0) {
-                    emitDiagnostic(
-                        traceId = traceId,
-                        stage = "CONVERSATION_MESSAGES_READ",
-                        outcome = "EMPTY",
-                        conversationId = target.id,
-                        messageCount = 0,
-                        reasonCode = "NO_MESSAGE_CONTAINERS",
-                    )
-                    continue
-                }
-
-                val title = activePage.locator(selectors.conversationTitle)
-                val conversationName = if (config.mockFixturePath != null) {
-                    target.name
-                } else if (title.count() > 0) {
-                    runCatching { title.first().innerText().trim() }.getOrDefault(target.name).ifBlank { target.name }
-                } else {
-                    target.name
-                }
-
-                val startIndex = maxOf(0, count - config.maxMessagesPerConversation)
-                for (index in startIndex until count) {
-                    val message = containers[index]
-                    val rawMessageId = message.getAttribute(selectors.messageIdAttribute)
-                    val messageId = rawMessageId?.takeIf(::isValidMessageId)
-                    if (messageId == null) {
-                        emitDiagnostic(
-                            traceId = traceId,
-                            stage = "MESSAGE_SKIPPED",
-                            outcome = "SKIPPED",
-                            conversationId = target.id,
-                            reasonCode = if (rawMessageId == null) "MISSING_MESSAGE_ID" else "INVALID_MESSAGE_ID",
-                        )
-                        continue
-                    }
-                    val text = innerText(message, selectors.messageText)
-                    if (text.isBlank()) {
-                        emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "EMPTY_MESSAGE_TEXT")
-                        continue
-                    }
-
-                    val senderId = attribute(message, selectors.senderIdSelector, selectors.senderIdAttribute)?.takeIf(String::isNotBlank)
-                    if (senderId == null) {
-                        emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "MISSING_SENDER_ID")
-                        continue
-                    }
-                    val senderName = innerText(message, selectors.senderName).ifBlank { "Unknown sender" }
-                    val timestampValue = attribute(message, selectors.timestampSelector, selectors.timestampAttribute)
-                    if (timestampValue == null) {
-                        emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "MISSING_TIMESTAMP")
-                        continue
-                    }
-                    val sentAt = parseSlackTimestamp(timestampValue)
-                    if (sentAt == null) {
-                        emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "INVALID_TIMESTAMP")
-                        continue
-                    }
-                    val rawPermalink = selectors.permalinkSelector?.let { href(message, it) }
-                    val permalink = if (config.mockFixturePath != null) {
-                        rawPermalink
-                    } else {
-                        SlackPermalinkResolver.resolve(
-                            currentPageUrl = activePage.url(),
-                            rawHref = rawPermalink,
-                            expectedConversationId = target.id,
-                            expectedMessageTimestamp = messageId,
-                        )
-                    }
-                    val threadRoot = selectors.threadRootAttribute?.let { message.getAttribute(it) }
-                    val renderedThreadMessages = readThreadMessages(message, selectors) { replyId, rawHref ->
-                        if (config.mockFixturePath != null) {
-                            rawHref
-                        } else {
-                            replyId?.let {
-                                SlackPermalinkResolver.resolve(
-                                    currentPageUrl = activePage.url(),
-                                    rawHref = rawHref,
-                                    expectedConversationId = target.id,
-                                    expectedMessageTimestamp = it,
-                                )
-                            }
-                        }
-                    }
-                    val threadContext = selectors.threadContextSelector
-                        ?.let { innerText(message, it).ifBlank { null } }
-                        ?: renderedThreadMessages.takeIf { it.isNotEmpty() }
-                            ?.joinToString("\\n") { "${it.senderName ?: it.senderId ?: "Unknown"}: ${it.text}" }
-                    val mentionIds = selectorAttributeValues(
-                        message,
-                        selectors.mentionTargetSelector,
-                        selectors.mentionTargetAttribute,
-                    )
-                    val attachments = readAttachments(message, selectors)
-                    val threadMessages = when {
-                        renderedThreadMessages.isNotEmpty() -> renderedThreadMessages
-                        threadContext != null -> listOf(
-                            SlackThreadMessageSnapshot(
-                                messageId = threadRoot,
-                                senderId = null,
-                                senderName = null,
-                                sentAt = null,
-                                text = threadContext,
-                                permalink = null,
-                            ),
-                        )
-                        else -> emptyList()
-                    }
-
-                    val rootSnapshot = SlackMessageSnapshot(
-                        workspaceName = config.workspaceName,
-                        workspaceUrl = config.workspaceUrl,
-                        conversationId = target.id,
-                        conversationName = conversationName,
-                        conversationKind = target.kind,
-                        messageTs = messageId,
-                        senderId = senderId,
-                        senderDisplayName = senderName,
-                        senderUsername = null,
-                        text = text,
-                        sentAt = sentAt,
-                        collectedAt = Instant.now(),
-                        permalink = permalink,
-                        threadRootTs = threadRoot,
-                        threadContextText = threadContext,
-                        threadMessages = threadMessages,
-                        mentionedUserIds = mentionIds,
-                        hasHereMention = HERE_MENTION.containsMatchIn(text),
-                        attachments = attachments,
-                        traceId = traceId,
-                        sourceMode = if (config.mockFixturePath != null) "MOCK" else "LIVE",
-                        conversationReadState = target.readState,
-                    )
-                    collected += rootSnapshot
-                    emitDiagnostic(
-                        traceId = traceId,
-                        stage = "MESSAGE_PARSED",
-                        outcome = "SUCCEEDED",
-                        conversationId = target.id,
-                        messageId = messageId,
-                        mentionCount = mentionIds.size,
-                        threadReplyCount = renderedThreadMessages.size,
-                        attachmentCount = attachments.size,
-                        hasHereMention = rootSnapshot.hasHereMention,
-                    )
-
-                    // A thread reply is a message in its own right. Emit it with
-                    // its own timestamp/ID so a new @mention in an old thread is
-                    // not hidden behind an already-seen root message ID.
-                    for (reply in renderedThreadMessages) {
-                        val replyId = reply.messageId?.takeIf(String::isNotBlank) ?: continue
-                        if (replyId == messageId) continue
-                        val replySenderId = reply.senderId?.takeIf(String::isNotBlank) ?: continue
-                        val replySentAt = reply.sentAt?.let(::parseSlackTimestamp) ?: continue
-                        val replyName = reply.senderName?.takeIf(String::isNotBlank) ?: "Unknown sender"
-                        val replyContext = buildString {
-                            append("Parent message: ")
-                            append(text)
-                            if (threadMessages.isNotEmpty()) {
-                                append("\\nThread replies:")
-                                threadMessages.forEach { threadMessage ->
-                                    append("\\n")
-                                    append(threadMessage.senderName ?: threadMessage.senderId ?: "Unknown sender")
-                                    append(": ")
-                                    append(threadMessage.text)
-                                }
-                            }
-                        }
-                        collected += rootSnapshot.copy(
-                            messageTs = replyId,
-                            senderId = replySenderId,
-                            senderDisplayName = replyName,
-                            text = reply.text,
-                            sentAt = replySentAt,
-                            permalink = reply.permalink ?: permalink,
-                            threadRootTs = threadRoot ?: messageId,
-                            threadContextText = replyContext,
-                            mentionedUserIds = reply.mentionedUserIds,
-                            hasHereMention = reply.hasHereMention,
-                            attachments = reply.attachments,
-                        )
+                continue
+            }
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_NAVIGATION",
+                outcome = "SUCCEEDED",
+                conversationId = target.id,
+                expectedWorkspaceId = expectedRouteWorkspaceId,
+                actualWorkspaceId = actualRouteWorkspaceId,
+                expectedConversationId = target.id,
+                actualConversationId = actualRouteConversationId,
+            )
+            visitedConversationIds += target.id
+            activePage.setDefaultTimeout(config.navigationTimeoutMillis)
+            val allContainers = activePage.locator(selectors.messageContainers)
+            val containers = buildList {
+                for (index in 0 until allContainers.count()) {
+                    val candidate = allContainers.nth(index)
+                    val conversationAttribute = selectors.messageConversationIdAttribute
+                    if (conversationAttribute == null ||
+                        candidate.getAttribute(conversationAttribute) == target.id
+                    ) {
+                        add(candidate)
                     }
                 }
             }
+            val count = containers.size
+            if (count == 0) {
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "CONVERSATION_MESSAGES_READ",
+                    outcome = "EMPTY",
+                    conversationId = target.id,
+                    messageCount = 0,
+                    reasonCode = "NO_MESSAGE_CONTAINERS",
+                )
+                continue
+            }
 
-            emitDiagnostic(
-                traceId = traceId,
-                stage = "SCAN_DOM_PARSED",
-                outcome = "SUCCEEDED",
-                conversationCount = visitedConversationIds.size,
-                messageCount = collected.size,
-                durationMillis = elapsedMillis(scanStartedAt),
-            )
-            return SlackScanResult(
-                conversationIds = visitedConversationIds,
-                messages = collected,
-            )
-        } finally {
-            restoreOriginalWorkspacePage(activePage, originalPageUrl, traceId)
+            val title = activePage.locator(selectors.conversationTitle)
+            val conversationName = if (config.mockFixturePath != null) {
+                target.name
+            } else if (title.count() > 0) {
+                runCatching { title.first().innerText().trim() }.getOrDefault(target.name).ifBlank { target.name }
+            } else {
+                target.name
+            }
+
+            val startIndex = maxOf(0, count - config.maxMessagesPerConversation)
+            for (index in startIndex until count) {
+                val message = containers[index]
+                val rawMessageId = message.getAttribute(selectors.messageIdAttribute)
+                val messageId = rawMessageId?.takeIf(::isValidMessageId)
+                if (messageId == null) {
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "MESSAGE_SKIPPED",
+                        outcome = "SKIPPED",
+                        conversationId = target.id,
+                        reasonCode = if (rawMessageId == null) "MISSING_MESSAGE_ID" else "INVALID_MESSAGE_ID",
+                    )
+                    continue
+                }
+                val text = innerText(message, selectors.messageText)
+                if (text.isBlank()) {
+                    emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "EMPTY_MESSAGE_TEXT")
+                    continue
+                }
+
+                val senderId = attribute(message, selectors.senderIdSelector, selectors.senderIdAttribute)?.takeIf(String::isNotBlank)
+                if (senderId == null) {
+                    emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "MISSING_SENDER_ID")
+                    continue
+                }
+                val senderName = innerText(message, selectors.senderName).ifBlank { "Unknown sender" }
+                val timestampValue = attribute(message, selectors.timestampSelector, selectors.timestampAttribute)
+                if (timestampValue == null) {
+                    emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "MISSING_TIMESTAMP")
+                    continue
+                }
+                val sentAt = parseSlackTimestamp(timestampValue)
+                if (sentAt == null) {
+                    emitDiagnostic(traceId, "MESSAGE_SKIPPED", "SKIPPED", conversationId = target.id, messageId = messageId, reasonCode = "INVALID_TIMESTAMP")
+                    continue
+                }
+                val rawPermalink = selectors.permalinkSelector?.let { href(message, it) }
+                val permalink = if (config.mockFixturePath != null) {
+                    rawPermalink
+                } else {
+                    SlackPermalinkResolver.resolve(
+                        currentPageUrl = activePage.url(),
+                        rawHref = rawPermalink,
+                        expectedConversationId = target.id,
+                        expectedMessageTimestamp = messageId,
+                    )
+                }
+                val threadRoot = selectors.threadRootAttribute?.let { message.getAttribute(it) }
+                val renderedThreadMessages = readThreadMessages(message, selectors) { replyId, rawHref ->
+                    if (config.mockFixturePath != null) {
+                        rawHref
+                    } else {
+                        replyId?.let {
+                            SlackPermalinkResolver.resolve(
+                                currentPageUrl = activePage.url(),
+                                rawHref = rawHref,
+                                expectedConversationId = target.id,
+                                expectedMessageTimestamp = it,
+                            )
+                        }
+                    }
+                }
+                val threadContext = selectors.threadContextSelector
+                    ?.let { innerText(message, it).ifBlank { null } }
+                    ?: renderedThreadMessages.takeIf { it.isNotEmpty() }
+                        ?.joinToString("\\n") { "${it.senderName ?: it.senderId ?: "Unknown"}: ${it.text}" }
+                val mentionIds = selectorAttributeValues(
+                    message,
+                    selectors.mentionTargetSelector,
+                    selectors.mentionTargetAttribute,
+                )
+                val attachments = readAttachments(message, selectors)
+                val threadMessages = when {
+                    renderedThreadMessages.isNotEmpty() -> renderedThreadMessages
+                    threadContext != null -> listOf(
+                        SlackThreadMessageSnapshot(
+                            messageId = threadRoot,
+                            senderId = null,
+                            senderName = null,
+                            sentAt = null,
+                            text = threadContext,
+                            permalink = null,
+                        ),
+                    )
+                    else -> emptyList()
+                }
+
+                val rootSnapshot = SlackMessageSnapshot(
+                    workspaceName = config.workspaceName,
+                    workspaceUrl = config.workspaceUrl,
+                    conversationId = target.id,
+                    conversationName = conversationName,
+                    conversationKind = target.kind,
+                    messageTs = messageId,
+                    senderId = senderId,
+                    senderDisplayName = senderName,
+                    senderUsername = null,
+                    text = text,
+                    sentAt = sentAt,
+                    collectedAt = Instant.now(),
+                    permalink = permalink,
+                    threadRootTs = threadRoot,
+                    threadContextText = threadContext,
+                    threadMessages = threadMessages,
+                    mentionedUserIds = mentionIds,
+                    hasHereMention = HERE_MENTION.containsMatchIn(text),
+                    attachments = attachments,
+                    traceId = traceId,
+                    sourceMode = if (config.mockFixturePath != null) "MOCK" else "LIVE",
+                    conversationReadState = target.readState,
+                )
+                collected += rootSnapshot
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "MESSAGE_PARSED",
+                    outcome = "SUCCEEDED",
+                    conversationId = target.id,
+                    messageId = messageId,
+                    mentionCount = mentionIds.size,
+                    threadReplyCount = renderedThreadMessages.size,
+                    attachmentCount = attachments.size,
+                    hasHereMention = rootSnapshot.hasHereMention,
+                )
+
+                // A thread reply is a message in its own right. Emit it with
+                // its own timestamp/ID so a new @mention in an old thread is
+                // not hidden behind an already-seen root message ID.
+                for (reply in renderedThreadMessages) {
+                    val replyId = reply.messageId?.takeIf(String::isNotBlank) ?: continue
+                    if (replyId == messageId) continue
+                    val replySenderId = reply.senderId?.takeIf(String::isNotBlank) ?: continue
+                    val replySentAt = reply.sentAt?.let(::parseSlackTimestamp) ?: continue
+                    val replyName = reply.senderName?.takeIf(String::isNotBlank) ?: "Unknown sender"
+                    val replyContext = buildString {
+                        append("Parent message: ")
+                        append(text)
+                        if (threadMessages.isNotEmpty()) {
+                            append("\\nThread replies:")
+                            threadMessages.forEach { threadMessage ->
+                                append("\\n")
+                                append(threadMessage.senderName ?: threadMessage.senderId ?: "Unknown sender")
+                                append(": ")
+                                append(threadMessage.text)
+                            }
+                        }
+                    }
+                    collected += rootSnapshot.copy(
+                        messageTs = replyId,
+                        senderId = replySenderId,
+                        senderDisplayName = replyName,
+                        text = reply.text,
+                        sentAt = replySentAt,
+                        permalink = reply.permalink ?: permalink,
+                        threadRootTs = threadRoot ?: messageId,
+                        threadContextText = replyContext,
+                        mentionedUserIds = reply.mentionedUserIds,
+                        hasHereMention = reply.hasHereMention,
+                        attachments = reply.attachments,
+                    )
+                }
+            }
         }
+
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "SCAN_DOM_PARSED",
+            outcome = "SUCCEEDED",
+            conversationCount = visitedConversationIds.size,
+            messageCount = collected.size,
+            durationMillis = elapsedMillis(scanStartedAt),
+        )
+        return SlackScanResult(
+            conversationIds = visitedConversationIds,
+            messages = collected,
+        )
     }
 
     private data class SlackScanResult(
