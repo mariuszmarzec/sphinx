@@ -36,11 +36,24 @@ val sphinxJvmErrorLogDirectory = run {
         file(System.getProperty("user.home")).resolve(".local/share/sphinx/logs")
     }
 }
+val sphinxJvmHeapDumpDirectory = sphinxJvmErrorLogDirectory.resolve("heap-dumps")
+val sphinxJvmDiagnosticArgs = listOf(
+    "-XX:ErrorFile=${sphinxJvmErrorLogDirectory.resolve("hs_err_pid%p.log").absolutePath}",
+    "-XX:+HeapDumpOnOutOfMemoryError",
+    "-XX:HeapDumpPath=${sphinxJvmHeapDumpDirectory.absolutePath}",
+)
 
 tasks.withType<org.gradle.api.tasks.JavaExec>().configureEach {
-    jvmArgs("-XX:ErrorFile=${sphinxJvmErrorLogDirectory.resolve("hs_err_pid%p.log").absolutePath}")
+    jvmArgs(sphinxJvmDiagnosticArgs)
     doFirst {
         sphinxJvmErrorLogDirectory.mkdirs()
+        sphinxJvmHeapDumpDirectory.mkdirs()
+        // Retain at most two prior heap dumps; a new OOM dump may be large.
+        sphinxJvmHeapDumpDirectory.listFiles { candidate ->
+            candidate.isFile && candidate.name.matches(Regex("^java_pid\\d+\\.hprof$"))
+        }?.sortedByDescending { it.lastModified() }
+            ?.drop(2)
+            ?.forEach { stale -> runCatching { stale.delete() } }
     }
 }
 
@@ -49,8 +62,21 @@ tasks.test {
     systemProperty("sphinx.test.runtimeClasspath", desktopTestRuntimeClasspath.get().asPath)
 }
 
+val sphinxPackagedJvmDiagnosticArgs = listOf(
+    // ErrorFile is a VM-creation option: use a relative path because a native
+    // distribution is built on a different machine/home than the runtime user.
+    // HotSpot falls back to the OS temp directory if the working directory is not writable.
+    "-XX:ErrorFile=hs_err_pid%p.log",
+    "-XX:+HeapDumpOnOutOfMemoryError",
+)
+
 compose.desktop {
     application {
         mainClass = "dev.mariusz.sphinx.desktop.MainKt"
+        jvmArgs += sphinxPackagedJvmDiagnosticArgs
+        nativeDistributions {
+            // Runtime configures HeapDumpPath through HotSpotDiagnosticMXBean.
+            modules("jdk.management")
+        }
     }
 }

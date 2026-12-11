@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 
 class PlaywrightSlackThreadsViewDomReaderTest {
     @Test
-    fun `global Threads list keeps read state unknown until an unread marker is observed`() {
+    fun `complete global Threads list without an unread divider marks all confirmed entries read`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
@@ -51,13 +51,13 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                     first.latestReply?.permalink,
                 )
                 assertEquals(null, first.replyCount)
-                assertEquals(SlackUnreadState.UNKNOWN, first.unreadState)
+                assertEquals(SlackUnreadState.READ, first.unreadState)
 
                 val second = actual.entries[1]
                 assertEquals("D1234567", second.conversationId)
                 assertEquals("1794935000.100200", second.rootMessageTs)
                 assertNull(second.latestReply)
-                assertEquals(SlackUnreadState.UNKNOWN, second.unreadState)
+                assertEquals(SlackUnreadState.READ, second.unreadState)
             } finally {
                 browser.close()
             }
@@ -353,7 +353,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 assertEquals(SlackUnreadState.UNREAD, snapshot.entries[1].unreadState)
                 assertEquals("1794935651.840789", snapshot.entries[2].rootMessageTs)
                 assertEquals("1794935669.458449", snapshot.entries[2].latestReply?.messageId)
-                assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries[2].unreadState)
+                assertEquals(SlackUnreadState.UNREAD, snapshot.entries[2].unreadState)
             } finally {
                 browser.close()
             }
@@ -361,7 +361,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
-    fun `leading unread thread stays unread and following confirmed sibling stays read`() {
+    fun `every confirmed thread below the unread divider stays unread`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
@@ -408,7 +408,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                             </div>
                           </div>
 
-                          <!-- A following thread without its own unread divider is confirmed READ. -->
+                          <!-- Every thread after the divider belongs to the unread section. -->
                           <div role="listitem" data-qa="virtual-list-item">
                             <a href="/archives/C7654321/p1794935736924989">
                               <span data-channel-id="C7654321">#all-sphinx-lab</span>
@@ -457,7 +457,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                 val readSecond = snapshot.entries[1]
                 assertEquals("1794935736.924989", readSecond.rootMessageTs)
                 assertEquals("1794936841.942579", readSecond.latestReply?.messageId)
-                assertEquals(SlackUnreadState.READ, readSecond.unreadState)
+                assertEquals(SlackUnreadState.UNREAD, readSecond.unreadState)
             } finally {
                 browser.close()
             }
@@ -508,6 +508,89 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                     assertEquals(1, snapshot.entries.size)
                     assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries.single().unreadState)
                 }
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `partial final thread without a matching composer boundary stays unknown without an unread divider`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <div role="list">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#general</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="message_container"
+                                 data-msg-ts="1794936000.000001"
+                                 data-msg-channel-id="C1234567">
+                              <div data-qa="message_content">Visible partial reply</div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val snapshot = assertNotNull(
+                    SlackThreadsViewDomReader.capture(
+                        page = page,
+                        currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                        selectors = SlackThreadsDomSelectors(),
+                    ),
+                )
+
+                assertEquals(1, snapshot.entries.size)
+                assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries.single().unreadState)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `virtualized list with more items than rendered keeps no-divider state unknown`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <div role="list" aria-setsize="8">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#general</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C1234567"
+                                   data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val snapshot = assertNotNull(
+                    SlackThreadsViewDomReader.capture(
+                        page = page,
+                        currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                        selectors = SlackThreadsDomSelectors(),
+                    ),
+                )
+
+                assertEquals(1, snapshot.entries.size)
+                assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries.single().unreadState)
             } finally {
                 browser.close()
             }
