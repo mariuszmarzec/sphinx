@@ -358,7 +358,7 @@ class SphinxDesktopRuntime private constructor(
                     repository = SqliteInboxRepository(appDirectory.resolve("inbox.db")),
                     outboundAuditStore = outboundAuditStore,
                     guardrailStore = guardrailStore,
-                    scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + crashHandler),
                     source = null,
                     intakeService = null,
                     healthTracker = healthTracker,
