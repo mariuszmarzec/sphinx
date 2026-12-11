@@ -63,6 +63,7 @@ class LocalMcpHostActiveRequestTest {
 
                 finishRequest.complete(Unit)
                 assertIs<TextContent>(request.await().content.single())
+                Unit
             } finally {
                 finishRequest.complete(Unit)
                 (client.transport as StreamableHttpClientTransport).terminateSession()
