@@ -210,7 +210,12 @@ internal object DesktopCrashDiagnostics {
         error: Throwable,
         logFile: Path = defaultLifecycleLogFile(),
     ): Path {
-        val path = appendShutdownEvent("SHUTDOWN_FAILURE", sessionId = sessionId, logFile = logFile)
+        val path = appendShutdownEvent(
+            "SHUTDOWN_FAILURE",
+            sessionId = sessionId,
+            logFile = logFile,
+            errorDetail = error.toString(),
+        )
         if (logFile.toAbsolutePath().normalize() == defaultLifecycleLogFile().toAbsolutePath().normalize()) {
             runCatching {
                 appendCrashReport(
@@ -294,7 +299,7 @@ internal object DesktopCrashDiagnostics {
                 StandardOpenOption.WRITE,
                 StandardOpenOption.APPEND,
             ).use { channel ->
-                val bytes = ByteBuffer.wrap(record.toByteArray(Charsets.UTF_8))
+                val bytes = ByteBuffer.wrap(redactSensitiveDiagnostics(record).toByteArray(Charsets.UTF_8))
                 while (bytes.hasRemaining()) channel.write(bytes)
                 channel.force(true)
             }
