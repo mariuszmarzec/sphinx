@@ -62,10 +62,21 @@ tasks.test {
     systemProperty("sphinx.test.runtimeClasspath", desktopTestRuntimeClasspath.get().asPath)
 }
 
+val sphinxPackagedJvmDiagnosticArgs = listOf(
+    // ErrorFile is a VM-creation option: use a relative path because a native
+    // distribution is built on a different machine/home than the runtime user.
+    // HotSpot falls back to the OS temp directory if the working directory is not writable.
+    "-XX:ErrorFile=hs_err_pid%p.log",
+    "-XX:+HeapDumpOnOutOfMemoryError",
+)
+
 compose.desktop {
     application {
         mainClass = "dev.mariusz.sphinx.desktop.MainKt"
-        // Also applied to native distributions/runDistributable, not only Gradle JavaExec.
-        jvmArgs += sphinxJvmDiagnosticArgs
+        jvmArgs += sphinxPackagedJvmDiagnosticArgs
+        nativeDistributions {
+            // Runtime configures HeapDumpPath through HotSpotDiagnosticMXBean.
+            modules("jdk.management")
+        }
     }
 }
