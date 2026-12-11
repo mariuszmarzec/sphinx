@@ -184,6 +184,183 @@ class SlackMcpProviderModuleTest {
                 assertEquals(true, prepareTool.annotations?.destructiveHint)
                 assertEquals(false, prepareTool.annotations?.idempotentHint)
 
+                // Lock the advertised JSON-Schema contract, not just tool names.
+                fun assertSchema(
+                    toolName: String,
+                    properties: Set<String>,
+                    required: Set<String> = emptySet(),
+                ) {
+                    val schema = tools.single { it.name == toolName }.inputSchema
+                    assertEquals(properties, schema.properties?.keys.orEmpty(), "$toolName properties")
+                    assertEquals(required, schema.required.orEmpty().toSet(), "$toolName required")
+                }
+                assertSchema(
+                    "sphinx_recent_messages",
+                    setOf(
+                        "providerId", "workspaceId", "since", "limit", "cursor",
+                        "unreadOnly", "conversationId", "conversationKind", "refresh",
+                    ),
+                )
+                assertSchema(
+                    "sphinx_unread_conversations",
+                    setOf("providerId", "workspaceId"),
+                )
+                assertSchema(
+                    "sphinx_conversation_history",
+                    setOf(
+                        "providerId", "workspaceId", "conversationId", "conversationKind",
+                        "conversationName", "limit", "cursor", "direction", "refresh",
+                        "includeThreadContext",
+                    ),
+                    setOf("conversationId", "conversationKind"),
+                )
+                assertSchema(
+                    "sphinx_message_by_permalink",
+                    setOf("providerId", "workspaceId", "permalink", "refresh"),
+                    setOf("permalink"),
+                )
+                assertSchema(
+                    "sphinx_resolve_destination",
+                    setOf("providerId", "workspaceId", "destinationKind", "query", "limit", "refresh"),
+                    setOf("destinationKind", "query"),
+                )
+                assertSchema(
+                    "sphinx_threads_view",
+                    setOf("providerId", "workspaceId"),
+                )
+                assertSchema(
+                    "sphinx_navigate_threads_view",
+                    setOf("providerId", "workspaceId"),
+                )
+                assertSchema(
+                    "sphinx_prepare_manual_send",
+                    setOf("providerId", "workspaceId", "destinationKind", "destinationId", "body", "requestId"),
+                    setOf("destinationKind", "destinationId", "body", "requestId"),
+                )
+
+                val recentSchema = tools.single { it.name == "sphinx_recent_messages" }.inputSchema
+                val recentLimitSchema = recentSchema.properties?.get("limit")?.jsonObject
+                assertEquals("integer", recentLimitSchema?.get("type")?.jsonPrimitive?.content)
+                assertEquals(1, recentLimitSchema?.get("minimum")?.jsonPrimitive?.int)
+                assertEquals(100, recentLimitSchema?.get("maximum")?.jsonPrimitive?.int)
+                assertEquals(20, recentLimitSchema?.get("default")?.jsonPrimitive?.int)
+                assertEquals(
+                    "date-time",
+                    recentSchema.properties?.get("since")?.jsonObject?.get("format")?.jsonPrimitive?.content,
+                )
+                val permalinkSchema = tools.single { it.name == "sphinx_message_by_permalink" }.inputSchema
+                assertEquals(
+                    "uri",
+                    permalinkSchema.properties?.get("permalink")?.jsonObject?.get("format")?.jsonPrimitive?.content,
+                )
+                val historySchema = tools.single { it.name == "sphinx_conversation_history" }.inputSchema
+                assertEquals(
+                    setOf("OLDER", "NEWER"),
+                    historySchema.properties?.get("direction")?.jsonObject
+                        ?.get("enum")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet(),
+                )
+                val prepareSchema = tools.single { it.name == "sphinx_prepare_manual_send" }.inputSchema
+                assertEquals(
+                    setOf("USER", "CHANNEL"),
+                    prepareSchema.properties?.get("destinationKind")?.jsonObject
+                        ?.get("enum")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet(),
+                )
+
+                // Invalid input is rejected before any browser-backed connector call.
+                fun errorCode(result: io.modelcontextprotocol.kotlin.sdk.types.CallToolResult): String {
+                    assertTrue(result.isError == true)
+                    return Json.parseToJsonElement(
+                        assertIs<TextContent>(result.content.single()).text,
+                    ).jsonObject.getValue("error").jsonPrimitive.content
+                }
+                assertEquals(
+                    "WORKSPACE_MISMATCH",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_threads_view",
+                            arguments = mapOf("workspaceId" to "T-OTHER"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "INVALID_CONVERSATION_KIND",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_recent_messages",
+                            arguments = mapOf("workspaceId" to "T-TEST", "conversationKind" to "NOT_A_KIND"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "INVALID_SINCE",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_recent_messages",
+                            arguments = mapOf("workspaceId" to "T-TEST", "since" to "not-an-instant"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "INVALID_LIMIT",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_recent_messages",
+                            arguments = mapOf("workspaceId" to "T-TEST", "limit" to 101),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "MISSING_CONVERSATION_ID",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_conversation_history",
+                            arguments = mapOf("workspaceId" to "T-TEST"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "MISSING_PERMALINK",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_message_by_permalink",
+                            arguments = mapOf("workspaceId" to "T-TEST"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "INVALID_DESTINATION_KIND",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_resolve_destination",
+                            arguments = mapOf("workspaceId" to "T-TEST", "destinationKind" to "UNKNOWN", "query" to "Alex"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "MISSING_MESSAGE_BODY",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_prepare_manual_send",
+                            arguments = mapOf(
+                                "workspaceId" to "T-TEST",
+                                "destinationKind" to "USER",
+                                "destinationId" to "U-ALEX-1",
+                                "body" to " ",
+                                "requestId" to "invalid-proposal",
+                            ),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "WORKSPACE_MISMATCH",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_navigate_threads_view",
+                            arguments = mapOf("workspaceId" to "T-OTHER"),
+                        ),
+                    ),
+                )
+
                 val recent = client.callTool(
                     name = "sphinx_recent_messages",
                     arguments = mapOf("workspaceId" to "T-TEST", "limit" to 10),
