@@ -331,16 +331,19 @@ internal object SlackThreadsViewDomReader {
             val configuredRootCount = if (configuredCount > 0) countRootIdentities(configuredRows) else 0
             validRootIdentityCount += maxOf(configuredRootCount, semanticRootCount)
 
+            val isComplete = isCompleteThreadList(candidate)
             when {
                 configuredRootCount > 0 -> matchingLists += ThreadsListCandidate(
                     locator = candidate,
                     rows = configuredRows,
                     usedSemanticRows = false,
+                    isComplete = isComplete,
                 )
                 semanticRootCount > 0 -> matchingLists += ThreadsListCandidate(
                     locator = candidate,
                     rows = semanticRows,
                     usedSemanticRows = true,
+                    isComplete = isComplete,
                 )
             }
         }
@@ -421,7 +424,8 @@ internal object SlackThreadsViewDomReader {
                 replyCount = null,
                 unreadState = when {
                     group.unreadMarkerDetected && group.hasConfirmedBoundary -> SlackUnreadState.UNREAD
-                    group.hasConfirmedBoundary -> SlackUnreadState.READ
+                    group.hasConfirmedBoundary &&
+                        (unreadMarkerScan.unreadFromRowIndex != null || selectedList.isComplete) -> SlackUnreadState.READ
                     else -> SlackUnreadState.UNKNOWN
                 },
             )
@@ -685,6 +689,12 @@ internal object SlackThreadsViewDomReader {
                     // Slack's global Unread divider is rendered between list rows
                     // (sometimes through a portal). It starts an unread section:
                     // every rendered row after it is unread, not just the first row.
+                    const parentList = first.closest('[role="list"]');
+                    const markerList = marker.closest('[role="list"]');
+                    if (markerList === parentList && isBefore(marker, first)) {
+                      unreadFromRowIndex = 0;
+                      continue;
+                    }
                     if (!isBefore(first, marker) || !isBefore(marker, last)) continue;
                     const followingRow = rows.findIndex(row => isBefore(marker, row));
                     if (followingRow >= 0 &&
@@ -703,6 +713,49 @@ internal object SlackThreadsViewDomReader {
             unreadFromRowIndex = (values.getOrNull(1) as? Number)?.toInt(),
         )
     }
+
+    /**
+     * A missing Unread divider proves READ only when the rendered list does not
+     * advertise omitted entries. Slack's virtualized list can expose aria-setsize
+     * and aria-posinset; gaps or a total larger than rendered rows make absence
+     * of the divider inconclusive. This is a passive DOM inspection.
+     */
+    private fun isCompleteThreadList(list: Locator): Boolean = runCatching {
+        @Suppress("UNCHECKED_CAST")
+        val facts = list.evaluate(
+            """
+            element => {
+              const rows = Array.from(element.querySelectorAll("[role='listitem']"));
+              const positiveInt = value => {
+                const parsed = Number.parseInt(value || "", 10);
+                return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+              };
+              const expected = [
+                element.getAttribute("aria-setsize"),
+                element.getAttribute("data-total-count"),
+                element.getAttribute("data-item-count"),
+                ...rows.map(row => row.getAttribute("aria-setsize"))
+              ].map(positiveInt).filter(value => value !== null);
+              const hasPositions = rows.length > 0 &&
+                rows.every(row => positiveInt(row.getAttribute("aria-posinset")) !== null);
+              const positions = hasPositions
+                ? rows.map(row => positiveInt(row.getAttribute("aria-posinset")))
+                : [];
+              const contiguousFromStart = !hasPositions ||
+                (positions[0] === 1 && positions.every((value, index) => value === index + 1));
+              return {
+                renderedRows: rows.length,
+                expectedRows: expected.length ? Math.max(...expected) : null,
+                contiguousFromStart
+              };
+            }
+            """.trimIndent(),
+        ) as? Map<String, Any?> ?: return false
+        val renderedRows = (facts["renderedRows"] as? Number)?.toInt() ?: return false
+        val expectedRows = (facts["expectedRows"] as? Number)?.toInt()
+        val contiguousFromStart = facts["contiguousFromStart"] as? Boolean ?: false
+        (expectedRows == null || expectedRows <= renderedRows) && contiguousFromStart
+    }.getOrDefault(false)
 
     private fun readRootIdentity(
         row: Locator,
@@ -875,6 +928,7 @@ internal object SlackThreadsViewDomReader {
         val locator: Locator,
         val rows: Locator,
         val usedSemanticRows: Boolean,
+        val isComplete: Boolean,
     )
 
     private data class ThreadGroup(
