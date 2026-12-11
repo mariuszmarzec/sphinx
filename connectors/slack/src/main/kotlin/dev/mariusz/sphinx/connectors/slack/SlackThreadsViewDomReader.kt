@@ -423,7 +423,7 @@ internal object SlackThreadsViewDomReader {
                 latestReply = latestReply,
                 replyCount = null,
                 unreadState = when {
-                    group.unreadMarkerDetected && group.hasConfirmedBoundary -> SlackUnreadState.UNREAD
+                    group.unreadMarkerDetected -> SlackUnreadState.UNREAD
                     group.hasConfirmedBoundary &&
                         (unreadMarkerScan.unreadFromRowIndex != null || selectedList.isComplete) -> SlackUnreadState.READ
                     else -> SlackUnreadState.UNKNOWN
