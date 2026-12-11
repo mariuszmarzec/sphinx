@@ -194,8 +194,21 @@ internal object DesktopCrashDiagnostics {
         sessionId: UUID = sessionUuid,
         error: Throwable,
         logFile: Path = defaultLifecycleLogFile(),
-    ): Path =
-        appendShutdownEvent("SHUTDOWN_FAILURE", sessionId = sessionId, errorDetail = error.toString(), logFile = logFile)
+    ): Path {
+        val path = appendShutdownEvent("SHUTDOWN_FAILURE", sessionId = sessionId, logFile = logFile)
+        if (logFile.toAbsolutePath().normalize() == defaultLifecycleLogFile().toAbsolutePath().normalize()) {
+            runCatching {
+                appendCrashReport(
+                    logFile = SphinxDesktopRuntime.defaultAppDataDirectory()
+                        .resolve("logs")
+                        .resolve("desktop-crash.log"),
+                    threadName = Thread.currentThread().name,
+                    error = error,
+                )
+            }.onFailure { logToStderr("shutdown failure report", it) }
+        }
+        return path
+    }
 
     private fun appendShutdownEvent(
         event: String,
@@ -305,6 +318,10 @@ internal object DesktopCrashDiagnostics {
             appendLine("=== SPHINX DESKTOP FAILURE ===")
             appendLine("occurredAt=$occurredAt")
             appendLine("thread=$threadName")
+            appendLine("processId=${ProcessHandle.current().pid()}")
+            appendLine("sessionId=$sessionUuid")
+            appendLine("buildCommit=$defaultBuildCommit")
+            appendLine("appVersion=${System.getProperty("sphinx.app.version") ?: "unknown"}")
             appendLine("javaVersion=${System.getProperty("java.version").orEmpty()}")
             appendLine("os=${System.getProperty("os.name").orEmpty()} ${System.getProperty("os.version").orEmpty()}")
             appendLine("skikoRenderApi=${System.getProperty("skiko.renderApi").orEmpty()}")
