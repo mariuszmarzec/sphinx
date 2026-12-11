@@ -166,6 +166,11 @@ internal object DesktopCrashDiagnostics {
             .resolve("logs")
             .resolve("heap-dumps")
         Files.createDirectories(heapDumpDirectory)
+        heapDumpDirectory.toFile().listFiles { file ->
+            file.isFile && file.name.matches(Regex("^java_pid\\d+\\.hprof$"))
+        }?.sortedByDescending { it.lastModified() }
+            ?.drop(2)
+            ?.forEach { oldDump -> runCatching { Files.deleteIfExists(oldDump.toPath()) } }
 
         val dumpOnOom = bean.getVMOption("HeapDumpOnOutOfMemoryError")
         if (dumpOnOom.isWriteable && !dumpOnOom.value.equals("true", ignoreCase = true)) {
