@@ -49,6 +49,7 @@ class LocalMcpHostStopTest {
             assertEquals(null, host.diagnostics().port)
             runCatching { first.close() }
             runCatching { second.close() }
+            Unit
         } finally {
             httpClient.close()
             host.close()
