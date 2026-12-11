@@ -53,6 +53,7 @@ class LocalMcpHostStopTest {
             httpClient.close()
             host.close()
         }
+        Unit
     }
 
     private fun newTestServer(): Server {
