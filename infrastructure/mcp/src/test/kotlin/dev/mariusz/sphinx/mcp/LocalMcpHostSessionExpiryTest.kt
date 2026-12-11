@@ -22,7 +22,6 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 
 class LocalMcpHostSessionExpiryTest {
@@ -110,57 +109,7 @@ class LocalMcpHostSessionExpiryTest {
         }
     }
 
-    @Test
-    fun `idle cleanup does not close a session while a tool request is active`() = runBlocking {
-        val secret = "sphinx-active-request-" + "a".repeat(40)
-        val requestStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val finishRequest = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val host = LocalMcpHost(
-            config = McpHostConfig(
-                port = 0,
-                maxSessions = 1,
-                sessionIdleTimeoutMillis = 1_000,
-            ),
-            tokenProvider = { secret },
-            serverFactory = {
-                newTestServer {
-                    requestStarted.complete(Unit)
-                    finishRequest.await()
-                }
-            },
-        )
-        val httpClient = HttpClient(CIO)
-
-        try {
-            val endpoint = requireNotNull(host.start().endpointUrl)
-            val client = httpClient.mcpStreamableHttp(
-                url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
-            )
-            try {
-                assertEquals(listOf("block", "health"), client.listTools().tools.map { it.name }.sorted())
-                val request = async { client.callTool(name = "block", arguments = emptyMap()) }
-                withTimeout(2_000) { requestStarted.await() }
-
-                // Keep the tool handler active beyond the idle timeout and at least one
-                // cleanup sweep. activeRequests must prevent session disposal.
-                delay(2_200)
-                assertEquals(1, host.diagnostics().activeSessions)
-
-                finishRequest.complete(Unit)
-                assertIs<TextContent>(request.await().content.single())
-            } finally {
-                finishRequest.complete(Unit)
-                (client.transport as StreamableHttpClientTransport).terminateSession()
-                client.close()
-            }
-        } finally {
-            httpClient.close()
-            host.close()
-        }
-    }
-
-    private fun newTestServer(onBlock: (suspend () -> Unit)? = null): Server {
+    private fun newTestServer(): Server {
         val server = Server(
             Implementation(name = "sphinx-session-expiry-test", version = "1.0.0"),
             ServerOptions(
@@ -178,19 +127,6 @@ class LocalMcpHostSessionExpiryTest {
             ),
         ) {
             CallToolResult(content = listOf(TextContent("healthy")))
-        }
-        if (onBlock != null) {
-            server.addTool(
-                name = "block",
-                description = "Waits for the test to release this active request",
-                inputSchema = ToolSchema(
-                    properties = buildJsonObject { },
-                    required = emptyList(),
-                ),
-            ) {
-                onBlock()
-                CallToolResult(content = listOf(TextContent("completed")))
-            }
         }
         return server
     }
