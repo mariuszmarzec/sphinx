@@ -557,6 +557,47 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `virtualized list with more items than rendered keeps no-divider state unknown`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <div role="list" aria-setsize="8">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#general</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C1234567"
+                                   data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val snapshot = assertNotNull(
+                    SlackThreadsViewDomReader.capture(
+                        page = page,
+                        currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                        selectors = SlackThreadsDomSelectors(),
+                    ),
+                )
+
+                assertEquals(1, snapshot.entries.size)
+                assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries.single().unreadState)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `reader deduplicates repeated root headings in the visible virtualized list`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
