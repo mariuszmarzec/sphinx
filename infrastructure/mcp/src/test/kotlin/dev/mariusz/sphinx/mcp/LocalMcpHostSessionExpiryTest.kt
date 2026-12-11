@@ -13,6 +13,9 @@ import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -92,14 +95,12 @@ class LocalMcpHostSessionExpiryTest {
                 ).also { it.listTools() }
             }
 
-            val first = kotlinx.coroutines.coroutineScope {
-                async(kotlinx.coroutines.Dispatchers.IO) { connect() }
+            val outcomes = coroutineScope {
+                val first = async(Dispatchers.IO) { connect() }
+                val second = async(Dispatchers.IO) { connect() }
+                startTogether.complete(Unit)
+                listOf(first.await(), second.await())
             }
-            val second = kotlinx.coroutines.coroutineScope {
-                async(kotlinx.coroutines.Dispatchers.IO) { connect() }
-            }
-            startTogether.complete(Unit)
-            val outcomes = listOf(first.await(), second.await())
             assertEquals(1, outcomes.count { it.isSuccess }, "Only one concurrent initialization may reserve the sole slot")
             assertEquals(1, host.diagnostics().activeSessions)
         } finally {
