@@ -1424,8 +1424,10 @@ class PlaywrightSlackMessageSource(
     private fun scanOnce(traceId: String): SlackScanResult {
         val scanStartedAt = System.nanoTime()
         val activePage = ensureBrowser(traceId)
-        emitDiagnostic(traceId, "BROWSER_READY", "SUCCEEDED")
-        val selectors = config.selectors
+        val originalPageUrl = runCatching { activePage.url() }.getOrDefault(config.workspaceUrl)
+        try {
+            emitDiagnostic(traceId, "BROWSER_READY", "SUCCEEDED")
+            val selectors = config.selectors
         config.mockFixturePath?.let { fixture ->
             require(Files.isRegularFile(fixture)) { "Configured Slack mock fixture does not exist: $fixture" }
             activePage.setContent(Files.readString(fixture))
@@ -1802,9 +1804,6 @@ class PlaywrightSlackMessageSource(
             }
         }
 
-        // Return the browser to the workspace landing view so the next poll
-        // starts from the same navigation surface.
-        if (config.mockFixturePath == null) activePage.navigate(config.workspaceUrl)
         emitDiagnostic(
             traceId = traceId,
             stage = "SCAN_DOM_PARSED",
@@ -1817,6 +1816,9 @@ class PlaywrightSlackMessageSource(
             conversationIds = visitedConversationIds,
             messages = collected,
         )
+        } finally {
+            restoreOriginalWorkspacePage(activePage, originalPageUrl, traceId)
+        }
     }
 
     private data class SlackScanResult(
@@ -1889,9 +1891,20 @@ class PlaywrightSlackMessageSource(
                 .setHeadless(config.headless)
                 .setArgs(listOf("--start-maximized"))
             val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
-            val activePage = browserContext.pages().firstOrNull() ?: browserContext.newPage()
+            val openPages = browserContext.pages()
+            // Reuse a restored page in the configured Slack workspace before creating
+            // another tab. In particular, preserve an operator-opened global Threads view.
+            val activePage = openPages.firstOrNull { candidate ->
+                runCatching {
+                    !candidate.isClosed && isConfiguredWorkspacePage(candidate.url())
+                }.getOrDefault(false)
+            } ?: openPages.firstOrNull { candidate ->
+                runCatching { !candidate.isClosed && candidate.url() == "about:blank" }.getOrDefault(false)
+            } ?: browserContext.newPage()
             activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
-            if (config.mockFixturePath == null) activePage.navigate(config.workspaceUrl)
+            if (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url())) {
+                activePage.navigate(config.workspaceUrl)
+            }
 
             playwright = pw
             context = browserContext
@@ -1916,6 +1929,47 @@ class PlaywrightSlackMessageSource(
                 )
             }
             throw error
+        }
+    }
+
+    /**
+     * Returns true only for a Slack page belonging to this source's configured workspace.
+     * Any route inside that workspace is valid, including the operator's global Threads view.
+     */
+    private fun isConfiguredWorkspacePage(url: String): Boolean {
+        val expectedWorkspaceId = config.workspaceId
+            ?: extractSlackWorkspaceId(config.workspaceUrl)
+            ?: return false
+        return isSlackPage(url) && extractSlackWorkspaceId(url) == expectedWorkspaceId
+    }
+
+    /**
+     * Restore the page that was active when the watcher scan began. The regular message
+     * watcher may visit read-safe conversations, but must not permanently replace the
+     * operator-selected landing surface (for example, global Threads). A workspace-home
+     * fallback is used only when the original URL was not a valid page in this workspace.
+     */
+    private fun restoreOriginalWorkspacePage(activePage: Page, originalPageUrl: String, traceId: String) {
+        if (config.mockFixturePath != null) return
+        val restoreUrl = originalPageUrl.takeIf(::isConfiguredWorkspacePage) ?: config.workspaceUrl
+        val currentUrl = runCatching { activePage.url() }.getOrNull() ?: return
+        if (currentUrl == restoreUrl) return
+
+        runCatching {
+            activePage.navigate(restoreUrl)
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "BROWSER_LANDING_SURFACE_RESTORED",
+                outcome = "SUCCEEDED",
+                reasonCode = if (restoreUrl == originalPageUrl) "ORIGINAL_PAGE" else "WORKSPACE_FALLBACK",
+            )
+        }.onFailure { error ->
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "BROWSER_LANDING_SURFACE_RESTORED",
+                outcome = "FAILED",
+                reasonCode = error::class.simpleName ?: "RESTORE_FAILED",
+            )
         }
     }
 
