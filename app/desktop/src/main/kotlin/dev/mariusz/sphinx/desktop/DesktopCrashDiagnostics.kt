@@ -143,7 +143,7 @@ internal object DesktopCrashDiagnostics {
                 sessionId = sessionUuid,
                 parentPid = defaultParentPid,
                 buildCommit = defaultBuildCommit,
-                errorDetail = "component=$component; operation=$operation; exceptionType=\${error::class.java.name}",
+                errorDetail = "component=$component; operation=$operation; exceptionType=${error::class.java.name}",
             )
             runCatching { runStateStore.recordEvent("BACKGROUND_FAILURE") }
             appendCrashReport(
