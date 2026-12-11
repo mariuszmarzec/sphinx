@@ -8,6 +8,10 @@ object SphinxDesktopCrashProbe {
         DesktopCrashDiagnostics.recordLifecycleEvent("CONTROLLED_CRASH_PROBE")
         when (args.firstOrNull()) {
             "halt" -> Runtime.getRuntime().halt(23)
+            "clean-export" -> {
+                DesktopCrashDiagnostics.recordLifecycleEvent("EXPORT_DIAGNOSTICS_COMPLETED")
+                DesktopCrashDiagnostics.recordMainReturnedCleanly()
+            }
             else -> throw IllegalStateException("synthetic controlled crash for diagnostics test")
         }
     }
