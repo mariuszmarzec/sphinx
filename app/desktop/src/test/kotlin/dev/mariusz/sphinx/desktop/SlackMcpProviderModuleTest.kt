@@ -29,7 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
@@ -242,9 +242,9 @@ class SlackMcpProviderModuleTest {
                 val recentSchema = tools.single { it.name == "sphinx_recent_messages" }.inputSchema
                 val recentLimitSchema = recentSchema.properties?.get("limit")?.jsonObject
                 assertEquals("integer", recentLimitSchema?.get("type")?.jsonPrimitive?.content)
-                assertEquals(1, recentLimitSchema?.get("minimum")?.jsonPrimitive?.int)
-                assertEquals(100, recentLimitSchema?.get("maximum")?.jsonPrimitive?.int)
-                assertEquals(20, recentLimitSchema?.get("default")?.jsonPrimitive?.int)
+                assertEquals(1, recentLimitSchema?.get("minimum")?.jsonPrimitive?.intOrNull)
+                assertEquals(100, recentLimitSchema?.get("maximum")?.jsonPrimitive?.intOrNull)
+                assertEquals(20, recentLimitSchema?.get("default")?.jsonPrimitive?.intOrNull)
                 assertEquals(
                     "date-time",
                     recentSchema.properties?.get("since")?.jsonObject?.get("format")?.jsonPrimitive?.content,
