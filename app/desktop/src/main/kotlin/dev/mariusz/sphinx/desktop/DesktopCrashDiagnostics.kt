@@ -70,8 +70,21 @@ internal object DesktopCrashDiagnostics {
         }.getOrNull()
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            runCatching { recordLifecycleEvent("UNCAUGHT_EXCEPTION") }
-                .onFailure { loggingError -> error.addSuppressed(loggingError) }
+            runCatching {
+                appendLifecycleEvent(
+                    logFile = defaultLifecycleLogFile(),
+                    event = "UNCAUGHT_EXCEPTION",
+                    threadName = thread.name,
+                    sessionId = sessionUuid,
+                    parentPid = defaultParentPid,
+                    buildCommit = defaultBuildCommit,
+                    component = "SPHINX_DESKTOP",
+                    errorDetail = "exceptionType=${error::class.java.name}",
+                )
+                runStateStore.recordEvent("UNCAUGHT_EXCEPTION")
+            }.onFailure { loggingError ->
+                error.addSuppressed(loggingError)
+            }
             runCatching {
                 appendCrashReport(
                     logFile = SphinxDesktopRuntime.defaultAppDataDirectory()
@@ -147,7 +160,8 @@ internal object DesktopCrashDiagnostics {
                 sessionId = sessionUuid,
                 parentPid = defaultParentPid,
                 buildCommit = defaultBuildCommit,
-                errorDetail = "component=$component; operation=$operation; exceptionType=${error::class.java.name}",
+                component = component,
+                errorDetail = "operation=$operation; exceptionType=${error::class.java.name}",
             )
             runCatching { runStateStore.recordEvent("BACKGROUND_FAILURE") }
             appendCrashReport(
@@ -275,10 +289,20 @@ internal object DesktopCrashDiagnostics {
         rotationSize: Long = DEFAULT_ROTATION_SIZE_BYTES,
         maxFiles: Int = DEFAULT_MAX_RETAINED_FILES,
         errorDetail: String? = null,
+        component: String = "SPHINX_DESKTOP",
     ): Path {
         require(event.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle event must be a stable code" }
+        require(component.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle component must be a stable code" }
+        val level = when {
+            event.contains("FAILURE") || event.contains("ERROR") ||
+                event.contains("EXCEPTION") || event.contains("CRASH") -> "ERROR"
+            event.startsWith("PREVIOUS_RUN_DID_NOT") -> "WARN"
+            else -> "INFO"
+        }
         val record = buildString {
             appendLine("occurredAt=$occurredAt")
+            appendLine("level=$level")
+            appendLine("component=$component")
             appendLine("event=$event")
             appendLine("thread=$threadName")
             appendLine("sessionId=$sessionId")
@@ -345,6 +369,8 @@ internal object DesktopCrashDiagnostics {
             appendLine("sessionId=$sessionUuid")
             appendLine("buildCommit=$defaultBuildCommit")
             appendLine("appVersion=${System.getProperty("sphinx.app.version") ?: "unknown"}")
+            appendLine("level=FATAL")
+            appendLine("component=SPHINX_DESKTOP")
             appendLine("javaVersion=${System.getProperty("java.version").orEmpty()}")
             appendLine("os=${System.getProperty("os.name").orEmpty()} ${System.getProperty("os.version").orEmpty()}")
             appendLine("skikoRenderApi=${System.getProperty("skiko.renderApi").orEmpty()}")
