@@ -1963,14 +1963,26 @@ class PlaywrightSlackMessageSource(
     }
 
     /**
-     * Restore the page that was active when the watcher scan began. The regular message
-     * watcher may visit read-safe conversations, but must not permanently replace the
-     * operator-selected landing surface (for example, global Threads). A workspace-home
-     * fallback is used only when the original URL was not a valid page in this workspace.
+     * A safe landing surface belongs to this workspace and is not a conversation route.
+     * This allows global Threads/workspace views to be restored without reopening a
+     * conversation whose current read state may be unknown.
+     */
+    private fun isSafeLandingPage(url: String): Boolean {
+        val expectedWorkspaceId = config.workspaceId
+            ?: extractSlackWorkspaceId(config.workspaceUrl)
+            ?: return false
+        return isConfiguredWorkspacePage(url) &&
+            currentSlackConversationId(url, expectedWorkspaceId) == null
+    }
+
+    /**
+     * Restore the non-conversation page that was active when the watcher scan began.
+     * If the original page was a conversation, fall back to workspace home rather than
+     * reopening it after the scan.
      */
     private fun restoreOriginalWorkspacePage(activePage: Page, originalPageUrl: String, traceId: String) {
         if (config.mockFixturePath != null) return
-        val restoreUrl = originalPageUrl.takeIf(::isConfiguredWorkspacePage) ?: config.workspaceUrl
+        val restoreUrl = originalPageUrl.takeIf(::isSafeLandingPage) ?: config.workspaceUrl
         val currentUrl = runCatching { activePage.url() }.getOrNull() ?: return
         if (currentUrl == restoreUrl) return
 
