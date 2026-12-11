@@ -2,6 +2,8 @@ package dev.mariusz.sphinx.desktop
 
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -53,6 +55,8 @@ internal object DesktopCrashDiagnostics {
     fun install() {
         if (!installed.compareAndSet(false, true)) return
         val previousRun = runCatching {
+            val logsDirectory = SphinxDesktopRuntime.defaultAppDataDirectory().resolve("logs")
+            Files.createDirectories(logsDirectory.resolve("heap-dumps"))
             runStateStore.beginRun(
                 runId = sessionUuid,
                 processId = ProcessHandle.current().pid(),
@@ -284,13 +288,16 @@ internal object DesktopCrashDiagnostics {
         // main thread and the shutdown hook cannot race on file moves.
         synchronized(this) {
             Files.createDirectories(logFile.parent)
-            Files.writeString(
+            FileChannel.open(
                 logFile,
-                record,
                 StandardOpenOption.CREATE,
                 StandardOpenOption.WRITE,
                 StandardOpenOption.APPEND,
-            )
+            ).use { channel ->
+                val bytes = ByteBuffer.wrap(record.toByteArray(Charsets.UTF_8))
+                while (bytes.hasRemaining()) channel.write(bytes)
+                channel.force(true)
+            }
             rotateIfNeeded(logFile, rotationSize, maxFiles)
         }
         return logFile
@@ -341,13 +348,16 @@ internal object DesktopCrashDiagnostics {
             appendLine()
         }
         Files.createDirectories(logFile.parent)
-        Files.writeString(
+        FileChannel.open(
             logFile,
-            redactSensitiveDiagnostics(report),
             StandardOpenOption.CREATE,
             StandardOpenOption.WRITE,
             StandardOpenOption.APPEND,
-        )
+        ).use { channel ->
+            val bytes = ByteBuffer.wrap(redactSensitiveDiagnostics(report).toByteArray(Charsets.UTF_8))
+            while (bytes.hasRemaining()) channel.write(bytes)
+            channel.force(true)
+        }
         rotateIfNeeded(logFile, DEFAULT_ROTATION_SIZE_BYTES, DEFAULT_MAX_RETAINED_FILES)
         return logFile
     }
