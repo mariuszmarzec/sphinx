@@ -4,7 +4,7 @@
 **Specification:** [messaging-platform.md](specs/messaging-platform.md)  
 **Tracker:** [Issue #3](https://github.com/mariuszmarzec/sphinx/issues/3)  
 **Registry owner:** SDD delivery; each implementation PR must update its rows.  
-**Last reviewed:** 2026-12-10  
+**Last reviewed:** 2026-12-11  
 
 This registry is deliberately conservative. A requirement is not `implemented` merely because code exists, and is not `verified` without passing, linked evidence. The initial state of every requirement is `planned`.
 
@@ -59,8 +59,6 @@ This registry is deliberately conservative. A requirement is not `implemented` m
 - [#85](https://github.com/mariuszmarzec/sphinx/issues/85): post-#96 Gradle verification complete (2026-11-24 local run: `:connectors:slack:test` 117 passed, `check assemble` 37 tasks passed, `build` 37 tasks passed on HEAD `9bdcf3b8d68481fce069e9d352ec46f7abfc75f6`). Remains open for one deliberately approved isolated Sphinx Lab send. MCP still never confirms or sends; `slack.sendMessagesEnabled=false` and allowlist remain empty.
 - Source audit #62 found that recent-message, history, destination-resolution and prepare-send MCP calls can refresh the browser and navigate. The dedicated branch `fix/slack-mcp-live-scan-safety-annotations` corrects their tool annotations/descriptions, documents the `refresh=false` cache path and adds regression assertions. Only `sphinx_threads_view` remains annotated read-only.
 - [#91](https://github.com/mariuszmarzec/sphinx/issues/91) records Microsoft Teams as the next platform only after the entire Sphinx tracker #3 is complete and closed. The conversation screenshot is not stored in GitHub or the repository.
-## Delivery notes
-
 - Specification PR #20 was approved and merged at the pinned SHA above. This registry must not be used to authorize work against a different specification revision.
 - Baseline code and mock Playwright tests predate this implementation register. They are not evidence that the new requirements are complete.
 - Global Threads unread evidence is now available from the operator-labelled schema-v7 Sphinx Lab capture (2026-11-30): the cat thread is READ and “wale w chuja” is UNREAD, with an explicit Unread divider between the latter's root and reply rows. [PR #134](https://github.com/mariuszmarzec/sphinx/pull/134) implements list-scoped divider correlation, conservative READ gating and paired Playwright regressions. It remains draft/implemented pending exact-head Gradle execution; do not infer unread from typography. Global navigation unread and message-level unread remain UNKNOWN.
@@ -76,6 +74,7 @@ This registry is deliberately conservative. A requirement is not `implemented` m
 - PR #24 merged the provider-neutral domain/connector contracts for #7 at `f4422140aa7963d0a9f93e247d9234b2b85967c2`. Build run [43982166844](https://github.com/mariuszmarzec/sphinx/actions/runs/43982166844) passed. REQ-PLAT-001/002 are `implemented`; full Slack adapter mapping and MCP consumer wiring remain pending later connector/MCP integration.
 - Each implementation PR must update the relevant rows with exact source paths/symbols, test names, CI run URL, merge commit and evidence. Only then may status advance.
 - The automated Slack UI inventory utility for [#27](https://github.com/mariuszmarzec/sphinx/issues/27) is delivered in [PR #29](https://github.com/mariuszmarzec/sphinx/pull/29), head `9e34bf6d6d5741bef5abf12806fa64089637e556`. Build run [44056134329](https://github.com/mariuszmarzec/sphinx/actions/runs/44056134329) and PR check [44056121567](https://github.com/mariuszmarzec/sphinx/actions/runs/44056121567) both passed. The tool launches a dedicated headed Playwright profile, requires interactive operator sign-in, and writes structural-only snapshots with an optional operator-approved two-step history scroll. This tooling does not itself satisfy REQ-SLACK-002: real DOM validation remains pending the operator-run capture in #28 and selector analysis in #12. No live Slack behavior is marked verified from mock or synthetic tests.
+- **PR #158** `fix/slack-global-threads-live-dom`: relaxes the shared `app.slack.com` host gate in `SlackPermalinkResolver` to accept workspace-subdomain archive links when on the shared host, fixing global Threads root-identity extraction. Verification: `./gradlew :connectors:slack:test` on `0b4c2202c0a0e020f7e1753854b0a07726537e4c` — 61 tests, 0 failures (resolver 7, threads 48, global-app-host reader 6). CI `assemble` passed (green). Live Slack E2E remains pending in #12/#59/#60.
 
 
 ## Refreshed-observation intake-boundary regression — issue #98
