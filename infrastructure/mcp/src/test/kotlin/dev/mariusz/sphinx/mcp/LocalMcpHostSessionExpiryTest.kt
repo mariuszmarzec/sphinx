@@ -3,6 +3,7 @@ package dev.mariusz.sphinx.mcp
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
 import io.modelcontextprotocol.kotlin.sdk.client.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -12,7 +13,6 @@ import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
-import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -35,38 +35,37 @@ class LocalMcpHostSessionExpiryTest {
             serverFactory = ::newTestServer,
         )
         val httpClient = HttpClient(CIO)
-        var firstClient: io.modelcontextprotocol.kotlin.sdk.client.Client? = null
-        var secondClient: io.modelcontextprotocol.kotlin.sdk.client.Client? = null
 
         try {
             val endpoint = requireNotNull(host.start().endpointUrl)
-            firstClient = httpClient.mcpStreamableHttp(
+            val firstClient = httpClient.mcpStreamableHttp(
                 url = endpoint,
                 requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
-            assertEquals(listOf("health"), firstClient.listTools().tools.map { it.name })
-            assertEquals(1, host.diagnostics().activeSessions)
+            try {
+                assertEquals(listOf("health"), firstClient.listTools().tools.map { it.name })
+                assertEquals(1, host.diagnostics().activeSessions)
 
-            withTimeout(5_000) {
-                while (host.diagnostics().activeSessions != 0) delay(25)
+                withTimeout(5_000) {
+                    while (host.diagnostics().activeSessions != 0) delay(25)
+                }
+                assertEquals(0, host.diagnostics().activeSessions)
+            } finally {
+                runCatching { firstClient.close() }
             }
-            assertEquals(0, host.diagnostics().activeSessions)
 
-            secondClient = httpClient.mcpStreamableHttp(
+            val secondClient = httpClient.mcpStreamableHttp(
                 url = endpoint,
                 requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
-            assertEquals(listOf("health"), secondClient.listTools().tools.map { it.name })
-            assertEquals(1, host.diagnostics().activeSessions)
+            try {
+                assertEquals(listOf("health"), secondClient.listTools().tools.map { it.name })
+                assertEquals(1, host.diagnostics().activeSessions)
+            } finally {
+                (secondClient.transport as StreamableHttpClientTransport).terminateSession()
+                secondClient.close()
+            }
         } finally {
-            firstClient?.let { client ->
-                runCatching { (client.transport as StreamableHttpClientTransport).terminateSession() }
-                runCatching { client.close() }
-            }
-            secondClient?.let { client ->
-                runCatching { (client.transport as StreamableHttpClientTransport).terminateSession() }
-                runCatching { client.close() }
-            }
             httpClient.close()
             host.close()
         }
