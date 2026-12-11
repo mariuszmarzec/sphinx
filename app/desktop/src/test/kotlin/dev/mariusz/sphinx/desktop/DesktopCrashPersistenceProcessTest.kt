@@ -75,6 +75,31 @@ class DesktopCrashPersistenceProcessTest {
         assertEquals(PreviousDesktopRunKind.UNCLEAN, recovered.kind)
     }
 
+    @Test
+    fun `successful diagnostics export marks its process exit cleanly without a runtime hook`() {
+        val userHome = Files.createTempDirectory("sphinx-clean-export-child-home")
+        val outputFile = userHome.resolve("child-output.log")
+        val process = startProbe(userHome, outputFile, "clean-export")
+        assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Clean export probe child JVM did not exit")
+        assertEquals(0, process.exitValue(), "Successful diagnostics export must exit normally")
+
+        val stateFile = logsDirectory(userHome).resolve("desktop-run-state.properties")
+        val store = DesktopRunStateStore(stateFile)
+        val state = assertNotNull(store.read())
+        assertEquals("CLEAN_SHUTDOWN", state.status)
+        assertEquals("PROCESS_EXITED_CLEANLY", state.lastEvent)
+
+        val nextRun = store.beginRun(
+            runId = UUID.randomUUID(),
+            processId = ProcessHandle.current().pid(),
+            appVersion = "test",
+            buildCommit = "unknown",
+            processIsAlive = { false },
+        )
+        assertEquals(PreviousDesktopRunKind.CLEAN, nextRun.kind)
+        assertEquals("PROCESS_EXITED_CLEANLY", nextRun.state?.lastEvent)
+    }
+
     private fun startProbe(userHome: Path, outputFile: Path, mode: String): Process {
         val classpath = System.getProperty("sphinx.test.runtimeClasspath")
         assertTrue(!classpath.isNullOrBlank(), "Gradle must provide the complete desktop test runtime classpath")
