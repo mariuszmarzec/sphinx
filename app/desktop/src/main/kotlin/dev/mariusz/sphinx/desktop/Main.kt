@@ -73,6 +73,7 @@ fun main(args: Array<String>) {
             )
         val exported = SphinxDesktopRuntime.exportDiagnostics(destination)
         println("Sphinx diagnostic support bundle exported: ${exported.fileName}")
+        DesktopCrashDiagnostics.recordMainReturnedCleanly()
         return
     }
 
