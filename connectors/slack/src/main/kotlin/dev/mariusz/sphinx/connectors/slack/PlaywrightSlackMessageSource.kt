@@ -1898,14 +1898,29 @@ class PlaywrightSlackMessageSource(
             val openPages = browserContext.pages()
             // Reuse a restored page in the configured Slack workspace before creating
             // another tab. In particular, preserve an operator-opened global Threads view.
-            val activePage = openPages.firstOrNull { candidate ->
+            val existingWorkspacePage = openPages.firstOrNull { candidate ->
                 runCatching {
                     !candidate.isClosed && isConfiguredWorkspacePage(candidate.url())
                 }.getOrDefault(false)
-            } ?: openPages.firstOrNull { candidate ->
-                runCatching { !candidate.isClosed && candidate.url() == "about:blank" }.getOrDefault(false)
-            } ?: browserContext.newPage()
+            }
+            val activePage = existingWorkspacePage
+                ?: openPages.firstOrNull { candidate ->
+                    runCatching { !candidate.isClosed && candidate.url() == "about:blank" }.getOrDefault(false)
+                }
+                ?: browserContext.newPage()
             activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
+            traceId?.let {
+                emitDiagnostic(
+                    traceId = it,
+                    stage = "BROWSER_LANDING_SURFACE_SELECTED",
+                    outcome = "SUCCEEDED",
+                    reasonCode = if (existingWorkspacePage != null) {
+                        "EXISTING_WORKSPACE_PAGE"
+                    } else {
+                        "NEW_OR_BLANK_PAGE"
+                    },
+                )
+            }
             if (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url())) {
                 activePage.navigate(config.workspaceUrl)
             }
