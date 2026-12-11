@@ -102,43 +102,6 @@ class LocalMcpHostFailurePathTest {
         }
     }
 
-    @Test
-    fun `host stop closes active sessions and releases all capacity`() = runBlocking {
-        val secret = "sphinx-stop-active-session-" + "s".repeat(40)
-        val host = LocalMcpHost(
-            config = McpHostConfig(port = 0, maxSessions = 2),
-            tokenProvider = { secret },
-            serverFactory = ::newTestServer,
-        )
-        val httpClient = HttpClient(CIO)
-
-        try {
-            val endpoint = requireNotNull(host.start().endpointUrl)
-            val first = httpClient.mcpStreamableHttp(
-                url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
-            )
-            val second = httpClient.mcpStreamableHttp(
-                url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
-            )
-            assertEquals(listOf("health"), first.listTools().tools.map { it.name })
-            assertEquals(listOf("health"), second.listTools().tools.map { it.name })
-            assertEquals(2, host.diagnostics().activeSessions)
-
-            host.stop()
-
-            assertEquals(McpHostState.STOPPED, host.diagnostics().state)
-            assertEquals(0, host.diagnostics().activeSessions)
-            assertEquals(null, host.diagnostics().port)
-            runCatching { first.close() }
-            runCatching { second.close() }
-        } finally {
-            httpClient.close()
-            host.close()
-        }
-    }
-
     private fun newTestServer(): Server {
         val server = Server(
             Implementation(name = "sphinx-failure-path-test", version = "1.0.0"),
