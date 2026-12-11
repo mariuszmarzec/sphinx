@@ -95,6 +95,7 @@ fun main(args: Array<String>) {
         }
     }
     DesktopCrashDiagnostics.recordLifecycleEvent("COMPOSE_APPLICATION_EXITED")
+    DesktopCrashDiagnostics.recordMainReturnedCleanly()
 }
 
 @Composable
