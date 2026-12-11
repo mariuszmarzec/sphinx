@@ -132,6 +132,37 @@ internal object DesktopCrashDiagnostics {
         System.err.println("Sphinx diagnostics failure during $operation: ${error::class.java.name}")
     }
 
+    internal fun recordBackgroundFailure(component: String, operation: String, error: Throwable) {
+        require(component.matches(Regex("^[A-Z0-9_]{1,48}$")))
+        require(operation.matches(Regex("^[A-Z0-9_]{1,48}$")))
+        runCatching {
+            val path = appendLifecycleEvent(
+                logFile = defaultLifecycleLogFile(),
+                event = "BACKGROUND_FAILURE",
+                threadName = Thread.currentThread().name,
+                sessionId = sessionUuid,
+                parentPid = defaultParentPid,
+                buildCommit = defaultBuildCommit,
+                errorDetail = "component=$component; operation=$operation; exceptionType=\${error::class.java.name}",
+            )
+            runCatching { runStateStore.recordEvent("BACKGROUND_FAILURE") }
+            appendCrashReport(
+                logFile = SphinxDesktopRuntime.defaultAppDataDirectory()
+                    .resolve("logs")
+                    .resolve("desktop-crash.log"),
+                threadName = Thread.currentThread().name,
+                error = error,
+            )
+            System.err.println("Sphinx background failure recorded in: $path")
+        }.onFailure { loggingError ->
+            System.err.println(
+                "Sphinx could not persist background failure (${error::class.java.name}); " +
+                    "diagnostic writer failed with ${loggingError::class.java.name}",
+            )
+            error.printStackTrace(System.err)
+        }
+    }
+
     internal fun recordLifecycleEvent(event: String): Path {
         require(event.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle event must be a stable code" }
         val path = appendLifecycleEvent(
