@@ -36,11 +36,23 @@ val sphinxJvmErrorLogDirectory = run {
         file(System.getProperty("user.home")).resolve(".local/share/sphinx/logs")
     }
 }
+val sphinxJvmHeapDumpDirectory = sphinxJvmErrorLogDirectory.resolve("heap-dumps")
 
 tasks.withType<org.gradle.api.tasks.JavaExec>().configureEach {
-    jvmArgs("-XX:ErrorFile=${sphinxJvmErrorLogDirectory.resolve("hs_err_pid%p.log").absolutePath}")
+    jvmArgs(
+        "-XX:ErrorFile=${sphinxJvmErrorLogDirectory.resolve("hs_err_pid%p.log").absolutePath}",
+        "-XX:+HeapDumpOnOutOfMemoryError",
+        "-XX:HeapDumpPath=${sphinxJvmHeapDumpDirectory.absolutePath}",
+    )
     doFirst {
         sphinxJvmErrorLogDirectory.mkdirs()
+        sphinxJvmHeapDumpDirectory.mkdirs()
+        // Retain at most two prior heap dumps; a new OOM dump may be large.
+        sphinxJvmHeapDumpDirectory.listFiles { candidate ->
+            candidate.isFile && candidate.name.matches(Regex("^java_pid\\d+\\.hprof$"))
+        }?.sortedByDescending { it.lastModified() }
+            ?.drop(2)
+            ?.forEach { stale -> runCatching { stale.delete() } }
     }
 }
 
