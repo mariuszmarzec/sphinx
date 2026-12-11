@@ -13,6 +13,9 @@ import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -65,6 +68,41 @@ class LocalMcpHostSessionExpiryTest {
                 (secondClient.transport as StreamableHttpClientTransport).terminateSession()
                 secondClient.close()
             }
+        } finally {
+            httpClient.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `concurrent session initialization never exceeds max session capacity`() = runBlocking {
+        val secret = "sphinx-session-race-" + "r".repeat(40)
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0, maxSessions = 1),
+            tokenProvider = { secret },
+            serverFactory = ::newTestServer,
+        )
+        val httpClient = HttpClient(CIO)
+        val startTogether = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+        try {
+            val endpoint = requireNotNull(host.start().endpointUrl)
+            suspend fun connect() = runCatching {
+                startTogether.await()
+                httpClient.mcpStreamableHttp(
+                    url = endpoint,
+                    requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
+                ).also { it.listTools() }
+            }
+
+            val outcomes = coroutineScope {
+                val first = async(Dispatchers.IO) { connect() }
+                val second = async(Dispatchers.IO) { connect() }
+                startTogether.complete(Unit)
+                listOf(first.await(), second.await())
+            }
+            assertEquals(1, outcomes.count { it.isSuccess }, "Only one concurrent initialization may reserve the sole slot")
+            assertEquals(1, host.diagnostics().activeSessions)
         } finally {
             httpClient.close()
             host.close()
