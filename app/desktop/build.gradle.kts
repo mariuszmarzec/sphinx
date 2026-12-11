@@ -37,13 +37,14 @@ val sphinxJvmErrorLogDirectory = run {
     }
 }
 val sphinxJvmHeapDumpDirectory = sphinxJvmErrorLogDirectory.resolve("heap-dumps")
+val sphinxJvmDiagnosticArgs = listOf(
+    "-XX:ErrorFile=${sphinxJvmErrorLogDirectory.resolve("hs_err_pid%p.log").absolutePath}",
+    "-XX:+HeapDumpOnOutOfMemoryError",
+    "-XX:HeapDumpPath=${sphinxJvmHeapDumpDirectory.absolutePath}",
+)
 
 tasks.withType<org.gradle.api.tasks.JavaExec>().configureEach {
-    jvmArgs(
-        "-XX:ErrorFile=${sphinxJvmErrorLogDirectory.resolve("hs_err_pid%p.log").absolutePath}",
-        "-XX:+HeapDumpOnOutOfMemoryError",
-        "-XX:HeapDumpPath=${sphinxJvmHeapDumpDirectory.absolutePath}",
-    )
+    jvmArgs(sphinxJvmDiagnosticArgs)
     doFirst {
         sphinxJvmErrorLogDirectory.mkdirs()
         sphinxJvmHeapDumpDirectory.mkdirs()
@@ -64,5 +65,7 @@ tasks.test {
 compose.desktop {
     application {
         mainClass = "dev.mariusz.sphinx.desktop.MainKt"
+        // Also applied to native distributions/runDistributable, not only Gradle JavaExec.
+        jvmArgs += sphinxJvmDiagnosticArgs
     }
 }
