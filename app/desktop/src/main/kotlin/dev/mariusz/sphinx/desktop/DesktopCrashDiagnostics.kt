@@ -11,6 +11,7 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
@@ -38,9 +39,31 @@ internal object DesktopCrashDiagnostics {
     private val defaultBuildCommit: String = System.getenv("SPHINX_BUILD_COMMIT")
         ?.takeIf { it.matches(Regex("^[a-fA-F0-9]{40}$")) }
         ?: "unknown"
+    private val runStateStore by lazy {
+        DesktopRunStateStore(
+            SphinxDesktopRuntime.defaultAppDataDirectory()
+                .resolve("logs")
+                .resolve("desktop-run-state.properties"),
+        )
+    }
+    private val heartbeatExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "Sphinx-RunHeartbeat").apply { isDaemon = true }
+    }
 
     fun install() {
         if (!installed.compareAndSet(false, true)) return
+        val previousRun = runCatching {
+            runStateStore.beginRun(
+                runId = sessionUuid,
+                processId = ProcessHandle.current().pid(),
+                appVersion = System.getProperty("sphinx.app.version")
+                    ?: DesktopCrashDiagnostics::class.java.getPackage()?.implementationVersion
+                    ?: "dev",
+                buildCommit = defaultBuildCommit,
+            )
+        }.onFailure { error ->
+            System.err.println("Sphinx could not persist its run marker: ${error.message}")
+        }.getOrNull()
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching { recordLifecycleEvent("UNCAUGHT_EXCEPTION") }
@@ -66,16 +89,52 @@ internal object DesktopCrashDiagnostics {
             }
         }
         runCatching {
+            previousRun?.let(::recordPreviousRunAssessment)
             val path = recordLifecycleEvent("MAIN_ENTERED")
+            heartbeatExecutor.scheduleAtFixedRate(
+                { runCatching { runStateStore.heartbeat() }.onFailure { logToStderr("heartbeat", it) } },
+                30,
+                30,
+                TimeUnit.SECONDS,
+            )
             System.err.println("Sphinx lifecycle diagnostics enabled: $path")
         }.onFailure { loggingError ->
             System.err.println("Sphinx could not write startup diagnostics: ${loggingError.message}")
         }
     }
 
+    private fun recordPreviousRunAssessment(previousRun: PreviousDesktopRun) {
+        val event = when (previousRun.kind) {
+            PreviousDesktopRunKind.NONE -> "NO_PREVIOUS_RUN_MARKER"
+            PreviousDesktopRunKind.CLEAN -> "PREVIOUS_RUN_CLEAN_SHUTDOWN"
+            PreviousDesktopRunKind.STILL_RUNNING -> "PREVIOUS_RUN_STILL_ACTIVE"
+            PreviousDesktopRunKind.UNCLEAN -> "PREVIOUS_RUN_DID_NOT_SHUT_DOWN_CLEANLY"
+        }
+        val previousState = previousRun.state
+        val detail = previousState?.let {
+            "previousStatus=${it.status}; previousPid=${it.processId}; " +
+                "previousLastEvent=${it.lastEvent}; previousLastEventAt=${it.lastEventAt}; " +
+                "previousHeartbeatAt=${it.heartbeatAt}"
+        }
+        appendLifecycleEvent(
+            logFile = defaultLifecycleLogFile(),
+            event = event,
+            threadName = Thread.currentThread().name,
+            sessionId = sessionUuid,
+            parentPid = defaultParentPid,
+            buildCommit = defaultBuildCommit,
+            errorDetail = detail,
+        )
+        runStateStore.recordEvent(event)
+    }
+
+    private fun logToStderr(operation: String, error: Throwable) {
+        System.err.println("Sphinx diagnostics failure during $operation: ${error::class.java.name}")
+    }
+
     internal fun recordLifecycleEvent(event: String): Path {
         require(event.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle event must be a stable code" }
-        return appendLifecycleEvent(
+        val path = appendLifecycleEvent(
             logFile = defaultLifecycleLogFile(),
             event = event,
             threadName = Thread.currentThread().name,
@@ -83,6 +142,9 @@ internal object DesktopCrashDiagnostics {
             parentPid = defaultParentPid,
             buildCommit = defaultBuildCommit,
         )
+        runCatching { runStateStore.recordEvent(event) }
+            .onFailure { logToStderr("run-state update", it) }
+        return path
     }
 
     internal fun recordShutdownStart(
@@ -111,7 +173,7 @@ internal object DesktopCrashDiagnostics {
         errorDetail: String? = null,
     ): Path {
         require(event.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle event must be a stable code" }
-        return appendLifecycleEvent(
+        val path = appendLifecycleEvent(
             logFile = logFile,
             event = event,
             threadName = Thread.currentThread().name,
@@ -120,6 +182,17 @@ internal object DesktopCrashDiagnostics {
             buildCommit = defaultBuildCommit,
             errorDetail = errorDetail,
         )
+        if (logFile.toAbsolutePath().normalize() == defaultLifecycleLogFile().toAbsolutePath().normalize()) {
+            runCatching {
+                if (event == "SHUTDOWN_COMPLETE") {
+                    heartbeatExecutor.shutdownNow()
+                    runStateStore.markCleanShutdown()
+                } else {
+                    runStateStore.recordEvent(event)
+                }
+            }.onFailure { logToStderr("shutdown run-state update", it) }
+        }
+        return path
     }
 
     internal fun defaultLifecycleLogFile(): Path =
@@ -211,12 +284,32 @@ internal object DesktopCrashDiagnostics {
         Files.createDirectories(logFile.parent)
         Files.writeString(
             logFile,
-            report,
+            redactSensitiveDiagnostics(report),
             StandardOpenOption.CREATE,
             StandardOpenOption.WRITE,
             StandardOpenOption.APPEND,
         )
+        rotateIfNeeded(logFile, DEFAULT_ROTATION_SIZE_BYTES, DEFAULT_MAX_RETAINED_FILES)
         return logFile
+    }
+
+    /**
+     * Best-effort redaction for credentials that may accidentally appear in a
+     * lower-level exception message. Stack frames and exception types remain intact.
+     */
+    private fun redactSensitiveDiagnostics(value: String): String {
+        var safe = value
+        val credentialPattern = Regex(
+            "(?i)(authorization|proxy-authorization|cookie|set-cookie|access[_-]?token|refresh[_-]?token|password|secret)(\\s*[:=]\\s*)[^\\s,;]+",
+        )
+        safe = credentialPattern.replace(safe) { match ->
+            match.groupValues[1] + match.groupValues[2] + "[REDACTED]"
+        }
+        val urlUserInfo = Regex("(?i)(https?://)[^/@\\s:]+:[^/@\\s]+@")
+        safe = urlUserInfo.replace(safe, "$1[REDACTED]@")
+        val querySecret = Regex("(?i)([?&](?:token|access_token|refresh_token|key|secret|password)=)[^&\\s]+")
+        safe = querySecret.replace(safe, "$1[REDACTED]")
+        return safe
     }
 }
 
