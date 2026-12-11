@@ -34,6 +34,7 @@ import dev.mariusz.sphinx.mcp.McpHostConfig
 import dev.mariusz.sphinx.mcp.ProviderNeutralMcpServerFactory
 import dev.mariusz.sphinx.mcp.McpProviderModule
 import io.modelcontextprotocol.kotlin.sdk.server.Server
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -84,8 +85,8 @@ class SphinxDesktopRuntime private constructor(
                 mcpStartJob = scope.launch {
                     try {
                         host.start()
-                    } catch (_: Exception) {
-                        // Failure details are exposed only as the safe MCP host diagnostic category.
+                    } catch (error: Exception) {
+                        DesktopCrashDiagnostics.recordBackgroundFailure("MCP_HOST", "START", error)
                     }
                 }
             }
@@ -149,7 +150,10 @@ class SphinxDesktopRuntime private constructor(
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
             val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
             var guardrailStore: SqliteAutomationGuardrailStore? = null
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val crashHandler = CoroutineExceptionHandler { _, error ->
+                DesktopCrashDiagnostics.recordBackgroundFailure("COROUTINE", "UNHANDLED_CHILD_FAILURE", error)
+            }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + crashHandler)
             val log = JsonlIntakeEventLogger(appDirectory.resolve("logs/slack-intake.jsonl"))
             val diagnostics = JsonlSlackDiagnosticLogger(
                 logFile = appDirectory.resolve("logs/slack-diagnostics.jsonl"),
@@ -218,6 +222,7 @@ class SphinxDesktopRuntime private constructor(
                     createMcpHost(root, listOf(slackMcpProvider))
                 } catch (error: Exception) {
                     mcpConfigFailure = error::class.simpleName ?: "INVALID_MCP_CONFIG"
+                    DesktopCrashDiagnostics.recordBackgroundFailure("MCP_HOST", "CONFIGURATION", error)
                     null
                 }
                 val loaded = SlackBrowserConfigLoader.load(
@@ -345,6 +350,7 @@ class SphinxDesktopRuntime private constructor(
                     automationOrchestrator = automationOrchestrator,
                 )
             } catch (error: Exception) {
+                DesktopCrashDiagnostics.recordBackgroundFailure("RUNTIME_CREATE", "INITIALIZATION", error)
                 healthTracker.scanFailed(error)
                 scope.cancel()
                 repository.close()
