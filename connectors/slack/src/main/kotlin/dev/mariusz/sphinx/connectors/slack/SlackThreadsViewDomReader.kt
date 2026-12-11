@@ -331,19 +331,30 @@ internal object SlackThreadsViewDomReader {
             val configuredRootCount = if (configuredCount > 0) countRootIdentities(configuredRows) else 0
             validRootIdentityCount += maxOf(configuredRootCount, semanticRootCount)
 
-            val isComplete = isCompleteThreadList(candidate)
             when {
                 configuredRootCount > 0 -> matchingLists += ThreadsListCandidate(
                     locator = candidate,
                     rows = configuredRows,
                     usedSemanticRows = false,
-                    isComplete = isComplete,
+                    isComplete = isCompleteThreadList(
+                        list = candidate,
+                        rows = configuredRows,
+                        currentPageUrl = currentPageUrl,
+                        configuredWorkspaceUrl = configuredWorkspaceUrl,
+                        selectors = selectors,
+                    ),
                 )
                 semanticRootCount > 0 -> matchingLists += ThreadsListCandidate(
                     locator = candidate,
                     rows = semanticRows,
                     usedSemanticRows = true,
-                    isComplete = isComplete,
+                    isComplete = isCompleteThreadList(
+                        list = candidate,
+                        rows = semanticRows,
+                        currentPageUrl = currentPageUrl,
+                        configuredWorkspaceUrl = configuredWorkspaceUrl,
+                        selectors = selectors,
+                    ),
                 )
             }
         }
@@ -720,7 +731,24 @@ internal object SlackThreadsViewDomReader {
      * and aria-posinset; gaps or a total larger than rendered rows make absence
      * of the divider inconclusive. This is a passive DOM inspection.
      */
-    private fun isCompleteThreadList(list: Locator): Boolean = runCatching {
+    /**
+     * A missing Unread divider proves READ only when the rendered list is complete.
+     * Slack may virtualize the viewport without publishing a reliable aria-setsize;
+     * in that case, require every visible root group to end at its matching composer
+     * boundary. A final root/reply group without its composer means the viewport was
+     * cut mid-thread, so even earlier groups remain UNKNOWN when no divider exists.
+     *
+     * If Slack does publish total/position metadata, also require the rendered rows
+     * to cover that total and form a contiguous range from the beginning. This is a
+     * passive DOM inspection and never scrolls or navigates.
+     */
+    private fun isCompleteThreadList(
+        list: Locator,
+        rows: Locator,
+        currentPageUrl: String,
+        configuredWorkspaceUrl: String?,
+        selectors: SlackThreadsDomSelectors,
+    ): Boolean = runCatching {
         @Suppress("UNCHECKED_CAST")
         val facts = list.evaluate(
             """
@@ -754,7 +782,41 @@ internal object SlackThreadsViewDomReader {
         val renderedRows = (facts["renderedRows"] as? Number)?.toInt() ?: return false
         val expectedRows = (facts["expectedRows"] as? Number)?.toInt()
         val contiguousFromStart = facts["contiguousFromStart"] as? Boolean ?: false
-        (expectedRows == null || expectedRows <= renderedRows) && contiguousFromStart
+        if ((expectedRows != null && expectedRows > renderedRows) || !contiguousFromStart) return false
+
+        var currentRoot: RootIdentity? = null
+        var sawRoot = false
+        for (index in 0 until rows.count()) {
+            val row = rows.nth(index)
+            val root = readRootIdentity(row, currentPageUrl, configuredWorkspaceUrl, selectors)
+            if (root != null) {
+                // A new root before the previous matching composer proves that the
+                // visible window skipped the previous thread's group boundary.
+                if (currentRoot != null) return false
+                currentRoot = root
+                sawRoot = true
+                continue
+            }
+
+            val composers = row.locator(selectors.replyComposerSelector)
+            if (composers.count() > 0) {
+                if (currentRoot == null) return false
+                val composer = composers.first()
+                val composerChannelId = composer.getAttribute(selectors.replyComposerChannelIdAttribute)
+                val composerRootTs = composer.getAttribute(selectors.replyComposerRootTimestampAttribute)
+                if (composerChannelId != currentRoot.conversationId || composerRootTs != currentRoot.rootMessageTs) {
+                    return false
+                }
+                currentRoot = null
+                continue
+            }
+
+            if (currentRoot == null && row.locator(selectors.messageContainer).count() > 0) {
+                // Message rows before a root indicate a clipped leading thread group.
+                return false
+            }
+        }
+        sawRoot && currentRoot == null
     }.getOrDefault(false)
 
     private fun readRootIdentity(

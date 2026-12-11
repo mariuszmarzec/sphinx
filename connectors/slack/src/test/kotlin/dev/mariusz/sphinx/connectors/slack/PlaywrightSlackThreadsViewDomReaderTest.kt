@@ -1183,9 +1183,8 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             assertEquals("C1234567", snapshot.entries.single().conversationId)
             assertEquals("1794936841.942579", snapshot.entries.single().latestReply?.messageId)
             assertEquals("Latest reply", snapshot.entries.single().latestReply?.text)
-            // This integration fixture has no explicit unread divider in the selected
-            // Threads list, so the conservative read-state contract must keep it UNKNOWN.
-            assertEquals(SlackUnreadState.UNKNOWN, snapshot.entries.single().unreadState)
+            // No Unread divider on a complete root/message/composer group means READ.
+            assertEquals(SlackUnreadState.READ, snapshot.entries.single().unreadState)
 
             val connectorRead = diagnosticEvents.single {
                 it.component == "SLACK_CONNECTOR" && it.operationName == "sphinx_threads_view"
