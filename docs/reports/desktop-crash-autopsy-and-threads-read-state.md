@@ -36,7 +36,11 @@ Files:
 - `hs_err_pid<process>.log` — HotSpot fatal error report, when HotSpot can generate one.
 - `heap-dumps/java_pid<process>.hprof` — heap dump on JVM OutOfMemoryError. The Gradle launcher removes dumps older than the two most recent ones before starting a new process; a new OOM can therefore leave up to three files (two prior plus the new dump).
 
-The HotSpot `ErrorFile`, `HeapDumpOnOutOfMemoryError`, and `HeapDumpPath` flags are configured for Gradle `JavaExec` (including `run`) and Compose Multiplatform's packaged launcher `jvmArgs`. The latter matters for `runDistributable` and installed native distributions, not just local Gradle execution.
+For Gradle `JavaExec` (including `run`), HotSpot `ErrorFile`, `HeapDumpOnOutOfMemoryError`, and `HeapDumpPath` use the current machine's Sphinx log directory.
+
+For Compose Multiplatform packaged launchers (`runDistributable` and installed native distributions), do not embed an absolute home path from the build machine into the launcher. The launcher sets `-XX:ErrorFile=hs_err_pid%p.log` (relative to its working directory) and `-XX:+HeapDumpOnOutOfMemoryError`. HotSpot falls back to the OS temporary directory when the working directory is not writable. On the next Sphinx launch, the app looks for the exact previous PID's `hs_err_pid<previousPid>.log` in the working directory and OS temp directory, then copies it into the Sphinx logs folder as `PREVIOUS_JVM_FATAL_LOG_RECOVERED`. Heap dumps are different: `HeapDumpPath` is a manageable HotSpot option, so Sphinx configures it at runtime through `HotSpotDiagnosticMXBean` after resolving the actual user's app-data directory. It prunes older heap dumps at startup, retaining the two newest prior dumps before a potential new OOM dump.
+
+This means an `hs_err_pid` file may temporarily live outside the Sphinx logs folder until the next successful app launch recovers it. A native crash may also prevent that next launch, in which case check the working directory and OS temp folder manually.
 
 ## What happens on the next launch
 
