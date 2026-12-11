@@ -107,7 +107,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = GLOBAL_THREADS_VIEW_TOOL,
             title = "Read Slack global Threads view",
-            description = "Read the currently open global Threads view from Slack's left sidebar, including thread roots and latest visible replies. The operator must open Threads in the dedicated browser first. This tool is passive: it does not navigate, open entries, scroll, mark read or trigger Manul.",
+            description = "Read the currently open global Threads root list from Slack's left sidebar, including thread roots and latest visible replies. The operator must leave the root list visible in the dedicated browser; an individual selected thread detail pane without root entries returns THREAD_DETAIL_VIEW_ONLY. This tool is passive: it does not navigate, open entries, scroll, mark read or trigger Manul.",
             inputSchema = globalThreadsViewSchema(),
             toolAnnotations = READ_ONLY_ANNOTATIONS,
         ) { request -> callGlobalThreadsView(connector, request) }

@@ -62,6 +62,7 @@ enum class SlackThreadsViewReadStatus {
     VIEW_MARKER_ONLY_IN_NAVIGATION,
     VIEW_MARKER_AMBIGUOUS,
     THREADS_LIST_NOT_FOUND,
+    THREAD_DETAIL_VIEW_ONLY,
     THREADS_LIST_AMBIGUOUS,
     VIEW_UNAVAILABLE,
 }
@@ -345,8 +346,14 @@ internal object SlackThreadsViewDomReader {
         }
 
         if (matchingLists.isEmpty()) {
+            val activeMarker = activeMarkers.single()
+            val threadDetailOnly = isThreadDetailOnly(activeMarker, selectors)
             return SlackThreadsViewReadResult(
-                status = SlackThreadsViewReadStatus.THREADS_LIST_NOT_FOUND,
+                status = if (threadDetailOnly) {
+                    SlackThreadsViewReadStatus.THREAD_DETAIL_VIEW_ONLY
+                } else {
+                    SlackThreadsViewReadStatus.THREADS_LIST_NOT_FOUND
+                },
                 viewMarkerCount = viewMarkerCount,
                 visibleViewMarkerCount = visibleViewMarkers.size,
                 visibleListCount = visibleLists.size,
@@ -363,7 +370,7 @@ internal object SlackThreadsViewDomReader {
                     inspectedRows = inspectedRootRows,
                     reasonCounts = rootIdentityReasonCounts.toSortedMap(),
                 ),
-                visibleDomShape = visibleDomShape(activeMarkers.single()),
+                visibleDomShape = visibleDomShape(activeMarker),
             )
         }
         if (matchingLists.size != 1) {
@@ -501,13 +508,18 @@ internal object SlackThreadsViewDomReader {
     }
 
     /**
-     * Finds explicit unread markers in the same visible list, including Slack's
-     * portal-rendered divider that can sit between two `[role=listitem]` rows.
-     *
-     * A marker inside a row belongs to that row. A marker rendered between rows
-     * belongs to the first following row. The document-order range guard excludes
-     * unrelated sidebar unread badges elsewhere in the workspace shell.
+     * A selected thread detail pane is not the global root list. Treat it as a
+     * distinct state only when the marker contains message rows, the reply
+     * composer, and the Threads footer together. This keeps individual messages
+     * from ever being promoted to thread roots.
      */
+    private fun isThreadDetailOnly(marker: Locator, selectors: SlackThreadsDomSelectors): Boolean =
+        runCatching {
+            marker.locator(selectors.messageContainer).count() > 0 &&
+                marker.locator(selectors.replyComposerSelector).count() > 0 &&
+                marker.locator("[data-qa='threads_footer']").count() > 0
+        }.getOrDefault(false)
+
     /**
      * Captures a privacy-safe shape of the currently visible page when the expected
      * list selector is absent. Only tag/ARIA roles and allowlisted test-hook names
@@ -615,6 +627,14 @@ internal object SlackThreadsViewDomReader {
         )
     }.getOrNull()
 
+    /**
+     * Finds explicit unread markers in the same visible list, including Slack's
+     * portal-rendered divider that can sit between two `[role=listitem]` rows.
+     *
+     * A marker inside a row belongs to that row. A marker rendered between rows
+     * belongs to the first following row. The document-order range guard excludes
+     * unrelated sidebar unread badges elsewhere in the workspace shell.
+     */
     private fun unreadListRowIndexes(rows: Locator): UnreadMarkerScan {
         val values = runCatching {
             rows.evaluateAll(
