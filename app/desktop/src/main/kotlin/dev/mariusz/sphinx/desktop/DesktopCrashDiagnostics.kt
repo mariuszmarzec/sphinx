@@ -1,5 +1,6 @@
 package dev.mariusz.sphinx.desktop
 
+import com.sun.management.HotSpotDiagnosticMXBean
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.nio.ByteBuffer
@@ -8,6 +9,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.StandardCopyOption
+import java.lang.management.ManagementFactory
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -68,6 +71,10 @@ internal object DesktopCrashDiagnostics {
         }.onFailure { error ->
             System.err.println("Sphinx could not persist its run marker: ${error.message}")
         }.getOrNull()
+        runCatching { configureRuntimeHeapDumpPath() }
+            .onFailure { error ->
+                System.err.println("Sphinx could not configure the runtime heap-dump path: ${error::class.java.name}")
+            }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
@@ -128,6 +135,9 @@ internal object DesktopCrashDiagnostics {
             PreviousDesktopRunKind.UNCLEAN -> "PREVIOUS_RUN_DID_NOT_SHUT_DOWN_CLEANLY"
         }
         val previousState = previousRun.state
+        if (previousState != null && previousRun.kind == PreviousDesktopRunKind.UNCLEAN) {
+            recoverPreviousHotSpotErrorLog(previousState.processId)
+        }
         val detail = previousState?.let {
             "previousStatus=${it.status}; previousPid=${it.processId}; " +
                 "previousLastEvent=${it.lastEvent}; previousLastEventAt=${it.lastEventAt}; " +
@@ -143,6 +153,70 @@ internal object DesktopCrashDiagnostics {
             errorDetail = detail,
         )
         runStateStore.recordEvent(event)
+    }
+
+    /**
+     * HeapDumpPath and HeapDumpOnOutOfMemoryError are manageable HotSpot options.
+     * Configure their destination after resolving the runtime user's app-data folder;
+     * this avoids baking the build machine's home directory into a packaged launcher.
+     */
+    private fun configureRuntimeHeapDumpPath() {
+        val bean = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean::class.java)
+            ?: throw IllegalStateException("HotSpot diagnostic management bean is unavailable")
+        val heapDumpDirectory = SphinxDesktopRuntime.defaultAppDataDirectory()
+            .resolve("logs")
+            .resolve("heap-dumps")
+        Files.createDirectories(heapDumpDirectory)
+
+        val dumpOnOom = bean.getVMOption("HeapDumpOnOutOfMemoryError")
+        if (dumpOnOom.isWriteable && !dumpOnOom.value.equals("true", ignoreCase = true)) {
+            bean.setVMOption("HeapDumpOnOutOfMemoryError", "true")
+        }
+        val dumpPath = bean.getVMOption("HeapDumpPath")
+        if (!dumpPath.isWriteable) {
+            recordLifecycleEvent("HEAP_DUMP_PATH_NOT_WRITABLE")
+            return
+        }
+        bean.setVMOption("HeapDumpPath", heapDumpDirectory.toAbsolutePath().toString())
+        recordLifecycleEvent("HEAP_DUMP_PATH_CONFIGURED")
+    }
+
+    /**
+     * A packaged launcher cannot reliably bake an absolute user-data path into
+     * ErrorFile because it is built on another machine. It uses a relative
+     * hs_err_pid%p.log path; HotSpot falls back to java.io.tmpdir if cwd is not
+     * writable. Recover the exact prior PID's report on the next launch.
+     */
+    private fun recoverPreviousHotSpotErrorLog(previousPid: Long) {
+        if (previousPid <= 0L) return
+        val name = "hs_err_pid$previousPid.log"
+        val target = SphinxDesktopRuntime.defaultAppDataDirectory().resolve("logs").resolve(name)
+        if (Files.isRegularFile(target)) return
+        val candidates = listOf(
+            Path.of(System.getProperty("user.dir")).resolve(name),
+            Path.of(System.getProperty("java.io.tmpdir")).resolve(name),
+        ).distinct()
+        val source = candidates.firstOrNull { candidate ->
+            candidate.toAbsolutePath().normalize() != target.toAbsolutePath().normalize() &&
+                Files.isRegularFile(candidate)
+        } ?: return
+        runCatching {
+            Files.createDirectories(target.parent)
+            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING)
+            appendLifecycleEvent(
+                logFile = defaultLifecycleLogFile(),
+                event = "PREVIOUS_JVM_FATAL_LOG_RECOVERED",
+                threadName = Thread.currentThread().name,
+                sessionId = sessionUuid,
+                parentPid = defaultParentPid,
+                buildCommit = defaultBuildCommit,
+                errorDetail = if (source.toAbsolutePath().normalize() == candidates.first().toAbsolutePath().normalize()) {
+                    "source=WORKING_DIRECTORY"
+                } else {
+                    "source=OS_TEMP_DIRECTORY"
+                },
+            )
+        }.onFailure { logToStderr("recover previous JVM fatal log", it) }
     }
 
     private fun logToStderr(operation: String, error: Throwable) {
