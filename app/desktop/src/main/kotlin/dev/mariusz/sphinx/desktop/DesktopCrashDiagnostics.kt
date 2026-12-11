@@ -163,6 +163,17 @@ internal object DesktopCrashDiagnostics {
         }
     }
 
+    internal fun recordMainReturnedCleanly() {
+        // Once a runtime exists, its shutdown hook owns the final CLEAN_SHUTDOWN
+        // marker so a failed resource close cannot be reported as a clean exit.
+        if (DesktopShutdownHook.getInstance() != null) return
+        runCatching {
+            recordLifecycleEvent("PROCESS_EXITED_CLEANLY")
+            heartbeatExecutor.shutdownNow()
+            runStateStore.markCleanShutdown("PROCESS_EXITED_CLEANLY")
+        }.onFailure { logToStderr("clean process exit", it) }
+    }
+
     internal fun recordLifecycleEvent(event: String): Path {
         require(event.matches(Regex("^[A-Z0-9_]{1,48}$"))) { "Lifecycle event must be a stable code" }
         val path = appendLifecycleEvent(
