@@ -19,7 +19,7 @@ class DesktopCrashPersistenceProcessTest {
         assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Crash probe child JVM did not exit")
         assertEquals(1, process.exitValue(), "Uncaught exception must keep a failing process exit code")
 
-        val logDirectory = userHome.resolve(".local/share/sphinx/logs")
+        val logDirectory = logsDirectory(userHome)
         val crashLog = logDirectory.resolve("desktop-crash.log")
         val lifecycleLog = logDirectory.resolve("desktop-lifecycle.log")
         val stateFile = logDirectory.resolve("desktop-run-state.properties")
@@ -54,7 +54,7 @@ class DesktopCrashPersistenceProcessTest {
         assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Halt probe child JVM did not exit")
         assertEquals(23, process.exitValue(), "Runtime.halt must bypass shutdown/uncaught handlers")
 
-        val logDirectory = userHome.resolve(".local/share/sphinx/logs")
+        val logDirectory = logsDirectory(userHome)
         val crashLog = logDirectory.resolve("desktop-crash.log")
         val lifecycleLog = logDirectory.resolve("desktop-lifecycle.log")
         val stateFile = logDirectory.resolve("desktop-run-state.properties")
@@ -81,13 +81,24 @@ class DesktopCrashPersistenceProcessTest {
         val javaName = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "java.exe" else "java"
         val javaExecutable = Path.of(System.getProperty("java.home"), "bin", javaName)
         assertTrue(Files.isRegularFile(javaExecutable), "The current JDK java executable must exist: $javaExecutable")
-        return ProcessBuilder(
+        val builder = ProcessBuilder(
             javaExecutable.toString(),
             "-Duser.home=$userHome",
             "-cp",
             classpath,
             "dev.mariusz.sphinx.desktop.SphinxDesktopCrashProbe",
             mode,
-        ).redirectErrorStream(true).redirectOutput(outputFile.toFile()).start()
+        ).redirectErrorStream(true).redirectOutput(outputFile.toFile())
+        if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            builder.environment()["LOCALAPPDATA"] = userHome.resolve("LocalAppData").toString()
+        }
+        return builder.start()
     }
+
+    private fun logsDirectory(userHome: Path): Path =
+        if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            userHome.resolve("LocalAppData").resolve("Sphinx").resolve("logs")
+        } else {
+            userHome.resolve(".local/share/sphinx/logs")
+        }
 }
