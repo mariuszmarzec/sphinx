@@ -267,6 +267,93 @@ class LocalMcpHostTest {
         }
     }
 
+    @Test
+    fun `enforces maximum concurrent MCP sessions before allocating another server session`() = runBlocking {
+        val secret = "sphinx-session-capacity-" + "m".repeat(40)
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0, maxSessions = 1),
+            tokenProvider = { secret },
+            serverFactory = ::newTestServer,
+        )
+        val httpClient = HttpClient(CIO)
+
+        try {
+            val endpoint = requireNotNull(host.start().endpointUrl)
+            val client = httpClient.mcpStreamableHttp(
+                url = endpoint,
+                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
+            )
+            try {
+                assertEquals(listOf("health"), client.listTools().tools.map { it.name })
+                assertEquals(1, host.diagnostics().activeSessions)
+
+                // Capacity is rejected before the request body is parsed or another
+                // Server/session is created, so the body can be deliberately minimal.
+                val overflow = httpClient.post(endpoint) {
+                    header(HttpHeaders.Authorization, "Bearer $secret")
+                    contentType(ContentType.Application.Json)
+                    setBody("{}")
+                }
+                assertEquals(HttpStatusCode.ServiceUnavailable, overflow.status)
+                assertEquals(1, host.diagnostics().activeSessions)
+                assertFalse(overflow.bodyAsText().contains(secret))
+            } finally {
+                (client.transport as StreamableHttpClientTransport).terminateSession()
+                client.close()
+            }
+        } finally {
+            httpClient.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `idle MCP sessions expire and release their reserved capacity`() = runBlocking {
+        val secret = "sphinx-session-idle-" + "i".repeat(40)
+        val host = LocalMcpHost(
+            config = McpHostConfig(
+                port = 0,
+                maxSessions = 1,
+                sessionIdleTimeoutMillis = 1_000,
+            ),
+            tokenProvider = { secret },
+            serverFactory = ::newTestServer,
+        )
+        val httpClient = HttpClient(CIO)
+
+        try {
+            val endpoint = requireNotNull(host.start().endpointUrl)
+            val client = httpClient.mcpStreamableHttp(
+                url = endpoint,
+                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
+            )
+            assertEquals(listOf("health"), client.listTools().tools.map { it.name })
+            assertEquals(1, host.diagnostics().activeSessions)
+
+            withTimeout(5_000) {
+                while (host.diagnostics().activeSessions != 0) delay(25)
+            }
+            assertEquals(0, host.diagnostics().activeSessions)
+            runCatching { client.close() }
+        } finally {
+            httpClient.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun `rejects unsafe MCP host bounds and endpoint paths at configuration time`() {
+        assertFailsWith<IllegalArgumentException> { McpHostConfig(port = -1) }
+        assertFailsWith<IllegalArgumentException> { McpHostConfig(port = 65_536) }
+        assertFailsWith<IllegalArgumentException> { McpHostConfig(endpointPath = "/api/../mcp") }
+        assertFailsWith<IllegalArgumentException> { McpHostConfig(endpointPath = "//mcp") }
+        assertFailsWith<IllegalArgumentException> { McpHostConfig(maxSessions = 0) }
+        assertFailsWith<IllegalArgumentException> { McpHostConfig(maxSessions = 2_049) }
+        assertFailsWith<IllegalArgumentException> { McpHostConfig(sessionIdleTimeoutMillis = 999) }
+        assertFailsWith<IllegalArgumentException> { McpHostConfig(maxRequestBodySize = 1_023) }
+        assertFailsWith<IllegalArgumentException> { McpHostConfig(shutdownTimeoutMillis = 0) }
+    }
+
     private fun newHost(secret: String) = LocalMcpHost(
         config = McpHostConfig(port = 0),
         tokenProvider = { secret },
