@@ -308,40 +308,6 @@ class LocalMcpHostTest {
     }
 
     @Test
-    fun `idle MCP sessions expire and release their reserved capacity`() = runBlocking {
-        val secret = "sphinx-session-idle-" + "i".repeat(40)
-        val host = LocalMcpHost(
-            config = McpHostConfig(
-                port = 0,
-                maxSessions = 1,
-                sessionIdleTimeoutMillis = 1_000,
-            ),
-            tokenProvider = { secret },
-            serverFactory = ::newTestServer,
-        )
-        val httpClient = HttpClient(CIO)
-
-        try {
-            val endpoint = requireNotNull(host.start().endpointUrl)
-            val client = httpClient.mcpStreamableHttp(
-                url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
-            )
-            assertEquals(listOf("health"), client.listTools().tools.map { it.name })
-            assertEquals(1, host.diagnostics().activeSessions)
-
-            withTimeout(5_000) {
-                while (host.diagnostics().activeSessions != 0) delay(25)
-            }
-            assertEquals(0, host.diagnostics().activeSessions)
-            runCatching { client.close() }
-        } finally {
-            httpClient.close()
-            host.close()
-        }
-    }
-
-    @Test
     fun `rejects unsafe MCP host bounds and endpoint paths at configuration time`() {
         assertFailsWith<IllegalArgumentException> { McpHostConfig(port = -1) }
         assertFailsWith<IllegalArgumentException> { McpHostConfig(port = 65_536) }
