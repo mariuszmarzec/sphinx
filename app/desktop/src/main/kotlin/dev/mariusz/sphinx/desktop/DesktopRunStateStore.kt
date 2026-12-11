@@ -113,7 +113,7 @@ internal class DesktopRunStateStore(private val stateFile: Path) {
         if (!Files.isRegularFile(stateFile)) return null
         return runCatching {
             val properties = Properties()
-            Files.newInputStream(stateFile).use(properties::load)
+            Files.newInputStream(stateFile).use { input -> properties.load(input) }
             DesktopRunState(
                 status = properties.getProperty("status") ?: return null,
                 runId = properties.getProperty("runId") ?: return null,
