@@ -649,16 +649,16 @@ internal object SlackThreadsViewDomReader {
 
     /**
      * Finds unread markers in the selected Threads list without scrolling or
-     * changing page state. A marker inside a row applies to that row. A divider
-     * between rows starts an unread section: every subsequent row belongs to it.
-     * The document-order guard and navigation exclusion keep sidebar badges out.
+     * changing page state. A marker inside a content row applies to that thread.
+     * A standalone divider row, or a marker between rows, starts an unread section:
+     * every subsequent thread belongs to it. Navigation badges are excluded.
      */
     private fun unreadListRowIndexes(rows: Locator): UnreadMarkerScan {
         val values = runCatching {
             rows.evaluateAll(
                 """
                 rows => {
-                  if (!rows.length) return [[], false];
+                  if (!rows.length) return [[], null];
                   const unreadPattern =
                     /(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/;
                   const isUnreadMarker = element => {
@@ -694,7 +694,23 @@ internal object SlackThreadsViewDomReader {
                     if (marker.closest('nav, [role="navigation"], [role="tree"], [role="tablist"]')) continue;
                     const containingRow = rows.findIndex(row => row === marker || row.contains(marker));
                     if (containingRow >= 0) {
+                      const row = rows[containingRow];
+                      const isStandaloneDivider =
+                        !row.querySelector(
+                          "a[href*='/archives/'], [data-qa='message_container'], " +
+                          "[data-qa='reply_container'] [data-qa='message_input']"
+                        );
                       matched.add(containingRow);
+                      if (isStandaloneDivider) {
+                        // Some Slack captures render the divider as its own listitem.
+                        // The divider row is not a thread; unread starts immediately
+                        // after it, and continues through every subsequent root group.
+                        const followingRow = containingRow + 1;
+                        if (followingRow < rows.length &&
+                            (unreadFromRowIndex === null || followingRow < unreadFromRowIndex)) {
+                          unreadFromRowIndex = followingRow;
+                        }
+                      }
                       continue;
                     }
                     // Slack's global Unread divider is rendered between list rows
@@ -725,12 +741,6 @@ internal object SlackThreadsViewDomReader {
         )
     }
 
-    /**
-     * A missing Unread divider proves READ only when the rendered list does not
-     * advertise omitted entries. Slack's virtualized list can expose aria-setsize
-     * and aria-posinset; gaps or a total larger than rendered rows make absence
-     * of the divider inconclusive. This is a passive DOM inspection.
-     */
     /**
      * A missing Unread divider proves READ only when the rendered list is complete.
      * Slack may virtualize the viewport without publishing a reliable aria-setsize;

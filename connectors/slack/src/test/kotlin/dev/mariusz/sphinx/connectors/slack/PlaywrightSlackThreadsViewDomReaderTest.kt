@@ -1716,8 +1716,11 @@ class PlaywrightSlackThreadsViewDomReaderGlobalAppHostTest {
                 )
 
                 // Second root-heading row (row5)
+                assertEquals(SlackUnreadState.UNREAD, first.unreadState)
+
                 val second = snapshot.entries[1]
                 assertEquals("C0CK3QVB8AC", second.conversationId)
+                assertEquals(SlackUnreadState.UNREAD, second.unreadState)
                 assertEquals("1794935682.674949", second.rootMessageTs)
                 assertEquals(
                     "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
