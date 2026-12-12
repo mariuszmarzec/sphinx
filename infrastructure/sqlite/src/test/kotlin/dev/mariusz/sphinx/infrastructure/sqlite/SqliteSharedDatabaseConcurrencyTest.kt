@@ -14,6 +14,7 @@ import dev.mariusz.sphinx.domain.PersonId
 import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
+import dev.mariusz.sphinx.security.REDACTED_BODY_DIGEST
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
