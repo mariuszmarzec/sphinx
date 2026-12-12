@@ -1873,8 +1873,11 @@ class PlaywrightSlackMessageSource(
         val wasRecovering = existingPage != null || existingContext != null || playwright != null
 
         if (existingContext != null) {
-            val openPages = runCatching { existingContext.pages() }.getOrNull()
-            if (openPages != null) {
+            // A closed persistent context may still return an empty pages() list.
+            // Treat page lookup/creation as one recoverable operation: if newPage()
+            // reports TargetClosedError, discard the stale handles and relaunch below.
+            val reusableSelection = runCatching {
+                val openPages = existingContext.pages()
                 val openPageUrls = openPages.map { candidate ->
                     runCatching { if (candidate.isClosed) null else candidate.url() }.getOrNull()
                 }
@@ -1884,25 +1887,27 @@ class PlaywrightSlackMessageSource(
                 // existing fixture page in offline/mock mode.
                 val selectedLandingIndex = selectLandingSurfaceIndex(openPageUrls)
                 val selectedLandingPage = selectedLandingIndex?.let(openPages::get)
+                val existingFixturePage = if (config.mockFixturePath != null) {
+                    existingPage?.takeIf { candidate ->
+                        runCatching { !candidate.isClosed }.getOrDefault(false)
+                    }
+                } else {
+                    null
+                }
+                val blankPage = openPages.firstOrNull { candidate ->
+                    runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
+                        .getOrDefault(false)
+                }
                 val activePage = selectedLandingPage
-                    ?: if (config.mockFixturePath != null) {
-                        existingPage?.takeIf { candidate ->
-                            runCatching { !candidate.isClosed }.getOrDefault(false)
-                        }
-                    } else {
-                        openPages.firstOrNull { candidate ->
-                            runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
-                                .getOrDefault(false)
-                        } ?: existingContext.newPage()
-                    }
-                    ?: openPages.firstOrNull { candidate ->
-                        runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
-                            .getOrDefault(false)
-                    }
+                    ?: existingFixturePage
+                    ?: blankPage
                     ?: existingContext.newPage()
-
                 activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
-                val selectedLandingUrl = selectedLandingIndex?.let(openPageUrls::getOrNull)
+                activePage to selectedLandingIndex?.let(openPageUrls::getOrNull)
+            }.getOrNull()
+
+            if (reusableSelection != null) {
+                val (activePage, selectedLandingUrl) = reusableSelection
                 traceId?.let {
                     emitDiagnostic(
                         traceId = it,
@@ -1922,9 +1927,9 @@ class PlaywrightSlackMessageSource(
                 page = activePage
                 return activePage
             }
-            // The context itself has gone away even if the cached Page wrapper still
-            // appears open. Close stale handles and let the normal recovery path below
-            // create a fresh persistent context.
+
+            // The context itself has gone away or cannot create a usable page. Discard
+            // stale handles and let the normal recovery path below create a new context.
             closeBrowserSession()
         }
 
