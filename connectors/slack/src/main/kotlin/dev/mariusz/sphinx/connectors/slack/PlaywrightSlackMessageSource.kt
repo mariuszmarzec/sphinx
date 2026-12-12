@@ -1896,28 +1896,30 @@ class PlaywrightSlackMessageSource(
                 .setArgs(listOf("--start-maximized"))
             val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
             val openPages = browserContext.pages()
-            // Reuse a restored page in the configured Slack workspace before creating
-            // another tab. In particular, preserve an operator-opened global Threads view.
-            val existingWorkspacePage = openPages.firstOrNull { candidate ->
-                runCatching {
-                    !candidate.isClosed && isConfiguredWorkspacePage(candidate.url())
-                }.getOrDefault(false)
+            val openPageUrls = openPages.map { candidate ->
+                runCatching { if (candidate.isClosed) null else candidate.url() }.getOrNull()
             }
-            val activePage = existingWorkspacePage
+            // Prefer the operator's global Threads tab even when another Slack
+            // conversation tab was created earlier. Never take over a conversation
+            // page: use a blank/new tab instead so its read state and route stay intact.
+            val selectedLandingIndex = selectLandingSurfaceIndex(openPageUrls)
+            val selectedLandingPage = selectedLandingIndex?.let(openPages::get)
+            val activePage = selectedLandingPage
                 ?: openPages.firstOrNull { candidate ->
                     runCatching { !candidate.isClosed && candidate.url() == "about:blank" }.getOrDefault(false)
                 }
                 ?: browserContext.newPage()
             activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
+            val selectedLandingUrl = selectedLandingIndex?.let(openPageUrls::getOrNull)
             traceId?.let {
                 emitDiagnostic(
                     traceId = it,
                     stage = "BROWSER_LANDING_SURFACE_SELECTED",
                     outcome = "SUCCEEDED",
-                    reasonCode = if (existingWorkspacePage != null) {
-                        "EXISTING_WORKSPACE_PAGE"
-                    } else {
-                        "NEW_OR_BLANK_PAGE"
+                    reasonCode = when {
+                        selectedLandingUrl == null -> "NEW_OR_BLANK_PAGE"
+                        isGlobalThreadsPage(selectedLandingUrl) -> "EXISTING_GLOBAL_THREADS"
+                        else -> "EXISTING_SAFE_WORKSPACE_PAGE"
                     },
                 )
             }
@@ -1961,6 +1963,28 @@ class PlaywrightSlackMessageSource(
             ?: return false
         return isSlackPage(url) && extractSlackWorkspaceId(url) == expectedWorkspaceId
     }
+
+    /** True only for the configured workspace's global Threads route. */
+    internal fun isGlobalThreadsPage(url: String): Boolean {
+        val expectedWorkspaceId = config.workspaceId
+            ?: extractSlackWorkspaceId(config.workspaceUrl)
+            ?: return false
+        if (!isConfiguredWorkspacePage(url)) return false
+        val path = runCatching { URI(url).path.orEmpty().trimEnd('/') }.getOrDefault("")
+        val expectedPath = "/client/$expectedWorkspaceId/threads"
+        return path == expectedPath || path.startsWith("$expectedPath/")
+    }
+
+    /**
+     * Select a reusable page without disturbing conversation tabs. Global Threads
+     * wins over other safe workspace pages; otherwise use the first safe workspace
+     * page. Conversation pages are deliberately not eligible for reuse.
+     */
+    internal fun selectLandingSurfaceIndex(urls: List<String?>): Int? =
+        urls.indexOfFirst { it != null && isGlobalThreadsPage(it) }
+            .takeIf { it >= 0 }
+            ?: urls.indexOfFirst { it != null && isSafeLandingPage(it) }
+                .takeIf { it >= 0 }
 
     /**
      * A safe landing surface belongs to this workspace and is not a conversation route.
