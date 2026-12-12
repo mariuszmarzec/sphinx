@@ -56,13 +56,10 @@ object SlackWorkspaceRecorder {
                 println("Capture cancelled.")
                 return
             }
-            check(policy.isAllowedWorkspaceUrl(session.page.url())) {
-                "The current page is not the configured workspace. Current location: " +
-                    (policy.safeUrl(session.page.url()) ?: "<outside configured host scope>")
-            }
+            checkAuthenticatedWorkspace(session.page, policy)
             session.captureCurrentState("workspace-shell")
             println("Captured workspace shell. Navigate in Slack to a state you want to preserve.")
-            println("Commands: capture <label> | url | quit")
+            println("Commands: capture <label> | begin <label> | finish | url | quit")
             println("Capture does not send messages, add reactions, change read state, or join channels.")
 
             while (true) {
@@ -75,17 +72,49 @@ object SlackWorkspaceRecorder {
                         println(policy.safeUrl(session.page.url()) ?: "<outside configured workspace scope>")
                     }
                     command.startsWith("capture ", ignoreCase = true) -> {
+                        checkAuthenticatedWorkspace(session.page, policy)
                         val label = command.substringAfter(' ').trim()
                         require(label.isNotBlank()) { "Provide a state label, e.g. capture emoji-picker-open." }
                         val state = session.captureCurrentState(label)
                         println("Captured " + state.htmlFile + " and " + state.screenshotFile)
                     }
+                    command.startsWith("begin ", ignoreCase = true) -> {
+                        checkAuthenticatedWorkspace(session.page, policy)
+                        val label = command.substringAfter(' ').trim()
+                        require(label.isNotBlank()) { "Provide an action label, e.g. begin open-emoji-picker." }
+                        val state = session.beginManualAction(label)
+                        println("Started " + label + "; now perform exactly one UI interaction in Chromium.")
+                        println("Before state: " + state.htmlFile)
+                    }
+                    command.equals("finish", ignoreCase = true) -> {
+                        checkAuthenticatedWorkspace(session.page, policy)
+                        val action = session.finishManualAction()
+                        println("Finished " + action.label + "; after state recorded.")
+                    }
                     command.isBlank() -> Unit
-                    else -> println("Unknown command. Use: capture <label> | url | quit")
+                    else -> println("Unknown command. Use: capture <label> | begin <label> | finish | url | quit")
                 }
             }
         }
         println("Recorder closed. Review the local manifest before sanitizing fixtures.")
+    }
+
+    private fun checkAuthenticatedWorkspace(
+        page: com.microsoft.playwright.Page,
+        policy: WorkspaceUrlPolicy,
+    ) {
+        check(policy.isAllowedWorkspaceUrl(page.url())) {
+            "The current page is not the configured workspace. Current location: " +
+                (policy.safeUrl(page.url()) ?: "<outside configured host scope>")
+        }
+        val path = java.net.URI(page.url()).path.orEmpty().lowercase()
+        val title = page.title().lowercase()
+        val loginRoute = path.contains("signin") || path.contains("sign_in") || path.contains("login")
+        val loginTitle = title.contains("sign in") || title.contains("log in")
+        val passwordFieldVisible = page.locator("input[type='password']").count() > 0
+        check(!loginRoute && !loginTitle && !passwordFieldVisible) {
+            "Slack appears to be signed out. Complete login/SSO/MFA in the recorder browser, then try again."
+        }
     }
 
     private fun confirm(prompt: String, expected: String): Boolean {
@@ -163,7 +192,9 @@ object SlackWorkspaceRecorder {
             Sign in once in the dedicated Chromium profile. On later runs, the
             persistent profile reuses the Slack session until Slack expires it.
             Navigate manually to the desired UI state and type:
-              capture <label>
+              capture <label>  - save the current state
+              begin <label>    - save before-state, then perform one UI action
+              finish           - save after-state and close the action record
               url
               quit
 
