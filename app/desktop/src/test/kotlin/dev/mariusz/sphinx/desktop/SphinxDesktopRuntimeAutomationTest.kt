@@ -178,7 +178,7 @@ class SphinxDesktopRuntimeAutomationTest {
 
             assertTrue(config.automationOrchestrator != null)
             assertTrue(requireNotNull(config.automationOrchestrator).isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
-            assertTrue(config.automationOrchestrator!!.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY))
+            assertTrue(requireNotNull(config.automationOrchestrator).isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY))
         } finally {
             appDirectory.toFile().deleteRecursively()
         }
@@ -231,7 +231,7 @@ class SphinxDesktopRuntimeAutomationTest {
 
             // Should have null orchestrator due to fail-closed
             assertTrue(config.automationOrchestrator == null ||
-                !config.automationOrchestrator!!.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
+                !requireNotNull(config.automationOrchestrator).isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
         } finally {
             appDirectory.toFile().deleteRecursively()
         }
