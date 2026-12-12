@@ -1120,24 +1120,24 @@ class PlaywrightSlackDomFixtureTest {
         val validThreadRepliesSnapshot = scanSnapshots(original)
         val rootMessage = validThreadRepliesSnapshot.find { it.messageTs == "1794852000.000100" }
         assertNotNull(rootMessage)
-        assertEquals(2, rootMessage?.threadMessages?.size)
-        assertTrue(rootMessage?.threadMessages?.any { it.messageId == "1794852050.000100" } ?: false)
-        assertTrue(rootMessage?.threadMessages?.any { it.messageId == "1794852100.000100" } ?: false)
+        assertEquals(2, rootMessage.threadMessages.size)
+        assertTrue(rootMessage.threadMessages.any { it.messageId == "1794852050.000100" })
+        assertTrue(rootMessage.threadMessages.any { it.messageId == "1794852100.000100" })
 
         val textLikeThreadRepliesSnapshot = scanSnapshots(textLikeThreadReplyFixture)
         val textLikeRootMessage = textLikeThreadRepliesSnapshot.find { it.messageTs == "1794852000.000100" }
         assertNotNull(textLikeRootMessage)
         // Invalid thread reply should be filtered out, only valid one remains
-        assertEquals(1, textLikeRootMessage?.threadMessages?.size)
-        assertTrue(textLikeRootMessage?.threadMessages?.any { it.messageId == "1794852100.000100" } ?: false)
-        assertFalse(textLikeRootMessage?.threadMessages?.any { it.messageId == textLikeThreadReplyId } ?: true)
+        assertEquals(1, textLikeRootMessage.threadMessages.size)
+        assertTrue(textLikeRootMessage.threadMessages.any { it.messageId == "1794852100.000100" })
+        assertFalse(textLikeRootMessage.threadMessages.any { it.messageId == textLikeThreadReplyId })
 
         val overlongThreadRepliesSnapshot = scanSnapshots(overlongThreadReplyFixture)
         val overlongRootMessage = overlongThreadRepliesSnapshot.find { it.messageTs == "1794852000.000100" }
         assertNotNull(overlongRootMessage)
-        assertEquals(1, overlongRootMessage?.threadMessages?.size)
-        assertTrue(overlongRootMessage?.threadMessages?.any { it.messageId == "1794852100.000100" } ?: false)
-        assertFalse(overlongRootMessage?.threadMessages?.any { it.messageId == overlongThreadReplyId } ?: true)
+        assertEquals(1, overlongRootMessage.threadMessages.size)
+        assertTrue(overlongRootMessage.threadMessages.any { it.messageId == "1794852100.000100" })
+        assertFalse(overlongRootMessage.threadMessages.any { it.messageId == overlongThreadReplyId })
     }
 
     @Test
