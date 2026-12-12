@@ -33,6 +33,12 @@ class WorkspaceUrlPolicyTest {
     }
 
     @Test
+    fun `rejects path traversal even when the path begins with the allowed workspace prefix`() {
+        assertFalse(policy.isAllowedWorkspaceUrl("https://app.slack.com/client/T1234567/../admin"))
+        assertFalse(policy.isAllowedWorkspaceUrl("https://app.slack.com/client/T1234567/%2e%2e/admin"))
+    }
+
+    @Test
     fun `rejects hosts outside the allowlist`() {
         assertFalse(policy.isAllowedWorkspaceUrl("https://evil-slack.com/client/T1234567"))
         assertFalse(policy.isAllowedWorkspaceUrl("https://accounts.google.com/client/T1234567"))
