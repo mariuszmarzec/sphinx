@@ -1,0 +1,73 @@
+package dev.mariusz.sphinx.recorder
+
+import java.net.URI
+
+/**
+ * Restricts which HTTPS workspace pages may be captured.
+ *
+ * Host rules support exact hosts ("app.example.com") and explicit domain
+ * suffixes ("*.example.com"). Path prefixes are checked on segment boundaries,
+ * so "/workspace/123" does not match "/workspace/1234".
+ */
+data class WorkspaceUrlPolicy(
+    val allowedHosts: Set<String>,
+    val allowedPathPrefixes: Set<String> = setOf("/"),
+) {
+    init {
+        require(allowedHosts.isNotEmpty()) { "At least one allowed host is required." }
+        require(allowedPathPrefixes.isNotEmpty()) { "At least one allowed path prefix is required." }
+        require(allowedHosts.all { it.isNotBlank() && !it.contains("/") }) {
+            "Allowed hosts must be host names or explicit *.domain suffix rules."
+        }
+        require(allowedPathPrefixes.all { it.startsWith("/") }) {
+            "Allowed path prefixes must start with '/'."
+        }
+    }
+
+    fun isAllowedWorkspaceUrl(rawUrl: String): Boolean {
+        val uri = parseHttpsUrl(rawUrl) ?: return false
+        if (!isAllowedHost(uri.host.orEmpty())) return false
+        return pathMatches(uri.path.orEmpty())
+    }
+
+    /**
+     * Returns a URL safe for a manifest: credentials, query parameters and
+     * fragments are never retained. Host allowlisting is still enforced.
+     */
+    fun safeUrl(rawUrl: String): String? {
+        val uri = parseHttpsUrl(rawUrl) ?: return null
+        if (!isAllowedHost(uri.host.orEmpty())) return null
+        return "https://" + uri.host.lowercase() + (uri.rawPath?.takeIf(String::isNotEmpty) ?: "/")
+    }
+
+    private fun pathMatches(path: String): Boolean =
+        allowedPathPrefixes.any { prefix ->
+            val normalized = prefix.trimEnd('/').ifEmpty { "/" }
+            normalized == "/" ||
+                path == normalized ||
+                path.startsWith(normalized + "/")
+        }
+
+    private fun isAllowedHost(host: String): Boolean {
+        val normalized = host.lowercase()
+        return allowedHosts.any { rule ->
+            val value = rule.lowercase()
+            when {
+                value.startsWith("*.") -> {
+                    val suffix = value.removePrefix("*.")
+                    normalized == suffix || normalized.endsWith(".$suffix")
+                }
+                else -> normalized == value
+            }
+        }
+    }
+
+    private fun parseHttpsUrl(rawUrl: String): URI? = runCatching {
+        URI(rawUrl).takeIf { uri ->
+            uri.scheme.equals("https", ignoreCase = true) &&
+                uri.host != null &&
+                uri.userInfo == null &&
+                (uri.port == -1 || uri.port == 443)
+        }
+    }.getOrNull()
+}
