@@ -176,9 +176,9 @@ class SphinxDesktopRuntimeAutomationTest {
                 automaticReplies = true,
             )
 
-            assertTrue(config.automationOrchestrator != null)
-            assertTrue(requireNotNull(config.automationOrchestrator).isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
-            assertTrue(requireNotNull(config.automationOrchestrator).isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY))
+            val orchestrator = requireNotNull(config.automationOrchestrator)
+            assertTrue(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
+            assertTrue(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY))
         } finally {
             appDirectory.toFile().deleteRecursively()
         }
@@ -195,8 +195,9 @@ class SphinxDesktopRuntimeAutomationTest {
                 automaticReplies = false,
             )
 
-            assertTrue(config.automationOrchestrator?.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE) == true)
-            assertFalse(config.automationOrchestrator?.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY) == true)
+            val orchestrator = requireNotNull(config.automationOrchestrator)
+            assertTrue(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
+            assertFalse(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY))
         } finally {
             appDirectory.toFile().deleteRecursively()
         }
@@ -230,8 +231,9 @@ class SphinxDesktopRuntimeAutomationTest {
             )
 
             // Should have null orchestrator due to fail-closed
-            assertTrue(config.automationOrchestrator == null ||
-                !requireNotNull(config.automationOrchestrator).isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
+            val orchestrator = config.automationOrchestrator
+            assertTrue(orchestrator == null ||
+                !orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
         } finally {
             appDirectory.toFile().deleteRecursively()
         }
