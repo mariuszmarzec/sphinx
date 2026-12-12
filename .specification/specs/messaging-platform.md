@@ -232,6 +232,83 @@ outbound:
 
 **Verification:** deterministic mock tests remain distinct from live Slack E2E; live tests run in isolated runner/repo, never on the operator's machine where Manul is installed.
 
+## REQ-SLACK-003 — Slack emoji reaction ADD/REMOVE on exact messages
+
+**Requirement:** Support adding and removing the configured operator's emoji reaction on a precisely identified Slack message through the existing Playwright UI session. The target is identified by workspace ID, conversation ID and message timestamp/permalink. The operation MUST fail closed for missing, foreign-workspace, unread/UNKNOWN read state, or ambiguous identity. Both ADD and REMOVE are idempotent: ADD on an already-present operator reaction and REMOVE on an already-absent reaction return success without clicking and report the observed state. The implementation MUST NOT navigate to a different conversation, retry after an ambiguous click outcome, or bypass the shared outbound authorization policy. Reaction operations are outbound side effects and are NOT invoked automatically by the watcher or intake.
+
+**Rationale**
+
+The operator must be able to express lightweight acknowledgment (👍, ✅, etc.) on specific messages without sending a message. The exact-message identity, fail-closed safety, and shared authorization boundary ensure the same security posture as manual sends. Idempotency avoids accidental toggling. Playwright-only preserves the architecture.
+
+**Acceptance criteria**
+
+- Operation targets exactly one message by provider-neutral `MessageReference` (workspace + conversation + message ID). Foreign workspace, conversation mismatch, or missing message fails with `SLACK_REACTION_TARGET_NOT_CONFIRMED` or equivalent.
+- Read-state gate: if the target conversation is not positively READ in the already-open UI, the operation fails closed. Never open an unread or UNKNOWN conversation to perform a reaction.
+- No navigation: the operation runs in the currently visible conversation only. It never clicks a sidebar item, switches channels, or opens a thread detail pane.
+- Idempotent ADD: when the operator already has the named reaction on the target message, the operation returns success with `changed=false` and no click.
+- Idempotent REMOVE: when the operator does not have the named reaction on the target message, the operation returns success with `changed=false` and no click.
+- Single logical reaction operation: at most one provider-side state transition is allowed. UI click cardinality is explicit: REMOVE performs one reaction-button click; ADD performs two UI clicks (open the add-reaction picker, then select the named emoji). For ADD, the exact message identity, current READ state, and picker target are revalidated before the picker-selection click; if the target or picker context changes, stop without selecting. No other UI click or navigation is permitted.
+- No retry on ambiguity: if the post-click state cannot be confirmed (picker ambiguity, disabled control, network hiccup), the operation fails with `SLACK_REACTION_OUTCOME_UNKNOWN` or similar and does NOT retry.
+- Selector completeness: the complete evidence-backed reaction selector set (button, add-button, picker, operator-reacted indicator) must be configured; partial configuration fails closed with `UnsupportedCapability`.
+- Result structure: the result MUST include the exact target `MessageReference`, emoji name, action (ADD/REMOVE), post-action state, and a `changed` boolean distinguishing actual mutation from idempotent no-op.
+- Provider-neutral domain: the command/result types (`EmojiReactionCommand`, `EmojiReactionResult`) reside in the provider-neutral domain. Slack maps them through the existing `SlackUiEmojiReaction` port.
+
+**Verification**
+
+- Connector contract tests for exact workspace/conversation/message identity, ADD/REMOVE semantics, idempotent no-op, foreign workspace rejection, wrong conversation, read-state gate (READ vs UNKNOWN/UNREAD), ambiguous picker/add-button, disabled control, failed click, and ambiguous outcome.
+- Offline Playwright fixture tests for all above scenarios using deterministic HTML fixtures.
+- Selector validation: incomplete selector configuration fails with typed error; complete valid selector set enables capability.
+
+## REQ-MCP-006 — MCP tool for emoji reactions with explicit authorization and audit
+
+**Requirement:** Expose a dedicated MCP tool `sphinx_modify_emoji_reaction` for ADD/REMOVE emoji reactions. The tool is an outbound side effect: it requires explicit operator authorization via the Sphinx desktop UI (single-use confirmation bound to exact target, emoji, action), enforces the shared regex outbound allowlist, creates durable audit records for allowed/denied attempts, and is NOT available as a read-only tool. The tool is never invoked automatically by the watcher or intake.
+
+**Rationale**
+
+Reactions are outbound mutations with the same authorization/audit requirements as manual sends. The prepare/confirm pattern is adapted: there is no message body, so the tool directly creates a short-lived proposal that the desktop Confirm action consumes. A dedicated tool keeps the surface explicit and auditable.
+
+**Acceptance criteria**
+
+- Tool name: `sphinx_modify_emoji_reaction`.
+- Input schema: `workspaceId` (configured workspace), `message` (provider-neutral `MessageReference` with `conversation` and `id`), `emoji` (non-blank name), `action` (enum ADD/REMOVE), `requestId` (caller-generated idempotency key).
+- Tool annotations: `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=true` (the operation is idempotent at the provider level), `openWorldHint=true`.
+- Preparation creates a pending proposal (`PENDING_REVIEW`) showing the exact canonical destination, emoji, and action in the Sphinx desktop review panel. The proposal expires after 5 minutes and is single-use. No provider side effect occurs during preparation. Proposal states are terminal after `CONSUMED`, `DENIED`, or `EXPIRED`; no terminal proposal can be confirmed or reopened.
+- Only the desktop Confirm action can authorize the reaction. An LLM/tool call alone cannot manufacture approval. Confirmation is bound to the exact target, emoji, and action. Confirmation uses an atomic compare-and-set transition from `PENDING_REVIEW` to a terminal state; when two Confirm actions race, exactly one may win and invoke the connector. All later confirmations return the stored terminal outcome and MUST NOT click again. Expired and policy-denied proposals become terminal (`EXPIRED` / `DENIED`).
+- The shared outbound allowlist is evaluated before preparation reaches the connector and re-evaluated at confirmation immediately before the proposal is atomically consumed and the connector is invoked. The capability gate and exact target/read-state checks are also repeated at confirmation. If the policy no longer permits the operation, consume the proposal as `DENIED` and do not call the connector. Canonical destination form: `slack://<workspace-id>/<kind>/<conversation-id>` where kind is `user` for DM/GDM, `channel` for channel.
+- Every allowed attempt creates an audit record with timestamp, provider/workspace/conversation, operation type (`EMOJI_REACTION_ADD` / `EMOJI_REACTION_REMOVE`), policy version, correlation ID (`requestId`), and outcome. Denied attempts create an audit record and an operator-visible notification with `OUTBOUND_DENIED` error.
+- Read-only MCP tools (recent messages, history, threads, permalink, threads view, resolve destination, unread conversations) remain read-only and are never used to invoke reaction operations.
+- The watcher/intake path never invokes this tool; it is only available via explicit MCP call.
+- `requestId` is an idempotency key unique within `workspaceId` and is durably recorded with the canonical payload `(workspaceId, conversationId, messageId, emoji, action)`. Repeating the same key with the same payload while pending returns the existing proposal; after a terminal outcome it returns the stored terminal result. It never creates a second proposal or provider click. Reusing the key with a different payload fails with `REQUEST_ID_CONFLICT`. Concurrent identical preparations resolve atomically to the same stored proposal. Keep the key/payload/outcome record for at least 90 days (or the longer audit-retention period); proposal expiry after 5 minutes does not free the key or permit a second operation. Missing/invalid `requestId` or `emoji` fails fast with structured error.
+- The tool returns the `EmojiReactionResult` on success (including `changed` boolean), or a structured `ConnectorError` (`OUTBOUND_DENIED`, `UNSUPPORTED_CAPABILITY`, `SLACK_REACTION_TARGET_NOT_CONFIRMED`, `SLACK_REACTION_OUTCOME_UNKNOWN`, etc.).
+
+**Verification**
+
+- MCP contract tests for tool schema, annotations, same-key/same-payload replay, same-key/different-payload conflict, concurrent duplicate preparation, terminal-result replay, retention/expiry behavior, concurrent Confirm compare-and-set (one connector invocation maximum), and error categories.
+- Authorization gate tests: missing/empty allowlist denies, matching rule allows, non-matching denies, policy reload during proposal is rechecked atomically at confirmation before connector invocation, capability/read-state/target revalidation at confirmation, concurrent Confirm produces at most one connector invocation, audit recorder/notifier required (no NoOp), denial notification visible in Inbox.
+- Audit record structure tests: ALLOWED/DENIED outcomes, correct operation type, correlation ID, redacted body (emoji reactions have no message body; use `bodyLength=0`, constant `REDACTED_BODY_DIGEST`).
+- Connector capability gate: `MODIFY_EMOJI_REACTIONS` must be declared and checked before execution.
+
+## REQ-SLACK-004 — Fixture and live-test boundaries for emoji reactions
+
+**Requirement:** Verification of emoji reaction behavior MUST use deterministic offline Playwright fixture tests for all functional scenarios. Live Slack mutation testing is permitted ONLY on an explicitly designated harmless test message identified in advance by the operator; no arbitrary operator or coworker message may be mutated. If no designated test message exists, live mutation testing is BLOCKED and must be reported as such.
+
+**Rationale**
+
+The existing verification boundary (REQ-TEST-001) requires isolated tests and prohibits live E2E on the operator's machine. Emoji reactions are outbound mutations; a dedicated live-test boundary ensures safety and auditability.
+
+**Acceptance criteria**
+
+- Offline fixture tests cover: successful ADD, successful REMOVE, ADD on already-present (idempotent, `changed=false`), REMOVE on already-absent (idempotent, `changed=false`), exact identity (workspace/conversation/message), wrong workspace rejection, wrong conversation rejection, read-state gate (UNKNOWN/UNREAD fails), picker/selector ambiguity, disabled add-button/control, failed click, ambiguous click outcome (no retry).
+- Fixture HTML snapshots capture the reaction button, add-button with observed labels ("Add reaction", "Add a reaction"), picker with emoji buttons, and operator-reacted indicator. Mock configuration uses the exact selectors from `SlackDomSelectors`.
+- Live mutation test (if authorized): before execution, the operator explicitly designates and authorizes one specific test message (workspace ID, conversation ID, message ID/timestamp, and expected `READ` state) and a harmless emoji (e.g., `:test_tube:`). The runner verifies that exact target is already visible in the dedicated test profile; it MUST NOT navigate to reveal it. The test adds the reaction, verifies `changed=true` and post-state, removes only that same reaction, verifies `changed=true` and removal. No message send/edit/delete/reply is performed. The personal browser profile is NOT used; a dedicated test profile is required.
+- Live mutation test result is recorded as evidence; if no test message is designated, the implementation PR documents live mutation testing as BLOCKED.
+- All fixture tests pass in CI; the implementation PR links the CI run and maps tests to acceptance criteria.
+
+**Verification**
+
+- `:connectors:slack:test` suite includes the new emoji reaction fixture tests.
+- Implementation PR maps each acceptance criterion to specific test names and CI evidence.
+
 ## REQ-OPS-001 — Health and recoverable inbox
 
 **Requirement:** Expose provider health and preserve captured events when connector, MCP client, Manul or Todo Local is unavailable.
@@ -265,10 +342,12 @@ outbound:
 | REQ-MCP-001 | #14 |
 | REQ-MCP-002, REQ-MCP-003, REQ-MCP-004 | #8 |
 | REQ-MCP-005 | #10 |
+| REQ-MCP-006 | #193 |
 | REQ-SEC-001, REQ-SEC-002, REQ-SEC-003 | #9 |
 | REQ-AUTO-001, REQ-AUTO-002 | #18 |
 | REQ-POLL-001 | #11 |
 | REQ-SLACK-001, REQ-SLACK-002 | #12 |
+| REQ-SLACK-003, REQ-SLACK-004 | #193 |
 | REQ-TEST-001 | #13 |
 | REQ-OPS-001 / runbook | #15 |
 
