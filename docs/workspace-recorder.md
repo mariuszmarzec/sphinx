@@ -1,0 +1,101 @@
+# Browser workspace recorder
+
+Sphinx includes a provider-neutral Playwright recorder in
+`:infrastructure:browser-recorder`. The first adapter targets Slack Lab.
+
+## Requirements
+
+- JDK 21 and the repository's Gradle wrapper.
+- Playwright Chromium installed with
+  `gradle :connectors:slack:installSlackBrowser`.
+- A workspace account and permission to view the areas being captured.
+
+## Start the Slack recorder
+
+From the repository root:
+
+```bash
+gradle :connectors:slack:captureSlackWorkspace
+```
+
+Optional Gradle properties:
+
+```bash
+gradle :connectors:slack:captureSlackWorkspace \
+  -PslackRecorderWorkspaceUrl=https://app.slack.com/client/T0CJ373PAR1 \
+  -PslackRecorderWorkspaceId=T0CJ373PAR1 \
+  -PslackRecorderProfile="$HOME/.local/share/sphinx/slack-workspace-recorder-profile" \
+  -PslackRecorderOutput="$HOME/.local/share/sphinx/slack-workspace-recorder"
+```
+
+The first run opens a dedicated visible Chromium profile. Sign in to Slack in
+that browser window and complete SSO/MFA there. Do not enter credentials or
+one-time codes in the terminal. Once the target workspace is visible, type
+`READY`. The profile is persistent: later runs reuse the same browser session
+until Slack requires authentication again.
+
+The default profile and output directories are under
+`~/.local/share/sphinx` on Linux/WSL or `%LOCALAPPDATA%\Sphinx` on Windows.
+They are deliberately separate from the user's normal Chrome profile and from
+the repository.
+
+## Capture UI states
+
+The recorder captures the current rendered page only when it is on the
+configured HTTPS Slack workspace route. Navigate manually through the UI,
+then use the terminal prompt:
+
+- `capture workspace-sidebar-expanded`
+- `capture channel-details-open`
+- `capture message-hover-actions`
+- `capture emoji-picker-open`
+- `capture emoji-picker-search-results`
+- `capture thread-pane-open`
+- `capture user-profile-popover`
+- `capture user-profile-full`
+- `capture search-modal-open`
+- `capture search-filter-results`
+- `capture composer-formatting-toolbar`
+- `capture attachment-preview`
+
+These labels are examples, not claims that those states were captured. The
+operator must navigate to each state. Capture is intentionally explicit and
+scenario-driven; it does not crawl arbitrary links or click unknown controls.
+
+Each state writes a rendered DOM HTML file and full-page screenshot. A manifest
+indexes state labels, sanitized URLs and timestamps. Playwright also writes a
+`trace.zip` on clean shutdown. Request/response metadata is limited to
+allowlisted Slack hosts; query parameters, headers, cookies and response bodies
+are not recorded.
+
+## Safety and handling
+
+- Capture is observational. Do not send/edit/delete messages, add/remove
+  reactions, change read state, join channels, invite users or submit forms.
+- The recorder does not export cookies or browser storage. The dedicated
+  Chromium profile itself contains authentication material and must remain
+  private.
+- Raw HTML and screenshots may contain message bodies, names, email addresses
+  and other workspace content. Keep raw captures local; do not commit or share
+  them. Build sanitized fixtures separately after review.
+- Do not use the personal Chrome profile or capture workspaces outside the
+  configured host/path scope.
+- If Slack signs out, complete sign-in manually in the recorder's browser and
+  continue. Never bypass SSO, MFA or workspace access controls.
+
+## Generic recorder API
+
+Provider adapters create a `BrowserWorkspaceRecorderConfig` with an explicit
+`WorkspaceUrlPolicy`, then call `BrowserWorkspaceRecorder.open`. The core
+provides:
+
+- a dedicated persistent Chromium context;
+- explicit, scope-checked navigation;
+- `captureCurrentState(label)` for DOM and screenshot evidence;
+- `recordAction(label) { ... }` for provider-reviewed interactions with
+  before/after snapshots;
+- a manifest, redacted URL metadata, console/page-error categories, safe
+  request/response metadata and a Playwright trace.
+
+Provider-specific route discovery, UI selectors, read-only action definitions,
+and completeness reporting belong in adapters, not in the generic recorder.
