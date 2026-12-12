@@ -107,6 +107,66 @@ class DesktopRunStateStoreTest {
     }
 
     @Test
+    fun `reused pid is not mistaken for the previous live process`() {
+        val stateFile = Files.createTempDirectory("sphinx-run-state-pid-reuse")
+            .resolve("desktop-run-state.properties")
+        val store = DesktopRunStateStore(stateFile)
+        val previousStart = Instant.parse("2026-12-11T18:00:00Z")
+        val reusedPidStart = Instant.parse("2026-12-12T08:30:00Z")
+        store.beginRun(
+            runId = UUID.randomUUID(),
+            processId = 45001L,
+            appVersion = "dev",
+            buildCommit = "unknown",
+            at = previousStart,
+            processIsAlive = { false },
+            processStartInstant = { previousStart },
+        )
+
+        val next = DesktopRunStateStore(stateFile).beginRun(
+            runId = UUID.randomUUID(),
+            processId = 45002L,
+            appVersion = "dev",
+            buildCommit = "unknown",
+            at = reusedPidStart,
+            processIsAlive = { true },
+            processStartInstant = { reusedPidStart },
+        )
+
+        assertEquals(PreviousDesktopRunKind.UNCLEAN, next.kind)
+        assertEquals(previousStart, next.state?.processStartInstant)
+    }
+
+    @Test
+    fun `same pid and start instant is still recognised as the running process`() {
+        val stateFile = Files.createTempDirectory("sphinx-run-state-same-process")
+            .resolve("desktop-run-state.properties")
+        val store = DesktopRunStateStore(stateFile)
+        val processStart = Instant.parse("2026-12-12T08:30:00Z")
+        store.beginRun(
+            runId = UUID.randomUUID(),
+            processId = 46001L,
+            appVersion = "dev",
+            buildCommit = "unknown",
+            at = processStart,
+            processIsAlive = { false },
+            processStartInstant = { processStart },
+        )
+
+        val next = DesktopRunStateStore(stateFile).beginRun(
+            runId = UUID.randomUUID(),
+            processId = 46002L,
+            appVersion = "dev",
+            buildCommit = "unknown",
+            at = processStart.plusSeconds(60),
+            processIsAlive = { true },
+            processStartInstant = { processStart },
+        )
+
+        assertEquals(PreviousDesktopRunKind.STILL_RUNNING, next.kind)
+    }
+
+    @Test
     fun `event names are restricted to safe stable diagnostic codes`() {
         val stateFile = Files.createTempDirectory("sphinx-run-state-event")
             .resolve("desktop-run-state.properties")
