@@ -3,7 +3,6 @@ package dev.mariusz.sphinx.connectors.slack
 import dev.mariusz.sphinx.recorder.BrowserWorkspaceRecorder
 import dev.mariusz.sphinx.recorder.BrowserWorkspaceRecorderConfig
 import dev.mariusz.sphinx.recorder.WorkspaceUrlPolicy
-import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -26,9 +25,6 @@ object SlackWorkspaceRecorder {
 
         val profileDirectory = options.profileDirectory
         val outputDirectory = options.outputDirectory
-        Files.createDirectories(profileDirectory)
-        Files.createDirectories(outputDirectory)
-
         val configuredWorkspaceHost = requireNotNull(java.net.URI(options.workspaceUrl).host)
         val policy = WorkspaceUrlPolicy(
             allowedHosts = setOf("app.slack.com", configuredWorkspaceHost),
