@@ -7,6 +7,7 @@ dependencies {
     implementation(project(":core:application"))
     implementation(project(":core:security"))
     implementation(project(":core:automation"))
+    implementation(project(":infrastructure:browser-recorder"))
     implementation(libs.coroutines.core)
     implementation(libs.playwright)
     implementation(libs.serialization.json)
@@ -26,6 +27,30 @@ tasks.test {
     useJUnitPlatform()
 }
 
+tasks.register<JavaExec>("captureSlackWorkspace") {
+    group = "playwright"
+    description = "Open a dedicated persistent Slack browser profile and capture named workspace UI states."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("dev.mariusz.sphinx.connectors.slack.SlackWorkspaceRecorder")
+    standardInput = System.`in`
+
+    doFirst {
+        val cliArgs = mutableListOf<String>()
+        project.providers.gradleProperty("slackRecorderWorkspaceUrl").orNull?.let {
+            cliArgs += listOf("--workspace-url", it)
+        }
+        project.providers.gradleProperty("slackRecorderWorkspaceId").orNull?.let {
+            cliArgs += listOf("--workspace-id", it)
+        }
+        project.providers.gradleProperty("slackRecorderProfile").orNull?.let {
+            cliArgs += listOf("--profile-dir", it)
+        }
+        project.providers.gradleProperty("slackRecorderOutput").orNull?.let {
+            cliArgs += listOf("--output-dir", it)
+        }
+        setArgs(cliArgs)
+    }
+}
 
 tasks.register<JavaExec>("captureSlackUiInventory") {
     group = "playwright"
