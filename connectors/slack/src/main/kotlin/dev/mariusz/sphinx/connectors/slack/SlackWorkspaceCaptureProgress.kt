@@ -2,6 +2,7 @@ package dev.mariusz.sphinx.connectors.slack
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
@@ -81,6 +82,7 @@ class SlackWorkspaceCaptureProgress(outputDirectory: Path) {
     fun skip(id: String, reason: String) {
         requireKnown(id)
         require(reason.isNotBlank()) { "A skip reason is required." }
+        require(records[id]?.status != Status.CAPTURED.name) { "Captured scenario '$id' cannot be marked skipped." }
         require(records[id]?.status != Status.IN_PROGRESS.name) {
             "Finish or interrupt the active scenario before skipping another one."
         }
