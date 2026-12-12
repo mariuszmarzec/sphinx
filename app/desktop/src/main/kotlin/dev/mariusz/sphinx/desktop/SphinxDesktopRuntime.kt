@@ -79,7 +79,10 @@ class SphinxDesktopRuntime private constructor(
 
     @Synchronized
     fun start() {
-        // Compose may dispatch its initial DisposableEffect after the JVM shutdown hook\n        // has already closed the runtime. Treat that late start as a no-op; it must not\n        // turn an orderly shutdown into an uncaught IllegalStateException.\n        if (closed.get()) return
+        // Compose may dispatch its initial DisposableEffect after the JVM shutdown hook
+        // has already closed the runtime. Treat that late start as a no-op; it must not
+        // turn an orderly shutdown into an uncaught IllegalStateException.
+        if (closed.get()) return
         mcpHost?.let { host ->
             if (mcpStartJob?.isActive != true && host.diagnostics().state != dev.mariusz.sphinx.mcp.McpHostState.RUNNING) {
                 mcpStartJob = scope.launch {
