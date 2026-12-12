@@ -19,13 +19,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
+import java.sql.DriverManager
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class SqliteSharedDatabaseConcurrencyTest {
+    @Test
+    fun `failed schema initialization closes its jdbc connection`() {
+        val database = Files.createTempDirectory("sphinx-sqlite-init-failure").resolve("inbox.db")
+        val connection = DriverManager.getConnection("jdbc:sqlite:$database")
+        val initializationFailure = IllegalStateException("simulated schema migration failure")
+
+        val thrown = assertFailsWith<IllegalStateException> {
+            initializeSqliteConnection(connection) {
+                throw initializationFailure
+            }
+        }
+
+        assertSame(initializationFailure, thrown)
+        assertTrue(connection.isClosed, "A failed SQLite initializer must not leak its JDBC handle")
+    }
+
     @Test
     fun `inbox audit and guardrail stores initialize and write concurrently to one database`() = runBlocking {
         val database = Files.createTempDirectory("sphinx-shared-sqlite-startup").resolve("inbox.db")
