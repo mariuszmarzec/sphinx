@@ -54,9 +54,13 @@ object SlackWorkspaceRecorder {
                 return
             }
             checkAuthenticatedWorkspace(session.page, policy)
+            val progress = SlackWorkspaceCaptureProgress(outputDirectory)
+            progress.start("workspace-shell")
             session.captureCurrentState("workspace-shell")
+            progress.complete("workspace-shell")
             println("Captured workspace shell. Navigate in Slack to a state you want to preserve.")
-            println("Commands: scenarios | capture <label> | begin <label> | finish | url | quit")
+            var activeScenario: String? = null
+            println("Commands: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <label> | finish | url | quit")
             println("Capture does not send messages, add reactions, change read state, or join channels.")
 
             while (true) {
@@ -70,6 +74,40 @@ object SlackWorkspaceRecorder {
                     }
                     command.equals("scenarios", ignoreCase = true) -> {
                         println(SlackWorkspaceScenarioCatalog.render())
+                    }
+                    command.equals("scenario report", ignoreCase = true) -> {
+                        println(progress.renderReport())
+                    }
+                    command.startsWith("scenario start ", ignoreCase = true) -> {
+                        check(activeScenario == null) { "Finish the active scenario first: " + activeScenario }
+                        val id = command.substringAfter("scenario start ").trim()
+                        require(SlackWorkspaceScenarioCatalog.find(id) != null) {
+                            "Unknown scenario '$id'. Type scenarios to list valid IDs."
+                        }
+                        checkAuthenticatedWorkspace(session.page, policy)
+                        session.beginManualAction(id)
+                        progress.start(id)
+                        activeScenario = id
+                        println("Started scenario '$id'. Perform exactly one safe UI interaction, then type scenario finish.")
+                    }
+                    command.equals("scenario finish", ignoreCase = true) -> {
+                        val id = checkNotNull(activeScenario) { "No scenario is active. Use scenario start <id>." }
+                        checkAuthenticatedWorkspace(session.page, policy)
+                        session.finishManualAction()
+                        progress.complete(id)
+                        activeScenario = null
+                        println("Scenario '$id' captured. Type scenario report to inspect remaining gaps.")
+                    }
+                    command.startsWith("scenario skip ", ignoreCase = true) -> {
+                        check(activeScenario == null) { "Finish the active scenario before skipping another one." }
+                        val payload = command.substringAfter("scenario skip ").trim()
+                        val id = payload.substringBefore(' ').trim()
+                        val reason = payload.substringAfter(' ', "").trim()
+                        require(id.isNotBlank() && reason.isNotBlank()) {
+                            "Use: scenario skip <id> <reason>"
+                        }
+                        progress.skip(id, reason)
+                        println("Scenario '$id' marked skipped: $reason")
                     }
                     command.startsWith("capture ", ignoreCase = true) -> {
                         checkAuthenticatedWorkspace(session.page, policy)
@@ -92,7 +130,7 @@ object SlackWorkspaceRecorder {
                         println("Finished " + action.label + "; after state recorded.")
                     }
                     command.isBlank() -> Unit
-                    else -> println("Unknown command. Use: scenarios | capture <label> | begin <label> | finish | url | quit")
+                    else -> println("Unknown command. Use: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <label> | finish | url | quit")
                 }
             }
         }
@@ -194,6 +232,10 @@ object SlackWorkspaceRecorder {
             Navigate manually to the desired UI state and type:
               capture <label>  - save the current state
               scenarios        - list the Slack-first read-only capture checklist
+              scenario start <id> - start a tracked, resumable scenario capture
+              scenario finish  - complete the active scenario after its after-state is saved
+              scenario skip <id> <reason> - record a skipped scenario and why
+              scenario report  - print captured coverage and remaining gaps
               begin <label>    - save before-state, then perform one UI action
               finish           - save after-state and close the action record
               url
