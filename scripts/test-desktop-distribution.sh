@@ -135,18 +135,78 @@ grep -q 'FAILED' "$SMOKE_ROOT/mcp-health.txt" || { echo "Slack provider was not 
 
 ! grep -q "$MCP_TOKEN" "$SMOKE_ROOT/desktop.log" "$LIFECYCLE_LOG" "$SMOKE_ROOT/mcp-health.txt" || { echo "MCP token leaked into smoke diagnostics" >&2; exit 1; }
 
+# Verify the scheduled heartbeat advances while the first packaged process is alive.
+for _ in $(seq 1 220); do
+  CURRENT_HEARTBEAT="$(awk -F= '$1 == "heartbeatAt" {print $2; exit}' "$RUN_STATE_FILE")"
+  [[ -n "$CURRENT_HEARTBEAT" ]] || { echo "Run-state heartbeat disappeared" >&2; exit 1; }
+  [[ "$CURRENT_HEARTBEAT" != "$INITIAL_HEARTBEAT" ]] && break
+  kill -0 "$APP_PID" 2>/dev/null || { echo "Packaged process exited before heartbeat advanced" >&2; cat "$SMOKE_ROOT/desktop.log" >&2; exit 1; }
+  sleep 0.2
+done
+[[ "$CURRENT_HEARTBEAT" != "$INITIAL_HEARTBEAT" ]] || { echo "Scheduled run-state heartbeat did not advance while process was alive" >&2; exit 1; }
+
 kill -TERM "$APP_PID"
 set +e
 wait "$APP_PID"
 EXIT_CODE=$?
 set -e
+FIRST_PID="$(cat "$SMOKE_ROOT/launcher.pid")"
 APP_PID=""
 [[ "$EXIT_CODE" -eq 143 || "$EXIT_CODE" -eq 0 ]] || { echo "Unexpected launcher exit code: $EXIT_CODE" >&2; cat "$SMOKE_ROOT/desktop.log" >&2; cat "$LIFECYCLE_LOG" >&2; exit 1; }
 grep -q 'event=SHUTDOWN_START' "$LIFECYCLE_LOG"
 grep -q 'event=SHUTDOWN_COMPLETE' "$LIFECYCLE_LOG"
 ! grep -q 'event=UNCAUGHT_EXCEPTION' "$LIFECYCLE_LOG"
+grep -q '^status=CLEAN_SHUTDOWN$' "$RUN_STATE_FILE" || { echo "First process did not persist CLEAN_SHUTDOWN" >&2; cat "$RUN_STATE_FILE" >&2; exit 1; }
+grep -q '^lastEvent=SHUTDOWN_COMPLETE$' "$RUN_STATE_FILE" || { echo "First process clean marker is missing the shutdown-complete event" >&2; cat "$RUN_STATE_FILE" >&2; exit 1; }
+FIRST_CLEAN_HEARTBEAT="$(awk -F= '$1 == "heartbeatAt" {print $2; exit}' "$RUN_STATE_FILE")"
+[[ -n "$FIRST_CLEAN_HEARTBEAT" ]] || { echo "Clean-shutdown heartbeat was not persisted" >&2; exit 1; }
+
+# Seed only this isolated test log above the production rotation threshold. The next
+# packaged launch must rotate the oversized lifecycle file while recording prior-run state.
+printf 'rotation-smoke-fill\n' > "$LIFECYCLE_LOG"
+dd if=/dev/zero bs=1M count=6 2>/dev/null >> "$LIFECYCLE_LOG"
+SECOND_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+HOME="$SMOKE_ROOT/home" XDG_CONFIG_HOME="$SMOKE_ROOT/home/.config" XDG_DATA_HOME="$SMOKE_ROOT/home/.local/share" SPHINX_BUILD_COMMIT=unknown SPHINX_MCP_AUTH_TOKEN="$SECOND_TOKEN" JAVA_TOOL_OPTIONS="-Duser.home=$SMOKE_ROOT/home -Dskiko.render.api=SOFTWARE" "$LAUNCHER" >"$SMOKE_ROOT/desktop-restart.log" 2>&1 &
+APP_PID=$!
+SECOND_PID="$APP_PID"
+restart_ready=false
+for _ in $(seq 1 300); do
+  if [[ -f "$LIFECYCLE_LOG" ]] && grep -q 'event=PREVIOUS_RUN_CLEAN_SHUTDOWN' "$LIFECYCLE_LOG" && grep -q 'event=RUNTIME_STARTED' "$LIFECYCLE_LOG"; then
+    restart_ready=true
+    break
+  fi
+  if ! kill -0 "$APP_PID" 2>/dev/null; then
+    echo "Packaged launcher exited during restart recovery" >&2
+    cat "$SMOKE_ROOT/desktop-restart.log" >&2
+    cat "$LIFECYCLE_LOG" >&2 || true
+    exit 1
+  fi
+  sleep 0.2
+done
+[[ "$restart_ready" == true ]] || { echo "Second launch did not record previous clean run and runtime readiness" >&2; cat "$SMOKE_ROOT/desktop-restart.log" >&2; cat "$LIFECYCLE_LOG" >&2 || true; exit 1; }
+[[ -f "$LIFECYCLE_LOG.1" ]] || { echo "Oversized lifecycle log was not rotated" >&2; ls -la "$LOG_DIR" >&2; exit 1; }
+grep -a -q 'rotation-smoke-fill' "$LIFECYCLE_LOG.1" || { echo "Rotated lifecycle log did not retain the pre-rotation marker" >&2; exit 1; }
+SECOND_RUN_ID="$(awk -F= '$1 == "runId" {print $2; exit}' "$RUN_STATE_FILE")"
+SECOND_HEARTBEAT="$(awk -F= '$1 == "heartbeatAt" {print $2; exit}' "$RUN_STATE_FILE")"
+[[ -n "$SECOND_RUN_ID" && "$SECOND_RUN_ID" != "$FIRST_RUN_ID" ]] || { echo "Restart did not create a distinct run ID" >&2; cat "$RUN_STATE_FILE" >&2; exit 1; }
+[[ -n "$SECOND_HEARTBEAT" ]] || { echo "Restart did not persist a heartbeat" >&2; cat "$RUN_STATE_FILE" >&2; exit 1; }
+grep -q '^status=RUNNING$' "$RUN_STATE_FILE" || { echo "Restart did not persist RUNNING state" >&2; cat "$RUN_STATE_FILE" >&2; exit 1; }
+! grep -q "$SECOND_TOKEN" "$SMOKE_ROOT/desktop-restart.log" "$LIFECYCLE_LOG" "$LIFECYCLE_LOG.1" || { echo "Restart MCP token leaked into diagnostics" >&2; exit 1; }
+
+kill -TERM "$APP_PID"
+set +e
+wait "$APP_PID"
+SECOND_EXIT_CODE=$?
+set -e
+APP_PID=""
+[[ "$SECOND_EXIT_CODE" -eq 143 || "$SECOND_EXIT_CODE" -eq 0 ]] || { echo "Unexpected restart launcher exit code: $SECOND_EXIT_CODE" >&2; cat "$SMOKE_ROOT/desktop-restart.log" >&2; cat "$LIFECYCLE_LOG" >&2; exit 1; }
+grep -q 'event=SHUTDOWN_START' "$LIFECYCLE_LOG"
+grep -q 'event=SHUTDOWN_COMPLETE' "$LIFECYCLE_LOG"
+grep -q '^status=CLEAN_SHUTDOWN$' "$RUN_STATE_FILE" || { echo "Restart process did not persist CLEAN_SHUTDOWN" >&2; cat "$RUN_STATE_FILE" >&2; exit 1; }
+grep -q '^lastEvent=SHUTDOWN_COMPLETE$' "$RUN_STATE_FILE" || { echo "Restart process clean marker is incomplete" >&2; cat "$RUN_STATE_FILE" >&2; exit 1; }
+
 echo "PACKAGED_DESKTOP_SMOKE=PASS"
-echo "PACKAGED_PID=$(cat "$SMOKE_ROOT/launcher.pid")"
+echo "PACKAGED_PID=$FIRST_PID"
 echo "PACKAGED_EXIT_CODE=$EXIT_CODE"
 echo "RUNTIME_STARTED=PASS"
 echo "SQLITE_INBOX_DB=PASS"
@@ -157,3 +217,12 @@ echo "MCP_AUTHENTICATED_INITIALIZE=PASS"
 echo "MCP_TOOLS_LIST_HEALTH=PASS"
 echo "MCP_PROVIDER_FAILED_CLOSED=PASS"
 echo "MCP_TOKEN_REDACTION=PASS"
+echo "RUN_STATE_RUNNING=PASS"
+echo "RUN_STATE_PERIODIC_HEARTBEAT=PASS"
+echo "RUN_STATE_CLEAN_SHUTDOWN=PASS"
+echo "PREVIOUS_RUN_MARKER=PASS"
+echo "NEW_RUN_ID=PASS"
+echo "LIFECYCLE_LOG_ROTATION=PASS"
+echo "RESTART_SHUTDOWN=PASS"
+echo "RESTART_PID=$SECOND_PID"
+echo "RESTART_EXIT_CODE=$SECOND_EXIT_CODE"
