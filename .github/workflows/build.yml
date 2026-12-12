@@ -29,6 +29,23 @@ jobs:
       - name: Build and test
         run: gradle check assemble
 
+      - name: Package and smoke-test native Desktop launcher
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          gradle :app:desktop:createDistributable --no-build-cache --max-workers=1 --console=plain
+          DIST_DIR="$(find app/desktop/build/compose/binaries -type f -path '*/bin/desktop' -printf '%h\n' -quit)"
+          test -n "$DIST_DIR"
+          bash scripts/test-desktop-distribution.sh "$(dirname "$DIST_DIR")"
+
+      - name: Upload packaged Desktop smoke diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaged-desktop-smoke-${{ github.run_id }}
+          path: ${{ runner.temp }}/sphinx-packaged-smoke
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload Gradle test reports
         if: always()
         uses: actions/upload-artifact@v4

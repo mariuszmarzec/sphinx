@@ -34,15 +34,14 @@ class SqliteInboxRepository(databasePath: Path) : InboxRepository, AutoCloseable
         val absolutePath = databasePath.toAbsolutePath()
         absolutePath.parent?.let { createPrivateDirectory(it) }
         connection = DriverManager.getConnection("jdbc:sqlite:$absolutePath")
-        connection.createStatement().use { statement ->
-            statement.execute("PRAGMA foreign_keys = ON")
-            statement.execute("PRAGMA journal_mode = WAL")
-            statement.execute("PRAGMA busy_timeout = 5000")
-            statement.execute(CREATE_TABLE_SQL)
-            statement.execute(CREATE_UNIQUE_INDEX_SQL)
-            statement.execute(CREATE_STATUS_INDEX_SQL)
+        initializeSqliteConnection(connection) { database ->
+            database.createStatement().use { statement ->
+                statement.execute(CREATE_TABLE_SQL)
+                statement.execute(CREATE_UNIQUE_INDEX_SQL)
+                statement.execute(CREATE_STATUS_INDEX_SQL)
+            }
+            restrictFilePermissions(absolutePath)
         }
-        restrictFilePermissions(absolutePath)
     }
 
     override suspend fun addIncomingMessage(message: IncomingMessage): Boolean = withContext(Dispatchers.IO) {

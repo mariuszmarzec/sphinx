@@ -3,8 +3,11 @@ package dev.mariusz.sphinx.desktop
 import dev.mariusz.sphinx.application.ConnectorHealthState
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
@@ -13,8 +16,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SphinxDesktopRuntimeLifecycleTest {
@@ -58,9 +63,10 @@ class SphinxDesktopRuntimeLifecycleTest {
         }
 
         assertEquals(ConnectorHealthState.STOPPED, firstRuntime.healthTracker.snapshot().state)
-        assertFailsWith<IllegalStateException>("A closed runtime must not restart") {
-            firstRuntime.start()
-        }
+        // Compose may deliver its first DisposableEffect after the shutdown hook closed
+        // the runtime. That late start must be ignored, not reported as an uncaught failure.
+        firstRuntime.start()
+        assertEquals(ConnectorHealthState.STOPPED, firstRuntime.healthTracker.snapshot().state)
 
         val reopenedRepository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
         try {
@@ -143,6 +149,70 @@ class SphinxDesktopRuntimeLifecycleTest {
             val persistedItems = reopenedRepository.getInboxItems()
             assertEquals(1, persistedItems.size)
             assertEquals("1794852000.000100", persistedItems.single().message.id.value)
+        } finally {
+            reopenedRepository.close()
+        }
+    }
+
+    @Test
+    fun `partial initialization closes Slack resources and keeps independent MCP available`() = runBlocking {
+        val appDirectory = Files.createTempDirectory("sphinx-desktop-partial-init")
+        val profileDirectory = appDirectory.resolve("slack-profile")
+        val fixtureFile = appDirectory.resolve("mock-workspace.html")
+        val processCallsFile = appDirectory.resolve("processor-calls.txt")
+        Files.writeString(fixtureFile, mockWorkspaceHtml())
+        writeConfig(
+            appDirectory = appDirectory,
+            profileDirectory = profileDirectory,
+            fixtureFile = fixtureFile,
+            processCallsFile = processCallsFile,
+            mcpEnabled = true,
+        )
+
+        var createdSource: dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource? = null
+        var initializationScope: kotlinx.coroutines.CoroutineScope? = null
+        val degradedRuntime = SphinxDesktopRuntime.createWithInitializationHook(
+            appDirectory = appDirectory,
+            mcpTokenProvider = { "test-only-mcp-token-with-enough-entropy-123456" },
+        ) { source, _, scope ->
+            createdSource = source
+            initializationScope = scope
+            throw IllegalStateException("simulated failure after Slack initialization")
+        }
+
+        try {
+            assertTrue(degradedRuntime.startupMessage.orEmpty().contains("configuration failed"))
+            assertEquals(ConnectorHealthState.DEGRADED, degradedRuntime.healthTracker.snapshot().state)
+            assertFalse(degradedRuntime.sendMessagesSupported)
+            assertNull(degradedRuntime.manualSendConfirmationService)
+            assertNotNull(createdSource)
+            assertNotNull(initializationScope)
+            assertFalse(initializationScope!!.isActive, "The failed initialization scope must be cancelled")
+
+            var closedSourceRejectedWork = false
+            try {
+                createdSource!!.resetBrowserSession()
+            } catch (_: Exception) {
+                closedSourceRejectedWork = true
+            }
+            assertTrue(closedSourceRejectedWork, "The partially created Slack source must be closed")
+
+            val host = assertNotNull(degradedRuntime.mcpHost, "MCP must remain independently available")
+            degradedRuntime.start()
+            awaitCondition { host.diagnostics().state == dev.mariusz.sphinx.mcp.McpHostState.RUNNING }
+            assertNotNull(host.diagnostics().endpointUrl, "The retained MCP host must bind its loopback endpoint")
+            assertEquals(
+                dev.mariusz.sphinx.mcp.McpProviderState.FAILED,
+                host.diagnostics().providers.single().state,
+                "The cleared Slack connector reference must make the retained MCP provider fail closed",
+            )
+        } finally {
+            degradedRuntime.close()
+        }
+
+        val reopenedRepository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
+        try {
+            assertTrue(reopenedRepository.getInboxItems().isEmpty())
         } finally {
             reopenedRepository.close()
         }
@@ -238,6 +308,7 @@ class SphinxDesktopRuntimeLifecycleTest {
         profileDirectory: Path,
         fixtureFile: Path,
         processCallsFile: Path,
+        mcpEnabled: Boolean = false,
     ) {
         val root = buildJsonObject {
             put("slack", buildJsonObject {
@@ -276,7 +347,11 @@ class SphinxDesktopRuntimeLifecycleTest {
                 put("shellCommand", "printf 'attempt\\n' >> '$processCallsFile'; exit 1")
             })
             put("mcp", buildJsonObject {
-                put("enabled", false)
+                put("enabled", mcpEnabled)
+                put("port", 0)
+                if (mcpEnabled) {
+                    put("providers", buildJsonArray { add(JsonPrimitive("slack")) })
+                }
             })
         }
         Files.writeString(appDirectory.resolve("sphinx.json"), root.toString())
