@@ -1,8 +1,8 @@
 name: Build
 
+# CI is paused while the repository's Actions minutes are exhausted.
+# Run manually from the Actions tab when minutes are available again.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:
