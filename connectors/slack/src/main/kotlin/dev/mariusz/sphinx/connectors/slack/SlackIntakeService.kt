@@ -464,7 +464,7 @@ class SlackIntakeService(
                     stage = stage,
                     outcome = outcome,
                     sourceMode = sourceMode,
-                    workspaceId = workspaceReference.id.value?.takeIf(::isValidWorkspaceId),
+                    workspaceId = workspaceReference.id.value.takeIf(::isValidWorkspaceId),
                     conversationId = sanitizedConversationId,
                     messageId = sanitizedMessageId,
                     reasonCode = effectiveReasonCode,
@@ -585,7 +585,6 @@ class SlackIntakeService(
                     conversationId = dev.mariusz.sphinx.domain.ConversationId(message.conversationId),
                     displayName = message.conversationName,
                 )
-            else -> throw IllegalStateException("Unknown conversation kind: ${message.conversationKind}")
         }
     }
 
