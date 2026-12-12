@@ -33,7 +33,7 @@ class LocalMcpHostActiveRequestTest {
             config = McpHostConfig(
                 port = 0,
                 maxSessions = 1,
-                sessionIdleTimeoutMillis = 1_000,
+                sessionIdleTimeoutMillis = 2_000,
             ),
             tokenProvider = { secret },
             serverFactory = {
@@ -56,13 +56,22 @@ class LocalMcpHostActiveRequestTest {
                 val request = async { client.callTool(name = "block", arguments = emptyMap()) }
                 withTimeout(2_000) { requestStarted.await() }
 
-                // Keep the tool handler active beyond the idle timeout and at least one
-                // cleanup sweep. activeRequests must prevent session disposal.
-                delay(2_200)
+                // Keep the tool handler active beyond the idle timeout and multiple
+                // cleanup sweeps. activeRequests must prevent session disposal.
+                delay(3_200)
                 assertEquals(1, host.diagnostics().activeSessions)
 
                 finishRequest.complete(Unit)
                 assertIs<TextContent>(request.await().content.single())
+
+                // The idle lease starts when the last active request completes, not when
+                // it started. Wait for the next cleanup sweep to prove the lease was reset.
+                delay(1_100)
+                assertEquals(
+                    1,
+                    host.diagnostics().activeSessions,
+                    "A completed long-running request must reset the session idle lease",
+                )
                 Unit
             } finally {
                 finishRequest.complete(Unit)

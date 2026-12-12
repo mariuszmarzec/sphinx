@@ -556,6 +556,10 @@ class LocalMcpHost(
 
         fun endRequest() = synchronized(lifecycleLock) {
             activeRequests = (activeRequests - 1).coerceAtLeast(0)
+            if (activeRequests == 0) {
+                // A long-running request is activity; start the idle timeout when it finishes.
+                lastTouchedNanos.set(System.nanoTime())
+            }
         }
 
         fun isIdleBefore(cutoffNanos: Long): Boolean = synchronized(lifecycleLock) {
