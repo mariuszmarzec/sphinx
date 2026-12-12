@@ -54,9 +54,11 @@ object SlackWorkspaceRecorder {
                 return
             }
             checkAuthenticatedWorkspace(session.page, policy)
-            session.captureCurrentState("workspace-shell")
-            println("Captured workspace shell. Navigate in Slack to a state you want to preserve.")
             val progress = SlackWorkspaceCaptureProgress(outputDirectory)
+            progress.start("workspace-shell")
+            session.captureCurrentState("workspace-shell")
+            progress.complete("workspace-shell")
+            println("Captured workspace shell. Navigate in Slack to a state you want to preserve.")
             var activeScenario: String? = null
             println("Commands: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <label> | finish | url | quit")
             println("Capture does not send messages, add reactions, change read state, or join channels.")
