@@ -43,6 +43,8 @@ data class BrowserWorkspaceRecorderConfig(
         }
         val profile = profileDirectory.toAbsolutePath().normalize()
         val output = outputDirectory.toAbsolutePath().normalize()
+        requireOutsideGitRepository(profile)
+        requireOutsideGitRepository(output)
         require(profile != output && !output.startsWith(profile) && !profile.startsWith(output)) {
             "Browser profile and capture output must be separate directories."
         }
@@ -150,6 +152,16 @@ class BrowserWorkspaceRecorder private constructor(
             } catch (failure: Throwable) {
                 runCatching { playwright.close() }
                 throw failure
+            }
+        }
+
+        private fun requireOutsideGitRepository(path: Path) {
+            var current: Path? = path.toAbsolutePath().normalize()
+            while (current != null) {
+                require(!Files.exists(current.resolve(".git"))) {
+                    "Recorder profiles and raw captures must be stored outside Git repositories: $path"
+                }
+                current = current.parent
             }
         }
 
@@ -323,8 +335,9 @@ class BrowserWorkspaceRecorder private constructor(
             )
             put("profileDirectoryStored", false)
             put("cookiesOrStorageExported", false)
-            put("requestHeadersCaptured", false)
-            put("responseBodiesCaptured", false)
+            put("manifestNetworkEventsIncludeHeaders", false)
+            put("manifestNetworkEventsIncludeBodies", false)
+            put("traceMayContainSensitiveNetworkMetadata", true)
             put("rawDomContainsPotentiallySensitiveContent", true)
             put("states", buildJsonArray {
                 states.forEach { state ->
