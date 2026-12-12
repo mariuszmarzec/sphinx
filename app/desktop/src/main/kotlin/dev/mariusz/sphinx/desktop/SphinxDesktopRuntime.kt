@@ -79,7 +79,7 @@ class SphinxDesktopRuntime private constructor(
 
     @Synchronized
     fun start() {
-        check(!closed.get()) { "Sphinx desktop runtime is already closed" }
+        // Compose may dispatch its initial DisposableEffect after the JVM shutdown hook\n        // has already closed the runtime. Treat that late start as a no-op; it must not\n        // turn an orderly shutdown into an uncaught IllegalStateException.\n        if (closed.get()) return
         mcpHost?.let { host ->
             if (mcpStartJob?.isActive != true && host.diagnostics().state != dev.mariusz.sphinx.mcp.McpHostState.RUNNING) {
                 mcpStartJob = scope.launch {
@@ -144,12 +144,33 @@ class SphinxDesktopRuntime private constructor(
         internal fun create(appDirectory: Path): SphinxDesktopRuntime =
             create(appDirectory, appDirectory.resolve("sphinx.json"))
 
-        private fun create(appDirectory: Path, configFile: Path): SphinxDesktopRuntime {
+        /**
+         * Test seam for exercising the degraded-runtime path after the Slack source,
+         * automation service and MCP provider references have been initialized.
+         * Production callers use [create] and never supply a hook.
+         */
+        internal fun createWithInitializationHook(
+            appDirectory: Path,
+            mcpTokenProvider: () -> String? = { System.getenv("SPHINX_MCP_AUTH_TOKEN") },
+            onInitialized: (PlaywrightSlackMessageSource, AutomationOrchestrator, CoroutineScope) -> Unit,
+        ): SphinxDesktopRuntime =
+            create(appDirectory, appDirectory.resolve("sphinx.json"), mcpTokenProvider, onInitialized)
+
+        private fun create(
+            appDirectory: Path,
+            configFile: Path,
+            mcpTokenProvider: () -> String? = { System.getenv("SPHINX_MCP_AUTH_TOKEN") },
+            initializationHook: ((PlaywrightSlackMessageSource, AutomationOrchestrator, CoroutineScope) -> Unit)? = null,
+        ): SphinxDesktopRuntime {
             Files.createDirectories(appDirectory)
             configFile.parent?.let { Files.createDirectories(it) }
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
             val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
             var guardrailStore: SqliteAutomationGuardrailStore? = null
+            var initializedSlackSource: PlaywrightSlackMessageSource? = null
+            var initializedAutomationOrchestrator: AutomationOrchestrator? = null
+            var slackConnectorReference: AtomicReference<SlackMessagingConnector?>? = null
+            var manualSendServiceReference: AtomicReference<ManualSendConfirmationService?>? = null
             val crashHandler = CoroutineExceptionHandler { _, error ->
                 DesktopCrashDiagnostics.recordBackgroundFailure("COROUTINE", "UNHANDLED_CHILD_FAILURE", error)
             }
@@ -214,12 +235,14 @@ class SphinxDesktopRuntime private constructor(
                 val root = Json.parseToJsonElement(configFile.toFile().readText()).jsonObject
                 val slackConnectorRef = AtomicReference<SlackMessagingConnector?>(null)
                 val manualSendServiceRef = AtomicReference<ManualSendConfirmationService?>(null)
+                slackConnectorReference = slackConnectorRef
+                manualSendServiceReference = manualSendServiceRef
                 val slackMcpProvider = SlackMcpProviderModule(
                     connectorProvider = { slackConnectorRef.get() },
                     manualSendConfirmationServiceProvider = { manualSendServiceRef.get() },
                 )
                 mcpHost = try {
-                    createMcpHost(root, listOf(slackMcpProvider))
+                    createMcpHost(root, listOf(slackMcpProvider), mcpTokenProvider)
                 } catch (error: Exception) {
                     mcpConfigFailure = error::class.simpleName ?: "INVALID_MCP_CONFIG"
                     DesktopCrashDiagnostics.recordBackgroundFailure("MCP_HOST", "CONFIGURATION", error)
@@ -257,6 +280,7 @@ class SphinxDesktopRuntime private constructor(
                     onScanSucceeded = { cursorPersisted -> healthTracker.scanSucceeded(cursorPersisted) },
                     diagnostics = diagnostics,
                 )
+                initializedSlackSource = source
                 val allowlistConfigResult = runCatching { loadOutboundAllowlist(root) }
                 val allowlistConfig = allowlistConfigResult.getOrElse { OutboundAllowlistConfig.missing() }
                 val outboundPolicy = OutboundAuthorizationPolicy(allowlistConfig)
@@ -274,6 +298,7 @@ class SphinxDesktopRuntime private constructor(
                     guardrailStore = activeGuardrailStore,
                     scope = scope,
                 )
+                initializedAutomationOrchestrator = automationOrchestrator
                 val sendMessagesRequested = root["slack"]?.jsonObject
                     ?.get("sendMessagesEnabled")?.jsonPrimitive?.booleanOrNull ?: false
                 val sendSelectors = loaded.browser.selectors
@@ -329,6 +354,7 @@ class SphinxDesktopRuntime private constructor(
                     scope = scope,
                     diagnostics = diagnostics,
                 )
+                initializationHook?.invoke(source, automationOrchestrator, scope)
                 SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
@@ -352,8 +378,28 @@ class SphinxDesktopRuntime private constructor(
             } catch (error: Exception) {
                 DesktopCrashDiagnostics.recordBackgroundFailure("RUNTIME_CREATE", "INITIALIZATION", error)
                 healthTracker.scanFailed(error)
-                scope.cancel()
-                repository.close()
+
+                // The Slack provider may already have captured these references. Clear
+                // them first so the retained, independently managed MCP host fails closed.
+                fun cleanupInitializationResource(action: () -> Unit) {
+                    try {
+                        action()
+                    } catch (cleanupError: Throwable) {
+                        if (cleanupError !== error) error.addSuppressed(cleanupError)
+                        DesktopCrashDiagnostics.recordBackgroundFailure(
+                            "RUNTIME_CREATE",
+                            "INITIALIZATION_CLEANUP",
+                            cleanupError,
+                        )
+                    }
+                }
+                cleanupInitializationResource { manualSendServiceReference?.set(null) }
+                cleanupInitializationResource { slackConnectorReference?.set(null) }
+                cleanupInitializationResource { initializedSlackSource?.close() }
+                cleanupInitializationResource { initializedAutomationOrchestrator?.shutdown() }
+                cleanupInitializationResource { scope.cancel() }
+                cleanupInitializationResource { repository.close() }
+
                 SphinxDesktopRuntime(
                     repository = SqliteInboxRepository(appDirectory.resolve("inbox.db")),
                     outboundAuditStore = outboundAuditStore,
@@ -379,6 +425,7 @@ class SphinxDesktopRuntime private constructor(
         private fun createMcpHost(
             root: kotlinx.serialization.json.JsonObject,
             builtInProviders: List<McpProviderModule> = emptyList(),
+            tokenProvider: () -> String? = { System.getenv("SPHINX_MCP_AUTH_TOKEN") },
         ): LocalMcpHost? {
             val settings = root["mcp"]?.jsonObject ?: return null
             val enabled = settings["enabled"]?.jsonPrimitive?.booleanOrNull ?: false
@@ -397,6 +444,7 @@ class SphinxDesktopRuntime private constructor(
             )
             return LocalMcpHost(
                 config = config,
+                tokenProvider = tokenProvider,
                 providerLifecycle = providerRegistry,
                 serverFactory = providerRegistry::create,
             )

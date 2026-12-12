@@ -76,7 +76,7 @@ compose.desktop {
         jvmArgs += sphinxPackagedJvmDiagnosticArgs
         nativeDistributions {
             // Runtime configures HeapDumpPath through HotSpotDiagnosticMXBean.
-            modules("jdk.management")
+            // The desktop runtime persists Inbox and audit state through JDBC/SQLite.\n            modules("java.sql", "jdk.management")
         }
     }
 }
