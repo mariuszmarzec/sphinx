@@ -62,6 +62,13 @@ for _ in $(seq 1 300); do
 done
 [[ "$ready" == true ]] || { echo "RUNTIME_STARTED timeout" >&2; cat "$SMOKE_ROOT/desktop.log" >&2; [[ -f "$LIFECYCLE_LOG" ]] && cat "$LIFECYCLE_LOG" >&2 || true; exit 1; }
 [[ -f "$INBOX_DB" ]] || { echo "Isolated SQLite Inbox database was not created" >&2; exit 1; }
+RUN_STATE_FILE="$LOG_DIR/desktop-run-state.properties"
+[[ -s "$RUN_STATE_FILE" ]] || { echo "Desktop run-state marker was not created" >&2; exit 1; }
+grep -q '^status=RUNNING$' "$RUN_STATE_FILE" || { echo "New process did not persist RUNNING state" >&2; cat "$RUN_STATE_FILE" >&2; exit 1; }
+FIRST_RUN_ID="$(awk -F= '$1 == "runId" {print $2; exit}' "$RUN_STATE_FILE")"
+INITIAL_HEARTBEAT="$(awk -F= '$1 == "heartbeatAt" {print $2; exit}' "$RUN_STATE_FILE")"
+[[ -n "$FIRST_RUN_ID" && -n "$INITIAL_HEARTBEAT" ]] || { echo "Run ID or initial heartbeat is missing" >&2; cat "$RUN_STATE_FILE" >&2; exit 1; }
+grep -q '^processId=[1-9][0-9]*$' "$RUN_STATE_FILE" || { echo "Run-state process ID is missing" >&2; cat "$RUN_STATE_FILE" >&2; exit 1; }
 
 MCP_URL="http://127.0.0.1:38761/mcp"
 MCP_AUTH_CONFIG="$SMOKE_ROOT/curl-auth.conf"
