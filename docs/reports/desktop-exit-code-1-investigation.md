@@ -1,6 +1,6 @@
 # Desktop Exit-Code-1 Investigation Report
 
-**Date:** 2026-12-10
+**Date:** 2026-12-12
 **Repository:** mariuszmarzec/sphinx
 **Baseline Commit:** `663214dbc37af79015d7c3f57f72cd60dd54738a` (PR #154 merge)
 **Feature Branch:** `fix/desktop-exit-code-1-lifecycle`
@@ -148,6 +148,18 @@ Exit code correctly preserved through pipeline.
    - Gradle task timeout or failure
    - Native crash in Skia/Skiko (not captured by HotSpot because it occurred in native code)
 3. Whether this is reproducible in the current environment or was a transient WSL2/Chromium issue.
+
+
+## Follow-up verification coverage (2026-12-12)
+
+The existing child-JVM tests cover three distinct cases:
+- uncaught Java exception: the default uncaught handler writes `desktop-crash.log`;
+- `Runtime.halt(23)`: bypasses Java shutdown and uncaught handlers, leaving the recoverable RUNNING marker;
+- orderly process return / shutdown hook: writes CLEAN_SHUTDOWN.
+
+A fourth regression test is being added for an external parent request to terminate a child JVM after it reports readiness. The parent records the child PID, requests termination using `Process.destroy()`, waits for that exact child process, and checks the child's lifecycle log and run-state marker. On POSIX, the expected SIGTERM exit status is 143; on Windows, the test asserts the shutdown-hook records rather than assuming a POSIX exit code.
+
+**Interpretation boundary:** this validates the controlled parent-requested termination path. It does not reproduce the original PID 57942 event, prove that Gradle terminated it, or cover SIGKILL/native fatal termination. The original root cause remains UNKNOWN until a real incident provides correlated launcher output, process exit status, lifecycle log and any HotSpot fatal log.
 
 ---
 
