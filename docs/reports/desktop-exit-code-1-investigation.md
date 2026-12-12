@@ -154,7 +154,7 @@ Exit code correctly preserved through pipeline.
 
 The existing child-JVM tests cover three distinct cases:
 - uncaught Java exception: the default uncaught handler writes `desktop-crash.log`;
-- `Runtime.halt(23)`: bypasses Java shutdown and uncaught handlers, leaving the recoverable RUNNING marker;
+- `Runtime.halt(1)`: bypasses Java shutdown and uncaught handlers, exits with the exact reported code `1`, leaves the recoverable RUNNING marker, and produces neither `desktop-crash.log` nor shutdown-complete events;
 - orderly process return / shutdown hook: writes CLEAN_SHUTDOWN.
 
 An additional integration test now combines the existing parent-requested SIGTERM/shutdown-hook path with the JVM crash-diagnostics run marker. The parent waits for the child's explicit readiness/PID record, requests termination using `Process.destroy()` for that exact child, and verifies that `SHUTDOWN_START` / `SHUTDOWN_COMPLETE` are written and the diagnostics state transitions from RUNNING to CLEAN_SHUTDOWN. On POSIX, the expected SIGTERM exit status is 143; on Windows, the test checks lifecycle state rather than assuming a POSIX exit code.
@@ -183,3 +183,16 @@ An additional integration test now combines the existing parent-requested SIGTER
 ---
 
 *This report is part of issue #155 and follows the acceptance criteria in the issue description.*
+
+### Exact exit-code-1 symptom probe (2026-12-12)
+
+The forced-termination child-JVM probe now uses `Runtime.halt(1)` instead of an arbitrary exit code. The regression test asserts all externally observable parts of the historical symptom in an isolated temporary home:
+
+- child process exit value is exactly `1`;
+- JVM shutdown and uncaught-exception handlers are bypassed;
+- no `desktop-crash.log` is fabricated;
+- lifecycle log retains the pre-termination `CONTROLLED_CRASH_PROBE` event but has no graceful shutdown completion;
+- durable run state remains `RUNNING` with `lastEvent=CONTROLLED_CRASH_PROBE`;
+- the next launch classifies the previous run as `UNCLEAN`.
+
+This is a deterministic reproduction of the **observable signature** (exit 1 + no crash/shutdown record + recoverable RUNNING marker). It is intentionally not claimed as the mechanism that caused historical PID 57942 to exit: `Runtime.halt(1)` is a synthetic forced-termination path, and the original process still lacks a correlated launcher transcript and process-level evidence.

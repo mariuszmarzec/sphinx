@@ -47,12 +47,12 @@ class DesktopCrashPersistenceProcessTest {
     }
 
     @Test
-    fun `forced child JVM termination bypasses handlers but leaves recoverable run marker`() {
+    fun `forced child JVM exit code one bypasses handlers but leaves recoverable run marker`() {
         val userHome = Files.createTempDirectory("sphinx-halt-child-home")
         val outputFile = userHome.resolve("child-output.log")
         val process = startProbe(userHome, outputFile, "halt")
         assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Halt probe child JVM did not exit")
-        assertEquals(23, process.exitValue(), "Runtime.halt must bypass shutdown/uncaught handlers")
+        assertEquals(1, process.exitValue(), "Runtime.halt(1) must preserve the reported exit code and bypass shutdown/uncaught handlers")
 
         val logDirectory = logsDirectory(userHome)
         val crashLog = logDirectory.resolve("desktop-crash.log")
