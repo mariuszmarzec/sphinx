@@ -27,6 +27,16 @@ import java.util.concurrent.CopyOnWriteArrayList
  * [outputDirectory] contains raw DOM and screenshots and should be treated as
  * sensitive workspace data.
  */
+private fun requireOutsideGitRepository(path: Path) {
+    var current: Path? = path.toAbsolutePath().normalize()
+    while (current != null) {
+        require(!Files.exists(current.resolve(".git"))) {
+            "Recorder profiles and raw captures must be stored outside Git repositories: $path"
+        }
+        current = current.parent
+    }
+}
+
 data class BrowserWorkspaceRecorderConfig(
     val urlPolicy: WorkspaceUrlPolicy,
     val profileDirectory: Path,
@@ -153,16 +163,6 @@ class BrowserWorkspaceRecorder private constructor(
             } catch (failure: Throwable) {
                 runCatching { playwright.close() }
                 throw failure
-            }
-        }
-
-        private fun requireOutsideGitRepository(path: Path) {
-            var current: Path? = path.toAbsolutePath().normalize()
-            while (current != null) {
-                require(!Files.exists(current.resolve(".git"))) {
-                    "Recorder profiles and raw captures must be stored outside Git repositories: $path"
-                }
-                current = current.parent
             }
         }
 
