@@ -1192,6 +1192,11 @@ class PlaywrightSlackDomFixtureTest {
             assertTrue(source.isGlobalThreadsPage(globalThreads))
             assertFalse(source.isGlobalThreadsPage(conversation))
             assertFalse(source.isGlobalThreadsPage(otherWorkspaceThreads))
+            // The watcher may already be running when the operator opens Threads.
+            // Re-evaluating the current page list on the next poll must select it.
+            val initialTabs = listOf(conversation)
+            assertEquals(null, source.selectLandingSurfaceIndex(initialTabs))
+            assertEquals(1, source.selectLandingSurfaceIndex(initialTabs + globalThreads))
             assertEquals(2, source.selectLandingSurfaceIndex(listOf(conversation, workspaceHome, globalThreads)))
             assertEquals(1, source.selectLandingSurfaceIndex(listOf(conversation, workspaceHome)))
             assertEquals(null, source.selectLandingSurfaceIndex(listOf(conversation, otherWorkspaceThreads)))
