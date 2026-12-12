@@ -41,20 +41,19 @@ class SqliteOutboundAuditStore(databasePath: Path) :
         val absolutePath = databasePath.toAbsolutePath()
         absolutePath.parent?.let(::createPrivateDirectory)
         connection = DriverManager.getConnection("jdbc:sqlite:$absolutePath")
-        connection.createStatement().use { statement ->
-            statement.execute("PRAGMA foreign_keys = ON")
-            statement.execute("PRAGMA journal_mode = WAL")
-            statement.execute("PRAGMA busy_timeout = 5000")
-            statement.execute(CREATE_AUDIT_TABLE_SQL)
-            statement.execute(CREATE_NOTIFICATION_TABLE_SQL)
-            // Migration: add trigger_rule_id and trigger_rule_version columns if they don't exist
-            migrateTriggerRuleColumns(connection)
-            migrateAutomationDenialReasonColumn(connection)
-            redactLegacyBodyMetadata(connection)
-            statement.execute(CREATE_AUDIT_INDEX_SQL)
-            statement.execute(CREATE_NOTIFICATION_INDEX_SQL)
+        initializeSqliteConnection(connection) { database ->
+            database.createStatement().use { statement ->
+                statement.execute(CREATE_AUDIT_TABLE_SQL)
+                statement.execute(CREATE_NOTIFICATION_TABLE_SQL)
+                // Migration: add trigger_rule_id and trigger_rule_version columns if they don't exist
+                migrateTriggerRuleColumns(database)
+                migrateAutomationDenialReasonColumn(database)
+                redactLegacyBodyMetadata(database)
+                statement.execute(CREATE_AUDIT_INDEX_SQL)
+                statement.execute(CREATE_NOTIFICATION_INDEX_SQL)
+            }
+            restrictFilePermissions(absolutePath)
         }
-        restrictFilePermissions(absolutePath)
     }
 
     private fun migrateTriggerRuleColumns(connection: Connection) {

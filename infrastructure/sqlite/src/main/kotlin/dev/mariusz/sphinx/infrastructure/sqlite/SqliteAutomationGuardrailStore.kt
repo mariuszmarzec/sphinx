@@ -35,20 +35,19 @@ class SqliteAutomationGuardrailStore(
         val absolutePath = databasePath.toAbsolutePath()
         absolutePath.parent?.let(::createPrivateDirectory)
         connection = DriverManager.getConnection("jdbc:sqlite:$absolutePath")
-        connection.createStatement().use { statement ->
-            statement.execute("PRAGMA foreign_keys = ON")
-            statement.execute("PRAGMA journal_mode = WAL")
-            statement.execute("PRAGMA busy_timeout = 5000")
-            executeStatements(statement, CREATE_LOCK_TABLE_SQL)
-            statement.execute("INSERT OR IGNORE INTO automation_guardrail_lock(id, version) VALUES (1, 0)")
-            executeStatements(statement, CREATE_RATE_LIMIT_TABLE_SQL)
-            executeStatements(statement, CREATE_IDEMPOTENCY_TABLE_SQL)
-            executeStatements(statement, CREATE_LOOP_DETECTION_TABLE_SQL)
-            executeStatements(statement, CREATE_RATE_LIMIT_INDEX_SQL)
-            executeStatements(statement, CREATE_IDEMPOTENCY_INDEX_SQL)
-            executeStatements(statement, CREATE_LOOP_DETECTION_INDEX_SQL)
+        initializeSqliteConnection(connection) { database ->
+            database.createStatement().use { statement ->
+                executeStatements(statement, CREATE_LOCK_TABLE_SQL)
+                statement.execute("INSERT OR IGNORE INTO automation_guardrail_lock(id, version) VALUES (1, 0)")
+                executeStatements(statement, CREATE_RATE_LIMIT_TABLE_SQL)
+                executeStatements(statement, CREATE_IDEMPOTENCY_TABLE_SQL)
+                executeStatements(statement, CREATE_LOOP_DETECTION_TABLE_SQL)
+                executeStatements(statement, CREATE_RATE_LIMIT_INDEX_SQL)
+                executeStatements(statement, CREATE_IDEMPOTENCY_INDEX_SQL)
+                executeStatements(statement, CREATE_LOOP_DETECTION_INDEX_SQL)
+            }
+            restrictFilePermissions(absolutePath)
         }
-        restrictFilePermissions(absolutePath)
     }
 
     override suspend fun reserve(
