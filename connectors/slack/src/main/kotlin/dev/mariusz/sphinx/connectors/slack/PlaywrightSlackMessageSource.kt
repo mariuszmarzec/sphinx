@@ -1869,21 +1869,74 @@ class PlaywrightSlackMessageSource(
 
     private fun ensureBrowser(traceId: String? = null): Page {
         val existingPage = page
-        if (existingPage != null && runCatching { !existingPage.isClosed }.getOrDefault(false)) {
-            traceId?.let { emitDiagnostic(it, "BROWSER_SESSION_REUSED", "SUCCEEDED") }
-            return existingPage
+        val existingContext = context
+        val wasRecovering = existingPage != null || existingContext != null || playwright != null
+
+        if (existingContext != null) {
+            val openPages = runCatching { existingContext.pages() }.getOrNull()
+            if (openPages != null) {
+                val openPageUrls = openPages.map { candidate ->
+                    runCatching { if (candidate.isClosed) null else candidate.url() }.getOrNull()
+                }
+                // Re-evaluate the whole persistent context on every poll. An operator
+                // may open global Threads after the watcher started or add another tab.
+                // Prefer that view, never take over a conversation tab, and keep the
+                // existing fixture page in offline/mock mode.
+                val selectedLandingIndex = selectLandingSurfaceIndex(openPageUrls)
+                val selectedLandingPage = selectedLandingIndex?.let(openPages::get)
+                val activePage = selectedLandingPage
+                    ?: if (config.mockFixturePath != null) {
+                        existingPage?.takeIf { candidate ->
+                            runCatching { !candidate.isClosed }.getOrDefault(false)
+                        }
+                    } else {
+                        openPages.firstOrNull { candidate ->
+                            runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
+                                .getOrDefault(false)
+                        } ?: existingContext.newPage()
+                    }
+                    ?: openPages.firstOrNull { candidate ->
+                        runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
+                            .getOrDefault(false)
+                    }
+                    ?: existingContext.newPage()
+
+                activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
+                val selectedLandingUrl = selectedLandingIndex?.let(openPageUrls::getOrNull)
+                traceId?.let {
+                    emitDiagnostic(
+                        traceId = it,
+                        stage = "BROWSER_LANDING_SURFACE_SELECTED",
+                        outcome = "SUCCEEDED",
+                        reasonCode = when {
+                            selectedLandingUrl == null -> "NEW_OR_BLANK_PAGE"
+                            isGlobalThreadsPage(selectedLandingUrl) -> "EXISTING_GLOBAL_THREADS"
+                            else -> "EXISTING_SAFE_WORKSPACE_PAGE"
+                        },
+                    )
+                    emitDiagnostic(it, "BROWSER_SESSION_REUSED", "SUCCEEDED")
+                }
+                if (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url())) {
+                    activePage.navigate(config.workspaceUrl)
+                }
+                page = activePage
+                return activePage
+            }
+            // The context itself has gone away even if the cached Page wrapper still
+            // appears open. Close stale handles and let the normal recovery path below
+            // create a fresh persistent context.
+            closeBrowserSession()
         }
 
         // A persistent context can disappear when Chromium exits or the user
         // closes the browser window. Do not keep returning its stale Page;
         // release the dead Playwright connection and create a fresh session.
-        val recovering = existingPage != null || context != null || playwright != null
         traceId?.let {
             emitDiagnostic(
                 traceId = it,
                 stage = "BROWSER_SESSION_CREATE",
                 outcome = "STARTED",
-                reasonCode = if (recovering) "STALE_SESSION_RECOVERY" else "INITIAL_SESSION",
+                reasonCode = if (wasRecovering) "STALE_SESSION_RECOVERY" else "INITIAL_SESSION",
             )
         }
         closeBrowserSession()
@@ -1899,14 +1952,14 @@ class PlaywrightSlackMessageSource(
             val openPageUrls = openPages.map { candidate ->
                 runCatching { if (candidate.isClosed) null else candidate.url() }.getOrNull()
             }
-            // Prefer the operator's global Threads tab even when another Slack
-            // conversation tab was created earlier. Never take over a conversation
-            // page: use a blank/new tab instead so its read state and route stay intact.
+            // Prefer a restored global Threads page even when another Slack tab was
+            // created earlier. Conversation tabs are never eligible for takeover.
             val selectedLandingIndex = selectLandingSurfaceIndex(openPageUrls)
             val selectedLandingPage = selectedLandingIndex?.let(openPages::get)
             val activePage = selectedLandingPage
                 ?: openPages.firstOrNull { candidate ->
-                    runCatching { !candidate.isClosed && candidate.url() == "about:blank" }.getOrDefault(false)
+                    runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
+                        .getOrDefault(false)
                 }
                 ?: browserContext.newPage()
             activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
@@ -1935,7 +1988,7 @@ class PlaywrightSlackMessageSource(
                     traceId = it,
                     stage = "BROWSER_SESSION_CREATE",
                     outcome = "SUCCEEDED",
-                    reasonCode = if (recovering) "RECONNECTED" else "INITIALIZED",
+                    reasonCode = if (wasRecovering) "RECONNECTED" else "INITIALIZED",
                 )
             }
             return activePage
