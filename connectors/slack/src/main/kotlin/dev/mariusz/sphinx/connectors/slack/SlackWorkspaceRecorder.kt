@@ -29,8 +29,9 @@ object SlackWorkspaceRecorder {
         Files.createDirectories(profileDirectory)
         Files.createDirectories(outputDirectory)
 
+        val configuredWorkspaceHost = requireNotNull(java.net.URI(options.workspaceUrl).host)
         val policy = WorkspaceUrlPolicy(
-            allowedHosts = setOf("*.slack.com"),
+            allowedHosts = setOf("app.slack.com", configuredWorkspaceHost),
             allowedPathPrefixes = setOf("/client/" + options.workspaceId),
         )
         val recorder = BrowserWorkspaceRecorder.open(
