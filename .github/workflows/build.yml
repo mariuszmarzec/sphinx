@@ -36,7 +36,7 @@ jobs:
           gradle :app:desktop:createDistributable --no-build-cache --max-workers=1 --console=plain
           DIST_DIR="$(find app/desktop/build/compose/binaries -type f -path '*/bin/desktop' -printf '%h\n' -quit)"
           test -n "$DIST_DIR"
-          scripts/test-desktop-distribution.sh "$(dirname "$DIST_DIR")"
+          bash scripts/test-desktop-distribution.sh "$(dirname "$DIST_DIR")"
 
       - name: Upload packaged Desktop smoke diagnostics
         if: failure()
