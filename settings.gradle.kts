@@ -22,6 +22,7 @@ include(
     ":core:application",
     ":core:automation",
     ":connectors:slack",
+    ":infrastructure:browser-recorder",
     ":infrastructure:sqlite",
     ":infrastructure:manul",
     ":infrastructure:logging",
