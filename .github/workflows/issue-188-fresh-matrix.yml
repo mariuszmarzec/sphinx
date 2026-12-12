@@ -83,7 +83,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: issue-188-fresh-junit-\${{ github.run_id }}
+          name: issue-188-fresh-junit-${{ github.run_id }}
           path: |
             **/build/test-results/**/*.xml
             **/build/reports/tests/**
