@@ -177,7 +177,7 @@ class SphinxDesktopRuntimeAutomationTest {
             )
 
             assertTrue(config.automationOrchestrator != null)
-            assertTrue(config.automationOrchestrator!!.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
+            assertTrue(requireNotNull(config.automationOrchestrator).isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
             assertTrue(config.automationOrchestrator!!.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY))
         } finally {
             appDirectory.toFile().deleteRecursively()
