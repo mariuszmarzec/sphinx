@@ -1,6 +1,6 @@
 # Desktop Exit-Code-1 Investigation Report
 
-**Date:** 2026-12-10
+**Date:** 2026-12-12
 **Repository:** mariuszmarzec/sphinx
 **Baseline Commit:** `663214dbc37af79015d7c3f57f72cd60dd54738a` (PR #154 merge)
 **Feature Branch:** `fix/desktop-exit-code-1-lifecycle`
@@ -148,6 +148,18 @@ Exit code correctly preserved through pipeline.
    - Gradle task timeout or failure
    - Native crash in Skia/Skiko (not captured by HotSpot because it occurred in native code)
 3. Whether this is reproducible in the current environment or was a transient WSL2/Chromium issue.
+
+
+## Follow-up verification coverage (2026-12-12)
+
+The existing child-JVM tests cover three distinct cases:
+- uncaught Java exception: the default uncaught handler writes `desktop-crash.log`;
+- `Runtime.halt(23)`: bypasses Java shutdown and uncaught handlers, leaving the recoverable RUNNING marker;
+- orderly process return / shutdown hook: writes CLEAN_SHUTDOWN.
+
+An additional integration test now combines the existing parent-requested SIGTERM/shutdown-hook path with the JVM crash-diagnostics run marker. The parent waits for the child's explicit readiness/PID record, requests termination using `Process.destroy()` for that exact child, and verifies that `SHUTDOWN_START` / `SHUTDOWN_COMPLETE` are written and the diagnostics state transitions from RUNNING to CLEAN_SHUTDOWN. On POSIX, the expected SIGTERM exit status is 143; on Windows, the test checks lifecycle state rather than assuming a POSIX exit code.
+
+**Interpretation boundary:** this strengthens evidence that a controlled parent-requested SIGTERM is recorded as a clean shutdown when crash diagnostics are installed. It does not reproduce the original PID 57942 event, prove that Gradle terminated it, or cover SIGKILL/native fatal termination. The original root cause remains UNKNOWN until a real incident provides correlated launcher output, process exit status, lifecycle log and any HotSpot fatal log.
 
 ---
 

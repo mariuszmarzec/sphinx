@@ -76,6 +76,47 @@ class DesktopCrashPersistenceProcessTest {
     }
 
     @Test
+    fun `parent termination exercises the real shutdown hook and records a clean exit`() {
+        val userHome = Files.createTempDirectory("sphinx-parent-termination-home")
+        val outputFile = userHome.resolve("child-output.log")
+        val process = startProbe(userHome, outputFile, "wait-for-parent-termination")
+        try {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            var readyLine: String? = null
+            while (System.nanoTime() < deadline && process.isAlive && readyLine == null) {
+                if (Files.isRegularFile(outputFile)) {
+                    readyLine = Files.readAllLines(outputFile).firstOrNull { it.startsWith("SPHINX_READY_PID=") }
+                }
+                if (readyLine == null) Thread.sleep(25)
+            }
+            assertNotNull(readyLine, "Child JVM did not report readiness before parent termination")
+            assertEquals(process.pid().toString(), readyLine.substringAfter("="))
+
+            process.destroy()
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Externally terminated child JVM did not exit")
+            if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+                assertEquals(143, process.exitValue(), "On POSIX, Process.destroy() should deliver SIGTERM")
+            }
+
+            val logDirectory = logsDirectory(userHome)
+            val lifecycleLog = Files.readString(logDirectory.resolve("desktop-lifecycle.log"))
+            assertTrue(lifecycleLog.contains("event=WAITING_FOR_PARENT_TERMINATION"))
+            assertTrue(lifecycleLog.contains("event=SHUTDOWN_START"))
+            assertTrue(lifecycleLog.contains("event=SHUTDOWN_COMPLETE"))
+            assertTrue(!lifecycleLog.contains("event=UNCAUGHT_EXCEPTION"))
+            val state = assertNotNull(DesktopRunStateStore(logDirectory.resolve("desktop-run-state.properties")).read())
+            assertEquals("CLEAN_SHUTDOWN", state.status)
+            assertEquals("SHUTDOWN_COMPLETE", state.lastEvent)
+        } finally {
+            if (process.isAlive) {
+                process.destroyForcibly()
+                process.waitFor(5, TimeUnit.SECONDS)
+            }
+            userHome.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `successful diagnostics export marks its process exit cleanly without a runtime hook`() {
         val userHome = Files.createTempDirectory("sphinx-clean-export-child-home")
         val outputFile = userHome.resolve("child-output.log")
