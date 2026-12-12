@@ -6,6 +6,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
@@ -199,6 +201,11 @@ class SphinxDesktopRuntimeLifecycleTest {
             degradedRuntime.start()
             awaitCondition { host.diagnostics().state == dev.mariusz.sphinx.mcp.McpHostState.RUNNING }
             assertNotNull(host.diagnostics().endpointUrl, "The retained MCP host must bind its loopback endpoint")
+            assertEquals(
+                dev.mariusz.sphinx.mcp.McpProviderState.FAILED,
+                host.diagnostics().providers.single().state,
+                "The cleared Slack connector reference must make the retained MCP provider fail closed",
+            )
         } finally {
             degradedRuntime.close()
         }
@@ -342,6 +349,9 @@ class SphinxDesktopRuntimeLifecycleTest {
             put("mcp", buildJsonObject {
                 put("enabled", mcpEnabled)
                 put("port", 0)
+                if (mcpEnabled) {
+                    put("providers", buildJsonArray { add(JsonPrimitive("slack")) })
+                }
             })
         }
         Files.writeString(appDirectory.resolve("sphinx.json"), root.toString())
