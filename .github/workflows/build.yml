@@ -13,6 +13,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout exact current main source tree
+        env:
+          EXPECTED_MAIN_SHA: 2fc09c6caaa141ffb90da9d1dc0133d0215c9e72
+        run: |
+          git fetch --no-tags origin "$EXPECTED_MAIN_SHA"
+          git checkout --detach "$EXPECTED_MAIN_SHA"
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          test "$ACTUAL_SHA" = "$EXPECTED_MAIN_SHA"
+          test -z "$(git status --porcelain)"
+          echo "VERIFIED_MAIN_SHA=$ACTUAL_SHA"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
