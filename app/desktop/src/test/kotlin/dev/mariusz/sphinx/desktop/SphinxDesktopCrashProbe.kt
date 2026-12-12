@@ -10,7 +10,7 @@ object SphinxDesktopCrashProbe {
         DesktopCrashDiagnostics.recordLifecycleEvent("CONTROLLED_CRASH_PROBE")
         when (args.firstOrNull()) {
             "halt" -> Runtime.getRuntime().halt(23)
-            "wait-for-parent" -> {
+            "wait-for-parent-termination" -> {
                 DesktopCrashDiagnostics.recordLifecycleEvent("WAITING_FOR_PARENT_TERMINATION")
                 println("SPHINX_READY_PID=${ProcessHandle.current().pid()}")
                 System.out.flush()
