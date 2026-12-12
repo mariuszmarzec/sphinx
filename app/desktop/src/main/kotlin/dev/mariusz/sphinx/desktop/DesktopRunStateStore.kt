@@ -15,6 +15,7 @@ internal data class DesktopRunState(
     val status: String,
     val runId: String,
     val processId: Long,
+    val processStartInstant: Instant? = null,
     val appVersion: String,
     val buildCommit: String,
     val startedAt: Instant,
@@ -51,12 +52,17 @@ internal class DesktopRunStateStore(private val stateFile: Path) {
         processIsAlive: (Long) -> Boolean = { pid ->
             ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
         },
+        processStartInstant: (Long) -> Instant? = { pid ->
+            ProcessHandle.of(pid).map { handle ->
+                handle.info().startInstant().orElse(null)
+            }.orElse(null)
+        },
     ): PreviousDesktopRun {
         val previous = read()
         val previousKind = when {
             previous == null -> PreviousDesktopRunKind.NONE
             previous.status == CLEAN_SHUTDOWN -> PreviousDesktopRunKind.CLEAN
-            previous.status == RUNNING && processIsAlive(previous.processId) ->
+            previous.status == RUNNING && isSameLiveProcess(previous, processIsAlive, processStartInstant) ->
                 PreviousDesktopRunKind.STILL_RUNNING
             previous.status == RUNNING -> PreviousDesktopRunKind.UNCLEAN
             else -> PreviousDesktopRunKind.UNCLEAN
@@ -66,6 +72,7 @@ internal class DesktopRunStateStore(private val stateFile: Path) {
                 status = RUNNING,
                 runId = runId.toString(),
                 processId = processId,
+                processStartInstant = safeProcessStartInstant(processStartInstant, processId),
                 appVersion = safeVersion(appVersion),
                 buildCommit = safeCommit(buildCommit),
                 startedAt = at,
@@ -118,6 +125,8 @@ internal class DesktopRunStateStore(private val stateFile: Path) {
                 status = properties.getProperty("status") ?: return null,
                 runId = properties.getProperty("runId") ?: return null,
                 processId = properties.getProperty("processId")?.toLongOrNull() ?: return null,
+                processStartInstant = properties.getProperty("processStartInstant")
+                    ?.let { value -> runCatching { Instant.parse(value) }.getOrNull() },
                 appVersion = properties.getProperty("appVersion") ?: "unknown",
                 buildCommit = properties.getProperty("buildCommit") ?: "unknown",
                 startedAt = Instant.parse(properties.getProperty("startedAt")),
@@ -135,6 +144,7 @@ internal class DesktopRunStateStore(private val stateFile: Path) {
             appendLine("status=${state.status}")
             appendLine("runId=${state.runId}")
             appendLine("processId=${state.processId}")
+            state.processStartInstant?.let { appendLine("processStartInstant=$it") }
             appendLine("appVersion=${state.appVersion}")
             appendLine("buildCommit=${state.buildCommit}")
             appendLine("startedAt=${state.startedAt}")
@@ -167,6 +177,22 @@ internal class DesktopRunStateStore(private val stateFile: Path) {
             Files.deleteIfExists(temporary)
         }
     }
+
+    private fun isSameLiveProcess(
+        previous: DesktopRunState,
+        processIsAlive: (Long) -> Boolean,
+        processStartInstant: (Long) -> Instant?,
+    ): Boolean {
+        if (!runCatching { processIsAlive(previous.processId) }.getOrDefault(false)) return false
+        val expectedStart = previous.processStartInstant ?: return true
+        val actualStart = safeProcessStartInstant(processStartInstant, previous.processId) ?: return true
+        return expectedStart == actualStart
+    }
+
+    private fun safeProcessStartInstant(
+        resolver: (Long) -> Instant?,
+        processId: Long,
+    ): Instant? = runCatching { resolver(processId) }.getOrNull()
 
     private fun safeVersion(value: String): String =
         value.takeIf { it.matches(Regex("^[A-Za-z0-9._+-]{1,64}$")) } ?: "unknown"
