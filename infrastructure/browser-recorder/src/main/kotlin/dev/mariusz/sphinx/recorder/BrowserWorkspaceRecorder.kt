@@ -6,6 +6,7 @@ import com.microsoft.playwright.Page
 import com.microsoft.playwright.Playwright
 import com.microsoft.playwright.Tracing
 import com.microsoft.playwright.options.WaitUntilState
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -328,10 +329,10 @@ class BrowserWorkspaceRecorder private constructor(
             put("recorder", "sphinx-browser-workspace-recorder")
             put("captureStartedAt", startedAt.toString())
             put("manifestUpdatedAt", Instant.now().toString())
-            put("allowedHosts", JsonArray(config.urlPolicy.allowedHosts.sorted().map(::JsonPrimitive)))
+            put("allowedHosts", JsonArray(config.urlPolicy.allowedHosts.sorted().map { JsonPrimitive(it) }))
             put(
                 "allowedPathPrefixes",
-                JsonArray(config.urlPolicy.allowedPathPrefixes.sorted().map(::JsonPrimitive)),
+                JsonArray(config.urlPolicy.allowedPathPrefixes.sorted().map { JsonPrimitive(it) }),
             )
             put("profileDirectoryStored", false)
             put("cookiesOrStorageExported", false)
