@@ -71,7 +71,7 @@ data class WorkspaceUrlPolicy(
                 uri.userInfo == null &&
                 (uri.port == -1 || uri.port == 443) &&
                 !hasTraversalSegment &&
-                !path.contains('\\\\')
+                !path.contains('\\')
         }
     }.getOrNull()
 }
