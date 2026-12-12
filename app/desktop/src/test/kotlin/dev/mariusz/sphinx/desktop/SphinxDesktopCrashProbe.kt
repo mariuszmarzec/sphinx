@@ -9,7 +9,7 @@ object SphinxDesktopCrashProbe {
         DesktopCrashDiagnostics.install()
         DesktopCrashDiagnostics.recordLifecycleEvent("CONTROLLED_CRASH_PROBE")
         when (args.firstOrNull()) {
-            "halt" -> Runtime.getRuntime().halt(23)
+            "halt" -> Runtime.getRuntime().halt(1)
             "wait-for-parent-termination" -> {
                 val runtime = SphinxDesktopRuntime.create()
                 DesktopShutdownHook.register(runtime)
