@@ -11,6 +11,9 @@ object SphinxDesktopCrashProbe {
         when (args.firstOrNull()) {
             "halt" -> Runtime.getRuntime().halt(23)
             "wait-for-parent-termination" -> {
+                val runtime = SphinxDesktopRuntime.create()
+                DesktopShutdownHook.register(runtime)
+                runtime.start()
                 DesktopCrashDiagnostics.recordLifecycleEvent("WAITING_FOR_PARENT_TERMINATION")
                 println("SPHINX_READY_PID=${ProcessHandle.current().pid()}")
                 System.out.flush()
