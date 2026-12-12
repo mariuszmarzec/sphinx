@@ -58,6 +58,12 @@ then use the terminal prompt:
 - `capture composer-formatting-toolbar`
 - `capture attachment-preview`
 
+To capture a transition around a manually performed interaction, use
+`begin <action-label>`, perform exactly one UI interaction in Chromium, then
+type `finish`. This writes separate before/after DOM and screenshots and indexes
+the action in the manifest. Example: `begin open-emoji-picker`, click the
+reaction button in Slack, then `finish`.
+
 These labels are examples, not claims that those states were captured. The
 operator must navigate to each state. Capture is intentionally explicit and
 scenario-driven; it does not crawl arbitrary links or click unknown controls.
@@ -94,8 +100,14 @@ provides:
 - `captureCurrentState(label)` for DOM and screenshot evidence;
 - `recordAction(label) { ... }` for provider-reviewed interactions with
   before/after snapshots;
+- `beginManualAction(label)` / `finishManualAction()` for operator-driven
+  interactions with before/after snapshots;
 - a manifest, redacted URL metadata, console/page-error categories, safe
   request/response metadata and a Playwright trace.
+
+The core rejects capture output/profile paths located inside a Git repository.
+Its trace and raw DOM can still contain sensitive workspace data; local-only
+storage is not equivalent to anonymization.
 
 Provider-specific route discovery, UI selectors, read-only action definitions,
 and completeness reporting belong in adapters, not in the generic recorder.
