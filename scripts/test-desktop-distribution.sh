@@ -22,6 +22,8 @@ finish() {
 }
 trap finish EXIT INT TERM
 [[ -x "$LAUNCHER" ]] || { echo "Missing native launcher: $LAUNCHER" >&2; exit 1; }
+SMOKE_START_SECONDS=$SECONDS
+LAUNCHER_SHA256="$(sha256sum "$LAUNCHER" | awk '{print $1}')"
 rm -rf "$SMOKE_ROOT"
 mkdir -p "$SMOKE_ROOT/home/.config/sphinx" "$SMOKE_ROOT/home/.local/share/sphinx"
 cat > "$SMOKE_ROOT/home/.config/sphinx/sphinx.json" <<'JSON'
@@ -226,3 +228,7 @@ echo "LIFECYCLE_LOG_ROTATION=PASS"
 echo "RESTART_SHUTDOWN=PASS"
 echo "RESTART_PID=$SECOND_PID"
 echo "RESTART_EXIT_CODE=$SECOND_EXIT_CODE"
+echo "PACKAGED_LAUNCHER_PATH=$LAUNCHER"
+echo "PACKAGED_LAUNCHER_SHA256=$LAUNCHER_SHA256"
+echo "PACKAGED_SMOKE_DURATION_SECONDS=$((SECONDS - SMOKE_START_SECONDS))"
+echo "JAVA_VERSION=$(java -version 2>&1 | head -n 1)"
