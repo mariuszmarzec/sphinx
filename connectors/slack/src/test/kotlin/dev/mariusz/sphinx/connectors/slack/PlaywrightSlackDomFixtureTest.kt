@@ -1171,6 +1171,37 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `landing surface selection prefers global Threads and never takes over a conversation tab`() {
+        val directory = Files.createTempDirectory("sphinx-slack-landing-selection-test")
+        val config = PlaywrightSlackConfig(
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = "https://app.slack.com/client/T1234567",
+            currentUserId = "U-MARIUSZ",
+            profileDirectory = directory.resolve("browser-profile"),
+            selectors = fixtureSelectors(),
+            workspaceId = "T1234567",
+            headless = true,
+        )
+        val source = PlaywrightSlackMessageSource(config)
+        try {
+            val conversation = "https://app.slack.com/client/T1234567/C12345678"
+            val workspaceHome = "https://app.slack.com/client/T1234567"
+            val globalThreads = "https://app.slack.com/client/T1234567/threads"
+            val otherWorkspaceThreads = "https://app.slack.com/client/T7654321/threads"
+
+            assertTrue(source.isGlobalThreadsPage(globalThreads))
+            assertFalse(source.isGlobalThreadsPage(conversation))
+            assertFalse(source.isGlobalThreadsPage(otherWorkspaceThreads))
+            assertEquals(2, source.selectLandingSurfaceIndex(listOf(conversation, workspaceHome, globalThreads)))
+            assertEquals(1, source.selectLandingSurfaceIndex(listOf(conversation, workspaceHome)))
+            assertEquals(null, source.selectLandingSurfaceIndex(listOf(conversation, otherWorkspaceThreads)))
+            assertEquals(0, source.selectLandingSurfaceIndex(listOf(globalThreads, conversation)))
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
     fun `landing surface policy derives workspace identity from configured workspace URL`() {
         val directory = Files.createTempDirectory("sphinx-slack-derived-landing-policy-test")
         val config = PlaywrightSlackConfig(
