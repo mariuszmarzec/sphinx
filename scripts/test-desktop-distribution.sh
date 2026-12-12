@@ -25,7 +25,15 @@ trap finish EXIT INT TERM
 rm -rf "$SMOKE_ROOT"
 mkdir -p "$SMOKE_ROOT/home/.config/sphinx" "$SMOKE_ROOT/home/.local/share/sphinx"
 cat > "$SMOKE_ROOT/home/.config/sphinx/sphinx.json" <<'JSON'
-{ "mcp": { "enabled": false } }
+{
+  "mcp": {
+    "enabled": true,
+    "port": 38761,
+    "endpointPath": "/mcp",
+    "maxSessions": 8,
+    "providers": ["slack"]
+  }
+}
 JSON
 command -v Xvfb >/dev/null 2>&1 || { echo "Xvfb is required" >&2; exit 1; }
 DISPLAY_NUMBER=97
@@ -39,7 +47,8 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 [[ -e "/tmp/.X11-unix/X$DISPLAY_NUMBER" ]] || { cat "$SMOKE_ROOT/xvfb.log" >&2; exit 1; }
-HOME="$SMOKE_ROOT/home" XDG_CONFIG_HOME="$SMOKE_ROOT/home/.config" XDG_DATA_HOME="$SMOKE_ROOT/home/.local/share" SPHINX_BUILD_COMMIT="${GITHUB_SHA:-unknown}" JAVA_TOOL_OPTIONS="-Duser.home=$SMOKE_ROOT/home -Dskiko.render.api=SOFTWARE" "$LAUNCHER" >"$SMOKE_ROOT/desktop.log" 2>&1 &
+MCP_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+HOME="$SMOKE_ROOT/home" XDG_CONFIG_HOME="$SMOKE_ROOT/home/.config" XDG_DATA_HOME="$SMOKE_ROOT/home/.local/share" SPHINX_BUILD_COMMIT="${GITHUB_SHA:-unknown}" SPHINX_MCP_AUTH_TOKEN="$MCP_TOKEN" JAVA_TOOL_OPTIONS="-Duser.home=$SMOKE_ROOT/home -Dskiko.render.api=SOFTWARE" "$LAUNCHER" >"$SMOKE_ROOT/desktop.log" 2>&1 &
 APP_PID=$!
 printf '%s\n' "$APP_PID" > "$SMOKE_ROOT/launcher.pid"
 LOG_DIR="$SMOKE_ROOT/home/.local/share/sphinx/logs"
@@ -53,6 +62,72 @@ for _ in $(seq 1 300); do
 done
 [[ "$ready" == true ]] || { echo "RUNTIME_STARTED timeout" >&2; cat "$SMOKE_ROOT/desktop.log" >&2; [[ -f "$LIFECYCLE_LOG" ]] && cat "$LIFECYCLE_LOG" >&2 || true; exit 1; }
 [[ -f "$INBOX_DB" ]] || { echo "Isolated SQLite Inbox database was not created" >&2; exit 1; }
+
+MCP_URL="http://127.0.0.1:38761/mcp"
+MCP_AUTH_CONFIG="$SMOKE_ROOT/curl-auth.conf"
+printf 'header = "Authorization: Bearer %s"\\n' "$MCP_TOKEN" > "$MCP_AUTH_CONFIG"
+chmod 600 "$MCP_AUTH_CONFIG"
+UNAUTH_STATUS=""
+AUTH_STATUS=""
+for _ in $(seq 1 100); do
+  UNAUTH_STATUS="$(curl -sS -o "$SMOKE_ROOT/mcp-unauth.json" -w '%{http_code}' \
+    -X POST "$MCP_URL" \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -H 'MCP-Protocol-Version: 2025-03-26' \
+    --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"sphinx-ci-smoke","version":"1.0"}}}' || true)"
+  if [[ "$UNAUTH_STATUS" == "401" ]]; then break; fi
+  sleep 0.1
+done
+[[ "$UNAUTH_STATUS" == "401" ]] || { echo "MCP request without bearer token was not rejected with 401 (HTTP $UNAUTH_STATUS)" >&2; exit 1; }
+
+AUTH_STATUS="$(curl -sS -o "$SMOKE_ROOT/mcp-initialize.txt" -D "$SMOKE_ROOT/mcp-headers.txt" -w '%{http_code}' \
+  --config "$MCP_AUTH_CONFIG" \
+  -X POST "$MCP_URL" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-03-26' \
+  --data '{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"sphinx-ci-smoke","version":"1.0"}}}')"
+[[ "$AUTH_STATUS" == "200" ]] || { echo "Authenticated MCP initialize failed (HTTP $AUTH_STATUS)" >&2; cat "$SMOKE_ROOT/mcp-initialize.txt" >&2; exit 1; }
+MCP_SESSION_ID="$(awk 'BEGIN{IGNORECASE=1} /^mcp-session-id:/ {sub(/^[^:]*:[ \\t]*/, ""); gsub(/\\r/, ""); print; exit}' "$SMOKE_ROOT/mcp-headers.txt")"
+[[ -n "$MCP_SESSION_ID" ]] || { echo "MCP initialize did not return a session id" >&2; exit 1; }
+
+curl -sS -o "$SMOKE_ROOT/mcp-initialized.txt" \
+  --config "$MCP_AUTH_CONFIG" \
+  -X POST "$MCP_URL" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-03-26' \
+  -H "Mcp-Session-Id: $MCP_SESSION_ID" \
+  --data '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+
+curl -sS -o "$SMOKE_ROOT/mcp-tools-list.txt" \
+  --config "$MCP_AUTH_CONFIG" \
+  -X POST "$MCP_URL" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-03-26' \
+  -H "Mcp-Session-Id: $MCP_SESSION_ID" \
+  --data '{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}'
+grep -q 'sphinx_providers_health' "$SMOKE_ROOT/mcp-tools-list.txt" || { echo "MCP tools/list omitted sphinx_providers_health" >&2; cat "$SMOKE_ROOT/mcp-tools-list.txt" >&2; exit 1; }
+if grep -q '"name":"sphinx_recent_messages"' "$SMOKE_ROOT/mcp-tools-list.txt"; then
+  echo "Slack provider tools were exposed despite degraded initialization" >&2
+  exit 1
+fi
+
+curl -sS -o "$SMOKE_ROOT/mcp-health.txt" \
+  --config "$MCP_AUTH_CONFIG" \
+  -X POST "$MCP_URL" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-03-26' \
+  -H "Mcp-Session-Id: $MCP_SESSION_ID" \
+  --data '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sphinx_providers_health","arguments":{}}}'
+grep -q 'slack' "$SMOKE_ROOT/mcp-health.txt" || { echo "Provider health omitted the Slack provider" >&2; cat "$SMOKE_ROOT/mcp-health.txt" >&2; exit 1; }
+grep -q 'FAILED' "$SMOKE_ROOT/mcp-health.txt" || { echo "Slack provider was not reported FAILED in the isolated degraded runtime" >&2; cat "$SMOKE_ROOT/mcp-health.txt" >&2; exit 1; }
+
+! grep -q "$MCP_TOKEN" "$SMOKE_ROOT/desktop.log" "$LIFECYCLE_LOG" "$SMOKE_ROOT/mcp-health.txt" || { echo "MCP token leaked into smoke diagnostics" >&2; exit 1; }
+
 kill -TERM "$APP_PID"
 set +e
 wait "$APP_PID"
@@ -70,3 +145,8 @@ echo "RUNTIME_STARTED=PASS"
 echo "SQLITE_INBOX_DB=PASS"
 echo "SHUTDOWN_START=PASS"
 echo "SHUTDOWN_COMPLETE=PASS"
+echo "MCP_UNAUTHENTICATED_401=PASS"
+echo "MCP_AUTHENTICATED_INITIALIZE=PASS"
+echo "MCP_TOOLS_LIST_HEALTH=PASS"
+echo "MCP_PROVIDER_FAILED_CLOSED=PASS"
+echo "MCP_TOKEN_REDACTION=PASS"
