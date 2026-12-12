@@ -3,7 +3,6 @@ package dev.mariusz.sphinx.connectors.slack
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
-import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -67,4 +66,23 @@ class SlackWorkspaceCaptureProgressTest {
         progress.start("workspace-shell")
         assertFailsWith<IllegalArgumentException> { progress.complete("emoji-picker-open") }
     }
+
+    @Test
+    fun `null reasons remain absent after progress is reloaded`() {
+        val output = Files.createTempDirectory("slack-capture-progress-null-reason")
+        SlackWorkspaceCaptureProgress(output)
+
+        val report = SlackWorkspaceCaptureProgress(output).renderReport()
+        assertTrue(!report.contains("(null)"))
+    }
+
+    @Test
+    fun `skip status and reason survive restart`() {
+        val output = Files.createTempDirectory("slack-capture-progress-skip-resume")
+        SlackWorkspaceCaptureProgress(output).skip("thread-panel", "Unread state could change")
+
+        val report = SlackWorkspaceCaptureProgress(output).renderReport()
+        assertContains(report, "thread-panel — skipped (Unread state could change)")
+    }
+
 }
