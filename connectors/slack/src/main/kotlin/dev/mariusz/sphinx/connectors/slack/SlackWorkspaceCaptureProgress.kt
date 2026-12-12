@@ -31,7 +31,7 @@ class SlackWorkspaceCaptureProgress(outputDirectory: Path) {
                 records[id] = Record(
                     status = item["status"]?.toString()?.trim('"') ?: Status.NOT_STARTED.name,
                     updatedAt = item["updatedAt"]?.toString()?.trim('"') ?: "",
-                    reason = item["reason"]?.toString()?.trim('"'),
+                    reason = item["reason"]?.takeUnless { it == JsonNull }?.toString()?.trim('"'),
                     attempts = item["attempts"]?.toString()?.toIntOrNull() ?: 0,
                 )
             }
