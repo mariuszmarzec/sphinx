@@ -15,13 +15,13 @@ internal data class DesktopRunState(
     val status: String,
     val runId: String,
     val processId: Long,
-    val processStartInstant: Instant? = null,
     val appVersion: String,
     val buildCommit: String,
     val startedAt: Instant,
     val heartbeatAt: Instant,
     val lastEvent: String,
     val lastEventAt: Instant,
+    val processStartInstant: Instant? = null,
 )
 
 internal enum class PreviousDesktopRunKind {
