@@ -84,6 +84,7 @@ class BrowserWorkspaceRecorder private constructor(
     private val actions = CopyOnWriteArrayList<WorkspaceRecorderAction>()
     private val diagnostics = CopyOnWriteArrayList<String>()
     private val networkEvents = CopyOnWriteArrayList<NetworkEvent>()
+    private var pendingManualAction: Pair<String, CapturedWorkspaceState>? = null
     private var closed = false
 
     init {
@@ -258,6 +259,57 @@ class BrowserWorkspaceRecorder private constructor(
         }
     }
 
+
+    /**
+     * Starts recording an interaction performed manually in the visible browser.
+     * Call this immediately before the operator performs one UI action, then call
+     * [finishManualAction] immediately afterwards.
+     */
+    fun beginManualAction(label: String): CapturedWorkspaceState {
+        check(!closed) { "Recorder is already closed." }
+        check(pendingManualAction == null) { "Finish the pending manual action first." }
+        require(label.isNotBlank()) { "Action label must not be blank." }
+        val before = captureCurrentState("$label-before")
+        pendingManualAction = label to before
+        return before
+    }
+
+    /** Completes a manually performed interaction and records its after-state. */
+    fun finishManualAction(): WorkspaceRecorderAction {
+        check(!closed) { "Recorder is already closed." }
+        val (label, before) = checkNotNull(pendingManualAction) {
+            "No manual action is currently pending. Use begin <label> first."
+        }
+        return try {
+            val after = captureCurrentState("$label-after")
+            WorkspaceRecorderAction(
+                label = label,
+                beforeState = before.label,
+                afterState = after.label,
+                completed = true,
+                failureType = null,
+            ).also {
+                actions += it
+                pendingManualAction = null
+                writeManifest()
+            }
+        } catch (failure: Throwable) {
+            WorkspaceRecorderAction(
+                label = label,
+                beforeState = before.label,
+                afterState = null,
+                completed = false,
+                failureType = failure::class.simpleName ?: "UnknownFailure",
+            ).also {
+                actions += it
+                pendingManualAction = null
+                diagnostics += "manual-action-failed"
+                writeManifest()
+            }
+            throw failure
+        }
+    }
+
     private fun writeManifest() {
         val manifest = buildJsonObject {
             put("schemaVersion", 1)
@@ -317,6 +369,17 @@ class BrowserWorkspaceRecorder private constructor(
 
     override fun close() {
         if (closed) return
+        pendingManualAction?.let { (label, before) ->
+            actions += WorkspaceRecorderAction(
+                label = label,
+                beforeState = before.label,
+                afterState = null,
+                completed = false,
+                failureType = "RecorderClosedBeforeActionFinished",
+            )
+            pendingManualAction = null
+            diagnostics += "manual-action-not-finished"
+        }
         closed = true
         try {
             context.tracing().stop(
