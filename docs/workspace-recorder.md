@@ -111,3 +111,25 @@ storage is not equivalent to anonymization.
 
 Provider-specific route discovery, UI selectors, read-only action definitions,
 and completeness reporting belong in adapters, not in the generic recorder.
+
+
+## Slack-first scenario checklist
+
+The Slack adapter exposes `scenarios` in its interactive prompt. This prints the
+operator-driven capture checklist covering workspace navigation, channels,
+message hover/overflow controls, composer/formatting, emoji and reaction
+pickers, threads, user profiles, search, attachments, overlays and keyboard
+navigation.
+
+For each item, use `begin <scenario-id>`, perform only the read-only UI step
+described by the checklist, and use `finish`. The manifest will contain paired
+before/after states and an action record. The checklist is deliberately
+operator-driven: opening a channel or thread can affect unread state, so the
+recorder does not automatically traverse those surfaces. Do not select
+reactions, submit composer forms, edit/delete messages, mark items unread,
+join channels or invite users.
+
+This checklist is a coverage plan, not proof that the workspace was captured.
+The manifest currently records states/actions that were actually captured;
+uncaptured checklist items remain gaps until a separate coverage-reporting
+step is delivered.

@@ -56,7 +56,7 @@ object SlackWorkspaceRecorder {
             checkAuthenticatedWorkspace(session.page, policy)
             session.captureCurrentState("workspace-shell")
             println("Captured workspace shell. Navigate in Slack to a state you want to preserve.")
-            println("Commands: capture <label> | begin <label> | finish | url | quit")
+            println("Commands: scenarios | capture <label> | begin <label> | finish | url | quit")
             println("Capture does not send messages, add reactions, change read state, or join channels.")
 
             while (true) {
@@ -67,6 +67,9 @@ object SlackWorkspaceRecorder {
                         command.equals("q", ignoreCase = true) -> break
                     command.equals("url", ignoreCase = true) -> {
                         println(policy.safeUrl(session.page.url()) ?: "<outside configured workspace scope>")
+                    }
+                    command.equals("scenarios", ignoreCase = true) -> {
+                        println(SlackWorkspaceScenarioCatalog.render())
                     }
                     command.startsWith("capture ", ignoreCase = true) -> {
                         checkAuthenticatedWorkspace(session.page, policy)
@@ -89,7 +92,7 @@ object SlackWorkspaceRecorder {
                         println("Finished " + action.label + "; after state recorded.")
                     }
                     command.isBlank() -> Unit
-                    else -> println("Unknown command. Use: capture <label> | begin <label> | finish | url | quit")
+                    else -> println("Unknown command. Use: scenarios | capture <label> | begin <label> | finish | url | quit")
                 }
             }
         }
@@ -190,6 +193,7 @@ object SlackWorkspaceRecorder {
             persistent profile reuses the Slack session until Slack expires it.
             Navigate manually to the desired UI state and type:
               capture <label>  - save the current state
+              scenarios        - list the Slack-first read-only capture checklist
               begin <label>    - save before-state, then perform one UI action
               finish           - save after-state and close the action record
               url
