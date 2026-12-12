@@ -89,7 +89,7 @@ AUTH_STATUS="$(curl -sS -o "$SMOKE_ROOT/mcp-initialize.txt" -D "$SMOKE_ROOT/mcp-
   -H 'MCP-Protocol-Version: 2025-03-26' \
   --data '{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"sphinx-ci-smoke","version":"1.0"}}}')"
 [[ "$AUTH_STATUS" == "200" ]] || { echo "Authenticated MCP initialize failed (HTTP $AUTH_STATUS)" >&2; cat "$SMOKE_ROOT/mcp-initialize.txt" >&2; exit 1; }
-MCP_SESSION_ID="$(awk 'BEGIN{IGNORECASE=1} /^mcp-session-id:/ {sub(/^[^:]*:[ \\t]*/, ""); gsub(/\\r/, ""); print; exit}' "$SMOKE_ROOT/mcp-headers.txt")"
+MCP_SESSION_ID="$(tr -d '\r' < "$SMOKE_ROOT/mcp-headers.txt" | awk 'tolower($1) == "mcp-session-id:" {print $2; exit}')"
 [[ -n "$MCP_SESSION_ID" ]] || { echo "MCP initialize did not return a session id" >&2; exit 1; }
 
 curl -sS -o "$SMOKE_ROOT/mcp-initialized.txt" \
