@@ -16,7 +16,7 @@ dependencies {
     implementation(project(":infrastructure:mcp"))
     implementation(libs.serialization.json)
     implementation(compose.desktop.currentOs)
-    implementation(compose.material3)
+    implementation("org.jetbrains.compose.material3:material3:1.12.2")
     testImplementation(kotlin("test-junit5"))
     testImplementation("org.jetbrains.compose.ui:ui-test:1.12.2")
     testImplementation(platform(libs.ktor.bom))
