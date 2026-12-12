@@ -1,9 +1,9 @@
 name: Build
 
 # CI is paused while the repository's Actions minutes are exhausted.
-# Run manually from the Actions tab when minutes are available again.
-on:
-  workflow_dispatch:
+# No triggers while GitHub Actions minutes are exhausted.
+# Restore push, pull_request and workflow_dispatch when CI is re-enabled.
+on: []
 
 permissions:
   contents: read
