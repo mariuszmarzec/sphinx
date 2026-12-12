@@ -1,0 +1,184 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import dev.mariusz.sphinx.recorder.BrowserWorkspaceRecorder
+import dev.mariusz.sphinx.recorder.BrowserWorkspaceRecorderConfig
+import dev.mariusz.sphinx.recorder.WorkspaceUrlPolicy
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * Interactive Slack-first adapter for the provider-neutral workspace recorder.
+ *
+ * The operator signs in manually in a dedicated persistent Chromium profile,
+ * then navigates the UI and asks the recorder to capture named states.
+ */
+object SlackWorkspaceRecorder {
+    private const val DEFAULT_WORKSPACE_ID = "T0CJ373PAR1"
+    private const val DEFAULT_WORKSPACE_URL = "https://app.slack.com/client/$DEFAULT_WORKSPACE_ID"
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val options = parseArgs(args)
+        if (options.help) {
+            printUsage()
+            return
+        }
+
+        val profileDirectory = options.profileDirectory
+        val outputDirectory = options.outputDirectory
+        Files.createDirectories(profileDirectory)
+        Files.createDirectories(outputDirectory)
+
+        val policy = WorkspaceUrlPolicy(
+            allowedHosts = setOf("*.slack.com"),
+            allowedPathPrefixes = setOf("/client/" + options.workspaceId),
+        )
+        val recorder = BrowserWorkspaceRecorder.open(
+            BrowserWorkspaceRecorderConfig(
+                urlPolicy = policy,
+                profileDirectory = profileDirectory,
+                outputDirectory = outputDirectory,
+                headless = false,
+            ),
+        )
+
+        recorder.use { session ->
+            println("Sphinx Slack Workspace Recorder")
+            println("Workspace: " + options.workspaceUrl)
+            println("Dedicated Chromium profile: " + profileDirectory)
+            println("Local capture output: " + outputDirectory)
+            println()
+            println("Sign in manually in the browser if needed. Complete any SSO or MFA there.")
+            println("Do not paste passwords or one-time codes into this terminal.")
+            session.navigate(options.workspaceUrl)
+            println()
+            if (!confirm("When the target workspace is loaded in the browser", "READY")) {
+                println("Capture cancelled.")
+                return
+            }
+            check(policy.isAllowedWorkspaceUrl(session.page.url())) {
+                "The current page is not the configured workspace. Current location: " +
+                    (policy.safeUrl(session.page.url()) ?: "<outside configured host scope>")
+            }
+            session.captureCurrentState("workspace-shell")
+            println("Captured workspace shell. Navigate in Slack to a state you want to preserve.")
+            println("Commands: capture <label> | url | quit")
+            println("Capture does not send messages, add reactions, change read state, or join channels.")
+
+            while (true) {
+                print("recorder> ")
+                val command = readlnOrNull()?.trim() ?: break
+                when {
+                    command.equals("quit", ignoreCase = true) ||
+                        command.equals("q", ignoreCase = true) -> break
+                    command.equals("url", ignoreCase = true) -> {
+                        println(policy.safeUrl(session.page.url()) ?: "<outside configured workspace scope>")
+                    }
+                    command.startsWith("capture ", ignoreCase = true) -> {
+                        val label = command.substringAfter(' ').trim()
+                        require(label.isNotBlank()) { "Provide a state label, e.g. capture emoji-picker-open." }
+                        val state = session.captureCurrentState(label)
+                        println("Captured " + state.htmlFile + " and " + state.screenshotFile)
+                    }
+                    command.isBlank() -> Unit
+                    else -> println("Unknown command. Use: capture <label> | url | quit")
+                }
+            }
+        }
+        println("Recorder closed. Review the local manifest before sanitizing fixtures.")
+    }
+
+    private fun confirm(prompt: String, expected: String): Boolean {
+        print(prompt + " (type " + expected + "): ")
+        return readlnOrNull()?.trim() == expected
+    }
+
+    private fun parseArgs(args: Array<String>): Options {
+        var workspaceId = DEFAULT_WORKSPACE_ID
+        var workspaceUrl = DEFAULT_WORKSPACE_URL
+        val dataDirectory = defaultDataDirectory()
+        var profileDirectory = dataDirectory.resolve("slack-workspace-recorder-profile")
+        var outputDirectory = dataDirectory.resolve("slack-workspace-recorder")
+        var help = false
+        var index = 0
+        while (index < args.size) {
+            when (val argument = args[index]) {
+                "--help", "-h" -> help = true
+                "--workspace-id" -> workspaceId = args.getOrNull(++index)
+                    ?: error("Missing value for --workspace-id")
+                "--workspace-url" -> workspaceUrl = args.getOrNull(++index)
+                    ?: error("Missing value for --workspace-url")
+                "--profile-dir" -> profileDirectory = Path.of(args.getOrNull(++index)
+                    ?: error("Missing value for --profile-dir"))
+                "--output-dir" -> outputDirectory = Path.of(args.getOrNull(++index)
+                    ?: error("Missing value for --output-dir"))
+                else -> error("Unknown argument: " + argument)
+            }
+            index++
+        }
+        require(workspaceId.matches(Regex("T[A-Z0-9]{6,20}"))) {
+            "Workspace ID must look like a Slack workspace ID (T...)."
+        }
+        val expectedPath = "/client/" + workspaceId
+        val uri = java.net.URI(workspaceUrl)
+        require(
+            uri.scheme == "https" &&
+                uri.host?.lowercase()?.endsWith(".slack.com") == true &&
+                uri.userInfo == null &&
+                (uri.port == -1 || uri.port == 443) &&
+                (uri.path == expectedPath || uri.path.orEmpty().startsWith(expectedPath + "/")) &&
+                uri.rawQuery == null &&
+                uri.rawFragment == null,
+        ) {
+            "--workspace-url must be an HTTPS Slack workspace URL for the configured workspace ID."
+        }
+        return Options(
+            workspaceId = workspaceId,
+            workspaceUrl = workspaceUrl,
+            profileDirectory = profileDirectory.toAbsolutePath().normalize(),
+            outputDirectory = outputDirectory.toAbsolutePath().normalize(),
+            help = help,
+        )
+    }
+
+    private fun defaultDataDirectory(): Path {
+        val windows = System.getenv("LOCALAPPDATA")?.takeIf(String::isNotBlank)
+        return if (windows != null) {
+            Path.of(windows).resolve("Sphinx")
+        } else {
+            Path.of(System.getProperty("user.home"), ".local", "share", "sphinx")
+        }
+    }
+
+    private fun printUsage() {
+        println(
+            """
+            Usage:
+              gradle :connectors:slack:captureSlackWorkspace
+                [-PslackRecorderWorkspaceUrl=https://app.slack.com/client/T0CJ373PAR1]
+                [-PslackRecorderWorkspaceId=T0CJ373PAR1]
+                [-PslackRecorderProfile=/path/to/dedicated-profile]
+                [-PslackRecorderOutput=/path/to/local-capture]
+
+            Sign in once in the dedicated Chromium profile. On later runs, the
+            persistent profile reuses the Slack session until Slack expires it.
+            Navigate manually to the desired UI state and type:
+              capture <label>
+              url
+              quit
+
+            Raw HTML and screenshots may contain private workspace content.
+            Keep the profile and capture output outside Git and do not share them
+            before sanitization. Capture mode does not perform workspace mutations.
+            """.trimIndent(),
+        )
+    }
+
+    private data class Options(
+        val workspaceId: String,
+        val workspaceUrl: String,
+        val profileDirectory: Path,
+        val outputDirectory: Path,
+        val help: Boolean,
+    )
+}
