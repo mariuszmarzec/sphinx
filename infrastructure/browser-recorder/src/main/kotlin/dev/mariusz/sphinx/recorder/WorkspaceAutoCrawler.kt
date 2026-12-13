@@ -319,11 +319,11 @@ internal class WorkspaceAutoCrawler(
                 locator.press("Enter")
             }
             "text" -> {
-                val isComposer = target.contentEditable ||
-                    target.role == "textbox" ||
-                    target.label.contains("message", ignoreCase = true) ||
-                    target.label.contains("reply", ignoreCase = true) ||
-                    target.placeholder.contains("message", ignoreCase = true)
+                val fieldDescription = target.label + " " + target.placeholder
+                val isComposer = fieldDescription.contains("message", ignoreCase = true) ||
+                    fieldDescription.contains("reply", ignoreCase = true) ||
+                    fieldDescription.contains("comment", ignoreCase = true) ||
+                    target.role == "textbox" && fieldDescription.contains("send", ignoreCase = true)
                 val value = replayValue ?: when {
                     target.type == "email" -> "sphinx-crawler-" + runId + "@example.invalid"
                     target.type == "url" -> "https://example.invalid/sphinx-crawler"
@@ -391,11 +391,7 @@ internal class WorkspaceAutoCrawler(
         val label = target.label.lowercase()
         if (STATE_CHANGING_LABELS.any(label::contains)) return false
         return target.kind in setOf("link", "search", "select") ||
-            (target.kind == "click" && (
-                target.hasPopup ||
-                    target.role in setOf("tab", "menuitem", "option") ||
-                    REPLAYABLE_LABELS.any(label::contains)
-            )) ||
+            target.kind == "click" ||
             (target.kind == "text" && !target.contentEditable && target.role != "textbox")
     }
 
@@ -502,14 +498,17 @@ internal class WorkspaceAutoCrawler(
 
     private companion object {
         val HARD_STOP_LABELS = listOf(
-            "sign out", "log out", "logout", "delete workspace", "close workspace",
-            "delete account", "deactivate account", "permanently delete workspace",
+            "sign out", "log out", "logout", "delete workspace", "remove workspace",
+            "close workspace", "leave workspace", "delete account", "deactivate account",
+            "permanently delete workspace",
         )
         val STATE_CHANGING_LABELS = listOf(
-            "send message", "send reply", "submit message", "send", "submit",
-            "remove reaction", "mark as read", "mark unread", "join channel", "leave channel",
-            "invite people", "invite members", "upload file", "delete message", "delete file",
-            "remove member",
+            "send message", "send reply", "submit message", "send", "submit", "add reaction",
+            "react", "remove reaction", "mark as read", "mark unread", "join channel",
+            "leave channel", "invite people", "invite members", "upload file",
+            "delete message", "delete file", "remove member", "pin message", "unpin message",
+            "save message", "unsave message", "star message", "archive", "snooze", "mute",
+            "create channel", "create group", "edit profile",
         )
         val SCROLL_FRACTIONS = listOf(0.25, 0.5, 0.75, 1.0)
 
