@@ -516,8 +516,9 @@ class BrowserWorkspaceRecorder private constructor(
             options = options,
             onProgress = onProgress,
             onGraph = { graph ->
+                // Keep the latest graph in memory; action persistence and recorder
+                // shutdown write it alongside the manifest without O(n²) full rewrites.
                 automaticViewGraph = graph
-                writeManifest()
                 onGraph(graph)
             },
         ).run()
