@@ -178,7 +178,7 @@ internal class WorkspaceAutoCrawler(
     }
 
     private fun restore(visit: Visit, verifyFingerprint: Boolean = true): Boolean = runCatching {
-        if (page.isClosed) return false
+        if (page.isClosed()) return false
         page.navigate(
             rootUrl,
             Page.NavigateOptions()
@@ -249,7 +249,7 @@ internal class WorkspaceAutoCrawler(
         val locatorSelector = "[data-sphinx-auto-crawl-id='" + target.id + "']"
         val locator = page.locator(locatorSelector).first()
         check(locator.count() > 0) { "The discovered UI control is no longer present." }
-        check(locator.isVisible) { "The discovered UI control is no longer visible." }
+        check(locator.isVisible()) { "The discovered UI control is no longer visible." }
 
         when (target.kind) {
             "search" -> {
