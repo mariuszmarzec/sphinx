@@ -42,6 +42,7 @@ data class WorkspaceAutoCrawlerReport(
     val queuedViews: Int,
     val limitReached: Boolean,
     val elapsedMillis: Long,
+    val skippedByReason: Map<String, Int> = emptyMap(),
 )
 
 /** Breadth-first Playwright crawler for rendered controls in an authenticated workspace. */
@@ -62,7 +63,13 @@ internal class WorkspaceAutoCrawler(
     private var actionFailures = 0
     private var actionSequence = 0
     private var sentTestMessages = 0
+    private val skippedByReason = linkedMapOf<String, Int>()
     private lateinit var rootUrl: String
+
+    private fun recordSkipped(reason: String) {
+        actionsSkipped++
+        skippedByReason[reason] = (skippedByReason[reason] ?: 0) + 1
+    }
 
     fun run(): WorkspaceAutoCrawlerReport {
         require(adapter.providerId.isNotBlank()) { "Crawler adapter provider ID must not be blank." }
@@ -89,20 +96,19 @@ internal class WorkspaceAutoCrawler(
         ) {
             val visit = queue.removeFirst()
             if (!restore(visit)) {
-                actionsSkipped++
+                recordSkipped("visit-state-restore-failed")
                 continue
             }
 
-            val parentFingerprint = stateFingerprint()
-            val parentState = visitedStates[parentFingerprint] ?: captureUniqueState("crawl-state")
-
-            // Slack virtualizes long lists. Sample several positions in every
-            // scrollable panel so older/newer messages and off-screen channels appear.
+            // Slack virtualizes long lists. Compare each sampled position with
+            // the state at the beginning of the sweep, then fingerprint the final
+            // restored parent after scrolling back below.
+            val beforeScrollFingerprint = stateFingerprint()
             if (visit.sweepScrollPositions) {
                 SCROLL_FRACTIONS.filter { it > visit.scrollFraction }.forEach { fraction ->
                     scrollToFraction(fraction)
                     val scrolledFingerprint = stateFingerprint()
-                    if (scrolledFingerprint != parentFingerprint) {
+                    if (scrolledFingerprint != beforeScrollFingerprint) {
                         captureUniqueState("crawl-scroll")
                         val scrollKey = visitKey(visit.path, scrolledFingerprint, fraction)
                         if (queuedPaths.add(scrollKey)) {
@@ -120,6 +126,11 @@ internal class WorkspaceAutoCrawler(
                 settle()
             }
 
+            dismissConfiguredOverlays()
+            // The scroll sweep can change Slack's virtualized DOM. Fingerprint
+            // the actual restored parent only after all scrolling has finished.
+            val parentFingerprint = stateFingerprint()
+            val parentState = visitedStates[parentFingerprint] ?: captureUniqueState("crawl-state")
             val initialTargets = discoverTargets()
                 .sortedBy(::targetPriority)
                 .take(options.maxTargetsPerState)
@@ -129,21 +140,20 @@ internal class WorkspaceAutoCrawler(
                 val attemptKey = parentFingerprint + "|" + initialTarget.key + "|" + initialTarget.occurrence
                 if (!attemptedActions.add(attemptKey)) continue
 
-                if (skipReason(initialTarget) != null) {
-                    actionsSkipped++
+                val reason = skipReason(initialTarget)
+                if (reason != null) {
+                    recordSkipped(reason)
                     continue
                 }
 
-                if (!restore(visit)) {
-                    actionsSkipped++
-                    continue
-                }
-
+                // restoreAfterAction() returns us to this parent view after every
+                // attempted interaction. Reloading/replaying the whole route here
+                // for each control is both expensive and breaks virtualized lists.
                 val currentTarget = discoverTargets().firstOrNull {
                     it.key == initialTarget.key && it.occurrence == initialTarget.occurrence
                 }
                 if (currentTarget == null) {
-                    actionsSkipped++
+                    recordSkipped("target-not-present-after-parent-restore")
                     continue
                 }
 
@@ -233,6 +243,7 @@ internal class WorkspaceAutoCrawler(
                 visitedStates.size >= options.maxStates ||
                 actionsAttempted >= options.maxActions,
             elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000,
+            skippedByReason = skippedByReason.toMap(),
         )
     }
 
@@ -265,8 +276,10 @@ internal class WorkspaceAutoCrawler(
         }
         scrollToFraction(visit.scrollFraction)
         settle()
-        !verifyFingerprint || visit.expectedFingerprint == null ||
-            stateFingerprint() == visit.expectedFingerprint
+        // Fingerprints include live message text and virtualized controls, both of
+        // which can legitimately differ after replay (new messages, timestamps,
+        // list hydration). Successful in-workspace replay is the correctness check.
+        adapter.isWorkspaceUrlAllowed(page.url())
     }.getOrDefault(false)
 
     @Suppress("UNCHECKED_CAST")

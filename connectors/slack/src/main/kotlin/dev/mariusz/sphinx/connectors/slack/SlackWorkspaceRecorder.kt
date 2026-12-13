@@ -86,6 +86,12 @@ object SlackWorkspaceRecorder {
             println("Distinct UI states captured: " + report.statesCaptured)
             println("UI interactions attempted: " + report.actionsAttempted)
             println("Controls skipped: " + report.actionsSkipped)
+            if (report.skippedByReason.isNotEmpty()) {
+                println("Skipped by reason:")
+                report.skippedByReason.toSortedMap().forEach { (reason, count) ->
+                    println("  " + reason + ": " + count)
+                }
+            }
             println("Interaction failures: " + report.actionFailures)
             println("Queued navigation/overlay paths: " + report.queuedViews)
             println("Safety/size limit reached: " + report.limitReached)

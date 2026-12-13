@@ -29,6 +29,16 @@ class WorkspaceAutoCrawlerTest {
               <div role="treeitem" tabindex="-1" data-qa="virtual-list-item"
                 data-item-key="Vall_threads"
                 onclick="document.getElementById('result').textContent = 'threads-opened'">Threads</div>
+              <div id="scrollbox" style="height: 40px; overflow: auto">
+                <div style="height: 600px">Virtualized Slack list</div>
+              </div>
+              <output id="scroll-output">idle</output>
+              <script>
+                document.getElementById('scrollbox').addEventListener('scroll', () => {
+                  document.getElementById('scroll-output').textContent =
+                    'scroll-' + document.getElementById('scrollbox').scrollTop;
+                });
+              </script>
               <output id="result"></output>
               <script>window.slackbotLauncherClicks = 0;</script>
               <button data-qa="slackbot-ai-button"
@@ -105,6 +115,8 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.none { it.targetDataQa == "slackbot-ai-button" })
             assertTrue(actions.any { it.targetDataQa == "menu-trigger" })
             assertTrue(actions.any { it.targetItemKey == "Vall_threads" })
+            assertTrue(report.actionsAttempted > 1, "Crawler should continue after virtualized scroll changes the DOM.")
+            assertEquals(report.actionsSkipped, report.skippedByReason.values.sum())
             assertFalse(page.isClosed())
         } finally {
             browser.close()
