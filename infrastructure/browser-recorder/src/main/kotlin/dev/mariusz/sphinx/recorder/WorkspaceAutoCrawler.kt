@@ -93,7 +93,7 @@ internal class WorkspaceAutoCrawler(
                     continue
                 }
 
-                if (!restore(visit)) {
+                if (!restore(visit, verifyFingerprint = false)) {
                     actionsSkipped++
                     continue
                 }
