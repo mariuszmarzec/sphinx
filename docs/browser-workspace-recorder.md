@@ -30,23 +30,25 @@ Redirects outside the workspace are blocked before navigation. Slack's own app.s
 
 ## Automatic crawl behaviour
 
-The crawler starts at the configured workspace root and explores discovered UI states breadth-first. Before the first capture it closes the known Slackbot AI promotional dialog through that dialog's own Close button and excludes the Slackbot AI launcher, so the assistant pane cannot repeatedly occupy the secondary view. It discovers tree items as well as links, buttons, tabs, menus and form controls. Threads is visited first, followed by channel and DM rows, then the remaining controls. It opens menus/popovers/dialogs, fills search and other text fields with synthetic values, selects available options, toggles controls, and attaches a generated local text fixture to visible file inputs.
+The crawler starts at the configured workspace root and explores discovered UI states breadth-first. Before the first capture it closes the known Slackbot AI promotional dialog through that dialog's own Close button and excludes the Slackbot AI launcher, so the assistant pane cannot repeatedly occupy the secondary view. It discovers tree items as well as links, buttons, tabs, menus and form controls. Threads is prioritized first, then collapsed sidebar groups are expanded, followed by channel and DM rows; generic controls are explored afterwards. It opens menus/popovers/dialogs, fills search and other text fields with synthetic values, selects available options, toggles controls, and attaches a generated local text fixture to visible file inputs.
 
-Each captured state now has three files: raw HTML, screenshot PNG, and a privacy-reduced structural JSON snapshot. The structural snapshot stores route, viewport, visible control tags/roles/data-qa/item keys, dialog and landmark structure, and component counts. It deliberately omits rendered text, names, message bodies, form values, aria-labels and query strings. The manifest schema version is 2 and its action graph records target kind/tag/role/data-qa/item key and internal href path, not arbitrary control text. This is intended to make it possible to review which UI paths were actually traversed and build stable local test fixtures.
+Each captured state has three files: raw HTML, screenshot PNG, and a structural JSON snapshot. The snapshot stores route, viewport, visible control tags/roles/data-qa/item keys, dialog and landmark structure, and component counts; it omits rendered text and form values. The manifest schema version is 3. In addition to capture states and action metadata, it persists an explicit `viewGraph`: stable view-node IDs derived from route plus selected/expanded navigation and visible overlay structure, and directed edges annotated with the control that produced each transition. Nodes distinguish discovered from actually visited states with a `visited` flag. DOM text changes (timestamps, message updates, dynamic counters) do not by themselves create new view nodes. The report includes visited view nodes, graph edges, discovered visits, and duplicate visits skipped.
 
-The default crawl budget is 750 distinct states, 8,000 interactions, depth 8, up to 300 discovered controls per state, and a hard 30-minute wall-clock limit. Progress is printed every 30 seconds with states, actions, skipped controls, failures and queued views. The runtime limit is checked between browser operations; the crawler finishes the current operation, writes the current state/action manifest, then stops at a safe checkpoint. The final report includes a stop reason, so a partial capture is distinguishable from a fully drained queue.
+The default crawl budget is 750 captured DOM states, 8,000 interactions, depth 8, up to 300 discovered controls per state, and a hard 30-minute wall-clock limit. View nodes are deduplicated separately from DOM snapshots: each sidebar channel/DM navigation item is attempted once per workspace, background controls once per route, and controls inside menus/dialogs once per distinct overlay view. Sidebar section headings are prioritized so collapsed channel and DM groups are expanded before unrelated controls consume the budget. Progress is printed every 30 seconds with capture states, actions, skipped controls, failures, queued views, unique view nodes and graph edges. The runtime limit is checked between browser operations; the crawler finishes the current operation, persists the action and graph, then stops at a safe checkpoint. The final report includes a stop reason, so a partial capture is distinguishable from a fully drained queue.
 
 For the configured test workspace, ordinary state-changing controls are exercised too. Synthetic composer messages are marked [SPHINX CRAWL ...] and capped at two per run. Sign-out and workspace/account destruction controls are deliberately not clicked because they would terminate the crawl or destroy its target. The crawl is not intended for a production workspace.
 
 ## Raw data handling
 
-Treat the entire raw capture directory and persistent Chromium profile as sensitive. Raw HTML, screenshots and Playwright traces may contain private workspace content, account identifiers, message text, URLs, and network metadata. The trace is explicitly considered sensitive even when the manifest's network event projection is redacted.
+The configured Slack Lab workspace `T0CJ373PAR1` is a purpose-built synthetic test workspace for Sphinx. Its channels, members and messages are test data; they do not need to be anonymized before being used as source material for Sphinx mock fixtures. Raw HTML and screenshots are useful evidence, but they reference Slack-hosted scripts/styles and are not a self-contained offline mock by themselves.
 
-Do not commit or share:
+Keep authentication material separate from fixtures. Never commit or share:
 
-- Chromium profiles, cookies, browser storage, tokens, or credentials.
-- Raw HTML, screenshots, trace archives, or raw manifests.
-- Private messages, member names, workspace-specific identifiers, or unreviewed attachments.
+- The persistent Chromium profile, cookies, browser storage, tokens, passwords or credentials.
+- A Playwright trace unless it has been checked for session/network metadata.
+- Local downloads or attachments that were not intentionally created as test fixtures.
+
+The manifest's bounded network-event projection omits paths, queries, headers and request/response bodies. The separate trace has different contents and should be reviewed independently.
 
 The recorder's network event manifest stores only allowlisted origins plus bounded method/resource-type/status metadata. Paths, queries, headers, and request/response bodies are not emitted. The trace archive is separate raw diagnostic data and is not covered by this manifest guarantee.
 
@@ -54,9 +56,9 @@ Before the first workspace navigation, a BrowserContext route guard intercepts d
 
 ## Preparing repository fixtures
 
-The recorder emits privacy-reduced `*.structure.json` files, but there is not yet a supported end-to-end fixture exporter that anonymizes workspace/channel/member IDs and produces a curated local Slack mock. Do not commit the raw capture directory: its HTML, screenshots and trace can contain private messages, names, workspace identifiers and account data. Structural snapshots are a useful index, not a finished mock.
+The recorder emits structural `*.structure.json` files, but there is not yet a supported end-to-end exporter that packages a complete offline Slack mock. The Slack Lab workspace content is synthetic, so channel/member IDs, names and messages may be reused directly as Sphinx fixture source without anonymization. Structural snapshots are an index; raw HTML is useful for extracting realistic DOM and message fixtures, but must be decoupled from Slack-hosted runtime assets for deterministic offline tests.
 
-Once a capture has the required Threads, channel, DM, search and dialog states, curate a fixture bundle with synthetic messages and stable aliases for IDs. Commit only that reviewed bundle and its local Playwright tests. Keep screenshots and raw HTML outside the repository unless each artifact has been explicitly scrubbed and reviewed.
+The Slack Lab content is already synthetic and intentionally prepared for this project. Preserve channel/member IDs, names and messages where that helps reproduce the real UI structure; do not waste time anonymizing them. Use the capture to build a deterministic offline mock: keep the DOM fragments and message data that matter, replace Slack-hosted scripts/styles with local fixtures or controlled stubs, and include only the states needed by tests. Raw HTML/screenshot captures may be retained as test evidence when useful; never include the persistent browser profile or authentication state.
 
 ## Redirect and navigation boundary
 
