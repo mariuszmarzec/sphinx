@@ -474,7 +474,9 @@ internal class WorkspaceAutoCrawler(
     }.getOrNull()
 
     private fun targetPriority(target: Target): Int = when {
-        target.role == "treeitem" && target.dataItemKey == "Vall_threads" -> 0
+        target.role == "treeitem" &&
+            (target.dataItemKey == "Vall_threads" ||
+                target.label.trim().equals("Threads", ignoreCase = true)) -> 0
         target.role == "treeitem" && target.dataItemKey.startsWith("C") -> 1
         target.role == "treeitem" && target.dataItemKey.startsWith("D") -> 2
         target.role == "tab" && target.label.trim().equals("Threads", ignoreCase = true) -> 3
