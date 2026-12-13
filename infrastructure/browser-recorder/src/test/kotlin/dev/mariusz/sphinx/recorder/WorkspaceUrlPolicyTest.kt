@@ -65,7 +65,7 @@ class WorkspaceUrlPolicyTest {
         assertFailsWith<IllegalArgumentException> {
             WorkspaceUrlPolicy(
                 allowedHosts = setOf("app.slack.com"),
-                allowedPathPrefixes = setOf("/client\\\\workspace"),
+                allowedPathPrefixes = setOf("/client\\workspace"),
             )
         }
     }
