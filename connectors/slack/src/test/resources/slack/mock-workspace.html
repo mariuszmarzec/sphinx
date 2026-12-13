@@ -23,6 +23,26 @@
     <button type="button" data-sphinx="reset">Reset fixture</button>
   </header>
 
+  <section aria-label="Search" data-sphinx="search-shell">
+    <form data-sphinx="search-form" role="search">
+      <label>Search messages
+        <input type="search" data-sphinx="search-input" placeholder="Search messages" autocomplete="off">
+      </label>
+      <button type="submit" data-sphinx="search-submit">Search</button>
+      <button type="button" data-sphinx="search-filter-toggle">Filters</button>
+    </form>
+    <div data-sphinx="search-autocomplete" role="listbox" aria-label="Search suggestions" hidden>
+      <button type="button" role="option" data-sphinx="search-suggestion">Search matching messages</button>
+    </div>
+    <div data-sphinx="search-filter-panel" aria-label="Search filters" hidden>
+      <label><input type="checkbox" data-sphinx="search-attachments-only"> Messages with attachments</label>
+    </div>
+    <section data-sphinx="search-results" aria-label="Search results" aria-live="polite" hidden>
+      <p data-sphinx="search-result-count"></p>
+      <ul data-sphinx="search-result-list"></ul>
+    </section>
+  </section>
+
   <nav aria-label="Conversations">
     <a data-sphinx="conversation" data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"
        href="/client/T-MOCK/C-MOCK-CHANNEL" aria-current="page" data-unread="false">#sphinx-playground</a>
@@ -44,7 +64,9 @@
       <article data-sphinx="message" data-conversation-id="C-MOCK-CHANNEL"
                data-message-id="1794852000.000100" data-thread-root="1794851900.000100">
         <div data-sphinx="sender" data-user-id="U-ALICE">
-          <span data-sphinx="sender-name">Alice Example</span>
+          <button type="button" data-sphinx="profile-trigger" data-user-id="U-ALICE">
+            <span data-sphinx="sender-name">Alice Example</span>
+          </button>
         </div>
         <time data-sphinx="timestamp" datetime="2026-11-16T18:00:00Z"></time>
         <div data-sphinx="message-text">
@@ -83,6 +105,16 @@
           <button type="button" data-sphinx-action="reaction" aria-pressed="false">
             👍 <span data-sphinx="reaction-count">0</span>
           </button>
+          <button type="button" data-sphinx-action="reaction-picker">Choose reaction</button>
+          <div data-sphinx="reaction-picker-panel" aria-label="Reaction picker" hidden>
+            <button type="button" data-sphinx="reaction-choice" data-emoji="🚀">🚀 Rocket</button>
+            <button type="button" data-sphinx="reaction-choice" data-emoji="🎉">🎉 Party</button>
+          </div>
+          <button type="button" data-sphinx-action="overflow" aria-haspopup="menu" aria-expanded="false">More actions</button>
+          <div data-sphinx="overflow-menu" role="menu" hidden>
+            <button type="button" role="menuitem" data-sphinx-action="edit">Edit message</button>
+            <button type="button" role="menuitem" data-sphinx-action="delete">Delete message</button>
+          </div>
           <button type="button" data-sphinx-action="edit">Edit</button>
           <button type="button" data-sphinx-action="delete">Delete</button>
         </div>
@@ -158,6 +190,42 @@
 
     <section aria-label="History and composer" data-sphinx="mock-controls">
       <button type="button" data-sphinx="mark-unread">Mark conversation unread</button>
+      <button type="button" data-sphinx="formatting-toggle" aria-expanded="false">Formatting</button>
+      <div data-sphinx="formatting-toolbar" role="toolbar" aria-label="Composer formatting" hidden>
+        <button type="button" data-sphinx="format-bold" aria-pressed="false">Bold</button>
+        <button type="button" data-sphinx="format-italic" aria-pressed="false">Italic</button>
+      </div>
+      <button type="button" data-sphinx="emoji-picker-open" aria-expanded="false">Open emoji picker</button>
+      <div data-sphinx="emoji-picker" aria-label="Emoji picker" hidden>
+        <label>Search emoji <input type="search" data-sphinx="emoji-search"></label>
+        <div data-sphinx="emoji-options">
+          <button type="button" data-sphinx="emoji-choice" data-name="rocket" data-emoji="🚀">🚀 Rocket</button>
+          <button type="button" data-sphinx="emoji-choice" data-name="sparkles" data-emoji="✨">✨ Sparkles</button>
+          <button type="button" data-sphinx="emoji-choice" data-name="party" data-emoji="🎉">🎉 Party</button>
+        </div>
+      </div>
+      <button type="button" data-sphinx="modal-open">Open mock dialog</button>
+      <button type="button" data-sphinx="tooltip-trigger" aria-describedby="mock-tooltip">Tooltip</button>
+      <span id="mock-tooltip" data-sphinx="tooltip" role="tooltip" hidden>Mock keyboard shortcut: Ctrl+K</span>
+      <div data-sphinx="modal" role="dialog" aria-modal="true" aria-labelledby="mock-modal-title" hidden>
+        <h3 id="mock-modal-title">Mock dialog</h3>
+        <p>Dialog content is local to this fixture.</p>
+        <button type="button" data-sphinx="modal-close">Close dialog</button>
+      </div>
+      <div data-sphinx="profile-popover" role="dialog" aria-label="User profile popover" hidden>
+        <strong data-sphinx="profile-name"></strong>
+        <button type="button" data-sphinx="profile-full">View full profile</button>
+      </div>
+      <section data-sphinx="profile-full-view" aria-label="Full user profile" hidden>
+        <h3 data-sphinx="profile-full-name"></h3>
+        <p>Fixture-only profile details.</p>
+        <button type="button" data-sphinx="profile-close">Close profile</button>
+      </section>
+      <section data-sphinx="attachment-preview" role="dialog" aria-label="Attachment preview" hidden>
+        <h3 data-sphinx="attachment-preview-name"></h3>
+        <p>Preview content is synthetic and stored in this fixture.</p>
+        <button type="button" data-sphinx="attachment-preview-close">Close preview</button>
+      </section>
       <button type="button" data-sphinx="load-older">Load older messages</button>
       <form data-sphinx="compose-form">
         <label>Message <textarea data-sphinx="composer-input"></textarea></label>
@@ -183,6 +251,18 @@
       const composer = document.querySelector("[data-sphinx='composer-input']");
       const requestIdInput = document.querySelector("[data-sphinx='request-id']");
       const historyState = document.querySelector("[data-sphinx='history-state']");
+      const emojiPicker = document.querySelector("[data-sphinx='emoji-picker']");
+      const emojiSearch = document.querySelector("[data-sphinx='emoji-search']");
+      const composerForm = document.querySelector("[data-sphinx='compose-form']");
+      const searchInput = document.querySelector("[data-sphinx='search-input']");
+      const searchAutocomplete = document.querySelector("[data-sphinx='search-autocomplete']");
+      const searchResults = document.querySelector("[data-sphinx='search-results']");
+      const searchResultList = document.querySelector("[data-sphinx='search-result-list']");
+      const searchResultCount = document.querySelector("[data-sphinx='search-result-count']");
+      const searchAttachmentsOnly = document.querySelector("[data-sphinx='search-attachments-only']");
+      const profilePopover = document.querySelector("[data-sphinx='profile-popover']");
+      const profileFullView = document.querySelector("[data-sphinx='profile-full-view']");
+      const attachmentPreview = document.querySelector("[data-sphinx='attachment-preview']");
       const seenRequests = new Set();
       let currentConversation = "C-MOCK-CHANNEL";
       let generatedId = 0;
@@ -235,6 +315,42 @@
         selectConversation(link);
       }));
 
+      document.querySelector("[data-sphinx='search-filter-toggle']").addEventListener("click", () => {
+        const panel = document.querySelector("[data-sphinx='search-filter-panel']");
+        panel.hidden = !panel.hidden;
+      });
+
+      searchInput.addEventListener("input", () => {
+        searchAutocomplete.hidden = searchInput.value.trim().length === 0;
+      });
+
+      document.querySelector("[data-sphinx='search-form']").addEventListener("submit", event => {
+        event.preventDefault();
+        const query = searchInput.value.trim().toLowerCase();
+        const matches = messages().filter(message => {
+          const text = message.querySelector("[data-sphinx='message-text']")?.textContent.toLowerCase() || "";
+          const hasAttachment = message.querySelector("[data-sphinx='attachment']") !== null;
+          return text.includes(query) && (!searchAttachmentsOnly.checked || hasAttachment);
+        });
+        searchResultList.innerHTML = "";
+        matches.forEach(message => {
+          const item = document.createElement("li");
+          item.dataset.sphinx = "search-result";
+          item.textContent = message.querySelector("[data-sphinx='message-text']").textContent.trim();
+          searchResultList.append(item);
+        });
+        searchResultCount.textContent = matches.length + " results";
+        searchResults.hidden = false;
+        searchAutocomplete.hidden = true;
+      });
+
+      emojiSearch.addEventListener("input", () => {
+        const query = emojiSearch.value.trim().toLowerCase();
+        emojiPicker.querySelectorAll("[data-sphinx='emoji-choice']").forEach(choice => {
+          choice.hidden = query.length > 0 && !choice.dataset.name.includes(query);
+        });
+      });
+
       document.addEventListener("click", event => {
         const button = event.target.closest("button");
         if (!button) return;
@@ -253,6 +369,78 @@
           title.textContent = initialTitle;
           unreadStatus.textContent = "Read";
           historyState.textContent = "Newest messages loaded";
+          return;
+        }
+
+        if (button.matches("[data-sphinx='formatting-toggle']")) {
+          const toolbar = document.querySelector("[data-sphinx='formatting-toolbar']");
+          toolbar.hidden = !toolbar.hidden;
+          button.setAttribute("aria-expanded", String(!toolbar.hidden));
+          return;
+        }
+
+        if (button.matches("[data-sphinx='format-bold'], [data-sphinx='format-italic']")) {
+          const pressed = button.getAttribute("aria-pressed") !== "true";
+          button.setAttribute("aria-pressed", String(pressed));
+          return;
+        }
+
+        if (button.matches("[data-sphinx='emoji-picker-open']")) {
+          emojiPicker.hidden = !emojiPicker.hidden;
+          button.setAttribute("aria-expanded", String(!emojiPicker.hidden));
+          return;
+        }
+
+        if (button.matches("[data-sphinx='emoji-choice']")) {
+          const emoji = button.dataset.emoji || "";
+          const picker = button.closest("[data-sphinx='emoji-picker']");
+          if (picker) {
+            composer.value += emoji;
+            picker.hidden = true;
+          }
+          return;
+        }
+
+        if (button.matches("[data-sphinx='modal-open']")) {
+          document.querySelector("[data-sphinx='modal']").hidden = false;
+          return;
+        }
+
+        if (button.matches("[data-sphinx='modal-close']")) {
+          document.querySelector("[data-sphinx='modal']").hidden = true;
+          return;
+        }
+
+        if (button.matches("[data-sphinx='tooltip-trigger']")) {
+          const tooltip = document.querySelector("[data-sphinx='tooltip']");
+          tooltip.hidden = !tooltip.hidden;
+          return;
+        }
+
+        if (button.matches("[data-sphinx='profile-trigger']")) {
+          const sender = button.closest("[data-sphinx='sender']");
+          const name = sender?.querySelector("[data-sphinx='sender-name']")?.textContent.trim() || "Fixture user";
+          document.querySelector("[data-sphinx='profile-name']").textContent = name;
+          profilePopover.hidden = false;
+          profileFullView.hidden = true;
+          return;
+        }
+
+        if (button.matches("[data-sphinx='profile-full']")) {
+          const name = document.querySelector("[data-sphinx='profile-name']").textContent;
+          document.querySelector("[data-sphinx='profile-full-name']").textContent = name;
+          profilePopover.hidden = true;
+          profileFullView.hidden = false;
+          return;
+        }
+
+        if (button.matches("[data-sphinx='profile-close']")) {
+          profileFullView.hidden = true;
+          return;
+        }
+
+        if (button.matches("[data-sphinx='attachment-preview-close']")) {
+          attachmentPreview.hidden = true;
           return;
         }
 
@@ -286,6 +474,28 @@
 
         const message = button.closest("[data-sphinx='message']");
         if (!message) return;
+
+        if (button.dataset.sphinxAction === "overflow") {
+          const menu = message.querySelector("[data-sphinx='overflow-menu']");
+          menu.hidden = !menu.hidden;
+          button.setAttribute("aria-expanded", String(!menu.hidden));
+          return;
+        }
+
+        if (button.dataset.sphinxAction === "reaction-picker") {
+          const picker = message.querySelector("[data-sphinx='reaction-picker-panel']");
+          picker.hidden = !picker.hidden;
+          return;
+        }
+
+        if (button.matches("[data-sphinx='reaction-choice']")) {
+          const reaction = message.querySelector("[data-sphinx-action='reaction']");
+          reaction.setAttribute("aria-pressed", "true");
+          reaction.querySelector("[data-sphinx='reaction-count']").textContent = "1";
+          message.querySelector("[data-sphinx='reaction-picker-panel']").hidden = true;
+          return;
+        }
+
         const action = button.dataset.sphinxAction;
         if (action === "reply") {
           threadPane.dataset.rootMessageId = message.dataset.messageId;
@@ -314,6 +524,15 @@
           message.dataset.deleted = "true";
           message.querySelector("[data-sphinx='message-text']").textContent = "This message was deleted.";
         }
+      });
+
+      document.addEventListener("click", event => {
+        const attachment = event.target.closest("[data-sphinx='attachment']");
+        if (!attachment) return;
+        event.preventDefault();
+        document.querySelector("[data-sphinx='attachment-preview-name']").textContent =
+          attachment.querySelector("[data-sphinx='attachment-name']").textContent;
+        attachmentPreview.hidden = false;
       });
 
       document.querySelector("[data-sphinx='thread-reply-form']").addEventListener("submit", event => {
