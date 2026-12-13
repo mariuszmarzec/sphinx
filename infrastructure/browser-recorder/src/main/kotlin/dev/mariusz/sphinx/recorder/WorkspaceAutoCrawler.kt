@@ -53,6 +53,7 @@ internal class WorkspaceAutoCrawler(
     private var actionsSkipped = 0
     private var actionFailures = 0
     private var actionSequence = 0
+    private var sentTestMessages = 0
     private lateinit var rootUrl: String
 
     fun run(): WorkspaceAutoCrawlerReport {
@@ -147,8 +148,9 @@ internal class WorkspaceAutoCrawler(
                     )
                 }
 
-                // Reopen the parent view before trying the next sibling control.
-                if (!restore(visit)) break
+                // Prefer browser history / Escape to return to the parent state. Reload
+                // and replay the path only when the UI cannot be restored in-place.
+                if (!restoreAfterAction(visit, parentFingerprint)) break
             }
         }
 
@@ -258,7 +260,10 @@ internal class WorkspaceAutoCrawler(
                     else -> "Sphinx crawler test " + runId
                 }
                 locator.fill(value)
-                if (isComposer && !replay) locator.press("Enter")
+                if (isComposer && !replay && sentTestMessages < 2) {
+                    locator.press("Enter")
+                    sentTestMessages++
+                }
             }
             "toggle" -> locator.click(Locator.ClickOptions().setTimeout(4_000.0))
             "select" -> {
@@ -275,6 +280,22 @@ internal class WorkspaceAutoCrawler(
                 Locator.ClickOptions().setTimeout(4_000.0).setNoWaitAfter(true),
             )
         }
+    }
+
+    private fun restoreAfterAction(visit: Visit, parentFingerprint: String): Boolean {
+        clearMarkers()
+        if (!adapter.isWorkspaceUrlAllowed(page.url())) {
+            runCatching { page.goBack() }
+            settle()
+        }
+        if (stateFingerprint() != parentFingerprint) {
+            runCatching { page.keyboard().press("Escape") }
+            settle()
+        }
+        if (adapter.isWorkspaceUrlAllowed(page.url()) && stateFingerprint() == parentFingerprint) {
+            return true
+        }
+        return restore(visit)
     }
 
     private fun skipReason(target: Target): String? {
@@ -366,14 +387,15 @@ internal class WorkspaceAutoCrawler(
             "delete account", "deactivate account", "permanently delete workspace",
         )
         val STATE_CHANGING_LABELS = listOf(
-            "send message", "send reply", "submit message", "add reaction", "remove reaction",
-            "mark as read", "mark unread", "join channel", "leave channel", "invite people",
-            "invite members", "upload file", "delete message", "delete file", "remove member",
+            "send message", "send reply", "submit message", "send", "submit",
+            "remove reaction", "mark as read", "mark unread", "join channel", "leave channel",
+            "invite people", "invite members", "upload file", "delete message", "delete file",
+            "remove member",
         )
         val REPLAYABLE_LABELS = listOf(
             "open", "show", "view", "more", "menu", "thread", "reply", "profile",
-            "search", "emoji", "attach", "format", "details", "tabs", "channel",
-            "conversation", "sidebar", "browse", "directory",
+            "search", "emoji", "reaction", "attach", "format", "details", "tabs", "channel",
+            "conversation", "sidebar", "browse", "directory", "add reaction", "create", "new",
         )
 
         val DISCOVER_TARGETS_SCRIPT = """
