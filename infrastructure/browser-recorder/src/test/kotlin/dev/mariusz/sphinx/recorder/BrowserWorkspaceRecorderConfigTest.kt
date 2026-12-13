@@ -6,6 +6,38 @@ import kotlin.test.assertFailsWith
 
 class BrowserWorkspaceRecorderConfigTest {
     @Test
+    fun rejectsAnInitialUrlThatPointsInsideAConversation() {
+        val root = Files.createTempDirectory("recorder-initial-url")
+        val config = BrowserWorkspaceRecorderConfig(
+            urlPolicy = WorkspaceUrlPolicy(
+                allowedHosts = setOf("app.example.test"),
+                allowedPathPrefixes = setOf("/workspace/123"),
+            ),
+            profileDirectory = root.resolve("profile"),
+            outputDirectory = root.resolve("capture"),
+            initialUrl = "https://app.example.test/workspace/123/channel/C1",
+        )
+
+        assertFailsWith<IllegalArgumentException> { config.validate() }
+    }
+
+    @Test
+    fun acceptsOnlyTheConfiguredWorkspaceEntryAsInitialUrl() {
+        val root = Files.createTempDirectory("recorder-initial-url-root")
+        val config = BrowserWorkspaceRecorderConfig(
+            urlPolicy = WorkspaceUrlPolicy(
+                allowedHosts = setOf("app.example.test"),
+                allowedPathPrefixes = setOf("/workspace/123"),
+            ),
+            profileDirectory = root.resolve("profile"),
+            outputDirectory = root.resolve("capture"),
+            initialUrl = "https://app.example.test/workspace/123",
+        )
+
+        config.validate()
+    }
+
+    @Test
     fun rejectsProfileAndOutputThatOverlapAfterResolvingSymlinkedParents() {
         val root = Files.createTempDirectory("recorder-profile-output-symlink")
         val actual = Files.createDirectory(root.resolve("actual"))
