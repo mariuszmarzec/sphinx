@@ -1020,12 +1020,19 @@ internal class WorkspaceAutoCrawler(
                       el.getAttribute('data-item-key').toLowerCase().startsWith('sectionheading-'));
                   return semantic || style.cursor === 'pointer' || el.hasAttribute('onclick');
                 });
-              // A Slack section header may be a button nested inside the keyed row.
-              // Normalize all descendants to the keyed section row so we never click
-              // two nested controls and accidentally toggle the same section twice.
-              const elements = Array.from(new Set(rawElements.map(el =>
-                el.closest('[data-item-key^="sectionHeading-"]') || el
-              ))).filter(visible).slice(0, 3000);
+              // Slack sidebar controls are often nested inside a keyed row.
+              // Normalize the section, channel, DM or Threads item to that row so
+              // wrapper + child button cannot become two independent clicks.
+              const elements = Array.from(new Set(rawElements.map(el => {
+                const owner = el.closest('[data-item-key]');
+                const key = owner?.getAttribute('data-item-key') || '';
+                const normalizedKey = key.toLowerCase();
+                const sidebarItem = normalizedKey.startsWith('sectionheading-') ||
+                  normalizedKey.startsWith('c') ||
+                  normalizedKey.startsWith('d') ||
+                  key === 'Vall_threads';
+                return sidebarItem ? owner : el;
+              }))).filter(visible).slice(0, 3000);
               return elements.map((el, id) => {
                 el.setAttribute('data-sphinx-auto-crawl-id', String(id));
                 const text = (el.getAttribute('aria-label') || el.getAttribute('title') ||
