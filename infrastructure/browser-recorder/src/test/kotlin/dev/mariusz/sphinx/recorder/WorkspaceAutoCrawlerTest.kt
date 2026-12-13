@@ -26,6 +26,8 @@ class WorkspaceAutoCrawlerTest {
               <input type="search" aria-label="Search" placeholder="Search"
                 onkeydown="if(event.key === 'Enter') document.getElementById('result').textContent = this.value">
               <div contenteditable="true" role="textbox" aria-label="Message"></div>
+              <div role="treeitem" tabindex="0" data-qa="virtual-list-item"
+                data-item-key="C-ACTIVE" aria-current="true">Current channel</div>
               <div role="treeitem" tabindex="-1" data-qa="virtual-list-item"
                 data-item-key="Vall_threads"
                 onclick="document.getElementById('result').textContent = 'threads-opened'">Threads</div>
@@ -101,7 +103,7 @@ class WorkspaceAutoCrawlerTest {
                         .setBody(fixture),
                 )
             }
-            page.navigate("https://mock.invalid/client/T-MOCK")
+            page.navigate("https://mock.invalid/client/T-MOCK/C-ACTIVE")
             page.setDefaultTimeout(2_000.0)
 
             val adapter = object : WorkspaceRecorderAdapter {
@@ -157,6 +159,8 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.none { it.targetDataQa == "slackbot-ai-button" })
             assertTrue(actions.any { it.targetDataQa == "menu-trigger" })
             assertTrue(actions.any { it.targetItemKey == "Vall_threads" })
+            assertTrue(actions.none { it.targetItemKey == "C-ACTIVE" })
+            assertEquals(1, report.skippedByReason["already-active-sidebar-item"])
             assertTrue(actions.any { it.targetItemKey == "sectionHeading-LCHANNELS" })
             assertTrue(actions.any { it.targetItemKey == "C-MOCK" })
             assertTrue(actions.any { it.targetItemKey == "sectionHeading-LDM" })
