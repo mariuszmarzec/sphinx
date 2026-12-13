@@ -12,12 +12,14 @@ import java.net.URI
 data class WorkspaceUrlPolicy(
     val allowedHosts: Set<String>,
     val allowedPathPrefixes: Set<String> = setOf("/"),
+    /** Explicit HTTPS origins that may be used for manual SSO/login redirects. */
+    val allowedAuthenticationHosts: Set<String> = emptySet(),
 ) {
     init {
         require(allowedHosts.isNotEmpty()) { "At least one allowed host is required." }
         require(allowedPathPrefixes.isNotEmpty()) { "At least one allowed path prefix is required." }
-        require(allowedHosts.all { it.isNotBlank() && !it.contains("/") }) {
-            "Allowed hosts must be host names or explicit *.domain suffix rules."
+        require((allowedHosts + allowedAuthenticationHosts).all(::isValidHostRule)) {
+            "Allowed hosts must be valid host names or explicit *.domain suffix rules without ports or paths."
         }
         require(allowedPathPrefixes.all { prefix ->
             prefix.startsWith("/") &&
@@ -35,6 +37,18 @@ data class WorkspaceUrlPolicy(
         val uri = parseHttpsUrl(rawUrl) ?: return false
         if (!isAllowedHost(uri.host.orEmpty())) return false
         return pathMatches(uri.path.orEmpty())
+    }
+
+    /**
+     * Navigation destinations are restricted to the configured workspace routes
+     * plus authentication hosts explicitly opted into by the operator. Auth hosts
+     * are never considered workspace pages and can never be captured.
+     */
+    fun isAllowedNavigationUrl(rawUrl: String): Boolean {
+        val uri = parseHttpsUrl(rawUrl) ?: return false
+        val host = uri.host.orEmpty()
+        if (isAllowedHost(host)) return pathMatches(uri.path.orEmpty())
+        return isAllowedAuthenticationHost(host)
     }
 
     /**
@@ -65,17 +79,35 @@ data class WorkspaceUrlPolicy(
                 path.startsWith(normalized + "/")
         }
 
-    private fun isAllowedHost(host: String): Boolean {
+    private fun isAllowedHost(host: String): Boolean =
+        allowedHosts.any { hostRuleMatches(host, it) }
+
+    private fun isAllowedAuthenticationHost(host: String): Boolean =
+        allowedAuthenticationHosts.any { hostRuleMatches(host, it) }
+
+    private fun hostRuleMatches(host: String, rule: String): Boolean {
         val normalized = host.lowercase()
-        return allowedHosts.any { rule ->
-            val value = rule.lowercase()
-            when {
-                value.startsWith("*.") -> {
-                    val suffix = value.removePrefix("*.")
-                    normalized == suffix || normalized.endsWith(".$suffix")
-                }
-                else -> normalized == value
-            }
+        val value = rule.lowercase()
+        return if (value.startsWith("*.")) {
+            val suffix = value.removePrefix("*.")
+            normalized == suffix || normalized.endsWith(".$suffix")
+        } else {
+            normalized == value
+        }
+    }
+
+    private fun isValidHostRule(rule: String): Boolean {
+        val value = rule.removePrefix("*.")
+        if (value.isBlank() || rule.count { it == '*' } > 1 || (rule.contains('*') && !rule.startsWith("*."))) {
+            return false
+        }
+        if (value.length > 253 || value.startsWith(".") || value.endsWith(".")) return false
+        return value.split('.').all { label ->
+            label.isNotBlank() &&
+                label.length <= 63 &&
+                label.first().isLetterOrDigit() &&
+                label.last().isLetterOrDigit() &&
+                label.all { it.isLetterOrDigit() || it == '-' }
         }
     }
 

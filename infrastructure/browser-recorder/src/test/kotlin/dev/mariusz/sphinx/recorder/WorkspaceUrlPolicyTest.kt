@@ -48,6 +48,25 @@ class WorkspaceUrlPolicyTest {
     }
 
     @Test
+    fun `authentication redirect hosts must be explicitly configured`() {
+        val defaultPolicy = WorkspaceUrlPolicy(
+            allowedHosts = setOf("app.slack.com"),
+            allowedPathPrefixes = setOf("/client/T1234567"),
+        )
+        assertFalse(defaultPolicy.isAllowedNavigationUrl("https://accounts.example.test/signin"))
+
+        val explicitPolicy = WorkspaceUrlPolicy(
+            allowedHosts = setOf("app.slack.com"),
+            allowedPathPrefixes = setOf("/client/T1234567"),
+            allowedAuthenticationHosts = setOf("accounts.example.test", "*.identity.example.test"),
+        )
+        assertTrue(explicitPolicy.isAllowedNavigationUrl("https://accounts.example.test/signin?state=opaque"))
+        assertTrue(explicitPolicy.isAllowedNavigationUrl("https://login.identity.example.test/oauth/start"))
+        assertFalse(explicitPolicy.isAllowedWorkspaceUrl("https://accounts.example.test/signin"))
+        assertFalse(explicitPolicy.isAllowedNavigationUrl("https://evil.example.test/signin"))
+    }
+
+    @Test
     fun `safe origin removes workspace paths query and fragments`() {
         assertEquals(
             "https://app.slack.com",
