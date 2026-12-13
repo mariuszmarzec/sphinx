@@ -21,7 +21,7 @@ data class WorkspaceUrlPolicy(
         }
         require(allowedPathPrefixes.all { prefix ->
             prefix.startsWith("/") &&
-                !prefix.contains('\\\\') &&
+                !prefix.contains('\\') &&
                 prefix.split('/').none { it == "." || it == ".." }
         }) {
             "Allowed path prefixes must be absolute paths without traversal segments or backslashes."
