@@ -284,14 +284,7 @@ internal class WorkspaceAutoCrawler(
                     sidebarItem -> "workspace-sidebar"
                     else -> parentViewNode.route
                 }
-                val stableTargetKey = when {
-                    initialTarget.dataItemKey.isNotBlank() ->
-                        initialTarget.tag + "|" + initialTarget.role + "|item=" + initialTarget.dataItemKey
-                    initialTarget.href != null ->
-                        initialTarget.tag + "|" + initialTarget.role + "|href=" + initialTarget.href
-                    else -> initialTarget.key
-                }
-                val attemptKey = actionScope + "|" + stableTargetKey + "|" + initialTarget.occurrence
+                val attemptKey = actionScope + "|" + stableTargetKey(initialTarget) + "|" + initialTarget.occurrence
                 if (!attemptedActions.add(attemptKey)) continue
 
                 val reason = skipReason(initialTarget)
@@ -305,7 +298,8 @@ internal class WorkspaceAutoCrawler(
                 // attempted interaction. Reloading/replaying the whole route here
                 // for each control is both expensive and breaks virtualized lists.
                 val currentTarget = discoverTargets().firstOrNull {
-                    it.key == initialTarget.key && it.occurrence == initialTarget.occurrence
+                    stableTargetKey(it) == stableTargetKey(initialTarget) &&
+                        it.occurrence == initialTarget.occurrence
                 }
                 if (currentTarget == null) {
                     recordSkipped("target-not-present-after-parent-restore")
@@ -433,7 +427,7 @@ internal class WorkspaceAutoCrawler(
 
         for (step in visit.path) {
             val target = discoverTargets().firstOrNull {
-                it.key == step.key && it.occurrence == step.occurrence
+                stableTargetKey(it) == step.key && it.occurrence == step.occurrence
             } ?: return false
             execute(target, replay = true, replayValue = step.value)
             settle()
@@ -694,8 +688,16 @@ internal class WorkspaceAutoCrawler(
             (target.kind == "text" && !target.contentEditable && target.role != "textbox")
     }
 
+    private fun stableTargetKey(target: Target): String = when {
+        target.dataItemKey.isNotBlank() ->
+            target.tag + "|" + target.role + "|item=" + target.dataItemKey
+        target.href != null ->
+            target.tag + "|" + target.role + "|href=" + target.href
+        else -> target.key
+    }
+
     private fun replayStep(target: Target): ReplayStep = ReplayStep(
-        key = target.key,
+        key = stableTargetKey(target),
         occurrence = target.occurrence,
         value = when (target.kind) {
             "search" -> "sphinx crawler search"
