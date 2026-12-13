@@ -93,6 +93,9 @@ class SlackWorkspaceCaptureProgress(outputDirectory: Path) {
     fun start(id: String) {
         requireKnown(id)
         val current = records[id]
+        require(current?.status != Status.CAPTURED.name) {
+            "Captured scenario '$id' cannot be restarted; completed evidence is immutable."
+        }
         require(current?.status != Status.IN_PROGRESS.name) { "Scenario '$id' is already in progress." }
         val otherActiveScenario = records.entries.firstOrNull {
             it.key != id && it.value.status == Status.IN_PROGRESS.name
