@@ -29,20 +29,24 @@ class WorkspaceAutoCrawlerTest {
               <div role="treeitem" tabindex="-1" data-qa="virtual-list-item"
                 data-item-key="Vall_threads"
                 onclick="document.getElementById('result').textContent = 'threads-opened'">Threads</div>
-              <div id="channel-group" role="button" tabindex="0"
+              <div id="channel-group" tabindex="0"
                 data-qa="virtual-list-item" data-item-key="sectionHeading-LCHANNELS"
                 aria-expanded="false"
                 onclick="this.setAttribute('aria-expanded', 'true');
-                         document.getElementById('sample-channel').hidden = false">Channels</div>
+                         document.getElementById('sample-channel').hidden = false">
+                <button aria-expanded="false">Channels</button>
+              </div>
               <div id="sample-channel" role="treeitem" tabindex="0" hidden
                 data-qa="virtual-list-item" data-item-key="C-MOCK"
                 onclick="this.setAttribute('aria-selected', 'true');
                          document.getElementById('result').textContent = 'channel-opened'">#sample-channel</div>
-              <div id="dm-group" role="button" tabindex="0"
+              <div id="dm-group" tabindex="0"
                 data-qa="virtual-list-item" data-item-key="sectionHeading-LDM"
                 aria-expanded="false"
                 onclick="this.setAttribute('aria-expanded', 'true');
-                         document.getElementById('sample-dm').hidden = false">Direct Messages</div>
+                         document.getElementById('sample-dm').hidden = false">
+                <button aria-expanded="false">Direct Messages</button>
+              </div>
               <div id="sample-dm" role="treeitem" tabindex="0" hidden
                 data-qa="virtual-list-item" data-item-key="D-MOCK"
                 onclick="this.setAttribute('aria-selected', 'true');
