@@ -17,6 +17,10 @@ data class WorkspaceAutoCrawlerOptions(
     val maxTargetsPerState: Int = 250,
     val settleMillis: Double = 450.0,
     val allowStateChangingActions: Boolean = false,
+    /** Stable provider control IDs to ignore, such as a persistent assistant launcher. */
+    val excludedTargetDataQa: Set<String> = emptySet(),
+    /** Exact accessible names of benign assistant dialogs whose own Close button should be used. */
+    val dismissDialogAriaLabels: Set<String> = emptySet(),
 ) {
     init {
         require(maxStates in 1..5_000)
@@ -24,6 +28,9 @@ data class WorkspaceAutoCrawlerOptions(
         require(maxDepth in 0..20)
         require(maxTargetsPerState in 1..2_000)
         require(settleMillis in 0.0..10_000.0)
+        require(excludedTargetDataQa.size <= 50 && excludedTargetDataQa.all { it.isNotBlank() && it.length <= 120 })
+        require(dismissDialogAriaLabels.size <= 20 &&
+            dismissDialogAriaLabels.all { it.isNotBlank() && it.length <= 160 && '"' !in it && '\\' !in it })
     }
 }
 
@@ -113,7 +120,9 @@ internal class WorkspaceAutoCrawler(
                 settle()
             }
 
-            val initialTargets = discoverTargets().take(options.maxTargetsPerState)
+            val initialTargets = discoverTargets()
+                .sortedBy(::targetPriority)
+                .take(options.maxTargetsPerState)
 
             for (initialTarget in initialTargets) {
                 if (actionsAttempted >= options.maxActions || visitedStates.size >= options.maxStates) break
@@ -125,7 +134,7 @@ internal class WorkspaceAutoCrawler(
                     continue
                 }
 
-                if (!restore(visit, verifyFingerprint = false)) {
+                if (!restore(visit)) {
                     actionsSkipped++
                     continue
                 }
@@ -198,6 +207,12 @@ internal class WorkspaceAutoCrawler(
                             afterState = afterState,
                             completed = succeeded,
                             failureType = failureType,
+                            targetKind = currentTarget.kind,
+                            targetTag = currentTarget.tag,
+                            targetRole = currentTarget.role.takeIf(String::isNotBlank),
+                            targetDataQa = currentTarget.dataQa.takeIf(String::isNotBlank),
+                            targetItemKey = currentTarget.dataItemKey.takeIf(String::isNotBlank),
+                            targetHrefPath = currentTarget.href?.let(::safeHrefPath),
                         ),
                     )
                 }
@@ -238,6 +253,7 @@ internal class WorkspaceAutoCrawler(
         )
         settle()
         if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
+        dismissConfiguredOverlays()
 
         for (step in visit.path) {
             val target = discoverTargets().firstOrNull {
@@ -266,6 +282,8 @@ internal class WorkspaceAutoCrawler(
             val type = item["type"]?.toString().orEmpty().lowercase()
             val placeholder = item["placeholder"]?.toString().orEmpty()
             val dataQa = item["dataQa"]?.toString().orEmpty()
+            val dataItemKey = item["dataItemKey"]?.toString().orEmpty()
+            if (dataQa in options.excludedTargetDataQa) return@mapNotNull null
             val title = item["title"]?.toString().orEmpty()
             val hasPopup = item["hasPopup"] == true
             val expanded = item["expanded"] == true
@@ -290,7 +308,7 @@ internal class WorkspaceAutoCrawler(
                 return@mapNotNull null
             }
             val key = listOf(
-                tag, role, dataQa, title, type, placeholder, label.trim(),
+                tag, role, dataQa, dataItemKey, title, type, placeholder, label.trim(),
                 safeHref.orEmpty(), hasPopup.toString(),
             ).joinToString("|")
             val occurrence = occurrences.getOrDefault(key, 0)
@@ -301,6 +319,8 @@ internal class WorkspaceAutoCrawler(
                 occurrence = occurrence,
                 tag = tag,
                 role = role,
+                dataQa = dataQa,
+                dataItemKey = dataItemKey,
                 label = label,
                 type = type,
                 placeholder = placeholder,
@@ -428,6 +448,7 @@ internal class WorkspaceAutoCrawler(
     )
 
     private fun captureUniqueState(prefix: String): String {
+        dismissConfiguredOverlays()
         clearMarkers()
         val fingerprint = stateFingerprint()
         return visitedStates.getOrPut(fingerprint) {
@@ -447,6 +468,44 @@ internal class WorkspaceAutoCrawler(
     private fun resolveHref(rawHref: String): String? = runCatching {
         java.net.URI(page.url()).resolve(rawHref).toString().substringBefore('#')
     }.getOrNull()
+
+    private fun safeHrefPath(rawHref: String): String? = runCatching {
+        java.net.URI(rawHref).path
+    }.getOrNull()
+
+    private fun targetPriority(target: Target): Int = when {
+        target.role == "treeitem" &&
+            (target.dataItemKey == "Vall_threads" ||
+                target.label.trim().equals("Threads", ignoreCase = true)) -> 0
+        target.role == "treeitem" && target.dataItemKey.startsWith("C") -> 1
+        target.role == "treeitem" && target.dataItemKey.startsWith("D") -> 2
+        target.role == "tab" && target.label.trim().equals("Threads", ignoreCase = true) -> 3
+        target.kind == "link" && target.href?.contains("/archives/") == true -> 4
+        else -> 10
+    }
+
+    /**
+     * Close only explicitly configured, benign assistant dialogs. We click the
+     * dialog's own Close control, never a promotional "No thanks" action which
+     * can navigate into the assistant conversation instead of dismissing it.
+     */
+    private fun dismissConfiguredOverlays() {
+        if (options.dismissDialogAriaLabels.isEmpty() || page.isClosed()) return
+        options.dismissDialogAriaLabels.forEach { dialogLabel ->
+            val selector = "[role='dialog'][aria-label=\"" + dialogLabel + "\"]"
+            runCatching {
+                val dialog = page.locator(selector).first()
+                if (dialog.count() > 0 && dialog.isVisible()) {
+                    val closeButton = dialog.locator("button[aria-label='Close']").first()
+                    if (closeButton.count() > 0 && closeButton.isVisible()) {
+                        closeButton.click(Locator.ClickOptions().setTimeout(4_000.0).setNoWaitAfter(true))
+                        settle()
+                    }
+                }
+            }
+        }
+        clearMarkers()
+    }
 
     private fun clearMarkers() {
         runCatching {
@@ -518,6 +577,8 @@ internal class WorkspaceAutoCrawler(
         val occurrence: Int,
         val tag: String,
         val role: String,
+        val dataQa: String,
+        val dataItemKey: String,
         val label: String,
         val type: String,
         val placeholder: String,
@@ -558,6 +619,7 @@ internal class WorkspaceAutoCrawler(
                 'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
                 '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
                 '[role="option"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
+                '[role="treeitem"]',
                 '[role="textbox"]', '[contenteditable="true"]',
                 '[tabindex]:not([tabindex="-1"])',
                 '[data-qa]', '[data-testid]', '[aria-haspopup]', '[aria-expanded]', '[onclick]'
@@ -576,7 +638,7 @@ internal class WorkspaceAutoCrawler(
                   const role = el.getAttribute('role');
                   const style = getComputedStyle(el);
                   const semantic = ['a','button','input','textarea','select','summary'].includes(tag) ||
-                    ['button','link','tab','menuitem','option','checkbox','radio','switch','textbox'].includes(role) ||
+                    ['button','link','tab','menuitem','option','checkbox','radio','switch','textbox','treeitem'].includes(role) ||
                     el.isContentEditable || el.hasAttribute('tabindex') ||
                     el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded');
                   return semantic || style.cursor === 'pointer' || el.hasAttribute('onclick');
@@ -600,6 +662,7 @@ internal class WorkspaceAutoCrawler(
                   type: el.getAttribute('type') || '',
                   placeholder: el.getAttribute('placeholder') || '',
                   dataQa: el.getAttribute('data-qa') || '',
+                  dataItemKey: el.getAttribute('data-item-key') || '',
                   title: el.getAttribute('title') || '',
                   hasPopup: !!el.getAttribute('aria-haspopup'),
                   expanded: el.getAttribute('aria-expanded') === 'true',
@@ -615,16 +678,17 @@ internal class WorkspaceAutoCrawler(
             () => {
               const controls = Array.from(document.querySelectorAll(
                 'a[href],button,input:not([type="hidden"]),textarea,select,[role="button"],' +
-                '[role="tab"],[role="menuitem"],[role="option"],[contenteditable="true"],' +
+                '[role="tab"],[role="menuitem"],[role="option"],[role="treeitem"],[contenteditable="true"],' +
                 '[aria-haspopup],[aria-expanded],[data-qa],[data-testid],[onclick]'
               )).filter(el => {
                 const r = el.getBoundingClientRect();
                 return r.width > 0 && r.height > 0;
               }).slice(0, 180).map(el => [
                 el.tagName, el.getAttribute('role') || '', el.getAttribute('aria-label') || '',
-                el.getAttribute('data-qa') || '', el.getAttribute('href') || '',
-                el.getAttribute('placeholder') || '', el.getAttribute('aria-expanded') || '',
-                el.getAttribute('aria-selected') || '', el.value || '', el.innerText || ''
+                el.getAttribute('data-qa') || '', el.getAttribute('data-item-key') || '',
+                el.getAttribute('href') || '', el.getAttribute('placeholder') || '',
+                el.getAttribute('aria-expanded') || '', el.getAttribute('aria-selected') || '',
+                el.getAttribute('aria-current') || '', el.value || '', el.innerText || ''
               ].join(':'));
               return location.pathname + '|' + document.title + '|' +
                 (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 9000) +

@@ -10,7 +10,7 @@ The crawler reads and interacts with the rendered web UI only. It does not use S
 
 ## Linux and WSL setup
 
-Use a Linux checkout and an installed Gradle CLI. This repository currently has no gradlew wrapper script, so use gradle rather than ./gradlew or ./gradle.
+Use a Linux checkout and an installed Gradle CLI. This repository currently has no gradlew wrapper script, so use gradle rather than gradle or ./gradle.
 
 ~~~bash
 gradle :connectors:slack:installSlackBrowser
@@ -30,7 +30,9 @@ Redirects outside the workspace are blocked before navigation. Slack's own app.s
 
 ## Automatic crawl behaviour
 
-The crawler starts at the configured workspace root and explores discovered UI states breadth-first. It captures the initial shell, follows internal Slack navigation, opens menus/popovers/dialogs, explores visible menu items, fills search and other text fields with synthetic values, selects available options, toggles controls, and attaches a generated local text fixture to visible file inputs. It records each distinct DOM/screenshot state and an action summary in manifest.json.
+The crawler starts at the configured workspace root and explores discovered UI states breadth-first. Before the first capture it closes the known Slackbot AI promotional dialog through that dialog's own Close button and excludes the Slackbot AI launcher, so the assistant pane cannot repeatedly occupy the secondary view. It discovers tree items as well as links, buttons, tabs, menus and form controls. Threads is visited first, followed by channel and DM rows, then the remaining controls. It opens menus/popovers/dialogs, fills search and other text fields with synthetic values, selects available options, toggles controls, and attaches a generated local text fixture to visible file inputs.
+
+Each captured state now has three files: raw HTML, screenshot PNG, and a privacy-reduced structural JSON snapshot. The structural snapshot stores route, viewport, visible control tags/roles/data-qa/item keys, dialog and landmark structure, and component counts. It deliberately omits rendered text, names, message bodies, form values, aria-labels and query strings. The manifest schema version is 2 and its action graph records target kind/tag/role/data-qa/item key and internal href path, not arbitrary control text. This is intended to make it possible to review which UI paths were actually traversed and build stable local test fixtures.
 
 The default crawl budget is 750 distinct states, 8,000 interactions, depth 8, and up to 300 discovered controls per state. These limits prevent infinite loops and unbounded output. The report printed at the end lists states, interactions, skipped controls, failures, queued views and whether a limit was reached.
 
@@ -50,19 +52,11 @@ The recorder's network event manifest stores only allowlisted origins plus bound
 
 Before the first workspace navigation, a BrowserContext route guard intercepts document/frame navigation requests and aborts destinations outside the configured workspace host/path or explicitly configured authentication hosts. Authentication hosts default to an empty set and must be supplied explicitly. Authenticated pages are never captured while outside the configured workspace.
 
-## Sanitizing a capture
+## Preparing repository fixtures
 
-Create a sanitized fixture bundle into a new directory outside the raw input directory:
+The recorder emits privacy-reduced `*.structure.json` files, but there is not yet a supported end-to-end fixture exporter that anonymizes workspace/channel/member IDs and produces a curated local Slack mock. Do not commit the raw capture directory: its HTML, screenshots and trace can contain private messages, names, workspace identifiers and account data. Structural snapshots are a useful index, not a finished mock.
 
-\`\`\`bash
-./gradlew :connectors:slack:sanitizeSlackWorkspaceCapture \
-  -PslackCaptureInput="$HOME/.local/share/sphinx/slack-workspace-recorder" \
-  -PslackCaptureOutput="$HOME/.local/share/sphinx/slack-workspace-recorder-sanitized"
-\`\`\`
-
-The sanitizer reads only HTML files referenced by the raw manifest. It removes scripts, styles, comments, external resources, free-form attributes and raw text; preserves the DOM hierarchy and allowlisted structural/ARIA metadata; aliases dynamic IDs and selector values; and runs sensitive-content detectors before publishing the staged output. It does not copy screenshots, traces, profiles, network events, or the raw manifest.
-
-The sanitized HTML is intended for selector and interaction testing, not as a visually faithful or content-preserving archive. Review the generated manifest and fixtures before copying them into test resources. Sanitization is a fail-closed aid, not a substitute for human review.
+Once a capture has the required Threads, channel, DM, search and dialog states, curate a fixture bundle with synthetic messages and stable aliases for IDs. Commit only that reviewed bundle and its local Playwright tests. Keep screenshots and raw HTML outside the repository unless each artifact has been explicitly scrubbed and reviewed.
 
 ## Redirect and navigation boundary
 
@@ -75,9 +69,9 @@ This guard is a navigation boundary, not a complete outbound-network firewall: n
 Run the focused checks from the repository root:
 
 \`\`\`bash
-./gradlew :infrastructure:browser-recorder:test
-./gradlew :connectors:slack:test
-./gradlew :connectors:slack:build
+gradle :infrastructure:browser-recorder:test
+gradle :connectors:slack:test
+gradle :connectors:slack:build
 \`\`\`
 
 GitHub Actions are disabled in this repository because hosted minutes were exhausted. Record local Gradle output and exact test counts; do not describe the branch as CI-green.

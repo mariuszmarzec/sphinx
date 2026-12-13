@@ -102,6 +102,8 @@ data class CapturedWorkspaceState(
     val capturedAt: String,
     val htmlFile: String,
     val screenshotFile: String,
+    /** Privacy-safe structural index; unlike raw HTML it contains no rendered text or form values. */
+    val structureFile: String? = null,
 )
 
 data class WorkspaceRecorderAction(
@@ -110,6 +112,13 @@ data class WorkspaceRecorderAction(
     val afterState: String?,
     val completed: Boolean,
     val failureType: String?,
+    /** Stable structural metadata only. Never store arbitrary rendered message text here. */
+    val targetKind: String? = null,
+    val targetTag: String? = null,
+    val targetRole: String? = null,
+    val targetDataQa: String? = null,
+    val targetItemKey: String? = null,
+    val targetHrefPath: String? = null,
 )
 
 /**
@@ -242,6 +251,83 @@ class BrowserWorkspaceRecorder private constructor(
         )
         private val json = Json { prettyPrint = true }
 
+        /**
+         * Deliberately excludes rendered text, names, message bodies, form values,
+         * aria-labels and query strings. It is suitable for indexing and selecting
+         * sanitized mock fixtures without copying workspace content into the index.
+         */
+        private val STRUCTURAL_SNAPSHOT_SCRIPT = """
+            (() => {
+              const visible = (el) => {
+                const r = el.getBoundingClientRect();
+                const s = getComputedStyle(el);
+                return r.width > 0 && r.height > 0 &&
+                  s.display !== 'none' && s.visibility !== 'hidden' &&
+                  s.pointerEvents !== 'none' && !el.closest('[aria-hidden="true"]');
+              };
+              const selector = [
+                'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
+                '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
+                '[role="option"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
+                '[role="textbox"]', '[role="treeitem"]', '[contenteditable="true"]',
+                '[tabindex]:not([tabindex="-1"])'
+              ].join(',');
+              const controls = Array.from(document.querySelectorAll(selector))
+                .filter(visible)
+                .slice(0, 1200)
+                .map((el) => {
+                  const href = el.getAttribute('href');
+                  let hrefPath = null;
+                  if (href) {
+                    try { hrefPath = new URL(href, location.href).pathname; } catch (_) {}
+                  }
+                  return {
+                    tag: el.tagName.toLowerCase(),
+                    role: el.getAttribute('role') || null,
+                    dataQa: el.getAttribute('data-qa') || null,
+                    itemKey: el.getAttribute('data-item-key') || null,
+                    type: el.getAttribute('type') || null,
+                    disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+                    checked: typeof el.checked === 'boolean' ? el.checked : null,
+                    expanded: el.getAttribute('aria-expanded'),
+                    selected: el.getAttribute('aria-selected'),
+                    hrefPath
+                  };
+                });
+              const dialogs = Array.from(document.querySelectorAll('[role="dialog"],[role="alertdialog"]'))
+                .filter(visible)
+                .map((el) => ({
+                  role: el.getAttribute('role'),
+                  dataQa: el.getAttribute('data-qa') || null,
+                  modal: el.getAttribute('aria-modal') === 'true'
+                }));
+              const landmarks = Array.from(document.querySelectorAll('main,nav,header,aside,[role="main"],[role="navigation"],[role="complementary"]'))
+                .filter(visible)
+                .map((el) => ({
+                  tag: el.tagName.toLowerCase(),
+                  role: el.getAttribute('role') || null,
+                  dataQa: el.getAttribute('data-qa') || null
+                }));
+              const count = (query) => document.querySelectorAll(query).length;
+              return JSON.stringify({
+                schemaVersion: 1,
+                route: location.pathname,
+                viewport: { width: window.innerWidth, height: window.innerHeight },
+                controls,
+                dialogs,
+                landmarks,
+                componentCounts: {
+                  messageContainers: count('[data-qa="message_container"]'),
+                  messageContent: count('[data-qa="message_content"]'),
+                  channelSidebarItems: count('[data-qa="channel-sidebar-channel"]'),
+                  virtualListItems: count('[data-qa="virtual-list-item"]'),
+                  threadMarkers: count('[data-qa="threads"]'),
+                  composers: count('[contenteditable="true"],[role="textbox"],textarea')
+                }
+              });
+            })()
+        """.trimIndent()
+
         fun open(config: BrowserWorkspaceRecorderConfig): BrowserWorkspaceRecorder {
             val resolvedConfig = config.copy(
                 profileDirectory = resolveRecorderDirectory(config.profileDirectory),
@@ -318,10 +404,14 @@ class BrowserWorkspaceRecorder private constructor(
         val stem = "state-%03d-%s".format(sequence, safeLabel)
         val htmlName = "$stem.html"
         val screenshotName = "$stem.png"
+        val structureName = "$stem.structure.json"
         val htmlPath = config.outputDirectory.resolve(htmlName)
         val screenshotPath = config.outputDirectory.resolve(screenshotName)
+        val structurePath = config.outputDirectory.resolve(structureName)
 
         Files.writeString(htmlPath, page.content())
+        val structuralSnapshot = page.evaluate(STRUCTURAL_SNAPSHOT_SCRIPT)?.toString() ?: "{}"
+        Files.writeString(structurePath, structuralSnapshot)
         page.screenshot(
             Page.ScreenshotOptions()
                 .setPath(screenshotPath)
@@ -334,6 +424,7 @@ class BrowserWorkspaceRecorder private constructor(
             capturedAt = Instant.now().toString(),
             htmlFile = htmlName,
             screenshotFile = screenshotName,
+            structureFile = structureName,
         )
         states += captured
         writeManifest()
@@ -441,7 +532,7 @@ class BrowserWorkspaceRecorder private constructor(
     private fun writeManifest() {
         val networkSnapshot = networkEvents.snapshot()
         val manifest = buildJsonObject {
-            put("schemaVersion", 1)
+            put("schemaVersion", 2)
             put("recorder", "sphinx-browser-workspace-recorder")
             put("captureStartedAt", startedAt.toString())
             put("manifestUpdatedAt", Instant.now().toString())
@@ -463,6 +554,8 @@ class BrowserWorkspaceRecorder private constructor(
             put("networkEventUrlsContainPathsOrQueries", false)
             put("traceMayContainSensitiveNetworkMetadata", true)
             put("rawDomContainsPotentiallySensitiveContent", true)
+            put("structuralSnapshotsContainRenderedText", false)
+            put("structuralSnapshotsContainFormValues", false)
             put("states", buildJsonArray {
                 states.forEach { state ->
                     add(buildJsonObject {
@@ -471,6 +564,7 @@ class BrowserWorkspaceRecorder private constructor(
                         put("capturedAt", state.capturedAt)
                         put("html", state.htmlFile)
                         put("screenshot", state.screenshotFile)
+                        put("structure", state.structureFile)
                     })
                 }
             })
@@ -482,6 +576,12 @@ class BrowserWorkspaceRecorder private constructor(
                         put("afterState", action.afterState)
                         put("completed", action.completed)
                         put("failureType", action.failureType)
+                        put("targetKind", action.targetKind)
+                        put("targetTag", action.targetTag)
+                        put("targetRole", action.targetRole)
+                        put("targetDataQa", action.targetDataQa)
+                        put("targetItemKey", action.targetItemKey)
+                        put("targetHrefPath", action.targetHrefPath)
                     })
                 }
             })

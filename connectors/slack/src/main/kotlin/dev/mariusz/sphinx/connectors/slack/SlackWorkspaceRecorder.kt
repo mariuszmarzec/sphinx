@@ -65,7 +65,6 @@ object SlackWorkspaceRecorder {
             )
             println("Slack workspace UI ready ($visibleControls visible controls).")
 
-            session.captureCurrentState("workspace-shell")
             val isConfiguredTestSpace = options.workspaceId == DEFAULT_WORKSPACE_ID
             val report = session.automaticCrawl(
                 adapter = adapter,
@@ -76,6 +75,10 @@ object SlackWorkspaceRecorder {
                     maxTargetsPerState = 300,
                     settleMillis = 500.0,
                     allowStateChangingActions = isConfiguredTestSpace,
+                    // This launcher repeatedly opens a promotional assistant pane over Threads.
+                    excludedTargetDataQa = setOf("slackbot-ai-button"),
+                    // Close the assistant pane itself; do not select "No thanks", which opens basic Slackbot.
+                    dismissDialogAriaLabels = setOf("Slackbot AI"),
                 ),
             )
             println()

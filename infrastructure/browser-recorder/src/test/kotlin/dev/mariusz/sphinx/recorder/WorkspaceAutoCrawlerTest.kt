@@ -15,7 +15,7 @@ class WorkspaceAutoCrawlerTest {
             <!doctype html>
             <html><head><title>Mock Slack</title></head>
             <body>
-              <button id="menu-trigger" aria-label="More actions"
+              <button id="menu-trigger" data-qa="menu-trigger" aria-label="More actions"
                 onclick="document.getElementById('menu').hidden = false">More actions</button>
               <div id="menu" role="menu" hidden>
                 <button role="menuitem" aria-label="Menu option"
@@ -26,7 +26,18 @@ class WorkspaceAutoCrawlerTest {
               <input type="search" aria-label="Search" placeholder="Search"
                 onkeydown="if(event.key === 'Enter') document.getElementById('result').textContent = this.value">
               <div contenteditable="true" role="textbox" aria-label="Message"></div>
+              <div role="treeitem" tabindex="-1" data-qa="virtual-list-item"
+                data-item-key="Vall_threads"
+                onclick="document.getElementById('result').textContent = 'threads-opened'">Threads</div>
               <output id="result"></output>
+              <script>window.slackbotLauncherClicks = 0;</script>
+              <button data-qa="slackbot-ai-button"
+                onclick="window.slackbotLauncherClicks++">Open Slackbot</button>
+              <div id="slackbot-dialog" role="dialog" aria-label="Slackbot AI">
+                <button aria-label="Close"
+                  onclick="document.getElementById('slackbot-dialog').hidden = true">×</button>
+                <button>No thanks, take me to basic Slackbot</button>
+              </div>
             </body></html>
         """.trimIndent()
         val playwright = Playwright.create()
@@ -78,6 +89,8 @@ class WorkspaceAutoCrawlerTest {
                     maxTargetsPerState = 50,
                     settleMillis = 0.0,
                     allowStateChangingActions = true,
+                    excludedTargetDataQa = setOf("slackbot-ai-button"),
+                    dismissDialogAriaLabels = setOf("Slackbot AI"),
                 ),
             )
 
@@ -87,6 +100,11 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(report.statesCaptured > 1)
             assertEquals(report.actionsAttempted, actions.size)
             assertEquals(report.statesCaptured, captured.size)
+            assertTrue(page.locator("#slackbot-dialog").isHidden())
+            assertEquals(0, (page.evaluate("window.slackbotLauncherClicks") as Number).toInt())
+            assertTrue(actions.none { it.targetDataQa == "slackbot-ai-button" })
+            assertTrue(actions.any { it.targetDataQa == "menu-trigger" })
+            assertTrue(actions.any { it.targetItemKey == "Vall_threads" })
             assertFalse(page.isClosed())
         } finally {
             browser.close()
