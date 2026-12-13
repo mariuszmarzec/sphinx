@@ -120,7 +120,9 @@ internal class WorkspaceAutoCrawler(
                 settle()
             }
 
-            val initialTargets = discoverTargets().take(options.maxTargetsPerState)
+            val initialTargets = discoverTargets()
+                .sortedBy(::targetPriority)
+                .take(options.maxTargetsPerState)
 
             for (initialTarget in initialTargets) {
                 if (actionsAttempted >= options.maxActions || visitedStates.size >= options.maxStates) break
@@ -132,7 +134,7 @@ internal class WorkspaceAutoCrawler(
                     continue
                 }
 
-                if (!restore(visit, verifyFingerprint = false)) {
+                if (!restore(visit)) {
                     actionsSkipped++
                     continue
                 }
@@ -209,6 +211,7 @@ internal class WorkspaceAutoCrawler(
                             targetTag = currentTarget.tag,
                             targetRole = currentTarget.role.takeIf(String::isNotBlank),
                             targetDataQa = currentTarget.dataQa.takeIf(String::isNotBlank),
+                            targetItemKey = currentTarget.dataItemKey.takeIf(String::isNotBlank),
                             targetHrefPath = currentTarget.href?.let(::safeHrefPath),
                         ),
                     )
@@ -279,6 +282,7 @@ internal class WorkspaceAutoCrawler(
             val type = item["type"]?.toString().orEmpty().lowercase()
             val placeholder = item["placeholder"]?.toString().orEmpty()
             val dataQa = item["dataQa"]?.toString().orEmpty()
+            val dataItemKey = item["dataItemKey"]?.toString().orEmpty()
             if (dataQa in options.excludedTargetDataQa) return@mapNotNull null
             val title = item["title"]?.toString().orEmpty()
             val hasPopup = item["hasPopup"] == true
@@ -304,7 +308,7 @@ internal class WorkspaceAutoCrawler(
                 return@mapNotNull null
             }
             val key = listOf(
-                tag, role, dataQa, title, type, placeholder, label.trim(),
+                tag, role, dataQa, dataItemKey, title, type, placeholder, label.trim(),
                 safeHref.orEmpty(), hasPopup.toString(),
             ).joinToString("|")
             val occurrence = occurrences.getOrDefault(key, 0)
@@ -316,6 +320,7 @@ internal class WorkspaceAutoCrawler(
                 tag = tag,
                 role = role,
                 dataQa = dataQa,
+                dataItemKey = dataItemKey,
                 label = label,
                 type = type,
                 placeholder = placeholder,
@@ -468,6 +473,15 @@ internal class WorkspaceAutoCrawler(
         java.net.URI(rawHref).path
     }.getOrNull()
 
+    private fun targetPriority(target: Target): Int = when {
+        target.role == "treeitem" && target.dataItemKey == "Vall_threads" -> 0
+        target.role == "treeitem" && target.dataItemKey.startsWith("C") -> 1
+        target.role == "treeitem" && target.dataItemKey.startsWith("D") -> 2
+        target.role == "tab" && target.label.trim().equals("Threads", ignoreCase = true) -> 3
+        target.kind == "link" && target.href?.contains("/archives/") == true -> 4
+        else -> 10
+    }
+
     /**
      * Close only explicitly configured, benign assistant dialogs. We click the
      * dialog's own Close control, never a promotional "No thanks" action which
@@ -562,6 +576,7 @@ internal class WorkspaceAutoCrawler(
         val tag: String,
         val role: String,
         val dataQa: String,
+        val dataItemKey: String,
         val label: String,
         val type: String,
         val placeholder: String,
@@ -602,6 +617,7 @@ internal class WorkspaceAutoCrawler(
                 'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
                 '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
                 '[role="option"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
+                '[role="treeitem"]',
                 '[role="textbox"]', '[contenteditable="true"]',
                 '[tabindex]:not([tabindex="-1"])',
                 '[data-qa]', '[data-testid]', '[aria-haspopup]', '[aria-expanded]', '[onclick]'
@@ -620,7 +636,7 @@ internal class WorkspaceAutoCrawler(
                   const role = el.getAttribute('role');
                   const style = getComputedStyle(el);
                   const semantic = ['a','button','input','textarea','select','summary'].includes(tag) ||
-                    ['button','link','tab','menuitem','option','checkbox','radio','switch','textbox'].includes(role) ||
+                    ['button','link','tab','menuitem','option','checkbox','radio','switch','textbox','treeitem'].includes(role) ||
                     el.isContentEditable || el.hasAttribute('tabindex') ||
                     el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded');
                   return semantic || style.cursor === 'pointer' || el.hasAttribute('onclick');
@@ -644,6 +660,7 @@ internal class WorkspaceAutoCrawler(
                   type: el.getAttribute('type') || '',
                   placeholder: el.getAttribute('placeholder') || '',
                   dataQa: el.getAttribute('data-qa') || '',
+                  dataItemKey: el.getAttribute('data-item-key') || '',
                   title: el.getAttribute('title') || '',
                   hasPopup: !!el.getAttribute('aria-haspopup'),
                   expanded: el.getAttribute('aria-expanded') === 'true',
