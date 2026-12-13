@@ -1702,11 +1702,23 @@ class PlaywrightSlackThreadsViewDomReaderGlobalAppHostTest {
 
                 assertEquals(SlackThreadsViewReadStatus.AVAILABLE, result.status)
                 assertEquals(2, result.validRootIdentityCount)
+                assertEquals(9, result.semanticListItemCount)
+                assertEquals(9, result.configuredListItemCount)
+                assertEquals(
+                    mapOf(
+                        "ROW_HAS_MESSAGE_CONTAINER" to 4,
+                        "ROW_HAS_NO_ARCHIVE_LINK" to 1,
+                        "ROW_HAS_REPLY_COMPOSER" to 2,
+                        "VALID_ROOT_IDENTITY" to 2,
+                    ),
+                    result.rootIdentityDiagnostics?.reasonCounts,
+                )
 
                 val snapshot = assertNotNull(result.snapshot)
                 assertEquals(2, snapshot.entries.size)
 
-                // First root-heading row (row1)
+                // First root-heading row (row1), followed by two message rows
+                // and its matching composer sentinel (row4).
                 val first = snapshot.entries[0]
                 assertEquals("C0CK3QVB8AC", first.conversationId)
                 assertEquals("1794935736.924989", first.rootMessageTs)
@@ -1714,10 +1726,13 @@ class PlaywrightSlackThreadsViewDomReaderGlobalAppHostTest {
                     "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
                     first.rootMessagePermalink,
                 )
-
-                // Second root-heading row (row5)
+                assertEquals("1794935741.000002", first.latestReply?.messageId)
+                assertEquals("U0CJ98TCXPC", first.latestReply?.senderId)
+                assertEquals("", first.latestReply?.text)
                 assertEquals(SlackUnreadState.UNREAD, first.unreadState)
 
+                // Second root-heading row (row5), its message rows and composer
+                // sentinel (row8) form a separate thread group.
                 val second = snapshot.entries[1]
                 assertEquals("C0CK3QVB8AC", second.conversationId)
                 assertEquals(SlackUnreadState.UNREAD, second.unreadState)
@@ -1726,6 +1741,9 @@ class PlaywrightSlackThreadsViewDomReaderGlobalAppHostTest {
                     "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
                     second.rootMessagePermalink,
                 )
+                assertEquals("1794935694.518399", second.latestReply?.messageId)
+                assertEquals("U0CJ98TCXPC", second.latestReply?.senderId)
+                assertEquals("", second.latestReply?.text)
             } finally {
                 browser.close()
             }
