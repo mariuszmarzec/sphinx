@@ -431,6 +431,8 @@ class PlaywrightSlackDomFixtureTest {
             val browser = playwright.chromium().launch()
             try {
                 val page = browser.newPage()
+                val networkRequests = mutableListOf<String>()
+                page.onRequest { request -> networkRequests += request.url() }
                 page.setContent(fixture)
 
                 val conversations = page.locator("[data-sphinx='conversation']")
@@ -474,6 +476,11 @@ class PlaywrightSlackDomFixtureTest {
                 group.locator("[data-sphinx-action='delete']").click()
                 assertEquals("true", group.getAttribute("data-deleted"))
                 assertTrue(group.locator("[data-sphinx='message-text']").innerText().contains("deleted"))
+
+                assertTrue(
+                    networkRequests.isEmpty(),
+                    "Offline mock navigation and modeled mutations must not issue network requests: $networkRequests",
+                )
             } finally {
                 browser.close()
             }
