@@ -124,6 +124,7 @@ internal class WorkspaceAutoCrawler(
                 settle()
             }
 
+            dismissConfiguredOverlays()
             // The scroll sweep can change Slack's virtualized DOM. Fingerprint
             // the actual restored parent only after all scrolling has finished.
             val parentFingerprint = stateFingerprint()
