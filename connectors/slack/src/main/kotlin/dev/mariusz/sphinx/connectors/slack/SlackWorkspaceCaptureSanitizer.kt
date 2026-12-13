@@ -97,7 +97,12 @@ object SlackWorkspaceCaptureSanitizer {
                 val state = stateElement.jsonObject
                 val rawFile = state["html"]?.jsonPrimitive?.content
                     ?: throw IllegalArgumentException("State " + (index + 1) + " has no HTML filename.")
-                require(rawFile == Path.of(rawFile).fileName.toString() && rawFile.endsWith(".html", true)) {
+                require(
+                    rawFile == Path.of(rawFile).fileName.toString() &&
+                        !rawFile.contains('/') &&
+                        !rawFile.contains('\\\\') &&
+                        rawFile.endsWith(".html", true),
+                ) {
                     "State " + (index + 1) + " contains an unsafe HTML filename."
                 }
                 val sourceFile = inputReal.resolve(rawFile).normalize()
