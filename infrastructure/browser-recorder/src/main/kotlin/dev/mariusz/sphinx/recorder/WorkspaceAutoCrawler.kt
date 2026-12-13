@@ -295,8 +295,10 @@ internal class WorkspaceAutoCrawler(
                         break
                     }
                 }
-                // Sidebar navigation items are workspace-global: the same channel/DM row
-                // is rendered on every conversation route and must be clicked only once.
+                // Workspace-global navigation controls are rendered on multiple
+                // routes but must be considered only once per crawl. This includes
+                // channel/DM sidebar rows and top-level app-rail tabs (which are skipped
+                // below because their parent state may not be restorable).
                 // Controls inside a dialog/menu are scoped to that overlay node; other
                 // background controls are scoped to their route.
                 val sidebarItem = (
@@ -304,7 +306,8 @@ internal class WorkspaceAutoCrawler(
                         initialTarget.dataItemKey.startsWith("D") ||
                         initialTarget.dataItemKey.startsWith("sectionHeading-") ||
                         initialTarget.dataItemKey == "Vall_threads" ||
-                        initialTarget.dataQa.contains("channel_sidebar")
+                        initialTarget.dataQa.contains("channel_sidebar") ||
+                        initialTarget.dataQa.startsWith("tab_rail_")
                     )
                 val actionScope = when {
                     initialTarget.insideOverlay -> parentViewNode.id
