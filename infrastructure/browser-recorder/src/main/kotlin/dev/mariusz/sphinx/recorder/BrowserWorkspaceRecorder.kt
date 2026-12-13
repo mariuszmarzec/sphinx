@@ -143,6 +143,7 @@ class BrowserWorkspaceRecorder private constructor(
     private var pendingManualAction: PendingManualAction? = null
     private var traceFileAvailable = false
     private var traceStopStatus = "pending"
+    private var automaticViewGraph: WorkspaceAutoCrawlerGraph? = null
     private var closed = false
 
     /** Read-only page metadata; the raw Playwright Page is intentionally not exposed. */
@@ -500,6 +501,7 @@ class BrowserWorkspaceRecorder private constructor(
         adapter: WorkspaceRecorderAdapter,
         options: WorkspaceAutoCrawlerOptions = WorkspaceAutoCrawlerOptions(),
         onProgress: (WorkspaceAutoCrawlerProgress) -> Unit = {},
+        onGraph: (WorkspaceAutoCrawlerGraph) -> Unit = {},
     ): WorkspaceAutoCrawlerReport {
         check(!closed) { "Recorder is already closed." }
         check(pendingManualAction == null) { "Finish the pending manual action before crawling." }
@@ -513,6 +515,11 @@ class BrowserWorkspaceRecorder private constructor(
             recordAction = ::recordAutomaticAction,
             options = options,
             onProgress = onProgress,
+            onGraph = { graph ->
+                automaticViewGraph = graph
+                writeManifest()
+                onGraph(graph)
+            },
         ).run()
     }
 
@@ -534,7 +541,7 @@ class BrowserWorkspaceRecorder private constructor(
     private fun writeManifest() {
         val networkSnapshot = networkEvents.snapshot()
         val manifest = buildJsonObject {
-            put("schemaVersion", 2)
+            put("schemaVersion", 3)
             put("recorder", "sphinx-browser-workspace-recorder")
             put("captureStartedAt", startedAt.toString())
             put("manifestUpdatedAt", Instant.now().toString())
@@ -587,6 +594,35 @@ class BrowserWorkspaceRecorder private constructor(
                     })
                 }
             })
+            put("viewGraph", automaticViewGraph?.let { graph ->
+                buildJsonObject {
+                    put("nodes", buildJsonArray {
+                        graph.nodes.forEach { node ->
+                            add(buildJsonObject {
+                                put("id", node.id)
+                                put("route", node.route)
+                                put("overlayKey", node.overlayKey)
+                                put("firstStateLabel", node.firstStateLabel)
+                            })
+                        }
+                    })
+                    put("edges", buildJsonArray {
+                        graph.edges.forEach { edge ->
+                            add(buildJsonObject {
+                                put("sourceNodeId", edge.sourceNodeId)
+                                put("targetNodeId", edge.targetNodeId)
+                                put("targetKind", edge.targetKind)
+                                put("targetTag", edge.targetTag)
+                                put("targetRole", edge.targetRole)
+                                put("targetDataQa", edge.targetDataQa)
+                                put("targetItemKey", edge.targetItemKey)
+                                put("targetHrefPath", edge.targetHrefPath)
+                            })
+                        }
+                    })
+                    put("duplicateViewVisitsSkipped", graph.duplicateViewVisitsSkipped)
+                }
+            } ?: JsonNull)
             put("networkEvents", buildJsonArray {
                 networkSnapshot.events.forEach { event ->
                     add(buildJsonObject {
