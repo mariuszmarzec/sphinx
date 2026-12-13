@@ -2,6 +2,7 @@ package dev.mariusz.sphinx.recorder
 
 import com.microsoft.playwright.Locator
 import com.microsoft.playwright.Page
+import com.microsoft.playwright.options.LoadState
 import com.microsoft.playwright.options.WaitUntilState
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -481,6 +482,16 @@ internal class WorkspaceAutoCrawler(
     }
 
     private fun settle() {
+        // Clicks use noWaitAfter so a full-page navigation cannot block the
+        // crawler's action loop. Explicitly wait for DOMContentLoaded here;
+        // already-loaded SPA transitions return immediately and still receive
+        // the configured settling window below.
+        runCatching {
+            page.waitForLoadState(
+                LoadState.DOMCONTENTLOADED,
+                Page.WaitForLoadStateOptions().setTimeout(5_000.0),
+            )
+        }
         if (options.settleMillis > 0) runCatching { page.waitForTimeout(options.settleMillis) }
     }
 

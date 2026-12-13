@@ -138,6 +138,57 @@ class BrowserWorkspaceRecorder private constructor(
     val currentTitle: String get() = page.title()
     val hasPasswordField: Boolean get() = page.locator("input[type='password']").count() > 0
 
+    /**
+     * Waits for the authenticated single-page application to render usable controls.
+     * A workspace URL alone is not enough: Slack can expose /client/<id> before its
+     * sidebar and workspace controls have hydrated.
+     *
+     * @return the number of visible interactive controls found when the UI became ready.
+     */
+    fun waitForUiReady(
+        minimumWaitMillis: Long = 5_000L,
+        timeoutMillis: Long = 30_000L,
+    ): Int {
+        check(!closed) { "Recorder is already closed." }
+        require(minimumWaitMillis in 0L..60_000L) { "minimumWaitMillis must be between 0 and 60000." }
+        require(timeoutMillis in 1_000L..120_000L) { "timeoutMillis must be between 1000 and 120000." }
+
+        if (minimumWaitMillis > 0) page.waitForTimeout(minimumWaitMillis.toDouble())
+        val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            val visibleControls = (page.evaluate(
+                """
+                () => {
+                  if (document.readyState === 'loading' || !document.body) return 0;
+                  const selector = [
+                    'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
+                    '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
+                    '[role="textbox"]', '[contenteditable="true"]',
+                    '[tabindex]:not([tabindex="-1"])', '[data-qa]', '[data-testid]',
+                    '[aria-haspopup]', '[aria-expanded]', '[onclick]'
+                  ].join(',');
+                  const visibleCount = Array.from(document.querySelectorAll(selector)).filter(el => {
+                    const rect = el.getBoundingClientRect();
+                    const style = getComputedStyle(el);
+                    return rect.width > 0 && rect.height > 0 &&
+                      style.display !== 'none' && style.visibility !== 'hidden' &&
+                      style.pointerEvents !== 'none' && !el.closest('[aria-hidden="true"]');
+                  }).length;
+                  const textLength = (document.body.innerText || '').trim().length;
+                  return visibleCount >= 5 && textLength >= 20 ? visibleCount : 0;
+                }
+                """.trimIndent(),
+            ) as? Number)?.toInt() ?: 0
+            if (visibleControls >= 5) return visibleControls
+            page.waitForTimeout(500.0)
+        }
+
+        error(
+            "The authenticated workspace URL loaded, but the application UI did not become ready " +
+                "within ${timeoutMillis}ms (minimum visible controls: 5).",
+        )
+    }
+
     init {
         context.tracing().start(
             Tracing.StartOptions()

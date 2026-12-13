@@ -59,6 +59,12 @@ object SlackWorkspaceRecorder {
             println("The crawler starts automatically as soon as the authenticated workspace is ready.")
             waitForAuthenticatedWorkspace(session, policy, timeoutMillis = 10 * 60 * 1_000L)
 
+            val visibleControls = session.waitForUiReady(
+                minimumWaitMillis = 5_000L,
+                timeoutMillis = 30_000L,
+            )
+            println("Slack workspace UI ready ($visibleControls visible controls).")
+
             session.captureCurrentState("workspace-shell")
             val isConfiguredTestSpace = options.workspaceId == DEFAULT_WORKSPACE_ID
             val report = session.automaticCrawl(
