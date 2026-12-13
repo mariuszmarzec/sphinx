@@ -77,6 +77,7 @@ class WorkspaceAutoCrawlerTest {
             }
             val captured = mutableListOf<String>()
             val actions = mutableListOf<WorkspaceRecorderAction>()
+            val progressEvents = mutableListOf<WorkspaceAutoCrawlerProgress>()
             val crawler = WorkspaceAutoCrawler(
                 page = page,
                 adapter = adapter,
@@ -101,7 +102,9 @@ class WorkspaceAutoCrawlerTest {
                     allowStateChangingActions = true,
                     excludedTargetDataQa = setOf("slackbot-ai-button"),
                     dismissDialogAriaLabels = setOf("Slackbot AI"),
+                    progressIntervalMillis = 1_000L,
                 ),
+                onProgress = { progressEvents += it },
             )
 
             val report = crawler.run()
@@ -117,6 +120,10 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.any { it.targetItemKey == "Vall_threads" })
             assertTrue(report.actionsAttempted > 1, "Crawler should continue after virtualized scroll changes the DOM.")
             assertEquals(report.actionsSkipped, report.skippedByReason.values.sum())
+            assertTrue(progressEvents.isNotEmpty(), "Crawler must emit a final progress snapshot.")
+            assertEquals(report.statesCaptured, progressEvents.last().statesCaptured)
+            assertEquals(report.actionsAttempted, progressEvents.last().actionsAttempted)
+            assertEquals("queue-drained", report.stopReason)
             assertFalse(page.isClosed())
         } finally {
             browser.close()
@@ -134,6 +141,12 @@ class WorkspaceAutoCrawlerTest {
         }
         assertFailsWith<IllegalArgumentException> {
             WorkspaceAutoCrawlerOptions(settleMillis = -1.0)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(maxRuntimeMillis = 999L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(progressIntervalMillis = 0L)
         }
     }
 }
