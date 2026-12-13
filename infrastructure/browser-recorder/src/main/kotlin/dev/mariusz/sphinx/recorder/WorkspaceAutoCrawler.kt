@@ -267,7 +267,7 @@ internal class WorkspaceAutoCrawler(
             }
             "file" -> {
                 val file = Files.createTempFile("sphinx-crawler-" + runId + "-", ".txt")
-                Files.writeString(file, "Sphinx automated test attachment " + runId + "\\n")
+                Files.writeString(file, "Sphinx automated test attachment " + runId + "\n")
                 file.toFile().deleteOnExit()
                 locator.setInputFiles(file)
             }
@@ -400,7 +400,7 @@ internal class WorkspaceAutoCrawler(
                 el.setAttribute('data-sphinx-auto-crawl-id', String(id));
                 const text = (el.getAttribute('aria-label') || el.getAttribute('title') ||
                   el.innerText || el.value || el.getAttribute('data-qa') || '')
-                  .replace(/\\s+/g, ' ').trim().slice(0, 120);
+                  .replace(/\s+/g, ' ').trim().slice(0, 120);
                 const options = el.tagName.toLowerCase() === 'select'
                   ? Array.from(el.options).filter(o => !o.disabled).map(o => o.value).slice(0, 20)
                   : [];
@@ -436,7 +436,7 @@ internal class WorkspaceAutoCrawler(
                 el.getAttribute('placeholder') || '', el.innerText || ''
               ].join(':'));
               return location.pathname + '|' + document.title + '|' +
-                (document.body?.innerText || '').replace(/\\s+/g, ' ').slice(0, 9000) +
+                (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 9000) +
                 '|' + controls.join('|');
             }
         """.trimIndent()
