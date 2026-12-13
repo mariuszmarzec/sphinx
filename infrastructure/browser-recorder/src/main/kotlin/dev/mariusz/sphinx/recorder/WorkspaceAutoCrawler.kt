@@ -714,6 +714,16 @@ internal class WorkspaceAutoCrawler(
     }
 
     private fun skipReason(target: Target): String? {
+        // The channel/DM represented by the current route has already been
+        // captured as the root (or parent) view. Clicking its selected sidebar row
+        // is redundant and can open contextual profile UI in Slack.
+        val currentRouteItemKey = runCatching {
+            java.net.URI(page.url()).path.substringAfterLast('/')
+        }.getOrDefault("")
+        if ((target.dataItemKey.startsWith("C") || target.dataItemKey.startsWith("D")) &&
+            target.dataItemKey == currentRouteItemKey
+        ) return "already-active-sidebar-item"
+
         // Slack section headings are toggles, not navigation destinations.
         // Clicking an already-expanded heading collapses the entire channel/DM list.
         if (isSidebarSectionHeading(target) && target.expanded) {
