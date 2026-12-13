@@ -222,6 +222,13 @@ internal class WorkspaceAutoCrawler(
 
     private fun restore(visit: Visit, verifyFingerprint: Boolean = true): Boolean = runCatching {
         if (page.isClosed()) return false
+        if (adapter.isWorkspaceUrlAllowed(page.url()) &&
+            verifyFingerprint &&
+            visit.expectedFingerprint != null
+        ) {
+            scrollToFraction(visit.scrollFraction)
+            if (stateFingerprint() == visit.expectedFingerprint) return true
+        }
         page.navigate(
             rootUrl,
             Page.NavigateOptions()
