@@ -268,7 +268,11 @@ internal class WorkspaceAutoCrawler(
                         break
                     }
                 }
-                val attemptKey = parentViewNode.id + "|" + initialTarget.key + "|" + initialTarget.occurrence
+                // Background controls are deduplicated across overlays on the same route.
+                // Controls inside a dialog/menu are scoped to that overlay node so distinct
+                // menus can still expose their own items.
+                val actionScope = if (initialTarget.insideOverlay) parentViewNode.id else parentViewNode.route
+                val attemptKey = actionScope + "|" + initialTarget.key + "|" + initialTarget.occurrence
                 if (!attemptedActions.add(attemptKey)) continue
 
                 val reason = skipReason(initialTarget)
@@ -424,8 +428,6 @@ internal class WorkspaceAutoCrawler(
         adapter.isWorkspaceUrlAllowed(page.url())
     }.getOrDefault(false)
 
-    @Suppress("UNCHECKED_CAST")
-
     private fun currentViewNodeIdentity(): ViewNodeIdentity {
         val descriptor = page.evaluate(VIEW_NODE_SCRIPT) as? Map<*, *>
         val route = descriptor?.get("route")?.toString()
@@ -504,6 +506,7 @@ internal class WorkspaceAutoCrawler(
         val overlayKey: String,
     )
 
+    @Suppress("UNCHECKED_CAST")
     private fun discoverTargets(): List<Target> {
         val raw = page.evaluate(DISCOVER_TARGETS_SCRIPT) as? List<Map<String, Any?>> ?: return emptyList()
         val occurrences = mutableMapOf<String, Int>()
@@ -521,6 +524,7 @@ internal class WorkspaceAutoCrawler(
             val title = item["title"]?.toString().orEmpty()
             val hasPopup = item["hasPopup"] == true
             val expanded = item["expanded"] == true
+            val insideOverlay = item["insideOverlay"] == true
             val disabled = item["disabled"] == true
             val contentEditable = item["contentEditable"] == true
             val optionValues = (item["optionValues"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
@@ -565,6 +569,7 @@ internal class WorkspaceAutoCrawler(
                 optionValues = optionValues,
                 hasPopup = hasPopup,
                 expanded = expanded,
+                insideOverlay = insideOverlay,
             )
         }
     }
@@ -818,6 +823,7 @@ internal class WorkspaceAutoCrawler(
         val optionValues: List<String>,
         val hasPopup: Boolean,
         val expanded: Boolean,
+        val insideOverlay: Boolean,
     )
 
     private companion object {
@@ -957,6 +963,10 @@ internal class WorkspaceAutoCrawler(
                   title: el.getAttribute('title') || '',
                   hasPopup: !!el.getAttribute('aria-haspopup'),
                   expanded: el.getAttribute('aria-expanded') === 'true',
+                  insideOverlay: !!el.closest(
+                    '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],' +
+                    '[data-qa*="thread_panel"],[data-qa*="thread-view"],[data-qa*="thread_view"]'
+                  ),
                   disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
                   contentEditable: !!el.isContentEditable,
                   optionValues: options
