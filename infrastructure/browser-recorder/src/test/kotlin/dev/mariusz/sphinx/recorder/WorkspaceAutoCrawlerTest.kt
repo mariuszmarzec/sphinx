@@ -70,7 +70,7 @@ class WorkspaceAutoCrawlerTest {
                         screenshotFile = label + ".png",
                     )
                 },
-                recordAction = actions::add,
+                recordAction = { action -> actions.add(action); Unit },
                 options = WorkspaceAutoCrawlerOptions(
                     maxStates = 30,
                     maxActions = 60,
