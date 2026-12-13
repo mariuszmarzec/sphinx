@@ -84,6 +84,39 @@ class SlackWorkspaceCaptureProgressTest {
     }
 
     @Test
+    fun capturedScenariosCannotBeRestartedOrHaveCompletedEvidenceOverwritten() {
+        val output = Files.createTempDirectory("slack-capture-progress-immutable")
+        val progress = SlackWorkspaceCaptureProgress(output)
+        progress.start("workspace-shell")
+        progress.complete("workspace-shell")
+
+        assertFailsWith<IllegalArgumentException> { progress.start("workspace-shell") }
+
+        val report = SlackWorkspaceCaptureProgress(output).renderReport()
+        assertContains(report, "1/${SlackWorkspaceScenarioCatalog.scenarios.size} captured")
+        assertContains(report, "workspace-shell — captured")
+    }
+
+    @Test
+    fun interruptedAndSkippedScenariosRemainRetryable() {
+        val output = Files.createTempDirectory("slack-capture-progress-retry")
+        SlackWorkspaceCaptureProgress(output).start("emoji-picker-open")
+
+        var resumed = SlackWorkspaceCaptureProgress(output)
+        resumed.start("emoji-picker-open")
+        resumed.complete("emoji-picker-open")
+
+        resumed.skip("channel-details", "Not safe in this session")
+        resumed = SlackWorkspaceCaptureProgress(output)
+        resumed.start("channel-details")
+        resumed.complete("channel-details")
+
+        val report = resumed.renderReport()
+        assertContains(report, "emoji-picker-open — captured")
+        assertContains(report, "channel-details — captured")
+    }
+
+    @Test
     fun `malformed progress file is preserved and fails with a recovery message`() {
         val output = Files.createTempDirectory("slack-capture-progress-corrupt")
         val progressFile = output.resolve("scenario-progress.json")
