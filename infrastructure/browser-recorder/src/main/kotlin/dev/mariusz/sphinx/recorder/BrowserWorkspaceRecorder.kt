@@ -14,6 +14,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.time.Instant
@@ -27,10 +28,37 @@ import java.util.concurrent.CopyOnWriteArrayList
  * [outputDirectory] contains raw DOM and screenshots and should be treated as
  * sensitive workspace data.
  */
+private fun resolveRecorderDirectory(path: Path): Path {
+    val absolute = path.toAbsolutePath().normalize()
+    require(!Files.isSymbolicLink(absolute)) {
+        "Recorder profile/output directory must not itself be a symbolic link: $absolute"
+    }
+
+    val missingSegments = java.util.ArrayDeque<Path>()
+    var existing = absolute
+    while (!Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+        val segment = existing.fileName
+            ?: throw IllegalArgumentException("Recorder directory has no resolvable parent: $absolute")
+        missingSegments.addFirst(segment)
+        existing = existing.parent
+            ?: throw IllegalArgumentException("Recorder directory has no existing ancestor: $absolute")
+    }
+
+    val realAncestor = existing.toRealPath()
+    require(Files.isDirectory(realAncestor)) {
+        "Recorder directory ancestor is not a directory: $realAncestor"
+    }
+    var resolved = realAncestor
+    while (missingSegments.isNotEmpty()) {
+        resolved = resolved.resolve(missingSegments.removeFirst())
+    }
+    return resolved.normalize()
+}
+
 private fun requireOutsideGitRepository(path: Path) {
     var current: Path? = path.toAbsolutePath().normalize()
     while (current != null) {
-        require(!Files.exists(current.resolve(".git"))) {
+        require(!Files.exists(current.resolve(".git"), LinkOption.NOFOLLOW_LINKS)) {
             "Recorder profiles and raw captures must be stored outside Git repositories: $path"
         }
         current = current.parent
@@ -52,12 +80,12 @@ data class BrowserWorkspaceRecorderConfig(
         require(navigationTimeoutMillis in 1_000.0..300_000.0) {
             "navigationTimeoutMillis must be between 1000 and 300000."
         }
-        val profile = profileDirectory.toAbsolutePath().normalize()
-        val output = outputDirectory.toAbsolutePath().normalize()
+        val profile = resolveRecorderDirectory(profileDirectory)
+        val output = resolveRecorderDirectory(outputDirectory)
         requireOutsideGitRepository(profile)
         requireOutsideGitRepository(output)
         require(profile != output && !output.startsWith(profile) && !profile.startsWith(output)) {
-            "Browser profile and capture output must be separate directories."
+            "Browser profile and capture output must be separate directories after resolving symlinks."
         }
     }
 }
@@ -145,16 +173,20 @@ class BrowserWorkspaceRecorder private constructor(
         private val json = Json { prettyPrint = true }
 
         fun open(config: BrowserWorkspaceRecorderConfig): BrowserWorkspaceRecorder {
-            config.validate()
-            Files.createDirectories(config.profileDirectory)
-            Files.createDirectories(config.outputDirectory)
-            restrictDirectoryPermissions(config.profileDirectory)
-            restrictDirectoryPermissions(config.outputDirectory)
+            val resolvedConfig = config.copy(
+                profileDirectory = resolveRecorderDirectory(config.profileDirectory),
+                outputDirectory = resolveRecorderDirectory(config.outputDirectory),
+            )
+            resolvedConfig.validate()
+            Files.createDirectories(resolvedConfig.profileDirectory)
+            Files.createDirectories(resolvedConfig.outputDirectory)
+            restrictDirectoryPermissions(resolvedConfig.profileDirectory)
+            restrictDirectoryPermissions(resolvedConfig.outputDirectory)
 
             val playwright = Playwright.create()
             try {
                 val context = playwright.chromium().launchPersistentContext(
-                    config.profileDirectory,
+                    resolvedConfig.profileDirectory,
                     BrowserType.LaunchPersistentContextOptions()
                         .setHeadless(config.headless)
                         .setViewportSize(config.viewportWidth, config.viewportHeight)
@@ -163,7 +195,7 @@ class BrowserWorkspaceRecorder private constructor(
                 )
                 val page = context.pages().firstOrNull() ?: context.newPage()
                 page.setDefaultTimeout(8_000.0)
-                return BrowserWorkspaceRecorder(playwright, context, page, config)
+                return BrowserWorkspaceRecorder(playwright, context, page, resolvedConfig)
             } catch (failure: Throwable) {
                 runCatching { playwright.close() }
                 throw failure
