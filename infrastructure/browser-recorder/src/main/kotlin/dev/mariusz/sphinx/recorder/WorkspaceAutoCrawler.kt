@@ -284,14 +284,13 @@ internal class WorkspaceAutoCrawler(
                     sidebarItem -> "workspace-sidebar"
                     else -> parentViewNode.route
                 }
-                val stableTargetKey = listOf(
-                    initialTarget.tag,
-                    initialTarget.role,
-                    initialTarget.dataQa,
-                    initialTarget.dataItemKey,
-                    initialTarget.href.orEmpty(),
-                    initialTarget.type,
-                ).joinToString("|").takeIf { it.any(Char::isLetterOrDigit) } ?: initialTarget.key
+                val stableTargetKey = when {
+                    initialTarget.dataItemKey.isNotBlank() ->
+                        initialTarget.tag + "|" + initialTarget.role + "|item=" + initialTarget.dataItemKey
+                    initialTarget.href != null ->
+                        initialTarget.tag + "|" + initialTarget.role + "|href=" + initialTarget.href
+                    else -> initialTarget.key
+                }
                 val attemptKey = actionScope + "|" + stableTargetKey + "|" + initialTarget.occurrence
                 if (!attemptedActions.add(attemptKey)) continue
 
