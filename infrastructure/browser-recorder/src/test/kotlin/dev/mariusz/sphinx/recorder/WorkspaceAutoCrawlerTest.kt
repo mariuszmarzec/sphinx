@@ -52,6 +52,7 @@ class WorkspaceAutoCrawlerTest {
               <button data-qa="dynamic-counter"
                 onclick="const next = Number(localStorage.getItem('dynamic-counter') || '0') + 1;
                          localStorage.setItem('dynamic-counter', String(next));
+                         this.textContent = 'Dynamic button ' + next;
                          document.getElementById('dynamic-output').textContent = 'dynamic-' + next">
                 Change rendered text without changing the view</button>
               <output id="dynamic-output"></output>
@@ -161,7 +162,12 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(progressEvents.isNotEmpty(), "Crawler must emit a final progress snapshot.")
             assertEquals(report.statesCaptured, progressEvents.last().statesCaptured)
             assertEquals(report.actionsAttempted, progressEvents.last().actionsAttempted)
-            assertTrue(report.stopReason != null)
+            assertEquals(
+                "queue-drained",
+                report.stopReason,
+                "Expanding a sidebar group or changing a control label must not break parent restoration.",
+            )
+            assertEquals(0, report.actionFailures)
             assertFalse(page.isClosed())
         } finally {
             browser.close()
