@@ -104,7 +104,10 @@ object SlackWorkspaceRecorder {
                 }
             }
             println("Interaction failures: " + report.actionFailures)
-            println("Queued navigation/overlay paths: " + report.queuedViews)
+            println("Queued view visits: " + report.queuedViews)
+            println("Unique view nodes: " + report.visitedViewNodes)
+            println("View graph edges: " + report.viewEdges)
+            println("Duplicate view visits skipped: " + report.duplicateViewVisitsSkipped)
             println("Safety/size/runtime limit reached: " + report.limitReached)
             println("Stop reason: " + report.stopReason)
             println("Elapsed seconds: " + (report.elapsedMillis / 1_000.0))
