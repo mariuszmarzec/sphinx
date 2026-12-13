@@ -110,7 +110,7 @@ object SlackWorkspaceCaptureSanitizer {
                 require(
                     rawFile == Path.of(rawFile).fileName.toString() &&
                         !rawFile.contains('/') &&
-                        !rawFile.contains('\\\\') &&
+                        !rawFile.contains('\\') &&
                         rawFile.endsWith(".html", true),
                 ) {
                     "State " + (index + 1) + " contains an unsafe HTML filename."
