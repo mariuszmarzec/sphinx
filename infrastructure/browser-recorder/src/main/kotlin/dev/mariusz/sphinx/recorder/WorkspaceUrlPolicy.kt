@@ -19,8 +19,12 @@ data class WorkspaceUrlPolicy(
         require(allowedHosts.all { it.isNotBlank() && !it.contains("/") }) {
             "Allowed hosts must be host names or explicit *.domain suffix rules."
         }
-        require(allowedPathPrefixes.all { it.startsWith("/") }) {
-            "Allowed path prefixes must start with '/'."
+        require(allowedPathPrefixes.all { prefix ->
+            prefix.startsWith("/") &&
+                !prefix.contains('\\\\') &&
+                prefix.split('/').none { it == "." || it == ".." }
+        }) {
+            "Allowed path prefixes must be absolute paths without traversal segments or backslashes."
         }
     }
 
@@ -38,6 +42,16 @@ data class WorkspaceUrlPolicy(
         val uri = parseHttpsUrl(rawUrl) ?: return null
         if (!isAllowedHost(uri.host.orEmpty())) return null
         return "https://" + uri.host.lowercase() + (uri.rawPath?.takeIf(String::isNotEmpty) ?: "/")
+    }
+
+    /**
+     * Returns only the allowlisted host origin for network metadata. Paths,
+     * workspace/channel IDs, query strings and fragments are never emitted.
+     */
+    fun safeOrigin(rawUrl: String): String? {
+        val uri = parseHttpsUrl(rawUrl) ?: return null
+        if (!isAllowedHost(uri.host.orEmpty())) return null
+        return "https://" + uri.host.lowercase()
     }
 
     private fun pathMatches(path: String): Boolean =
