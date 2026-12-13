@@ -1062,6 +1062,7 @@ internal class WorkspaceAutoCrawler(
                   return visible(row) && (expectedPrefix === '' || key.startsWith(expectedPrefix));
                 });
                 const expanded = el.getAttribute('aria-expanded') === 'true' ||
+                  !!el.querySelector('[aria-expanded="true"]') ||
                   visibleSectionChildren;
                 return {
                   id: String(id),
