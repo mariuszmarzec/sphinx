@@ -100,6 +100,15 @@ class SlackWorkspaceCaptureSanitizerTest {
             SlackWorkspaceCaptureSanitizer.sanitize(raw, output)
         }
         assertFalse(Files.exists(output))
+
+        Files.writeString(
+            raw.resolve("manifest.json"),
+            """{"states":[{"label":"workspace-shell","html":"..\\outside.html"}]}""",
+        )
+        assertFailsWith<IllegalArgumentException> {
+            SlackWorkspaceCaptureSanitizer.sanitize(raw, output)
+        }
+        assertFalse(Files.exists(output))
     }
 
     @Test
