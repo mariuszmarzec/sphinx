@@ -443,12 +443,10 @@ internal class WorkspaceAutoCrawler(
         if (adapter.isWorkspaceUrlAllowed(page.url()) && verifyFingerprint) {
             scrollToFraction(visit.scrollFraction)
             val expectedViewNodeId = visit.expectedViewNodeId
-            if (expectedViewNodeId != null && currentViewNodeIdentity().id == expectedViewNodeId) {
-                return ensureSidebarSectionsExpanded()
-            }
+            if (expectedViewNodeId != null && currentViewNodeIdentity().id == expectedViewNodeId) return true
             if (expectedViewNodeId == null && visit.expectedFingerprint != null &&
                 stateFingerprint() == visit.expectedFingerprint
-            ) return ensureSidebarSectionsExpanded()
+            ) return true
         }
         page.navigate(
             rootUrl,
@@ -700,21 +698,24 @@ internal class WorkspaceAutoCrawler(
         beforeUrl: String,
     ): Boolean {
         clearMarkers()
-        if (page.url() != beforeUrl) {
+        val navigatedBack = page.url() != beforeUrl
+        if (navigatedBack) {
             runCatching { page.goBack() }
             settle()
         }
         if (adapter.isWorkspaceUrlAllowed(page.url()) &&
             currentViewNodeIdentity().id == parentViewNodeId
         ) {
-            return ensureSidebarSectionsExpanded()
+            // Only a history navigation can reload/reset the sidebar. Ordinary
+            // in-place actions keep their live expanded state and need no repair.
+            return !navigatedBack || ensureSidebarSectionsExpanded()
         }
         runCatching { page.keyboard().press("Escape") }
         settle()
         if (adapter.isWorkspaceUrlAllowed(page.url()) &&
             currentViewNodeIdentity().id == parentViewNodeId
         ) {
-            return ensureSidebarSectionsExpanded()
+            return true
         }
         return restore(visit, verifyFingerprint = false)
     }
