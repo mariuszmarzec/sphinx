@@ -158,6 +158,10 @@ class WorkspaceAutoCrawlerTest {
             assertEquals(0, (page.evaluate("window.slackbotLauncherClicks") as Number).toInt())
             assertTrue(actions.none { it.targetDataQa == "slackbot-ai-button" })
             assertTrue(actions.any { it.targetDataQa == "menu-trigger" })
+            assertTrue(
+                actions.any { it.targetHrefPath == "/client/T-MOCK/next" },
+                "The full-navigation action must run so the test covers sidebar restoration after history navigation.",
+            )
             assertTrue(actions.any { it.targetItemKey == "Vall_threads" })
             assertTrue(actions.none { it.targetItemKey == "C-ACTIVE" })
             assertEquals(1, report.skippedByReason["already-active-sidebar-item"])
