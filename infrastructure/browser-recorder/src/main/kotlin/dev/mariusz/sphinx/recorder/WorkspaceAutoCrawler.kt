@@ -65,8 +65,9 @@ internal class WorkspaceAutoCrawler(
 
         val startedAt = System.nanoTime()
         captureUniqueState("workspace-root")
-        queue += Visit(emptyList(), 0)
-        queuedPaths += pathKey(emptyList())
+        val rootFingerprint = stateFingerprint()
+        queue += Visit(emptyList(), 0, rootFingerprint)
+        queuedPaths += visitKey(emptyList(), rootFingerprint)
 
         while (queue.isNotEmpty() &&
             visitedStates.size < options.maxStates &&
@@ -125,8 +126,16 @@ internal class WorkspaceAutoCrawler(
                             afterState != null
                         ) {
                             val nextPath = visit.path + replayStep(currentTarget)
-                            if (queuedPaths.add(pathKey(nextPath))) {
-                                queue += Visit(nextPath, visit.depth + 1)
+                            val nextKey = visitKey(nextPath, afterFingerprint)
+                            if (queuedPaths.add(nextKey)) {
+                                queue += Visit(nextPath, visit.depth + 1, afterFingerprint)
+                            }
+                        } else if (afterFingerprint != parentFingerprint) {
+                            // Persisted mutations (for example a synthetic message or reaction)
+                            // create a fresh crawl node without replaying the mutation itself.
+                            val nextKey = visitKey(visit.path, afterFingerprint)
+                            if (queuedPaths.add(nextKey)) {
+                                queue += Visit(visit.path, visit.depth, afterFingerprint)
                             }
                         }
                     } else {
@@ -167,7 +176,7 @@ internal class WorkspaceAutoCrawler(
         )
     }
 
-    private fun restore(visit: Visit): Boolean = runCatching {
+    private fun restore(visit: Visit, verifyFingerprint: Boolean = true): Boolean = runCatching {
         if (page.isClosed) return false
         page.navigate(
             rootUrl,
@@ -186,7 +195,8 @@ internal class WorkspaceAutoCrawler(
             settle()
             if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
         }
-        true
+        !verifyFingerprint || visit.expectedFingerprint == null ||
+            stateFingerprint() == visit.expectedFingerprint
     }.getOrDefault(false)
 
     @Suppress("UNCHECKED_CAST")
@@ -295,7 +305,7 @@ internal class WorkspaceAutoCrawler(
         if (adapter.isWorkspaceUrlAllowed(page.url()) && stateFingerprint() == parentFingerprint) {
             return true
         }
-        return restore(visit)
+        return restore(visit, verifyFingerprint = false)
     }
 
     private fun skipReason(target: Target): String? {
@@ -363,7 +373,14 @@ internal class WorkspaceAutoCrawler(
     private fun pathKey(path: List<ReplayStep>): String =
         path.joinToString(" > ") { it.key + "#" + it.occurrence + "=" + it.value.orEmpty() }
 
-    private data class Visit(val path: List<ReplayStep>, val depth: Int)
+    private fun visitKey(path: List<ReplayStep>, fingerprint: String): String =
+        pathKey(path) + "@" + fingerprint
+
+    private data class Visit(
+        val path: List<ReplayStep>,
+        val depth: Int,
+        val expectedFingerprint: String?,
+    )
     private data class ReplayStep(val key: String, val occurrence: Int, val value: String?)
     private data class Target(
         val id: String,
