@@ -9,6 +9,7 @@ import com.microsoft.playwright.options.WaitUntilState
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -131,6 +132,8 @@ class BrowserWorkspaceRecorder private constructor(
     private val diagnostics = CopyOnWriteArrayList<String>()
     private val networkEvents = BoundedRecorderEventBuffer<NetworkEvent>(MAX_NETWORK_EVENTS)
     private var pendingManualAction: PendingManualAction? = null
+    private var traceFileAvailable = false
+    private var traceStopStatus = "pending"
     private var closed = false
 
     /** Read-only page metadata; the raw Playwright Page is intentionally not exposed. */
@@ -496,7 +499,9 @@ class BrowserWorkspaceRecorder private constructor(
             put("diagnostics", buildJsonArray {
                 diagnostics.distinct().forEach { add(JsonPrimitive(it)) }
             })
-            put("traceFile", "trace.zip")
+            put("traceFile", if (traceFileAvailable) JsonPrimitive("trace.zip") else JsonNull)
+            put("traceFileAvailable", traceFileAvailable)
+            put("traceStopStatus", traceStopStatus)
         }
         Files.writeString(config.outputDirectory.resolve("manifest.json"), json.encodeToString(manifest))
     }
@@ -515,15 +520,47 @@ class BrowserWorkspaceRecorder private constructor(
             diagnostics += "manual-action-not-finished"
         }
         closed = true
+
+        var closeFailure: Throwable? = null
         try {
             context.tracing().stop(
                 Tracing.StopOptions().setPath(config.outputDirectory.resolve("trace.zip")),
             )
+            traceFileAvailable = true
+            traceStopStatus = "saved"
+        } catch (failure: Throwable) {
+            if (isTargetAlreadyClosedFailure(failure)) {
+                // The user or browser closed Chromium after capture. DOM, screenshots
+                // and the manifest were persisted incrementally; only the trace is lost.
+                traceStopStatus = "unavailable-browser-closed"
+                diagnostics += "trace-stop-skipped-target-closed"
+            } else {
+                traceStopStatus = "failed"
+                diagnostics += "trace-stop-failed"
+                closeFailure = failure
+            }
         } finally {
-            runCatching { writeManifest() }
+            try {
+                writeManifest()
+            } catch (failure: Throwable) {
+                if (closeFailure == null) closeFailure = failure else closeFailure?.addSuppressed(failure)
+            }
             runCatching { context.close() }
             runCatching { playwright.close() }
         }
+
+        closeFailure?.let { throw it }
+    }
+
+    private fun isTargetAlreadyClosedFailure(failure: Throwable): Boolean {
+        var current: Throwable? = failure
+        while (current != null) {
+            if (current::class.simpleName == "TargetClosedError" ||
+                current.message?.contains("Target page, context or browser has been closed", ignoreCase = true) == true
+            ) return true
+            current = current.cause
+        }
+        return false
     }
 
     private fun safeFilePart(value: String): String =
