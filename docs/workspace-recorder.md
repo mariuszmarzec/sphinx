@@ -109,6 +109,29 @@ The core rejects capture output/profile paths located inside a Git repository.
 Its trace and raw DOM can still contain sensitive workspace data; local-only
 storage is not equivalent to anonymization.
 
+### Security hardening
+
+The `WorkspaceUrlPolicy` provides origin/workspace allowlisting with:
+
+- Host allowlist: exact hosts or `*.domain` suffix patterns
+- Path prefix allowlist: segment-boundary matching (e.g., `/workspace/123` 
+  does not match `/workspace/1234`)
+- Redirect chain validation: all redirects in the chain must satisfy the 
+  allowlist; redirect loops are detected and rejected
+- Cross-origin redirect control: configurable via `allowCrossOriginRedirects`
+- Maximum redirect limit: prevents infinite redirect loops
+
+Query parameters, fragments, and credentials are stripped from manifest URLs
+via `safeUrl()`. The `parseHttpsUrl` function:
+- Rejects non-HTTPS URLs
+- Rejects URLs with embedded credentials (userInfo)
+- Rejects non-standard ports
+- Rejects path traversal sequences (`.` and `..`)
+- Rejects backslashes in paths
+
+Provider adapters should use `safeUrl()` for all recorded URLs to ensure
+secrets are never included in manifests or captured traces.
+
 Provider-specific route discovery, UI selectors, read-only action definitions,
 and completeness reporting belong in adapters, not in the generic recorder.
 
@@ -133,3 +156,58 @@ This checklist is a coverage plan, not proof that the workspace was captured.
 The manifest currently records states/actions that were actually captured;
 uncaptured checklist items remain gaps until a separate coverage-reporting
 step is delivered.
+
+## Linux/WSL specifics
+
+On Linux and WSL2, Playwright Chromium runs natively without sandboxing
+restrictions. The recorder uses the system's libdrm, libgbm, and libasound2
+libraries for GPU acceleration and audio. Ensure these are installed:
+
+```bash
+# Debian/Ubuntu
+sudo apt-get install -y libnss3 libatk1.0-0 libatk-bridge2.0-0 \
+    libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 \
+    libxfixes3 libxrandr2 libgbm1 libasound2
+
+# Fedora/RHEL
+sudo dnf install -y nss atk at-spi2-atk cups drm \
+    libxkbcommon libXcomposite libXdamage libXrandr \
+    gbm alsa-lib
+```
+
+### WSL2 considerations
+
+WSL2 includes a Linux kernel with full systemd support. The Chromium profile
+and output directories live in the WSL filesystem (e.g.,
+`~/./local/share/sphinx/`), not in the mounted Windows filesystem. This avoids
+Windows file locking issues and ensures consistent performance.
+
+If using WSLg (Windows Subsystem for Linux with GUI support), display
+forwarding is automatic. For plain WSL2 without WSLg, use a remote desktop
+solution or X server:
+
+```bash
+# Enable Wayland support (WSLg)
+export WAYLAND_DISPLAY=wayland-0
+export DISPLAY=$(grep -oP '(?<=LIBGL_ALWAYS_INDIRECT=).+' /etc/wsl.conf 2>/dev/null || echo '')
+
+# Or use Xvfb for headless operation
+export DISPLAY=:99
+</code>
+```
+
+### Profile and output isolation
+
+The recorder enforces that profile and output paths are outside Git
+repositories. Attempting to configure a `--slackRecorderProfile` or
+`--slackRecorderOutput` path inside the repository will cause immediate
+rejection. This prevents accidental exposure of cookies, tokens, or workspace
+content through version control.
+
+**Important:** Even with external storage, the Chromium profile and output
+directories contain authentication data (cookies, localStorage, IndexedDB) and
+workspace content (screenshots, HTML). Treat them as private:
+
+- Add to `.gitignore`: `~/.local/share/sphinx/slack-workspace-recorder*/*`
+- Use `.git/info/exclude` or global exclude for system paths
+- Consider encrypting backups or using a secrets manager
