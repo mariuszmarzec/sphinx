@@ -1343,9 +1343,7 @@ class PlaywrightSlackDomFixtureTest {
                 message.locator("[data-sphinx-action='overflow']").click()
                 val menu = message.locator("[data-sphinx='overflow-menu']")
                 assertTrue(menu.isVisible())
-                menu.getByRole(com.microsoft.playwright.options.AriaRole.MENUITEM).filter(
-                    com.microsoft.playwright.Locator.FilterOptions().setHasText("Edit message"),
-                ).click()
+                menu.locator("[role='menuitem'][data-sphinx-action='edit']").click()
                 assertTrue(message.locator("[data-sphinx='edit-form']").isVisible())
                 message.locator("[data-sphinx='edit-input']").fill("Edited using the offline menu")
                 message.locator("[data-sphinx-action='save-edit']").click()
@@ -1354,9 +1352,7 @@ class PlaywrightSlackDomFixtureTest {
                 message.locator("[data-sphinx-action='reaction-picker']").click()
                 val reactionPicker = message.locator("[data-sphinx='reaction-picker-panel']")
                 assertTrue(reactionPicker.isVisible())
-                reactionPicker.getByRole(com.microsoft.playwright.options.AriaRole.BUTTON).filter(
-                    com.microsoft.playwright.Locator.FilterOptions().setHasText("Rocket"),
-                ).click()
+                reactionPicker.locator("[data-sphinx='reaction-choice']").click()
                 assertEquals("1", message.locator("[data-sphinx='reaction-count']").innerText())
 
                 message.locator("[data-sphinx='attachment']").click()
@@ -1366,9 +1362,7 @@ class PlaywrightSlackDomFixtureTest {
                 page.locator("[data-sphinx='attachment-preview-close']").click()
 
                 page.locator("[data-sphinx='modal-open']").click()
-                assertTrue(page.getByRole(com.microsoft.playwright.options.AriaRole.DIALOG).filter(
-                    com.microsoft.playwright.Locator.FilterOptions().setHasText("Mock dialog"),
-                ).isVisible())
+                assertTrue(page.locator("[data-sphinx='modal'][role='dialog']").isVisible())
                 page.locator("[data-sphinx='modal-close']").click()
                 assertFalse(page.locator("[data-sphinx='modal']").isVisible())
 
