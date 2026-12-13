@@ -29,6 +29,15 @@ class WorkspaceAutoCrawlerTest {
               <div role="treeitem" tabindex="-1" data-qa="virtual-list-item"
                 data-item-key="Vall_threads"
                 onclick="document.getElementById('result').textContent = 'threads-opened'">Threads</div>
+              <div id="channel-group" role="treeitem" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="sectionHeading-LCHANNELS"
+                aria-expanded="false"
+                onclick="this.setAttribute('aria-expanded', 'true');
+                         document.getElementById('sample-channel').hidden = false">Channels</div>
+              <div id="sample-channel" role="treeitem" tabindex="0" hidden
+                data-qa="virtual-list-item" data-item-key="C-MOCK"
+                onclick="this.setAttribute('aria-selected', 'true');
+                         document.getElementById('result').textContent = 'channel-opened'">#sample-channel</div>
               <div id="scrollbox" style="height: 40px; overflow: auto">
                 <div style="height: 600px">Virtualized Slack list</div>
               </div>
@@ -126,6 +135,13 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.none { it.targetDataQa == "slackbot-ai-button" })
             assertTrue(actions.any { it.targetDataQa == "menu-trigger" })
             assertTrue(actions.any { it.targetItemKey == "Vall_threads" })
+            assertTrue(actions.any { it.targetItemKey == "sectionHeading-LCHANNELS" })
+            assertTrue(actions.any { it.targetItemKey == "C-MOCK" })
+            assertTrue(
+                actions.indexOfFirst { it.targetItemKey == "sectionHeading-LCHANNELS" } <
+                    actions.indexOfFirst { it.targetDataQa == "dynamic-counter" },
+                "The crawler must expand sidebar groups before exploring generic controls.",
+            )
             assertEquals(
                 "1",
                 page.evaluate("localStorage.getItem('dynamic-counter')")?.toString(),
