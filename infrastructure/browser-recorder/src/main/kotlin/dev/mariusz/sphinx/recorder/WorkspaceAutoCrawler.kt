@@ -272,7 +272,15 @@ internal class WorkspaceAutoCrawler(
                 // Controls inside a dialog/menu are scoped to that overlay node so distinct
                 // menus can still expose their own items.
                 val actionScope = if (initialTarget.insideOverlay) parentViewNode.id else parentViewNode.route
-                val attemptKey = actionScope + "|" + initialTarget.key + "|" + initialTarget.occurrence
+                val stableTargetKey = listOf(
+                    initialTarget.tag,
+                    initialTarget.role,
+                    initialTarget.dataQa,
+                    initialTarget.dataItemKey,
+                    initialTarget.href.orEmpty(),
+                    initialTarget.type,
+                ).joinToString("|").takeIf { it.any(Char::isLetterOrDigit) } ?: initialTarget.key
+                val attemptKey = actionScope + "|" + stableTargetKey + "|" + initialTarget.occurrence
                 if (!attemptedActions.add(attemptKey)) continue
 
                 val reason = skipReason(initialTarget)
@@ -716,10 +724,12 @@ internal class WorkspaceAutoCrawler(
         target.role == "treeitem" &&
             (target.dataItemKey == "Vall_threads" ||
                 target.label.trim().equals("Threads", ignoreCase = true)) -> 0
-        target.role == "treeitem" && target.dataItemKey.startsWith("C") -> 1
-        target.role == "treeitem" && target.dataItemKey.startsWith("D") -> 2
-        target.role == "tab" && target.label.trim().equals("Threads", ignoreCase = true) -> 3
-        target.kind == "link" && target.href?.contains("/archives/") == true -> 4
+        // Expand every sidebar group before spending the action budget on unrelated controls.
+        target.role == "treeitem" && target.dataItemKey.startsWith("sectionHeading-") -> 1
+        target.role == "treeitem" && target.dataItemKey.startsWith("C") -> 2
+        target.role == "treeitem" && target.dataItemKey.startsWith("D") -> 3
+        target.role == "tab" && target.label.trim().equals("Threads", ignoreCase = true) -> 4
+        target.kind == "link" && target.href?.contains("/archives/") == true -> 5
         else -> 10
     }
 
@@ -867,7 +877,8 @@ internal class WorkspaceAutoCrawler(
               const interactive = [
                 'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
                 '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
-                '[role="option"]', '[role="treeitem"]', '[contenteditable="true"]'
+                '[role="option"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
+                '[role="treeitem"]', '[contenteditable="true"]'
               ].join(',');
               const overlaySelector = [
                 '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]',
@@ -887,23 +898,21 @@ internal class WorkspaceAutoCrawler(
                       (el.getAttribute('aria-selected') || ''));
                   return describe(root) + '{' + controls.join(',') + '}';
                 }).sort();
-              const expandedSidebar = Array.from(
+              const expandedControls = Array.from(
                 document.querySelectorAll('[aria-expanded="true"]')
-              ).filter(visible)
-                .filter(el => (el.getAttribute('data-qa') || '').toLowerCase().includes('sidebar') ||
-                  !!el.getAttribute('data-item-key'))
-                .map(describe).sort();
+              ).filter(visible).map(describe).sort();
               const selectedItems = Array.from(document.querySelectorAll(
                 '[role="treeitem"][aria-selected="true"],' +
                 '[role="tab"][aria-selected="true"],' +
-                '[role="option"][aria-selected="true"]'
+                '[role="option"][aria-selected="true"],' +
+                '[aria-current="page"]'
               )).filter(visible).map(describe).sort();
               const queryKeys = Array.from(new URLSearchParams(location.search).keys()).sort();
               return {
                 route: location.pathname + (queryKeys.length ? '?' + queryKeys.join('&') : ''),
                 overlayKey: JSON.stringify({
                   overlays,
-                  expandedSidebar,
+                  expandedControls,
                   selectedItems
                 })
               };
