@@ -182,6 +182,12 @@ class BrowserWorkspaceRecorder private constructor(
     }
 
     companion object {
+        private const val MAX_NETWORK_EVENTS = 512
+        val SAFE_HTTP_METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD")
+        val SAFE_RESOURCE_TYPES = setOf(
+            "document", "stylesheet", "image", "media", "font", "script", "texttrack",
+            "xhr", "fetch", "eventsource", "websocket", "manifest", "other",
+        )
         private val json = Json { prettyPrint = true }
 
         fun open(config: BrowserWorkspaceRecorderConfig): BrowserWorkspaceRecorder {
@@ -460,13 +466,4 @@ class BrowserWorkspaceRecorder private constructor(
         val resourceType: String,
         val status: Int?,
     )
-
-    private companion object {
-        const val MAX_NETWORK_EVENTS = 512
-        val SAFE_HTTP_METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD")
-        val SAFE_RESOURCE_TYPES = setOf(
-            "document", "stylesheet", "image", "media", "font", "script", "texttrack",
-            "xhr", "fetch", "eventsource", "websocket", "manifest", "other",
-        )
-    }
 }
