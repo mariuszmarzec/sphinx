@@ -38,3 +38,26 @@ interface WorkspaceRecorderAdapter {
     /** Unknown action identifiers must return [WorkspaceActionClassification.UNKNOWN]. */
     fun classifyAction(actionId: String): WorkspaceActionClassification
 }
+
+
+/**
+ * Shared enforcement used by recorder entry points before and after an
+ * operator-supplied action. The default is deny: only READ_ONLY proceeds.
+ */
+object WorkspaceRecorderActionGuard {
+    fun requireReadOnly(
+        adapter: WorkspaceRecorderAdapter,
+        actionId: String,
+        currentUrl: String,
+    ) {
+        require(adapter.providerId.isNotBlank()) { "Recorder adapter provider ID must not be blank." }
+        require(adapter.isWorkspaceUrlAllowed(currentUrl)) {
+            "Action is outside the configured provider workspace boundary."
+        }
+        val classification = adapter.classifyAction(actionId)
+        require(classification == WorkspaceActionClassification.READ_ONLY) {
+            "Action is not allowed by the recorder: classification is " + classification.name +
+                "; only READ_ONLY actions may be recorded."
+        }
+    }
+}
