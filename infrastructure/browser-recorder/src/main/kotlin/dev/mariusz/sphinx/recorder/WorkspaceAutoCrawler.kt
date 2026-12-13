@@ -1,0 +1,444 @@
+package dev.mariusz.sphinx.recorder
+
+import com.microsoft.playwright.Locator
+import com.microsoft.playwright.Page
+import com.microsoft.playwright.options.WaitUntilState
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.ArrayDeque
+import java.util.UUID
+
+/** Bounds for an unattended crawl of an authenticated test workspace. */
+data class WorkspaceAutoCrawlerOptions(
+    val maxStates: Int = 500,
+    val maxActions: Int = 5_000,
+    val maxDepth: Int = 7,
+    val maxTargetsPerState: Int = 250,
+    val settleMillis: Double = 450.0,
+    val allowStateChangingActions: Boolean = false,
+) {
+    init {
+        require(maxStates in 1..5_000)
+        require(maxActions in 1..50_000)
+        require(maxDepth in 0..20)
+        require(maxTargetsPerState in 1..2_000)
+        require(settleMillis in 0.0..10_000.0)
+    }
+}
+
+data class WorkspaceAutoCrawlerReport(
+    val statesCaptured: Int,
+    val actionsAttempted: Int,
+    val actionsSkipped: Int,
+    val actionFailures: Int,
+    val queuedViews: Int,
+    val limitReached: Boolean,
+    val elapsedMillis: Long,
+)
+
+/** Breadth-first Playwright crawler for rendered controls in an authenticated workspace. */
+internal class WorkspaceAutoCrawler(
+    private val page: Page,
+    private val adapter: WorkspaceRecorderAdapter,
+    private val captureState: (String) -> CapturedWorkspaceState,
+    private val recordAction: (WorkspaceRecorderAction) -> Unit,
+    private val options: WorkspaceAutoCrawlerOptions,
+) {
+    private val runId = UUID.randomUUID().toString().take(8)
+    private val queue = ArrayDeque<Visit>()
+    private val queuedPaths = mutableSetOf<String>()
+    private val visitedStates = linkedMapOf<String, String>()
+    private val attemptedActions = mutableSetOf<String>()
+    private var actionsAttempted = 0
+    private var actionsSkipped = 0
+    private var actionFailures = 0
+    private var actionSequence = 0
+    private lateinit var rootUrl: String
+
+    fun run(): WorkspaceAutoCrawlerReport {
+        require(adapter.providerId.isNotBlank()) { "Crawler adapter provider ID must not be blank." }
+        rootUrl = page.url()
+        require(adapter.isWorkspaceUrlAllowed(rootUrl)) {
+            "The browser is not inside the configured workspace. Sign in and return to the workspace first."
+        }
+
+        val startedAt = System.nanoTime()
+        captureUniqueState("workspace-root")
+        queue += Visit(emptyList(), 0)
+        queuedPaths += pathKey(emptyList())
+
+        while (queue.isNotEmpty() &&
+            visitedStates.size < options.maxStates &&
+            actionsAttempted < options.maxActions
+        ) {
+            val visit = queue.removeFirst()
+            if (!restore(visit)) {
+                actionsSkipped++
+                continue
+            }
+
+            val parentFingerprint = stateFingerprint()
+            val parentState = visitedStates[parentFingerprint] ?: captureUniqueState("crawl-state")
+            val initialTargets = discoverTargets().take(options.maxTargetsPerState)
+
+            for (initialTarget in initialTargets) {
+                if (actionsAttempted >= options.maxActions || visitedStates.size >= options.maxStates) break
+                val attemptKey = parentFingerprint + "|" + initialTarget.key + "|" + initialTarget.occurrence
+                if (!attemptedActions.add(attemptKey)) continue
+
+                if (skipReason(initialTarget) != null) {
+                    actionsSkipped++
+                    continue
+                }
+
+                if (!restore(visit)) {
+                    actionsSkipped++
+                    continue
+                }
+
+                val currentTarget = discoverTargets().firstOrNull {
+                    it.key == initialTarget.key && it.occurrence == initialTarget.occurrence
+                }
+                if (currentTarget == null) {
+                    actionsSkipped++
+                    continue
+                }
+
+                actionSequence++
+                actionsAttempted++
+                val actionLabel = "auto-%05d-%s".format(actionSequence, currentTarget.kind)
+                var succeeded = false
+                var afterState: String? = null
+                var failureType: String? = null
+
+                try {
+                    execute(currentTarget, replay = false)
+                    settle()
+                    if (adapter.isWorkspaceUrlAllowed(page.url())) {
+                        afterState = captureUniqueState("crawl")
+                        succeeded = true
+                        val afterFingerprint = stateFingerprint()
+                        if (afterFingerprint != parentFingerprint &&
+                            visit.depth < options.maxDepth &&
+                            isReplayable(currentTarget) &&
+                            afterState != null
+                        ) {
+                            val nextPath = visit.path + replayStep(currentTarget)
+                            if (queuedPaths.add(pathKey(nextPath))) {
+                                queue += Visit(nextPath, visit.depth + 1)
+                            }
+                        }
+                    } else {
+                        failureType = "NavigationOutsideWorkspace"
+                    }
+                } catch (failure: Throwable) {
+                    failureType = failure::class.simpleName ?: "InteractionFailure"
+                    actionFailures++
+                } finally {
+                    clearMarkers()
+                    recordAction(
+                        WorkspaceRecorderAction(
+                            label = actionLabel,
+                            beforeState = parentState,
+                            afterState = afterState,
+                            completed = succeeded,
+                            failureType = failureType,
+                        ),
+                    )
+                }
+
+                // Reopen the parent view before trying the next sibling control.
+                if (!restore(visit)) break
+            }
+        }
+
+        return WorkspaceAutoCrawlerReport(
+            statesCaptured = visitedStates.size,
+            actionsAttempted = actionsAttempted,
+            actionsSkipped = actionsSkipped,
+            actionFailures = actionFailures,
+            queuedViews = queuedPaths.size,
+            limitReached = queue.isNotEmpty() ||
+                visitedStates.size >= options.maxStates ||
+                actionsAttempted >= options.maxActions,
+            elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000,
+        )
+    }
+
+    private fun restore(visit: Visit): Boolean = runCatching {
+        if (page.isClosed) return false
+        page.navigate(
+            rootUrl,
+            Page.NavigateOptions()
+                .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
+                .setTimeout(30_000.0),
+        )
+        settle()
+        if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
+
+        for (step in visit.path) {
+            val target = discoverTargets().firstOrNull {
+                it.key == step.key && it.occurrence == step.occurrence
+            } ?: return false
+            execute(target, replay = true, replayValue = step.value)
+            settle()
+            if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
+        }
+        true
+    }.getOrDefault(false)
+
+    @Suppress("UNCHECKED_CAST")
+    private fun discoverTargets(): List<Target> {
+        val raw = page.evaluate(DISCOVER_TARGETS_SCRIPT) as? List<Map<String, Any?>> ?: return emptyList()
+        val occurrences = mutableMapOf<String, Int>()
+        return raw.mapNotNull { item ->
+            val id = item["id"]?.toString() ?: return@mapNotNull null
+            val tag = item["tag"]?.toString().orEmpty().lowercase()
+            val role = item["role"]?.toString().orEmpty().lowercase()
+            val label = item["label"]?.toString().orEmpty()
+            val href = item["href"]?.toString()?.takeIf(String::isNotBlank)
+            val type = item["type"]?.toString().orEmpty().lowercase()
+            val placeholder = item["placeholder"]?.toString().orEmpty()
+            val dataQa = item["dataQa"]?.toString().orEmpty()
+            val title = item["title"]?.toString().orEmpty()
+            val disabled = item["disabled"] == true
+            val contentEditable = item["contentEditable"] == true
+            val optionValues = (item["optionValues"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+            val kind = when {
+                tag == "input" && type == "file" -> "file"
+                tag == "select" -> "select"
+                tag == "input" && type in setOf("checkbox", "radio") -> "toggle"
+                tag in setOf("input", "textarea") || contentEditable -> {
+                    if (type == "search" || role == "searchbox" ||
+                        placeholder.contains("search", ignoreCase = true) ||
+                        label.contains("search", ignoreCase = true)
+                    ) "search" else "text"
+                }
+                tag == "a" -> "link"
+                else -> "click"
+            }
+            val safeHref = href?.let(::resolveHref)
+            if (tag == "a" && (safeHref == null || !adapter.isWorkspaceUrlAllowed(safeHref))) {
+                return@mapNotNull null
+            }
+            val key = listOf(tag, role, dataQa, title, type, placeholder, label.trim(), safeHref.orEmpty())
+                .joinToString("|")
+            val occurrence = occurrences.getOrDefault(key, 0)
+            occurrences[key] = occurrence + 1
+            Target(
+                id, key, occurrence, tag, role, label, type, placeholder, kind,
+                disabled, contentEditable, safeHref, optionValues,
+            )
+        }
+    }
+
+    private fun execute(target: Target, replay: Boolean, replayValue: String? = null) {
+        val locatorSelector = "[data-sphinx-auto-crawl-id='" + target.id + "']"
+        val locator = page.locator(locatorSelector).first()
+        check(locator.count() > 0) { "The discovered UI control is no longer present." }
+        check(locator.isVisible) { "The discovered UI control is no longer visible." }
+
+        when (target.kind) {
+            "search" -> {
+                locator.fill(replayValue ?: "sphinx crawler search")
+                locator.press("Enter")
+            }
+            "text" -> {
+                val isComposer = target.contentEditable ||
+                    target.role == "textbox" ||
+                    target.label.contains("message", ignoreCase = true) ||
+                    target.label.contains("reply", ignoreCase = true) ||
+                    target.placeholder.contains("message", ignoreCase = true)
+                val value = replayValue ?: when {
+                    target.type == "email" -> "sphinx-crawler-" + runId + "@example.invalid"
+                    target.type == "url" -> "https://example.invalid/sphinx-crawler"
+                    target.type == "tel" -> "0000000000"
+                    target.type == "number" -> "1"
+                    isComposer -> "[SPHINX CRAWL " + runId + "] Automated UI test message."
+                    else -> "Sphinx crawler test " + runId
+                }
+                locator.fill(value)
+                if (isComposer && !replay) locator.press("Enter")
+            }
+            "toggle" -> locator.click(Locator.ClickOptions().setTimeout(4_000.0))
+            "select" -> {
+                val value = replayValue ?: target.optionValues.firstOrNull { it.isNotBlank() }
+                if (value != null) locator.selectOption(value)
+            }
+            "file" -> {
+                val file = Files.createTempFile("sphinx-crawler-" + runId + "-", ".txt")
+                Files.writeString(file, "Sphinx automated test attachment " + runId + "\\n")
+                file.toFile().deleteOnExit()
+                locator.setInputFiles(file)
+            }
+            "link", "click" -> locator.click(
+                Locator.ClickOptions().setTimeout(4_000.0).setNoWaitAfter(true),
+            )
+        }
+    }
+
+    private fun skipReason(target: Target): String? {
+        if (target.disabled) return "disabled"
+        val label = target.label.lowercase()
+        if (HARD_STOP_LABELS.any(label::contains)) return "session-or-workspace-destructive-control"
+        if (!options.allowStateChangingActions && STATE_CHANGING_LABELS.any(label::contains)) {
+            return "state-changing-action-disabled"
+        }
+        return null
+    }
+
+    private fun isReplayable(target: Target): Boolean {
+        val label = target.label.lowercase()
+        if (STATE_CHANGING_LABELS.any(label::contains)) return false
+        return target.kind in setOf("link", "search", "select") ||
+            (target.kind == "click" && REPLAYABLE_LABELS.any(label::contains)) ||
+            (target.kind == "text" && !target.contentEditable && target.role != "textbox")
+    }
+
+    private fun replayStep(target: Target): ReplayStep = ReplayStep(
+        key = target.key,
+        occurrence = target.occurrence,
+        value = when (target.kind) {
+            "search" -> "sphinx crawler search"
+            "select" -> target.optionValues.firstOrNull { it.isNotBlank() }
+            "text" -> "Sphinx crawler test " + runId
+            else -> null
+        },
+    )
+
+    private fun captureUniqueState(prefix: String): String {
+        clearMarkers()
+        val fingerprint = stateFingerprint()
+        return visitedStates.getOrPut(fingerprint) {
+            val label = "%s-%04d-%s".format(prefix, visitedStates.size + 1, fingerprint.take(10))
+            captureState(label)
+            label
+        }
+    }
+
+    private fun stateFingerprint(): String {
+        clearMarkers()
+        val source = page.evaluate(STATE_FINGERPRINT_SCRIPT)?.toString().orEmpty()
+        val bytes = MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun resolveHref(rawHref: String): String? = runCatching {
+        java.net.URI(page.url()).resolve(rawHref).toString().substringBefore('#')
+    }.getOrNull()
+
+    private fun clearMarkers() {
+        runCatching {
+            page.evaluate(
+                "() => document.querySelectorAll('[data-sphinx-auto-crawl-id]').forEach(e => e.removeAttribute('data-sphinx-auto-crawl-id'))",
+            )
+        }
+    }
+
+    private fun settle() {
+        if (options.settleMillis > 0) runCatching { page.waitForTimeout(options.settleMillis) }
+    }
+
+    private fun pathKey(path: List<ReplayStep>): String =
+        path.joinToString(" > ") { it.key + "#" + it.occurrence + "=" + it.value.orEmpty() }
+
+    private data class Visit(val path: List<ReplayStep>, val depth: Int)
+    private data class ReplayStep(val key: String, val occurrence: Int, val value: String?)
+    private data class Target(
+        val id: String,
+        val key: String,
+        val occurrence: Int,
+        val tag: String,
+        val role: String,
+        val label: String,
+        val type: String,
+        val placeholder: String,
+        val kind: String,
+        val disabled: Boolean,
+        val contentEditable: Boolean,
+        val href: String?,
+        val optionValues: List<String>,
+    )
+
+    private companion object {
+        val HARD_STOP_LABELS = listOf(
+            "sign out", "log out", "logout", "delete workspace", "close workspace",
+            "delete account", "deactivate account", "permanently delete workspace",
+        )
+        val STATE_CHANGING_LABELS = listOf(
+            "send message", "send reply", "submit message", "add reaction", "remove reaction",
+            "mark as read", "mark unread", "join channel", "leave channel", "invite people",
+            "invite members", "upload file", "delete message", "delete file", "remove member",
+        )
+        val REPLAYABLE_LABELS = listOf(
+            "open", "show", "view", "more", "menu", "thread", "reply", "profile",
+            "search", "emoji", "attach", "format", "details", "tabs", "channel",
+            "conversation", "sidebar", "browse", "directory",
+        )
+
+        val DISCOVER_TARGETS_SCRIPT = """
+            () => {
+              const selector = [
+                'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
+                '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
+                '[role="option"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
+                '[role="textbox"]', '[contenteditable="true"]',
+                '[tabindex]:not([tabindex="-1"])'
+              ].join(',');
+              const visible = (el) => {
+                const r = el.getBoundingClientRect();
+                const s = getComputedStyle(el);
+                return r.width > 0 && r.height > 0 &&
+                  s.display !== 'none' && s.visibility !== 'hidden' &&
+                  s.pointerEvents !== 'none' && !el.closest('[aria-hidden="true"]');
+              };
+              const elements = Array.from(document.querySelectorAll(selector))
+                .filter(visible)
+                .filter((el, index, all) => all.indexOf(el) === index)
+                .slice(0, 2000);
+              return elements.map((el, id) => {
+                el.setAttribute('data-sphinx-auto-crawl-id', String(id));
+                const text = (el.getAttribute('aria-label') || el.getAttribute('title') ||
+                  el.innerText || el.value || el.getAttribute('data-qa') || '')
+                  .replace(/\\s+/g, ' ').trim().slice(0, 120);
+                const options = el.tagName.toLowerCase() === 'select'
+                  ? Array.from(el.options).filter(o => !o.disabled).map(o => o.value).slice(0, 20)
+                  : [];
+                return {
+                  id: String(id),
+                  tag: el.tagName.toLowerCase(),
+                  role: el.getAttribute('role') || '',
+                  label: text,
+                  href: el.getAttribute('href') || '',
+                  type: el.getAttribute('type') || '',
+                  placeholder: el.getAttribute('placeholder') || '',
+                  dataQa: el.getAttribute('data-qa') || '',
+                  title: el.getAttribute('title') || '',
+                  disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+                  contentEditable: !!el.isContentEditable,
+                  optionValues: options
+                };
+              });
+            }
+        """.trimIndent()
+
+        val STATE_FINGERPRINT_SCRIPT = """
+            () => {
+              const controls = Array.from(document.querySelectorAll(
+                'a[href],button,input:not([type="hidden"]),textarea,select,[role="button"],' +
+                '[role="tab"],[role="menuitem"],[role="option"],[contenteditable="true"]'
+              )).filter(el => {
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              }).slice(0, 180).map(el => [
+                el.tagName, el.getAttribute('role') || '', el.getAttribute('aria-label') || '',
+                el.getAttribute('data-qa') || '', el.getAttribute('href') || '',
+                el.getAttribute('placeholder') || '', el.innerText || ''
+              ].join(':'));
+              return location.pathname + '|' + document.title + '|' +
+                (document.body?.innerText || '').replace(/\\s+/g, ' ').slice(0, 9000) +
+                '|' + controls.join('|');
+            }
+        """.trimIndent()
+    }
+}
