@@ -19,8 +19,8 @@ data class WorkspaceAutoCrawlerOptions(
     val allowStateChangingActions: Boolean = false,
     /** Stable provider control IDs to ignore, such as a persistent assistant launcher. */
     val excludedTargetDataQa: Set<String> = emptySet(),
-    /** Exact visible button names for benign onboarding prompts that should be dismissed. */
-    val dismissTargetLabels: Set<String> = emptySet(),
+    /** Exact accessible names of benign assistant dialogs whose own Close button should be used. */
+    val dismissDialogAriaLabels: Set<String> = emptySet(),
 ) {
     init {
         require(maxStates in 1..5_000)
@@ -29,7 +29,8 @@ data class WorkspaceAutoCrawlerOptions(
         require(maxTargetsPerState in 1..2_000)
         require(settleMillis in 0.0..10_000.0)
         require(excludedTargetDataQa.size <= 50 && excludedTargetDataQa.all { it.isNotBlank() && it.length <= 120 })
-        require(dismissTargetLabels.size <= 20 && dismissTargetLabels.all { it.isNotBlank() && it.length <= 160 })
+        require(dismissDialogAriaLabels.size <= 20 &&
+            dismissDialogAriaLabels.all { it.isNotBlank() && it.length <= 160 && '"' !in it && '\\' !in it })
     }
 }
 
@@ -468,24 +469,26 @@ internal class WorkspaceAutoCrawler(
     }.getOrNull()
 
     /**
-     * Close only explicitly configured, benign onboarding prompts. This runs
-     * before each snapshot so an assistant promotion cannot occupy the pane
-     * needed for real Slack surfaces such as Threads.
+     * Close only explicitly configured, benign assistant dialogs. We click the
+     * dialog's own Close control, never a promotional "No thanks" action which
+     * can navigate into the assistant conversation instead of dismissing it.
      */
     private fun dismissConfiguredOverlays() {
-        if (options.dismissTargetLabels.isEmpty() || page.isClosed()) return
-        options.dismissTargetLabels.forEach { dismissLabel ->
-            val target = discoverTargets().firstOrNull {
-                it.kind == "click" &&
-                    it.tag == "button" &&
-                    it.label.trim().equals(dismissLabel, ignoreCase = true)
-            } ?: return@forEach
+        if (options.dismissDialogAriaLabels.isEmpty() || page.isClosed()) return
+        options.dismissDialogAriaLabels.forEach { dialogLabel ->
+            val selector = "[role='dialog'][aria-label=\"" + dialogLabel + "\"]"
             runCatching {
-                execute(target, replay = false)
-                settle()
+                val dialog = page.locator(selector).first()
+                if (dialog.count() > 0 && dialog.isVisible()) {
+                    val closeButton = dialog.locator("button[aria-label='Close']").first()
+                    if (closeButton.count() > 0 && closeButton.isVisible()) {
+                        closeButton.click(Locator.ClickOptions().setTimeout(4_000.0).setNoWaitAfter(true))
+                        settle()
+                    }
+                }
             }
-            clearMarkers()
         }
+        clearMarkers()
     }
 
     private fun clearMarkers() {
