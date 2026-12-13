@@ -100,13 +100,15 @@ internal class WorkspaceAutoCrawler(
                 continue
             }
 
-            // Slack virtualizes long lists. Sample several positions in every
-            // scrollable panel so older/newer messages and off-screen channels appear.
+            // Slack virtualizes long lists. Compare each sampled position with
+            // the state at the beginning of the sweep, then fingerprint the final
+            // restored parent after scrolling back below.
+            val beforeScrollFingerprint = stateFingerprint()
             if (visit.sweepScrollPositions) {
                 SCROLL_FRACTIONS.filter { it > visit.scrollFraction }.forEach { fraction ->
                     scrollToFraction(fraction)
                     val scrolledFingerprint = stateFingerprint()
-                    if (scrolledFingerprint != parentFingerprint) {
+                    if (scrolledFingerprint != beforeScrollFingerprint) {
                         captureUniqueState("crawl-scroll")
                         val scrollKey = visitKey(visit.path, scrolledFingerprint, fraction)
                         if (queuedPaths.add(scrollKey)) {
