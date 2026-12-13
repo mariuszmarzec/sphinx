@@ -278,7 +278,9 @@ object SlackWorkspaceRecorder {
 
             Raw HTML and screenshots may contain private workspace content.
             Keep the profile and capture output outside Git and do not share them
-            before sanitization. Capture mode does not perform workspace mutations.
+            before sanitization. The recorder exposes no API that clicks controls,
+            submits messages, adds reactions, changes read state or performs mutations.
+            The operator controls the visible UI and must follow READ_ONLY scenario steps.
             """.trimIndent(),
         )
     }
