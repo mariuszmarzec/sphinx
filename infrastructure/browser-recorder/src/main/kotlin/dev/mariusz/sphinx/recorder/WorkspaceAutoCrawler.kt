@@ -57,6 +57,7 @@ data class WorkspaceAutoCrawlerViewNode(
     val route: String,
     val overlayKey: String,
     val firstStateLabel: String?,
+    val visited: Boolean = false,
 )
 
 data class WorkspaceAutoCrawlerViewEdge(
@@ -137,7 +138,7 @@ internal class WorkspaceAutoCrawler(
         actionFailures = actionFailures,
         queuedViews = queue.size,
         elapsedMillis = elapsedMillis(startedAtNanos),
-        visitedViewNodes = viewNodes.size,
+        visitedViewNodes = viewNodes.values.count { it.visited },
         viewEdges = viewEdges.size,
         duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
     )
@@ -227,6 +228,9 @@ internal class WorkspaceAutoCrawler(
                                 scrollFraction = fraction,
                                 sweepScrollPositions = false,
                             )
+                        } else {
+                            duplicateViewVisitsSkipped++
+                            emitGraph()
                         }
                     }
                     reportProgressIfDue(startedAt)
@@ -249,6 +253,7 @@ internal class WorkspaceAutoCrawler(
                 emitGraph()
                 continue@crawlLoop
             }
+            markViewNodeVisited(parentViewNode.id)
             val initialTargets = discoverTargets()
                 .sortedBy(::targetPriority)
                 .take(options.maxTargetsPerState)
@@ -339,6 +344,9 @@ internal class WorkspaceAutoCrawler(
                                     scrollFraction = visit.scrollFraction,
                                     sweepScrollPositions = true,
                                 )
+                            } else {
+                                duplicateViewVisitsSkipped++
+                                emitGraph()
                             }
                         }
                     } else {
@@ -399,7 +407,7 @@ internal class WorkspaceAutoCrawler(
             elapsedMillis = elapsedMillis(startedAt),
             skippedByReason = skippedByReason.toMap(),
             stopReason = stopReason,
-            visitedViewNodes = viewNodes.size,
+            visitedViewNodes = viewNodes.values.count { it.visited },
             viewEdges = viewEdges.size,
             duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
         )
@@ -475,6 +483,14 @@ internal class WorkspaceAutoCrawler(
             emitGraph()
         }
         return node
+    }
+
+    private fun markViewNodeVisited(id: String) {
+        val existing = viewNodes[id] ?: return
+        if (!existing.visited) {
+            viewNodes[id] = existing.copy(visited = true)
+            emitGraph()
+        }
     }
 
     private fun recordViewEdge(
