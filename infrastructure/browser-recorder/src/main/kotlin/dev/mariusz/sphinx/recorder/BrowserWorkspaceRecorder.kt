@@ -69,6 +69,8 @@ data class BrowserWorkspaceRecorderConfig(
     val urlPolicy: WorkspaceUrlPolicy,
     val profileDirectory: Path,
     val outputDirectory: Path,
+    /** Optional first workspace page; no later programmatic navigation API is exposed. */
+    val initialUrl: String? = null,
     val headless: Boolean = false,
     val viewportWidth: Int = 1440,
     val viewportHeight: Int = 1000,
@@ -79,6 +81,9 @@ data class BrowserWorkspaceRecorderConfig(
         require(viewportHeight in 480..2160) { "viewportHeight must be between 480 and 2160." }
         require(navigationTimeoutMillis in 1_000.0..300_000.0) {
             "navigationTimeoutMillis must be between 1000 and 300000."
+        }
+        require(initialUrl == null || urlPolicy.isAllowedWorkspaceUrl(initialUrl)) {
+            "Initial recorder URL must be inside the configured HTTPS workspace boundary."
         }
         val profile = resolveRecorderDirectory(profileDirectory)
         val output = resolveRecorderDirectory(outputDirectory)
@@ -209,6 +214,14 @@ class BrowserWorkspaceRecorder private constructor(
                 WorkspaceNavigationGuard(resolvedConfig.urlPolicy).install(context)
                 val page = context.pages().firstOrNull() ?: context.newPage()
                 page.setDefaultTimeout(8_000.0)
+                resolvedConfig.initialUrl?.let { initialUrl ->
+                    page.navigate(
+                        initialUrl,
+                        Page.NavigateOptions()
+                            .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
+                            .setTimeout(resolvedConfig.navigationTimeoutMillis),
+                    )
+                }
                 return BrowserWorkspaceRecorder(playwright, context, page, resolvedConfig)
             } catch (failure: Throwable) {
                 runCatching { playwright.close() }
@@ -228,20 +241,6 @@ class BrowserWorkspaceRecorder private constructor(
                 )
             }
         }
-    }
-
-    /** Opens a configured workspace URL; arbitrary hosts and paths are rejected. */
-    fun navigate(url: String) {
-        check(!closed) { "Recorder is already closed." }
-        require(config.urlPolicy.isAllowedWorkspaceUrl(url)) {
-            "Navigation target is outside the configured HTTPS workspace scope."
-        }
-        page.navigate(
-            url,
-            Page.NavigateOptions()
-                .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
-                .setTimeout(config.navigationTimeoutMillis),
-        )
     }
 
     /**

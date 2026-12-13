@@ -41,6 +41,7 @@ object SlackWorkspaceRecorder {
                 urlPolicy = policy,
                 profileDirectory = profileDirectory,
                 outputDirectory = outputDirectory,
+                initialUrl = options.workspaceUrl,
                 headless = false,
             ),
         )
@@ -53,7 +54,6 @@ object SlackWorkspaceRecorder {
             println()
             println("Sign in manually in the browser if needed. Complete any SSO or MFA there.")
             println("Do not paste passwords or one-time codes into this terminal.")
-            session.navigate(options.workspaceUrl)
             println()
             if (!confirm("When the target workspace is loaded in the browser", "READY")) {
                 println("Capture cancelled.")

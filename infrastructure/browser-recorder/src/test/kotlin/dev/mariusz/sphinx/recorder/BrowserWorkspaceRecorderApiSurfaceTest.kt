@@ -22,7 +22,7 @@ class BrowserWorkspaceRecorderApiSurfaceTest {
     fun publicRecorderActionsAreLimitedToNavigationCaptureAndManualScenarioLifecycle() {
         val publicNames = BrowserWorkspaceRecorder::class.java.methods.map { it.name }.toSet()
 
-        assertTrue("navigate" in publicNames)
+        assertFalse("navigate" in publicNames)
         assertTrue("captureCurrentState" in publicNames)
         assertTrue("beginManualAction" in publicNames)
         assertTrue("finishManualAction" in publicNames)
