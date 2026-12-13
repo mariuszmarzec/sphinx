@@ -12,6 +12,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Comment
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
@@ -71,9 +72,20 @@ object SlackWorkspaceCaptureSanitizer {
         }
         require(Files.isDirectory(input)) { "Raw capture directory does not exist: " + input }
         require(!Files.isSymbolicLink(input)) { "Raw capture directory must not be a symbolic link." }
-        require(!Files.exists(output)) { "Refusing to overwrite an existing output directory: " + output }
-
         val inputReal = input.toRealPath()
+        val parent = output.parent ?: error("Output directory must have a parent.")
+        require(Files.isDirectory(parent)) {
+            "Output parent directory must already exist: " + parent
+        }
+        val realParent = parent.toRealPath()
+        val realOutput = realParent.resolve(output.fileName).normalize()
+        require(realOutput != inputReal && !realOutput.startsWith(inputReal) && !inputReal.startsWith(realOutput)) {
+            "Raw input and sanitized output directories must be separate, including after resolving symlinks."
+        }
+        require(!Files.exists(realOutput, LinkOption.NOFOLLOW_LINKS)) {
+            "Refusing to overwrite an existing output directory: " + realOutput
+        }
+
         val rawManifestPath = inputReal.resolve("manifest.json")
         require(Files.isRegularFile(rawManifestPath) && !Files.isSymbolicLink(rawManifestPath)) {
             "Raw capture manifest.json is missing or is not a regular file."
@@ -85,9 +97,7 @@ object SlackWorkspaceCaptureSanitizer {
             ?: throw IllegalArgumentException("Raw capture manifest has no states array.")
         require(states.isNotEmpty()) { "Raw capture manifest contains no captured states." }
 
-        val parent = output.parent ?: error("Output directory must have a parent.")
-        Files.createDirectories(parent)
-        val staging = Files.createTempDirectory(parent, "." + output.fileName + "-staging-")
+        val staging = Files.createTempDirectory(realParent, "." + output.fileName + "-staging-")
         try {
             val refAliases = linkedMapOf<String, String>()
             val classAliases = linkedMapOf<String, String>()
@@ -156,13 +166,13 @@ object SlackWorkspaceCaptureSanitizer {
             Files.writeString(staging.resolve("index.html"), renderIndex(outputStates), StandardCharsets.UTF_8)
 
             try {
-                Files.move(staging, output, StandardCopyOption.ATOMIC_MOVE)
+                Files.move(staging, realOutput, StandardCopyOption.ATOMIC_MOVE)
             } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                Files.move(staging, output)
+                Files.move(staging, realOutput)
             }
             return Result(
                 stateCount = outputStates.size,
-                outputDirectory = output,
+                outputDirectory = realOutput,
                 files = outputStates.map { it.file } + listOf("manifest.json", "index.html"),
             )
         } catch (failure: Throwable) {
