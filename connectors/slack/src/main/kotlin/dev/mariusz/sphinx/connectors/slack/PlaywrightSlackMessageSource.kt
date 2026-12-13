@@ -13,6 +13,9 @@ import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.EmojiReactionAction
+import dev.mariusz.sphinx.domain.EmojiReactionCommand
+import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessageReference
 import dev.mariusz.sphinx.domain.MessagingDestination
@@ -115,7 +118,7 @@ class PlaywrightSlackMessageSource(
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
-) : MessageSource, SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, AutoCloseable {
+) : MessageSource, SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, AutoCloseable {
     override val supportsManualSend: Boolean
         get() = config.selectors.sendComposerRootSelector != null &&
             config.selectors.sendComposerSelector != null &&
@@ -132,6 +135,32 @@ class PlaywrightSlackMessageSource(
         get() = config.selectors.conversationReadStateAttribute != null &&
             config.selectors.conversationReadValue != null &&
             config.selectors.conversationUnreadValue != null
+
+    /**
+     * True only when the complete evidence-backed reaction selector set and the
+     * positive read-state gate are configured. Absent evidence keeps the
+     * reaction capability unavailable instead of guessing at the DOM.
+     */
+    override val supportsEmojiReactions: Boolean
+        get() {
+            val reactions = config.selectors.reactions ?: return false
+            val chipFields = listOf(
+                reactions.reactionButtonSelector,
+                reactions.reactionEmojiAttribute,
+                reactions.operatorReactedIndicatorSelector,
+            )
+            val pickerFields = listOf(
+                reactions.addReactionButtonSelector,
+                reactions.pickerRootSelector,
+                reactions.pickerEmojiSelector,
+                reactions.pickerEmojiAttribute,
+                reactions.pickerCloseSelector,
+            )
+            return !reactions.containerSelector.isNullOrBlank() &&
+                chipFields.all { !it.isNullOrBlank() } &&
+                pickerFields.all { !it.isNullOrBlank() } &&
+                supportsConversationReadState
+        }
 
     override val sourceName: String = "slack-playwright"
 
@@ -893,6 +922,384 @@ class PlaywrightSlackMessageSource(
             sendFailure("SLACK_SEND_FAILED")
         }
     }
+
+    /**
+     * Modifies the operator's emoji reaction on the exact message already open
+     * in the active Slack UI session.
+     *
+     * This deliberately never launches a browser, navigates, opens a
+     * conversation, or retries. It operates only in the currently visible
+     * conversation, confirms the exact workspace/conversation/message
+     * identity, requires a positive READ-state gate, and fails closed whenever
+     * the target, the pre-click state or the post-click outcome cannot be
+     * confirmed. Idempotent calls that already hold the requested post-state
+     * never perform a provider-side click.
+     */
+    override suspend fun modifyReactionFromActiveConversation(
+        command: EmojiReactionCommand,
+        authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+    ): ConnectorResult<EmojiReactionResult> {
+        if (command.requestId.isBlank()) return reactionFailure("SLACK_REACTION_INVALID_REQUEST_ID")
+        if (command.emoji.isBlank()) return reactionFailure("SLACK_REACTION_INVALID_EMOJI")
+        if (!supportsEmojiReactions) return reactionFailure("SLACK_EMOJI_REACTIONS_NOT_CONFIGURED")
+
+        return try {
+            profileScanMutex.withLock {
+                withContext(browserDispatcher) {
+                    val activePage = page?.takeIf {
+                        runCatching { !it.isClosed }.getOrDefault(false)
+                    } ?: return@withContext reactionFailure("SLACK_BROWSER_NOT_OPEN")
+
+                    val expectedWorkspaceId = config.workspaceId
+                        ?: extractSlackWorkspaceId(config.workspaceUrl)
+                        ?: return@withContext reactionFailure("SLACK_WORKSPACE_NOT_CONFIRMED")
+                    val currentPageUrl = if (config.mockFixturePath != null) {
+                        config.workspaceUrl
+                    } else {
+                        activePage.url()
+                    }
+
+                    val target = resolveReactionTarget(activePage, command, expectedWorkspaceId, currentPageUrl)
+                        ?: return@withContext reactionTargetFailure(
+                            command,
+                            "SLACK_REACTION_TARGET_NOT_CONFIRMED",
+                        )
+
+                    if (!activeConversationIsRead(activePage, target.conversationId)) {
+                        return@withContext reactionTargetFailure(
+                            command,
+                            "SLACK_REACTION_CONVERSATION_NOT_READ",
+                        )
+                    }
+
+                    val initialMessage = findVisibleMessageContainer(activePage, target.conversationId, target.messageId)
+                        ?: return@withContext reactionTargetFailure(command, "SLACK_REACTION_MESSAGE_NOT_VISIBLE")
+                    val initialState = readOperatorReactionState(initialMessage, command.emoji)
+                        ?: return@withContext reactionOutcomeUnknown(command, "SLACK_REACTION_STATE_UNCONFIRMED")
+
+                    val expectedState = when (command.action) {
+                        EmojiReactionAction.ADD -> true
+                        EmojiReactionAction.REMOVE -> false
+                    }
+
+                    if (initialState == expectedState) {
+                        // Idempotent no-op: the requested post-state already holds,
+                        // so no provider-side click happens and no re-authorization
+                        // is required.
+                        return@withContext ConnectorResult.Success(
+                            EmojiReactionResult(
+                                message = command.message,
+                                emoji = command.emoji,
+                                action = command.action,
+                                changed = false,
+                                postActionState = postStateName(expectedState),
+                            ),
+                        )
+                    }
+
+                    // Re-check the policy immediately before the only permitted
+                    // provider-side click.
+                    authorizeImmediatelyBeforeClick()?.let { denial ->
+                        return@withContext ConnectorResult.Failure(denial)
+                    }
+
+                    val postState = when (command.action) {
+                        EmojiReactionAction.ADD -> addReactionThroughPicker(activePage, target, command.emoji)
+                        EmojiReactionAction.REMOVE -> removeReactionByChipClick(activePage, target, command.emoji)
+                    }
+                    if (postState != expectedState) {
+                        return@withContext ConnectorResult.Failure(
+                            ConnectorError.SlackReactionOutcomeUnknown(
+                                emoji = command.emoji,
+                                action = command.action,
+                                reason = "SLACK_REACTION_OUTCOME_UNCONFIRMED",
+                            ),
+                        )
+                    }
+                    ConnectorResult.Success(
+                        EmojiReactionResult(
+                            message = command.message,
+                            emoji = command.emoji,
+                            action = command.action,
+                            changed = true,
+                            postActionState = postStateName(expectedState),
+                        ),
+                    )
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            ConnectorResult.Failure(
+                ConnectorError.ProviderUnavailable(
+                    detail = error::class.simpleName ?: "SLACK_REACTION_PROVIDER_ERROR",
+                    retryable = true,
+                ),
+            )
+        }
+    }
+
+    private fun resolveReactionTarget(
+        page: Page,
+        command: EmojiReactionCommand,
+        expectedWorkspaceId: String,
+        currentPageUrl: String,
+    ): ReactionTarget? {
+        val conversation = command.message.conversation
+        if (conversation.workspace.provider.id.value != "slack" ||
+            conversation.workspace.id.value != expectedWorkspaceId
+        ) return null
+
+        val conversationId = currentConversationIdForSend(page, expectedWorkspaceId, currentPageUrl)
+            ?: return null
+        if (conversationId != conversation.id.value) return null
+        return ReactionTarget(conversationId, command.message.id.value)
+    }
+
+    private fun reactionTargetFailure(command: EmojiReactionCommand, reason: String): ConnectorResult.Failure =
+        ConnectorResult.Failure(
+            ConnectorError.SlackReactionTargetNotConfirmed(
+                workspaceId = command.message.conversation.workspace.id.value,
+                conversationId = command.message.conversation.id.value,
+                messageId = command.message.id.value,
+                reason = reason,
+            ),
+        )
+
+    private fun reactionOutcomeUnknown(
+        command: EmojiReactionCommand,
+        reason: String,
+    ): ConnectorResult.Failure =
+        ConnectorResult.Failure(
+            ConnectorError.SlackReactionOutcomeUnknown(
+                emoji = command.emoji,
+                action = command.action,
+                reason = reason,
+            ),
+        )
+
+    private fun reactionFailure(code: String): ConnectorResult.Failure =
+        ConnectorResult.Failure(ConnectorError.Failed(code, code, retryable = false))
+
+    private fun postStateName(operatorReacted: Boolean): String =
+        if (operatorReacted) POST_STATE_ADDED else POST_STATE_REMOVED
+
+    /**
+     * Confirms the currently open conversation row carries a positive READ state.
+     * Fails closed when the read-state evidence is absent, the row is not visible
+     * or the explicit attribute is configured but does not match the read value.
+     */
+    private fun activeConversationIsRead(page: Page, conversationId: String): Boolean {
+        val selectors = config.selectors
+        if (!supportsConversationReadState) return false
+        val rows = page.locator(selectors.conversationItems)
+        for (index in 0 until rows.count()) {
+            val row = rows.nth(index)
+            if (row.getAttribute(selectors.conversationIdAttribute) != conversationId) continue
+            if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+            return explicitConversationReadState(row, selectors) == SlackConversationReadState.READ
+        }
+        return false
+    }
+
+    /**
+     * Finds the exact visible message container inside the open conversation.
+     * The message must carry both the message identity and the conversation scope
+     * attribute; a missing scope keeps the target unconfirmed.
+     */
+    private fun findVisibleMessageContainer(page: Page, conversationId: String, messageId: String): Locator? {
+        val conversationAttribute = config.selectors.messageConversationIdAttribute ?: return null
+        val messages = page.locator(config.selectors.messageContainers)
+        for (index in 0 until messages.count()) {
+            val message = messages.nth(index)
+            if (message.getAttribute(conversationAttribute) != conversationId) continue
+            if (message.getAttribute(config.selectors.messageIdAttribute) != messageId) continue
+            if (!runCatching { message.isVisible }.getOrDefault(false)) continue
+            return message
+        }
+        return null
+    }
+
+    /**
+     * Reads whether the operator currently carries the exact emoji reaction on
+     * the message. Returns null when the state cannot be confirmed (ambiguous
+     * chips or indicators) instead of guessing.
+     */
+    private fun readOperatorReactionState(message: Locator, emoji: String): Boolean? {
+        val reactions = config.selectors.reactions ?: return null
+        val containerSelector = reactions.containerSelector ?: return null
+        val buttonSelector = reactions.reactionButtonSelector ?: return null
+        val emojiAttribute = reactions.reactionEmojiAttribute ?: return null
+        val indicatorSelector = reactions.operatorReactedIndicatorSelector ?: return null
+
+        val containers = message.locator(containerSelector)
+        if (containers.count() == 0) return false
+        if (containers.count() > 1) return null
+
+        val buttons = containers.first().locator(buttonSelector)
+        var matching = 0
+        var matched: Locator? = null
+        for (index in 0 until buttons.count()) {
+            val button = buttons.nth(index)
+            if (button.getAttribute(emojiAttribute) == emoji) {
+                matching += 1
+                matched = button
+            }
+        }
+        if (matching == 0) return false
+        if (matching > 1) return null
+
+        val indicators = matched!!.locator(indicatorSelector)
+        if (indicators.count() > 1) return null
+        return when (indicators.count()) {
+            1 -> runCatching { indicators.first().isVisible }.getOrDefault(false)
+            else -> false
+        }
+    }
+
+    /**
+     * Opens the add-reaction picker for the exact message, selects the exact
+     * emoji entry and confirms the post-click state on the same message.
+     * Closes the picker explicitly when no selection could be made.
+     */
+    private fun addReactionThroughPicker(page: Page, target: ReactionTarget, emoji: String): Boolean? {
+        val reactions = config.selectors.reactions ?: return null
+        val addButtonSelector = reactions.addReactionButtonSelector ?: return null
+        val pickerRootSelector = reactions.pickerRootSelector ?: return null
+        val pickerEmojiSelector = reactions.pickerEmojiSelector ?: return null
+        val pickerEmojiAttribute = reactions.pickerEmojiAttribute ?: return null
+
+        val message = findVisibleMessageContainer(page, target.conversationId, target.messageId) ?: return null
+        val addButtons = message.locator(addButtonSelector)
+        if (addButtons.count() != 1) return null
+        val addControl = addButtons.first()
+        if (!runCatching { addControl.isVisible }.getOrDefault(false)) return null
+        if (runCatching { addControl.isDisabled() }.getOrDefault(true)) return null
+
+        try {
+            addControl.click()
+        } catch (_: Exception) {
+            return null
+        }
+
+        val pickers = page.locator(pickerRootSelector)
+        if (pickers.count() != 1) return null
+        val pickerRoot = pickers.first()
+        if (!runCatching { pickerRoot.isVisible }.getOrDefault(false)) return null
+
+        val entries = pickerRoot.locator(pickerEmojiSelector)
+        var entry: Locator? = null
+        var entryMatches = 0
+        for (index in 0 until entries.count()) {
+            val candidate = entries.nth(index)
+            if (candidate.getAttribute(pickerEmojiAttribute) == emoji) {
+                entryMatches += 1
+                entry = candidate
+            }
+        }
+        if (entryMatches == 0 || entryMatches > 1) {
+            closeReactionPicker(page)
+            return null
+        }
+        val chosen = entry!!
+        if (!runCatching { chosen.isVisible }.getOrDefault(false)) {
+            closeReactionPicker(page)
+            return null
+        }
+        // Re-validate the positive read-state gate before the picker-selection
+        // click; a conversation that stopped being READ while the picker was
+        // open is no longer a confirmed reaction target.
+        if (!activeConversationIsRead(page, target.conversationId)) {
+            closeReactionPicker(page)
+            return null
+        }
+        try {
+            chosen.click()
+        } catch (_: Exception) {
+            closeReactionPicker(page)
+            return null
+        }
+        return awaitReactionState(page, target, emoji)
+    }
+
+    /**
+     * Clicks the exact reaction chip that the operator already carries and
+     * confirms the post-click state on the same message.
+     */
+    private fun removeReactionByChipClick(page: Page, target: ReactionTarget, emoji: String): Boolean? {
+        val reactions = config.selectors.reactions ?: return null
+        val buttonSelector = reactions.reactionButtonSelector ?: return null
+        val emojiAttribute = reactions.reactionEmojiAttribute ?: return null
+        val indicatorSelector = reactions.operatorReactedIndicatorSelector ?: return null
+        val containerSelector = reactions.containerSelector ?: return null
+
+        val message = findVisibleMessageContainer(page, target.conversationId, target.messageId) ?: return null
+        val containers = message.locator(containerSelector)
+        if (containers.count() != 1) return null
+        val buttons = containers.first().locator(buttonSelector)
+        var entry: Locator? = null
+        var matches = 0
+        for (index in 0 until buttons.count()) {
+            val button = buttons.nth(index)
+            if (button.getAttribute(emojiAttribute) == emoji) {
+                matches += 1
+                entry = button
+            }
+        }
+        if (matches != 1) return null
+        val chip = entry!!
+        if (!runCatching { chip.isVisible }.getOrDefault(false)) return null
+        if (chip.locator(indicatorSelector).count() == 0) return null
+
+        try {
+            chip.click()
+        } catch (_: Exception) {
+            return null
+        }
+        return awaitReactionState(page, target, emoji)
+    }
+
+    private fun closeReactionPicker(page: Page) {
+        val closeSelector = config.selectors.reactions?.pickerCloseSelector ?: return
+        runCatching {
+            val close = page.locator(closeSelector).first()
+            if (runCatching { close.isVisible }.getOrDefault(false)) close.click()
+        }
+    }
+
+    /**
+     * Re-reads the exact message until the operator reaction state is
+     * unambiguously confirmed. Returns the confirmed operator state
+     * (true = operator carries the emoji, false = not) or null when the state
+     * stays ambiguous past the settle window. The caller compares the confirmed
+     * state against the action's expected post-state. Runs on the shared
+     * browser dispatcher thread.
+     */
+    private fun awaitReactionState(
+        page: Page,
+        target: ReactionTarget,
+        emoji: String,
+    ): Boolean? {
+        val deadline = System.currentTimeMillis() + REACTION_SETTLE_TIMEOUT_MILLIS
+        while (System.currentTimeMillis() < deadline) {
+            val message = findVisibleMessageContainer(page, target.conversationId, target.messageId)
+                ?: return null
+            val state = readOperatorReactionState(message, emoji)
+            if (state != null) return state
+            try {
+                Thread.sleep(REACTION_SETTLE_POLL_MILLIS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+        }
+        return null
+    }
+
+    private data class ReactionTarget(
+        val conversationId: String,
+        val messageId: String,
+    )
 
     private fun resolveSendTarget(
         page: Page,
@@ -2490,6 +2897,11 @@ class PlaywrightSlackMessageSource(
         val MOCK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9-]{4,30}$")
         val SLACK_MESSAGE_ID = Regex("^\\d{10}\\.\\d{6}$")
         val PROFILE_SCAN_LOCKS = ConcurrentHashMap<Path, Mutex>()
+
+        const val REACTION_SETTLE_TIMEOUT_MILLIS = 3_000L
+        const val REACTION_SETTLE_POLL_MILLIS = 100L
+        const val POST_STATE_ADDED = "added"
+        const val POST_STATE_REMOVED = "removed"
 
         fun sharedScanMutex(profileDirectory: Path): Mutex =
             PROFILE_SCAN_LOCKS.computeIfAbsent(profileDirectory.toAbsolutePath().normalize()) { Mutex() }

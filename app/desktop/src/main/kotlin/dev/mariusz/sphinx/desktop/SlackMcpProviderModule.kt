@@ -137,6 +137,16 @@ class SlackMcpProviderModule(
             inputSchema = resolveDestinationSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(connector, request) }
+
+        if (connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
+            server.addTool(
+                name = MODIFY_EMOJI_REACTION_TOOL,
+                title = "Add or remove the operator's emoji reaction on a Slack message",
+                description = "Add or remove the operator's exact emoji reaction on the exact message that is currently open and visible in the dedicated Slack UI session. The conversation must be positively READ; the message identity (conversation scope + message ID + visibility) is confirmed before any click. If the requested post-state already holds, the call is an idempotent no-op and no provider-side click happens. When the target, state or post-click outcome cannot be confirmed, the operation fails closed without a second attempt. The tool is registered only when the complete evidence-backed reaction selectors and read-state gate are configured.",
+                inputSchema = modifyEmojiReactionSchema(),
+                toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
+            ) { request -> callModifyEmojiReaction(connector, request) }
+        }
     }
 
     private suspend fun callUnreadConversations(
@@ -527,6 +537,59 @@ class SlackMcpProviderModule(
         }
     }
 
+    private suspend fun callModifyEmojiReaction(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val conversationId = args.string("conversationId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_CONVERSATION_ID")
+        val kind = args.string("conversationKind")?.let {
+            enumValueOrNull<ConversationKind>(it) ?: return toolError("INVALID_CONVERSATION_KIND")
+        } ?: return toolError("MISSING_CONVERSATION_KIND")
+        val messageId = args.string("messageId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_MESSAGE_ID")
+        val emoji = args.string("emoji")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_EMOJI")
+        val action = args.string("action")?.let {
+            enumValueOrNull<dev.mariusz.sphinx.domain.EmojiReactionAction>(it)
+                ?: return toolError("INVALID_REACTION_ACTION")
+        } ?: return toolError("MISSING_REACTION_ACTION")
+        val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_REQUEST_ID")
+
+        val command = dev.mariusz.sphinx.domain.EmojiReactionCommand(
+            message = dev.mariusz.sphinx.domain.MessageReference(
+                conversation = ScopedConversationReference(
+                    workspace = connector.workspaceReference,
+                    id = ConversationId(conversationId),
+                    kind = kind,
+                ),
+                id = dev.mariusz.sphinx.domain.MessageId(messageId),
+            ),
+            emoji = emoji,
+            action = action,
+            requestId = requestId,
+        )
+
+        return when (val result = connector.modifyReaction(command)) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("requestId", command.requestId)
+                    put("action", result.value.action.name)
+                    put("emoji", result.value.emoji)
+                    put("changed", result.value.changed)
+                    put("postActionState", result.value.postActionState)
+                    put("conversationId", result.value.message.conversation.id.value)
+                    put("messageId", result.value.message.id.value)
+                },
+            )
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
     private fun checkWorkspace(connector: SlackMessagingConnector, args: JsonObject?): CallToolResult? {
         val workspaceId = args.string("workspaceId")
         if (workspaceId != null && workspaceId != connector.workspaceReference.id.value) {
@@ -708,6 +771,10 @@ class SlackMcpProviderModule(
         is ConnectorError.AuthenticationRequired -> toolError("AUTHENTICATION_REQUIRED")
         is ConnectorError.Failed -> toolError(error.code)
         is ConnectorError.OutboundDenied -> toolError("UNEXPECTED_OUTBOUND_DENIAL")
+        is ConnectorError.SlackReactionTargetNotConfirmed ->
+            toolError("SLACK_REACTION_TARGET_NOT_CONFIRMED", error.reason)
+        is ConnectorError.SlackReactionOutcomeUnknown ->
+            toolError("SLACK_REACTION_OUTCOME_UNKNOWN", error.reason)
     }
 
     private fun success(json: JsonObject): CallToolResult = CallToolResult(
@@ -799,6 +866,20 @@ class SlackMcpProviderModule(
         required = listOf("destinationKind", "query"),
     )
 
+    private fun modifyEmojiReactionSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("conversationId", stringSchema("Exact provider conversation ID of the currently open Slack conversation"))
+            put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Conversation kind"))
+            put("messageId", stringSchema("Exact provider message ID of the visible target message"))
+            put("emoji", stringSchema("Exact emoji name or Unicode codepoint as it appears in the configured picker entries"))
+            put("action", enumSchema(dev.mariusz.sphinx.domain.EmojiReactionAction.entries.map { it.name }, "ADD the operator's reaction or REMOVE it"))
+            put("requestId", stringSchema("Caller-generated idempotency key for this reaction modification"))
+        },
+        required = listOf("conversationId", "conversationKind", "messageId", "emoji", "action", "requestId"),
+    )
+
     private fun stringSchema(description: String, format: String? = null) = buildJsonObject {
         put("type", "string")
         put("description", description)
@@ -846,9 +927,19 @@ class SlackMcpProviderModule(
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
         const val NAVIGATE_GLOBAL_THREADS_VIEW_TOOL = "sphinx_navigate_threads_view"
         const val PREPARE_MANUAL_SEND_TOOL = "sphinx_prepare_manual_send"
+        const val MODIFY_EMOJI_REACTION_TOOL = "sphinx_modify_emoji_reaction"
 
         val READ_ONLY_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = true,
+            destructiveHint = false,
+            idempotentHint = true,
+            openWorldHint = true,
+        )
+
+        // A reaction operation makes at most one exact provider-side click on the
+        // already-open message and never navigates or opens a conversation.
+        val MODIFY_REACTION_ANNOTATIONS = ToolAnnotations(
+            readOnlyHint = false,
             destructiveHint = false,
             idempotentHint = true,
             openWorldHint = true,

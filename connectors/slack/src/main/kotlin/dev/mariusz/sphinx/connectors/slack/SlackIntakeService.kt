@@ -434,6 +434,10 @@ class SlackIntakeService(
         is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability -> "UNSUPPORTED_CAPABILITY"
         is dev.mariusz.sphinx.domain.ConnectorError.AuthenticationRequired -> "AUTHENTICATION_REQUIRED"
         is dev.mariusz.sphinx.domain.ConnectorError.ProviderUnavailable -> "PROVIDER_UNAVAILABLE"
+        // Reaction failures never reach the intake send path; keep the stable codes
+        // exhaustive in case a future caller reuses this mapper.
+        is dev.mariusz.sphinx.domain.ConnectorError.SlackReactionTargetNotConfirmed -> "SLACK_REACTION_TARGET_NOT_CONFIRMED"
+        is dev.mariusz.sphinx.domain.ConnectorError.SlackReactionOutcomeUnknown -> "SLACK_REACTION_OUTCOME_UNKNOWN"
     }
 
     private fun diagnostic(

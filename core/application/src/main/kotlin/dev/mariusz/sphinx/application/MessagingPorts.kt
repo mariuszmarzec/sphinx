@@ -9,6 +9,9 @@ import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.DestinationResolution
+import dev.mariusz.sphinx.domain.EmojiReactionAction
+import dev.mariusz.sphinx.domain.EmojiReactionCommand
+import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.SendMessageCommand
@@ -38,12 +41,21 @@ fun interface MessageSender {
     suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage>
 }
 
+/**
+ * Low-level provider emoji reaction port. Application use cases must enforce shared outbound authorization
+ * and manual-confirmation policy immediately before invoking this operation.
+ */
+fun interface EmojiReactionModifier {
+    suspend fun modifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult>
+}
+
 /** Provider-neutral aggregate implemented by each connector adapter. */
 interface MessagingConnector :
     RecentMessageReader,
     ConversationHistoryReader,
     DestinationResolver,
-    MessageSender {
+    MessageSender,
+    EmojiReactionModifier {
     val descriptor: ConnectorDescriptor
 }
 
@@ -102,6 +114,23 @@ abstract class CapabilityAwareMessagingConnector(
             )
         }
 
+    final override suspend fun modifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> =
+        execute(ConnectorCapability.MODIFY_EMOJI_REACTIONS) {
+            modifyReactionWithOutboundAuthorization(
+                command = command,
+                policy = outboundPolicy,
+                auditRecorder = outboundAuditRecorder,
+                denialNotifier = outboundDenialNotifier,
+                operationType = when (command.action) {
+                    EmojiReactionAction.ADD -> OutboundOperationType.EMOJI_REACTION_ADD
+                    EmojiReactionAction.REMOVE -> OutboundOperationType.EMOJI_REACTION_REMOVE
+                },
+                // The Slack UI adapter audits and notifies its own final-boundary denial.
+                skipAuditForProviderDenial = true,
+                providerModify = { providerModifyReaction(command) },
+            )
+        }
+
     protected open suspend fun readRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
         unsupported(ConnectorCapability.READ_RECENT_MESSAGES)
 
@@ -118,6 +147,9 @@ abstract class CapabilityAwareMessagingConnector(
 
     protected open suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> =
         unsupported(ConnectorCapability.SEND_MESSAGES)
+
+    protected open suspend fun providerModifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> =
+        unsupported(ConnectorCapability.MODIFY_EMOJI_REACTIONS)
 
     private suspend fun <T> execute(
         capability: ConnectorCapability,
