@@ -443,10 +443,12 @@ internal class WorkspaceAutoCrawler(
         if (adapter.isWorkspaceUrlAllowed(page.url()) && verifyFingerprint) {
             scrollToFraction(visit.scrollFraction)
             val expectedViewNodeId = visit.expectedViewNodeId
-            if (expectedViewNodeId != null && currentViewNodeIdentity().id == expectedViewNodeId) return true
+            if (expectedViewNodeId != null && currentViewNodeIdentity().id == expectedViewNodeId) {
+                return ensureSidebarSectionsExpanded()
+            }
             if (expectedViewNodeId == null && visit.expectedFingerprint != null &&
                 stateFingerprint() == visit.expectedFingerprint
-            ) return true
+            ) return ensureSidebarSectionsExpanded()
         }
         page.navigate(
             rootUrl,
@@ -457,6 +459,9 @@ internal class WorkspaceAutoCrawler(
         settle()
         if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
         dismissConfiguredOverlays()
+        // A full navigation can reset Slack's expanded sidebar groups. Restore
+        // them before replaying a path that may need channel/DM rows.
+        if (!ensureSidebarSectionsExpanded()) return false
 
         for (step in visit.path) {
             val target = discoverTargets().firstOrNull {
@@ -468,6 +473,7 @@ internal class WorkspaceAutoCrawler(
         }
         scrollToFraction(visit.scrollFraction)
         settle()
+        if (!ensureSidebarSectionsExpanded()) return false
         // The graph identity deliberately ignores live message text and timestamps,
         // but must match the node that was queued. Never process a different view
         // merely because replay ended somewhere inside the workspace.
@@ -701,17 +707,52 @@ internal class WorkspaceAutoCrawler(
         if (adapter.isWorkspaceUrlAllowed(page.url()) &&
             currentViewNodeIdentity().id == parentViewNodeId
         ) {
-            return true
+            return ensureSidebarSectionsExpanded()
         }
         runCatching { page.keyboard().press("Escape") }
         settle()
         if (adapter.isWorkspaceUrlAllowed(page.url()) &&
             currentViewNodeIdentity().id == parentViewNodeId
         ) {
-            return true
+            return ensureSidebarSectionsExpanded()
         }
         return restore(visit, verifyFingerprint = false)
     }
+
+    /**
+     * Sidebar expansion is intentionally excluded from view-node identity, but
+     * Slack may reset it after a full navigation/history restore. Re-open only
+     * section headings that are proven collapsed; never toggle an expanded group.
+     */
+    private fun ensureSidebarSectionsExpanded(): Boolean = runCatching {
+        if (page.isClosed() || !adapter.isWorkspaceUrlAllowed(page.url())) return@runCatching false
+
+        repeat(3) {
+            clearMarkers()
+            val collapsed = discoverTargets().filter {
+                isSidebarSectionHeading(it) && !it.expanded
+            }
+            if (collapsed.isEmpty()) {
+                clearMarkers()
+                return@runCatching true
+            }
+
+            for (heading in collapsed) {
+                clearMarkers()
+                val current = discoverTargets().firstOrNull {
+                    stableTargetKey(it) == stableTargetKey(heading) &&
+                        it.occurrence == heading.occurrence
+                } ?: continue
+                if (current.expanded) continue
+                execute(current, replay = true)
+                settle()
+            }
+        }
+
+        clearMarkers()
+        discoverTargets().none { isSidebarSectionHeading(it) && !it.expanded }
+            .also { clearMarkers() }
+    }.getOrDefault(false)
 
     private fun skipReason(target: Target): String? {
         // The channel/DM represented by the current route has already been
