@@ -42,6 +42,18 @@ class SlackWorkspaceRecorderAdapterTest {
             WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE,
             adapter.classifyAction("open-thread"),
         )
+        assertEquals(
+            WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE,
+            adapter.classifyAction("thread-reply-composer"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE,
+            adapter.classifyAction("global-threads"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("message-hover-actions"),
+        )
         assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction("future-action"))
         assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction(" "))
     }

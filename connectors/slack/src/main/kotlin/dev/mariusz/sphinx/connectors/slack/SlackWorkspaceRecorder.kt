@@ -26,9 +26,14 @@ object SlackWorkspaceRecorder {
         val profileDirectory = options.profileDirectory
         val outputDirectory = options.outputDirectory
         val configuredWorkspaceHost = requireNotNull(java.net.URI(options.workspaceUrl).host)
+        val allowedHosts = setOf("app.slack.com", configuredWorkspaceHost)
         val policy = WorkspaceUrlPolicy(
-            allowedHosts = setOf("app.slack.com", configuredWorkspaceHost),
+            allowedHosts = allowedHosts,
             allowedPathPrefixes = setOf("/client/" + options.workspaceId),
+        )
+        val adapter = SlackWorkspaceRecorderAdapter(
+            workspaceId = options.workspaceId,
+            allowedHosts = allowedHosts,
         )
         val recorder = BrowserWorkspaceRecorder.open(
             BrowserWorkspaceRecorderConfig(
@@ -61,7 +66,7 @@ object SlackWorkspaceRecorder {
             println("Captured workspace shell. Navigate in Slack to a state you want to preserve.")
             var activeScenario: String? = null
             println("Commands: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <label> | finish | url | quit")
-            println("Capture does not send messages, add reactions, change read state, or join channels.")
+            println("Recorder permits only adapter-classified READ_ONLY actions; unknown, mutating and read-state-sensitive actions are refused.")
 
             while (true) {
                 print("recorder> ")
@@ -85,15 +90,23 @@ object SlackWorkspaceRecorder {
                             "Unknown scenario '$id'. Type scenarios to list valid IDs."
                         }
                         checkAuthenticatedWorkspace(session.page, policy)
-                        session.beginManualAction(id)
-                        progress.start(id)
-                        activeScenario = id
-                        println("Started scenario '$id'. Perform exactly one safe UI interaction, then type scenario finish.")
+                        val classification = adapter.classifyAction(id)
+                        if (classification != dev.mariusz.sphinx.recorder.WorkspaceActionClassification.READ_ONLY) {
+                            println(
+                                "Refused to start '$id': classification is $classification. " +
+                                    "Use scenario skip <id> <reason> if it cannot be captured safely.",
+                            )
+                        } else {
+                            session.beginManualAction(adapter, actionId = id)
+                            progress.start(id)
+                            activeScenario = id
+                            println("Started scenario '$id'. Perform exactly one read-only UI interaction, then type scenario finish.")
+                        }
                     }
                     command.equals("scenario finish", ignoreCase = true) -> {
                         val id = checkNotNull(activeScenario) { "No scenario is active. Use scenario start <id>." }
                         checkAuthenticatedWorkspace(session.page, policy)
-                        session.finishManualAction()
+                        session.finishManualAction(adapter)
                         progress.complete(id)
                         activeScenario = null
                         println("Scenario '$id' captured. Type scenario report to inspect remaining gaps.")
@@ -120,13 +133,21 @@ object SlackWorkspaceRecorder {
                         checkAuthenticatedWorkspace(session.page, policy)
                         val label = command.substringAfter(' ').trim()
                         require(label.isNotBlank()) { "Provide an action label, e.g. begin open-emoji-picker." }
-                        val state = session.beginManualAction(label)
-                        println("Started " + label + "; now perform exactly one UI interaction in Chromium.")
-                        println("Before state: " + state.htmlFile)
+                        val classification = adapter.classifyAction(label)
+                        if (classification != dev.mariusz.sphinx.recorder.WorkspaceActionClassification.READ_ONLY) {
+                            println(
+                                "Refused to start '$label': classification is $classification. " +
+                                    "Use a catalog scenario with a READ_ONLY classification.",
+                            )
+                        } else {
+                            val state = session.beginManualAction(adapter, actionId = label)
+                            println("Started " + label + "; now perform exactly one read-only UI interaction in Chromium.")
+                            println("Before state: " + state.htmlFile)
+                        }
                     }
                     command.equals("finish", ignoreCase = true) -> {
                         checkAuthenticatedWorkspace(session.page, policy)
-                        val action = session.finishManualAction()
+                        val action = session.finishManualAction(adapter)
                         println("Finished " + action.label + "; after state recorded.")
                     }
                     command.isBlank() -> Unit
@@ -236,7 +257,7 @@ object SlackWorkspaceRecorder {
               scenario finish  - complete the active scenario after its after-state is saved
               scenario skip <id> <reason> - record a skipped scenario and why
               scenario report  - print captured coverage and remaining gaps
-              begin <label>    - save before-state, then perform one UI action
+              begin <scenario-id> - save before-state only for a catalogued READ_ONLY action
               finish           - save after-state and close the action record
               url
               quit

@@ -1,6 +1,6 @@
 # Authenticated browser workspace recorder
 
-The browser recorder provides a provider-neutral Playwright lifecycle with a small provider adapter contract. Provider adapters describe safe workspace URLs, expose named capture scenarios, and classify actions as read-only, state-changing, forbidden, or unknown. Unknown actions are never treated as read-only.
+The browser recorder provides a provider-neutral Playwright lifecycle with a small provider adapter contract. Provider adapters describe safe workspace URLs, expose named capture scenarios, and classify actions as read-only, state-changing, forbidden, or unknown. The generic recorder enforces that classification before and after each recorded action. Unknown actions are never treated as read-only.
 
 The Slack adapter is the reference implementation. The generic recorder core does not contain Slack routes, selectors, channel IDs, message IDs, or action names.
 
