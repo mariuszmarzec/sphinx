@@ -68,7 +68,7 @@ internal class WorkspaceAutoCrawler(
     private val captureState: (String) -> CapturedWorkspaceState,
     private val recordAction: (WorkspaceRecorderAction) -> Unit,
     private val options: WorkspaceAutoCrawlerOptions,
-    private val onProgress: (WorkspaceAutoCrawlerProgress) -> Unit,
+    private val onProgress: (WorkspaceAutoCrawlerProgress) -> Unit = {},
 ) {
     private val runId = UUID.randomUUID().toString().take(8)
     private val queue = ArrayDeque<Visit>()
@@ -158,6 +158,7 @@ internal class WorkspaceAutoCrawler(
             val visit = queue.removeFirst()
             if (!restore(visit)) {
                 recordSkipped("visit-state-restore-failed")
+                reportProgressIfDue(startedAt)
                 continue
             }
 
@@ -338,9 +339,7 @@ internal class WorkspaceAutoCrawler(
             actionsSkipped = actionsSkipped,
             actionFailures = actionFailures,
             queuedViews = queuedPaths.size,
-            limitReached = queue.isNotEmpty() ||
-                visitedStates.size >= options.maxStates ||
-                actionsAttempted >= options.maxActions,
+            limitReached = stopReason != "queue-drained",
             elapsedMillis = elapsedMillis(startedAt),
             skippedByReason = skippedByReason.toMap(),
             stopReason = stopReason,
