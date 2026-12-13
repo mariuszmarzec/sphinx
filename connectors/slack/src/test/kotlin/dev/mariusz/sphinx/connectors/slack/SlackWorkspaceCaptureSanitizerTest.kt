@@ -112,6 +112,32 @@ class SlackWorkspaceCaptureSanitizerTest {
     }
 
     @Test
+    fun `real path resolution prevents output from being nested through a symlinked parent`() {
+        val root = Files.createTempDirectory("slack-capture-symlink-parent")
+        val actualParent = Files.createDirectory(root.resolve("actual"))
+        val raw = Files.createDirectory(actualParent.resolve("raw"))
+        Files.writeString(
+            raw.resolve("manifest.json"),
+            """{"states":[{"label":"workspace-shell","html":"state.html"}]}""",
+        )
+        Files.writeString(raw.resolve("state.html"), "<html><body>Fixture</body></html>")
+        val aliasParent = root.resolve("alias")
+        try {
+            Files.createSymbolicLink(aliasParent, actualParent)
+        } catch (_: Exception) {
+            // Symlink creation may be unavailable on Windows without Developer Mode.
+            return
+        }
+
+        val aliasedInput = aliasParent.resolve("raw")
+        val outputInsideRaw = raw.resolve("sanitized")
+        assertFailsWith<IllegalArgumentException> {
+            SlackWorkspaceCaptureSanitizer.sanitize(aliasedInput, outputInsideRaw)
+        }
+        assertFalse(Files.exists(outputInsideRaw))
+    }
+
+    @Test
     fun outputCannotBeNestedAndExistingOutputIsNeverOverwritten() {
         val raw = Files.createTempDirectory("slack-raw-output-guards")
         assertFailsWith<IllegalArgumentException> {
