@@ -29,7 +29,7 @@ tasks.test {
 
 tasks.register<JavaExec>("captureSlackWorkspace") {
     group = "playwright"
-    description = "Open a dedicated persistent Slack browser profile and capture named workspace UI states."
+    description = "Automatically crawl a dedicated authenticated Slack workspace and capture discovered UI states."
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("dev.mariusz.sphinx.connectors.slack.SlackWorkspaceRecorder")
     standardInput = System.`in`
@@ -53,6 +53,14 @@ tasks.register<JavaExec>("captureSlackWorkspace") {
         }
         setArgs(cliArgs)
     }
+}
+
+
+/** Preferred command name; it runs the same automatic crawler as the legacy capture task. */
+tasks.register("crawlSlackWorkspace") {
+    group = "playwright"
+    description = "Automatically explore the authenticated Slack workspace and capture its rendered UI."
+    dependsOn("captureSlackWorkspace")
 }
 
 tasks.register<JavaExec>("captureSlackUiInventory") {
