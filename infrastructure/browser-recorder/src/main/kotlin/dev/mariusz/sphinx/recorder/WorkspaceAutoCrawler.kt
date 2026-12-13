@@ -271,7 +271,7 @@ internal class WorkspaceAutoCrawler(
                     else -> "Sphinx crawler test " + runId
                 }
                 locator.fill(value)
-                if (isComposer && !replay && sentTestMessages < 2) {
+                if (isComposer && !replay && options.allowStateChangingActions && sentTestMessages < 2) {
                     locator.press("Enter")
                     sentTestMessages++
                 }
