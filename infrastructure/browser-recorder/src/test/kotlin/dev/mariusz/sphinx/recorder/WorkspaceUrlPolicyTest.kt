@@ -79,6 +79,19 @@ class WorkspaceUrlPolicyTest {
     }
 
     @Test
+    fun `same Slack host authentication routes are navigable but never capturable`() {
+        val slackAuthPolicy = WorkspaceUrlPolicy(
+            allowedHosts = setOf("app.slack.com"),
+            allowedPathPrefixes = setOf("/client/T1234567"),
+            allowedAuthenticationHosts = setOf("app.slack.com"),
+        )
+        assertTrue(slackAuthPolicy.isAllowedNavigationUrl("https://app.slack.com/signin"))
+        assertTrue(slackAuthPolicy.isAllowedNavigationUrl("https://app.slack.com/ssb/redirect"))
+        assertFalse(slackAuthPolicy.isAllowedWorkspaceUrl("https://app.slack.com/signin"))
+        assertFalse(slackAuthPolicy.isAllowedWorkspaceUrl("https://app.slack.com/ssb/redirect"))
+    }
+
+    @Test
     fun `safe origin removes workspace paths query and fragments`() {
         assertEquals(
             "https://app.slack.com",
