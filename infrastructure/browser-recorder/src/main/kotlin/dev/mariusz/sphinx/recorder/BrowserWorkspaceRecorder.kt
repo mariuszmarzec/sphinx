@@ -268,7 +268,7 @@ class BrowserWorkspaceRecorder private constructor(
                 'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
                 '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
                 '[role="option"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
-                '[role="textbox"]', '[contenteditable="true"]',
+                '[role="textbox"]', '[role="treeitem"]', '[contenteditable="true"]',
                 '[tabindex]:not([tabindex="-1"])'
               ].join(',');
               const controls = Array.from(document.querySelectorAll(selector))
@@ -284,6 +284,7 @@ class BrowserWorkspaceRecorder private constructor(
                     tag: el.tagName.toLowerCase(),
                     role: el.getAttribute('role') || null,
                     dataQa: el.getAttribute('data-qa') || null,
+                    itemKey: el.getAttribute('data-item-key') || null,
                     type: el.getAttribute('type') || null,
                     disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
                     checked: typeof el.checked === 'boolean' ? el.checked : null,
@@ -576,6 +577,7 @@ class BrowserWorkspaceRecorder private constructor(
                         put("targetTag", action.targetTag)
                         put("targetRole", action.targetRole)
                         put("targetDataQa", action.targetDataQa)
+                        put("targetItemKey", action.targetItemKey)
                         put("targetHrefPath", action.targetHrefPath)
                     })
                 }
