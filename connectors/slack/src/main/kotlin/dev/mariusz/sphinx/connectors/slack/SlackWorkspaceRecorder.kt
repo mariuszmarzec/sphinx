@@ -30,6 +30,7 @@ object SlackWorkspaceRecorder {
         val policy = WorkspaceUrlPolicy(
             allowedHosts = allowedHosts,
             allowedPathPrefixes = setOf("/client/" + options.workspaceId),
+            allowedAuthenticationHosts = options.allowedAuthenticationHosts,
         )
         val adapter = SlackWorkspaceRecorderAdapter(
             workspaceId = options.workspaceId,
@@ -187,6 +188,7 @@ object SlackWorkspaceRecorder {
         val dataDirectory = defaultDataDirectory()
         var profileDirectory = dataDirectory.resolve("slack-workspace-recorder-profile")
         var outputDirectory = dataDirectory.resolve("slack-workspace-recorder")
+        var allowedAuthenticationHosts = emptySet<String>()
         var help = false
         var index = 0
         while (index < args.size) {
@@ -200,6 +202,13 @@ object SlackWorkspaceRecorder {
                     ?: error("Missing value for --profile-dir"))
                 "--output-dir" -> outputDirectory = Path.of(args.getOrNull(++index)
                     ?: error("Missing value for --output-dir"))
+                "--auth-hosts" -> {
+                    val rawHosts = args.getOrNull(++index) ?: error("Missing value for --auth-hosts")
+                    allowedAuthenticationHosts = rawHosts.split(',')
+                        .map(String::trim)
+                        .filter(String::isNotBlank)
+                        .toSet()
+                }
                 else -> error("Unknown argument: " + argument)
             }
             index++
@@ -225,6 +234,7 @@ object SlackWorkspaceRecorder {
             workspaceUrl = workspaceUrl,
             profileDirectory = profileDirectory.toAbsolutePath().normalize(),
             outputDirectory = outputDirectory.toAbsolutePath().normalize(),
+            allowedAuthenticationHosts = allowedAuthenticationHosts,
             help = help,
         )
     }
@@ -247,9 +257,13 @@ object SlackWorkspaceRecorder {
                 [-PslackRecorderWorkspaceId=T0CJ373PAR1]
                 [-PslackRecorderProfile=/path/to/dedicated-profile]
                 [-PslackRecorderOutput=/path/to/local-capture]
+                [-PslackRecorderAuthHosts=accounts.example.com,login.identity.example.com]
 
             Sign in once in the dedicated Chromium profile. On later runs, the
             persistent profile reuses the Slack session until Slack expires it.
+            Authentication redirects are blocked unless their exact hosts are
+            explicitly provided with slackRecorderAuthHosts. Workspace capture
+            still requires returning to the configured Slack workspace.
             Navigate manually to the desired UI state and type:
               capture <label>  - save the current state
               scenarios        - list the Slack-first read-only capture checklist
@@ -274,6 +288,7 @@ object SlackWorkspaceRecorder {
         val workspaceUrl: String,
         val profileDirectory: Path,
         val outputDirectory: Path,
+        val allowedAuthenticationHosts: Set<String>,
         val help: Boolean,
     )
 }

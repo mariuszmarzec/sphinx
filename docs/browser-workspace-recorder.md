@@ -1,6 +1,8 @@
 # Authenticated browser workspace recorder
 
-The browser recorder provides a provider-neutral Playwright lifecycle with a small provider adapter contract. Provider adapters describe safe workspace URLs, expose named capture scenarios, and classify actions as read-only, state-changing, forbidden, or unknown. The generic recorder enforces that classification before and after each recorded action. Unknown actions are never treated as read-only.
+The browser recorder provides a provider-neutral Playwright lifecycle with a small provider adapter contract. Provider adapters describe safe workspace URLs, expose named capture scenarios, and classify actions as read-only, state-changing, forbidden, or unknown. The generic recorder enforces the declared scenario classification at manual capture start and finish. Unknown actions are never treated as read-only.
+
+The generic recorder does not expose a Playwright `Page`, a click API, or a programmatic action callback. It only navigates to validated workspace URLs and captures state. The visible authenticated browser remains an operator-trust boundary: the recorder cannot technically prevent a human from clicking a mutation control in the provider UI. Follow only the catalogued READ_ONLY instruction for the active scenario; never send/edit/delete messages, add/remove reactions, alter read state, join channels, or invite users. Do not treat the scenario label as proof of the actual human interaction.
 
 The Slack adapter is the reference implementation. The generic recorder core does not contain Slack routes, selectors, channel IDs, message IDs, or action names.
 
@@ -26,10 +28,13 @@ Override them only with private local paths:
   -PslackRecorderWorkspaceUrl=https://app.slack.com/client/T0CJ373PAR1 \
   -PslackRecorderWorkspaceId=T0CJ373PAR1 \
   -PslackRecorderProfile="$HOME/.local/share/sphinx/slack-workspace-recorder-profile" \
-  -PslackRecorderOutput="$HOME/.local/share/sphinx/slack-workspace-recorder"
+  -PslackRecorderOutput="$HOME/.local/share/sphinx/slack-workspace-recorder" \
+  -PslackRecorderAuthHosts=accounts.example.com,login.identity.example.com
 \`\`\`
 
 The profile and output directories must be separate, must not be inside any Git repository, and must not contain one another. The recorder applies owner-only directory permissions where the filesystem supports POSIX permissions.
+
+Redirects to other hosts are blocked before navigation. SSO/authentication hosts are **not** allowed by default. Add only the exact HTTPS host names required by your identity provider using `-PslackRecorderAuthHosts=host1.example.com,host2.example.com`; wildcards are supported only when explicitly supplied. Auth hosts permit login navigation but never count as a workspace page and cannot be captured. Return to the configured Slack workspace before starting any scenario.
 
 ## Interactive capture workflow
 
