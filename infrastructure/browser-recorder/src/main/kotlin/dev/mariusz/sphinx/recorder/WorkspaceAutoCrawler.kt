@@ -765,6 +765,14 @@ internal class WorkspaceAutoCrawler(
     }.getOrDefault(false)
 
     private fun skipReason(target: Target): String? {
+        // Top-level app-rail tabs switch workspace sections (for example Home to
+        // DMs), not an individual channel/DM. Slack may not retain a browser-history
+        // entry for these transitions, so returning to the original URL cannot
+        // reliably restore the previous parent view.
+        if (target.dataQa.startsWith("tab_rail_")) {
+            return "workspace-app-rail-navigation"
+        }
+
         // The channel/DM represented by the current route has already been
         // captured as the root (or parent) view. Clicking its selected sidebar row
         // is redundant and can open contextual profile UI in Slack.
