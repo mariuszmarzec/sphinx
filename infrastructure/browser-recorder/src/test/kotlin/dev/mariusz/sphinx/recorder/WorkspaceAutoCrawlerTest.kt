@@ -143,6 +143,11 @@ class WorkspaceAutoCrawlerTest {
                     actions.indexOfFirst { it.targetDataQa == "dynamic-counter" },
                 "The crawler must expand sidebar groups before exploring generic controls.",
             )
+            assertTrue(
+                actions.indexOfFirst { it.targetItemKey == "C-MOCK" } <
+                    actions.indexOfFirst { it.targetDataQa == "dynamic-counter" },
+                "Newly revealed channel rows must jump ahead of generic controls.",
+            )
             assertEquals(
                 "1",
                 page.evaluate("localStorage.getItem('dynamic-counter')")?.toString(),
