@@ -29,7 +29,7 @@ class WorkspaceAutoCrawlerTest {
               <div role="treeitem" tabindex="-1" data-qa="virtual-list-item"
                 data-item-key="Vall_threads"
                 onclick="document.getElementById('result').textContent = 'threads-opened'">Threads</div>
-              <div id="channel-group" role="treeitem" tabindex="0"
+              <div id="channel-group" role="button" tabindex="0"
                 data-qa="virtual-list-item" data-item-key="sectionHeading-LCHANNELS"
                 aria-expanded="false"
                 onclick="this.setAttribute('aria-expanded', 'true');
@@ -38,9 +38,8 @@ class WorkspaceAutoCrawlerTest {
                 data-qa="virtual-list-item" data-item-key="C-MOCK"
                 onclick="this.setAttribute('aria-selected', 'true');
                          document.getElementById('result').textContent = 'channel-opened'">#sample-channel</div>
-              <div id="dm-group" role="treeitem" tabindex="0"
+              <div id="dm-group" role="button" tabindex="0"
                 data-qa="virtual-list-item" data-item-key="sectionHeading-LDM"
-                aria-expanded="true"
                 onclick="this.setAttribute('aria-expanded', 'false');
                          document.getElementById('sample-dm').hidden = true">Direct Messages</div>
               <div id="sample-dm" role="treeitem" tabindex="0"
