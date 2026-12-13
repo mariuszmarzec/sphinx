@@ -259,6 +259,8 @@ internal class WorkspaceAutoCrawler(
             val placeholder = item["placeholder"]?.toString().orEmpty()
             val dataQa = item["dataQa"]?.toString().orEmpty()
             val title = item["title"]?.toString().orEmpty()
+            val hasPopup = item["hasPopup"] == true
+            val expanded = item["expanded"] == true
             val disabled = item["disabled"] == true
             val contentEditable = item["contentEditable"] == true
             val optionValues = (item["optionValues"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
@@ -279,13 +281,28 @@ internal class WorkspaceAutoCrawler(
             if (tag == "a" && (safeHref == null || !adapter.isWorkspaceUrlAllowed(safeHref))) {
                 return@mapNotNull null
             }
-            val key = listOf(tag, role, dataQa, title, type, placeholder, label.trim(), safeHref.orEmpty())
-                .joinToString("|")
+            val key = listOf(
+                tag, role, dataQa, title, type, placeholder, label.trim(),
+                safeHref.orEmpty(), hasPopup.toString(),
+            ).joinToString("|")
             val occurrence = occurrences.getOrDefault(key, 0)
             occurrences[key] = occurrence + 1
             Target(
-                id, key, occurrence, tag, role, label, type, placeholder, kind,
-                disabled, contentEditable, safeHref, optionValues,
+                id = id,
+                key = key,
+                occurrence = occurrence,
+                tag = tag,
+                role = role,
+                label = label,
+                type = type,
+                placeholder = placeholder,
+                kind = kind,
+                disabled = disabled,
+                contentEditable = contentEditable,
+                href = safeHref,
+                optionValues = optionValues,
+                hasPopup = hasPopup,
+                expanded = expanded,
             )
         }
     }
@@ -360,6 +377,8 @@ internal class WorkspaceAutoCrawler(
 
     private fun skipReason(target: Target): String? {
         if (target.disabled) return "disabled"
+        if (target.type == "password") return "password-field"
+        if (target.kind == "file" && !options.allowStateChangingActions) return "file-upload-disabled"
         val label = target.label.lowercase()
         if (HARD_STOP_LABELS.any(label::contains)) return "session-or-workspace-destructive-control"
         if (!options.allowStateChangingActions && STATE_CHANGING_LABELS.any(label::contains)) {
@@ -372,7 +391,11 @@ internal class WorkspaceAutoCrawler(
         val label = target.label.lowercase()
         if (STATE_CHANGING_LABELS.any(label::contains)) return false
         return target.kind in setOf("link", "search", "select") ||
-            (target.kind == "click" && REPLAYABLE_LABELS.any(label::contains)) ||
+            (target.kind == "click" && (
+                target.hasPopup ||
+                    target.role in setOf("tab", "menuitem", "option") ||
+                    REPLAYABLE_LABELS.any(label::contains)
+            )) ||
             (target.kind == "text" && !target.contentEditable && target.role != "textbox")
     }
 
@@ -473,6 +496,8 @@ internal class WorkspaceAutoCrawler(
         val contentEditable: Boolean,
         val href: String?,
         val optionValues: List<String>,
+        val hasPopup: Boolean,
+        val expanded: Boolean,
     )
 
     private companion object {
@@ -501,7 +526,8 @@ internal class WorkspaceAutoCrawler(
                 '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
                 '[role="option"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
                 '[role="textbox"]', '[contenteditable="true"]',
-                '[tabindex]:not([tabindex="-1"])'
+                '[tabindex]:not([tabindex="-1"])',
+                '[data-qa]', '[data-testid]', '[aria-haspopup]', '[aria-expanded]', '[onclick]'
               ].join(',');
               const visible = (el) => {
                 const r = el.getBoundingClientRect();
@@ -512,8 +538,18 @@ internal class WorkspaceAutoCrawler(
               };
               const elements = Array.from(document.querySelectorAll(selector))
                 .filter(visible)
+                .filter(el => {
+                  const tag = el.tagName.toLowerCase();
+                  const role = el.getAttribute('role');
+                  const style = getComputedStyle(el);
+                  const semantic = ['a','button','input','textarea','select','summary'].includes(tag) ||
+                    ['button','link','tab','menuitem','option','checkbox','radio','switch','textbox'].includes(role) ||
+                    el.isContentEditable || el.hasAttribute('tabindex') ||
+                    el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded');
+                  return semantic || style.cursor === 'pointer' || el.hasAttribute('onclick');
+                })
                 .filter((el, index, all) => all.indexOf(el) === index)
-                .slice(0, 2000);
+                .slice(0, 3000);
               return elements.map((el, id) => {
                 el.setAttribute('data-sphinx-auto-crawl-id', String(id));
                 const text = (el.getAttribute('aria-label') || el.getAttribute('title') ||
@@ -532,6 +568,8 @@ internal class WorkspaceAutoCrawler(
                   placeholder: el.getAttribute('placeholder') || '',
                   dataQa: el.getAttribute('data-qa') || '',
                   title: el.getAttribute('title') || '',
+                  hasPopup: !!el.getAttribute('aria-haspopup'),
+                  expanded: el.getAttribute('aria-expanded') === 'true',
                   disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
                   contentEditable: !!el.isContentEditable,
                   optionValues: options
@@ -544,14 +582,16 @@ internal class WorkspaceAutoCrawler(
             () => {
               const controls = Array.from(document.querySelectorAll(
                 'a[href],button,input:not([type="hidden"]),textarea,select,[role="button"],' +
-                '[role="tab"],[role="menuitem"],[role="option"],[contenteditable="true"]'
+                '[role="tab"],[role="menuitem"],[role="option"],[contenteditable="true"],' +
+                '[aria-haspopup],[aria-expanded],[data-qa],[data-testid],[onclick]'
               )).filter(el => {
                 const r = el.getBoundingClientRect();
                 return r.width > 0 && r.height > 0;
               }).slice(0, 180).map(el => [
                 el.tagName, el.getAttribute('role') || '', el.getAttribute('aria-label') || '',
                 el.getAttribute('data-qa') || '', el.getAttribute('href') || '',
-                el.getAttribute('placeholder') || '', el.innerText || ''
+                el.getAttribute('placeholder') || '', el.getAttribute('aria-expanded') || '',
+                el.getAttribute('aria-selected') || '', el.value || '', el.innerText || ''
               ].join(':'));
               return location.pathname + '|' + document.title + '|' +
                 (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 9000) +
