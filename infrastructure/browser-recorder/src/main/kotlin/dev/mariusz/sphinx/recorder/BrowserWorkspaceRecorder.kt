@@ -97,6 +97,8 @@ class BrowserWorkspaceRecorder private constructor(
     private val actions = CopyOnWriteArrayList<WorkspaceRecorderAction>()
     private val diagnostics = CopyOnWriteArrayList<String>()
     private val networkEvents = CopyOnWriteArrayList<NetworkEvent>()
+    @Volatile
+    private var networkEventsTruncated = false
     private var pendingManualAction: Pair<String, CapturedWorkspaceState>? = null
     private var closed = false
 
@@ -112,26 +114,30 @@ class BrowserWorkspaceRecorder private constructor(
         }
         page.onPageError { diagnostics += "page-error" }
         page.onRequest { request ->
-            val safeUrl = config.urlPolicy.safeUrl(request.url())
-            if (safeUrl != null) {
-                networkEvents += NetworkEvent(
-                    kind = "request",
-                    method = request.method(),
-                    safeUrl = safeUrl,
-                    resourceType = request.resourceType(),
-                    status = null,
+            val safeOrigin = config.urlPolicy.safeOrigin(request.url())
+            if (safeOrigin != null) {
+                recordNetworkEvent(
+                    NetworkEvent(
+                        kind = "request",
+                        method = safeMethod(request.method()),
+                        safeOrigin = safeOrigin,
+                        resourceType = safeResourceType(request.resourceType()),
+                        status = null,
+                    ),
                 )
             }
         }
         page.onResponse { response ->
-            val safeUrl = config.urlPolicy.safeUrl(response.url())
-            if (safeUrl != null) {
-                networkEvents += NetworkEvent(
-                    kind = "response",
-                    method = response.request().method(),
-                    safeUrl = safeUrl,
-                    resourceType = response.request().resourceType(),
-                    status = response.status(),
+            val safeOrigin = config.urlPolicy.safeOrigin(response.url())
+            if (safeOrigin != null) {
+                recordNetworkEvent(
+                    NetworkEvent(
+                        kind = "response",
+                        method = safeMethod(response.request().method()),
+                        safeOrigin = safeOrigin,
+                        resourceType = safeResourceType(response.request().resourceType()),
+                        status = response.status(),
+                    ),
                 )
             }
         }
@@ -323,6 +329,22 @@ class BrowserWorkspaceRecorder private constructor(
         }
     }
 
+    private fun recordNetworkEvent(event: NetworkEvent) {
+        synchronized(networkEvents) {
+            if (networkEvents.size >= MAX_NETWORK_EVENTS) {
+                networkEventsTruncated = true
+                return
+            }
+            networkEvents += event
+        }
+    }
+
+    private fun safeMethod(value: String): String =
+        value.uppercase().takeIf { it in SAFE_HTTP_METHODS } ?: "OTHER"
+
+    private fun safeResourceType(value: String): String =
+        value.lowercase().takeIf { it in SAFE_RESOURCE_TYPES } ?: "other"
+
     private fun writeManifest() {
         val manifest = buildJsonObject {
             put("schemaVersion", 1)
@@ -338,6 +360,9 @@ class BrowserWorkspaceRecorder private constructor(
             put("cookiesOrStorageExported", false)
             put("manifestNetworkEventsIncludeHeaders", false)
             put("manifestNetworkEventsIncludeBodies", false)
+            put("networkEventLimit", MAX_NETWORK_EVENTS)
+            put("networkEventsTruncated", networkEventsTruncated)
+            put("networkEventUrlsContainPathsOrQueries", false)
             put("traceMayContainSensitiveNetworkMetadata", true)
             put("rawDomContainsPotentiallySensitiveContent", true)
             put("states", buildJsonArray {
@@ -367,7 +392,7 @@ class BrowserWorkspaceRecorder private constructor(
                     add(buildJsonObject {
                         put("kind", event.kind)
                         put("method", event.method)
-                        put("url", event.safeUrl)
+                        put("origin", event.safeOrigin)
                         put("resourceType", event.resourceType)
                         put("status", event.status)
                     })
@@ -412,8 +437,17 @@ class BrowserWorkspaceRecorder private constructor(
     private data class NetworkEvent(
         val kind: String,
         val method: String,
-        val safeUrl: String,
+        val safeOrigin: String,
         val resourceType: String,
         val status: Int?,
     )
+
+    private companion object {
+        const val MAX_NETWORK_EVENTS = 512
+        val SAFE_HTTP_METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD")
+        val SAFE_RESOURCE_TYPES = setOf(
+            "document", "stylesheet", "image", "media", "font", "script", "texttrack",
+            "xhr", "fetch", "eventsource", "websocket", "manifest", "other",
+        )
+    }
 }
