@@ -57,7 +57,10 @@ data class WorkspaceUrlPolicy(
     fun isAllowedNavigationUrl(rawUrl: String): Boolean {
         val uri = parseHttpsUrl(rawUrl) ?: return false
         val host = uri.host.orEmpty()
-        if (isAllowedHost(host)) return pathMatches(uri.path.orEmpty())
+        if (isAllowedHost(host) && pathMatches(uri.path.orEmpty())) return true
+        // Authentication may share the workspace host but use a different path
+        // (for example app.slack.com/signin). Such pages are navigable only when
+        // that exact host is also explicitly in the authentication allowlist.
         return isAllowedAuthenticationHost(host)
     }
 
