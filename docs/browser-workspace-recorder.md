@@ -26,7 +26,7 @@ The legacy task name captureSlackWorkspace runs the same automatic crawler. The 
 
 The Chromium window is visible. If the persistent profile is already authenticated, the crawl starts without input. Otherwise, complete Slack sign-in, SSO or MFA in that browser window; the process waits for the authenticated workspace and then starts automatically. Never paste passwords or one-time codes into the terminal. WSL users need a working graphical session (for example, WSLg) for headed Chromium.
 
-Redirects to other hosts are blocked before navigation. SSO/authentication hosts are not allowed by default. Add only exact HTTPS host names required by your identity provider using -PslackRecorderAuthHosts=host1.example.com,host2.example.com. Authentication hosts permit login navigation but never count as a workspace page and cannot be captured.
+Redirects outside the workspace are blocked before navigation. Slack's own app.slack.com sign-in routes are allowed for authentication only; they do not count as workspace pages and can never be captured. External SSO/authentication hosts are not allowed by default. Add only exact HTTPS host names required by your identity provider using -PslackRecorderAuthHosts=host1.example.com,host2.example.com.
 
 ## Automatic crawl behaviour
 
