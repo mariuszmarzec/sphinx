@@ -604,6 +604,7 @@ class BrowserWorkspaceRecorder private constructor(
                                 put("route", node.route)
                                 put("overlayKey", node.overlayKey)
                                 put("firstStateLabel", node.firstStateLabel)
+                                put("visited", node.visited)
                             })
                         }
                     })
