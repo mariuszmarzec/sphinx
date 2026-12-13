@@ -299,7 +299,7 @@ internal class WorkspaceAutoCrawler(
                 // is rendered on every conversation route and must be clicked only once.
                 // Controls inside a dialog/menu are scoped to that overlay node; other
                 // background controls are scoped to their route.
-                val sidebarItem = initialTarget.role == "treeitem" && (
+                val sidebarItem = (
                     initialTarget.dataItemKey.startsWith("C") ||
                         initialTarget.dataItemKey.startsWith("D") ||
                         initialTarget.dataItemKey.startsWith("sectionHeading-") ||
@@ -716,10 +716,9 @@ internal class WorkspaceAutoCrawler(
     private fun skipReason(target: Target): String? {
         // Slack section headings are toggles, not navigation destinations.
         // Clicking an already-expanded heading collapses the entire channel/DM list.
-        if (target.role == "treeitem" &&
-            target.dataItemKey.startsWith("sectionHeading-") &&
-            target.expanded
-        ) return "sidebar-section-already-expanded"
+        if (isSidebarSectionHeading(target) && target.expanded) {
+            return "sidebar-section-already-expanded"
+        }
         if (target.disabled) return "disabled"
         if (target.type == "password") return "password-field"
         if (target.kind == "file" && !options.allowStateChangingActions) return "file-upload-disabled"
@@ -736,6 +735,9 @@ internal class WorkspaceAutoCrawler(
         }
         return null
     }
+
+    private fun isSidebarSectionHeading(target: Target): Boolean =
+        target.dataItemKey.startsWith("sectionHeading-", ignoreCase = true)
 
     private fun isReplayable(target: Target): Boolean {
         val label = target.label.lowercase()
@@ -791,13 +793,12 @@ internal class WorkspaceAutoCrawler(
     }.getOrNull()
 
     private fun targetPriority(target: Target): Int = when {
-        target.role == "treeitem" &&
-            (target.dataItemKey == "Vall_threads" ||
-                target.label.trim().equals("Threads", ignoreCase = true)) -> 0
+        target.dataItemKey == "Vall_threads" ||
+            (target.role == "treeitem" && target.label.trim().equals("Threads", ignoreCase = true)) -> 0
         // Expand every sidebar group before spending the action budget on unrelated controls.
-        target.role == "treeitem" && target.dataItemKey.startsWith("sectionHeading-") -> 1
-        target.role == "treeitem" && target.dataItemKey.startsWith("C") -> 2
-        target.role == "treeitem" && target.dataItemKey.startsWith("D") -> 3
+        isSidebarSectionHeading(target) -> 1
+        target.dataItemKey.startsWith("C") -> 2
+        target.dataItemKey.startsWith("D") -> 3
         target.role == "tab" && target.label.trim().equals("Threads", ignoreCase = true) -> 4
         target.kind == "link" && target.href?.contains("/archives/") == true -> 5
         else -> 10
@@ -1005,7 +1006,7 @@ internal class WorkspaceAutoCrawler(
                   s.display !== 'none' && s.visibility !== 'hidden' &&
                   s.pointerEvents !== 'none' && !el.closest('[aria-hidden="true"]');
               };
-              const elements = Array.from(document.querySelectorAll(selector))
+              const rawElements = Array.from(document.querySelectorAll(selector))
                 .filter(visible)
                 .filter(el => {
                   const tag = el.tagName.toLowerCase();
@@ -1016,9 +1017,13 @@ internal class WorkspaceAutoCrawler(
                     el.isContentEditable || el.hasAttribute('tabindex') ||
                     el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded');
                   return semantic || style.cursor === 'pointer' || el.hasAttribute('onclick');
-                })
-                .filter((el, index, all) => all.indexOf(el) === index)
-                .slice(0, 3000);
+                });
+              // A Slack section header may be a button nested inside the keyed row.
+              // Normalize all descendants to the keyed section row so we never click
+              // two nested controls and accidentally toggle the same section twice.
+              const elements = Array.from(new Set(rawElements.map(el =>
+                el.closest('[data-item-key^="sectionHeading-"]') || el
+              ))).filter(visible).slice(0, 3000);
               return elements.map((el, id) => {
                 el.setAttribute('data-sphinx-auto-crawl-id', String(id));
                 const text = (el.getAttribute('aria-label') || el.getAttribute('title') ||
@@ -1027,6 +1032,25 @@ internal class WorkspaceAutoCrawler(
                 const options = el.tagName.toLowerCase() === 'select'
                   ? Array.from(el.options).filter(o => !o.disabled).map(o => o.value).slice(0, 20)
                   : [];
+                const sectionKey = el.getAttribute('data-item-key') || '';
+                const isSectionHeading = sectionKey.toLowerCase().startsWith('sectionheading-');
+                const treeRoot = el.closest('[role="tree"]') || el.parentElement?.parentElement || document;
+                const keyedRows = Array.from(treeRoot.querySelectorAll('[data-item-key]'));
+                const sectionIndex = keyedRows.indexOf(el);
+                const followingRows = sectionIndex >= 0
+                  ? keyedRows.slice(sectionIndex + 1).filter(row => {
+                      const key = row.getAttribute('data-item-key') || '';
+                      return !key.toLowerCase().startsWith('sectionheading-');
+                    })
+                  : [];
+                const visibleSectionChildren = isSectionHeading && followingRows.some(row => {
+                  const key = row.getAttribute('data-item-key') || '';
+                  const expectedPrefix = sectionKey.toUpperCase().includes('CHANNEL')
+                    ? 'C' : sectionKey.toUpperCase().includes('DM') ? 'D' : '';
+                  return visible(row) && (expectedPrefix === '' || key.startsWith(expectedPrefix));
+                });
+                const expanded = el.getAttribute('aria-expanded') === 'true' ||
+                  visibleSectionChildren;
                 return {
                   id: String(id),
                   tag: el.tagName.toLowerCase(),
@@ -1039,7 +1063,7 @@ internal class WorkspaceAutoCrawler(
                   dataItemKey: el.getAttribute('data-item-key') || '',
                   title: el.getAttribute('title') || '',
                   hasPopup: !!el.getAttribute('aria-haspopup'),
-                  expanded: el.getAttribute('aria-expanded') === 'true',
+                  expanded,
                   insideOverlay: !!el.closest(
                     '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],' +
                     '[data-qa*="thread_panel"],[data-qa*="thread-view"],[data-qa*="thread_view"]'
