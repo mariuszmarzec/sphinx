@@ -7,10 +7,10 @@ import dev.mariusz.sphinx.recorder.WorkspaceAutoCrawlerOptions
 import java.nio.file.Path
 
 /**
- * Interactive Slack-first adapter for the provider-neutral workspace recorder.
+ * Automatic Slack workspace crawler using the provider-neutral browser recorder.
  *
- * The operator signs in manually in a dedicated persistent Chromium profile,
- * then navigates the UI and asks the recorder to capture named states.
+ * The operator signs in once in a persistent profile. The crawler detects the
+ * authenticated workspace and then explores the visible UI without manual prompts.
  */
 object SlackWorkspaceRecorder {
     private const val DEFAULT_WORKSPACE_ID = "T0CJ373PAR1"
@@ -185,35 +185,20 @@ object SlackWorkspaceRecorder {
         println(
             """
             Usage:
-              gradle :connectors:slack:captureSlackWorkspace
+              gradle :connectors:slack:crawlSlackWorkspace
                 [-PslackRecorderWorkspaceUrl=https://app.slack.com/client/T0CJ373PAR1]
                 [-PslackRecorderWorkspaceId=T0CJ373PAR1]
                 [-PslackRecorderProfile=/path/to/dedicated-profile]
                 [-PslackRecorderOutput=/path/to/local-capture]
                 [-PslackRecorderAuthHosts=accounts.example.com,login.identity.example.com]
 
-            Sign in once in the dedicated Chromium profile. On later runs, the
-            persistent profile reuses the Slack session until Slack expires it.
-            Authentication redirects are blocked unless their exact hosts are
-            explicitly provided with slackRecorderAuthHosts. Workspace capture
-            still requires returning to the configured Slack workspace.
-            Navigate manually to the desired UI state and type:
-              capture <label>  - save the current state
-              scenarios        - list the Slack-first read-only capture checklist
-              scenario start <id> - start a tracked, resumable scenario capture
-              scenario finish  - complete the active scenario after its after-state is saved
-              scenario skip <id> <reason> - record a skipped scenario and why
-              scenario report  - print captured coverage and remaining gaps
-              begin <scenario-id> - save before-state only for a catalogued READ_ONLY action
-              finish           - save after-state and close the action record
-              url
-              quit
-
-            Raw HTML and screenshots may contain private workspace content.
-            Keep the profile and capture output outside Git and do not share them
-            before sanitization. The recorder exposes no API that clicks controls,
-            submits messages, adds reactions, changes read state or performs mutations.
-            The operator controls the visible UI and must follow READ_ONLY scenario steps.
+            Sign in once in the visible Chromium window when needed. The crawler
+            starts automatically after the authenticated workspace is detected.
+            It discovers and clicks UI controls, fills fields with synthetic test
+            values, explores menus and routes, and captures distinct DOM/screenshots.
+            Test-workspace state changes are enabled for T0CJ373PAR1. Sign-out and
+            workspace/account destruction controls are skipped. Raw HTML, screenshots
+            and Playwright traces may contain private content; sanitize before sharing.
             """.trimIndent(),
         )
     }
