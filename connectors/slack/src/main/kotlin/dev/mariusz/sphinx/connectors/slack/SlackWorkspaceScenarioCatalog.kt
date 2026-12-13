@@ -51,7 +51,12 @@ object SlackWorkspaceScenarioCatalog {
         Scenario("user-profile-full", "profiles", "Open the full profile view from a profile popover."),
         Scenario("search-empty", "search", "Focus the global search field without submitting a query."),
         Scenario("search-autocomplete", "search", "Type a synthetic/non-sensitive query and capture suggestions; clear it afterwards."),
-        Scenario("search-results", "search", "Capture search results only for content the operator is authorized to inspect."),
+        Scenario(
+            "search-results",
+            "search",
+            "Capture search results only when opening a result cannot change unread state.",
+            risk = Risk.MAY_CHANGE_READ_STATE,
+        ),
         Scenario("search-filters", "search", "Open search filters and capture their controls without applying changes."),
         Scenario("attachment-preview", "attachments", "Open a safe preview for an attachment the operator is allowed to view."),
         Scenario("modal-and-tooltip", "overlays", "Capture a non-destructive modal and tooltip state."),
@@ -62,7 +67,7 @@ object SlackWorkspaceScenarioCatalog {
 
     fun render(): String = buildString {
         appendLine("Slack UI capture scenarios (" + scenarios.size + ")")
-        appendLine("Use: begin <id>, perform the read-only UI step, finish")
+        appendLine("Use: scenario start <id>, perform the read-only UI step, scenario finish")
         appendLine("Never send/edit/delete messages, add/remove reactions, mark unread, join, or invite.")
         scenarios.forEach { scenario ->
             appendLine()
