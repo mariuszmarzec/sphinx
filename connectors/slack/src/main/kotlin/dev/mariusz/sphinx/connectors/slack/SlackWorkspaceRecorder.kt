@@ -99,8 +99,7 @@ object SlackWorkspaceRecorder {
                 !loginRoute &&
                 !title.contains("sign in") &&
                 !title.contains("log in") &&
-                !recorder.hasPasswordField &&
-                title.contains("slack")
+                !recorder.hasPasswordField
             if (authenticated) return
 
             if (System.currentTimeMillis() - lastNotice >= 10_000L) {
