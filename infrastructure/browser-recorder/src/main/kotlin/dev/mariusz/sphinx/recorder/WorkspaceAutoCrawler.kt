@@ -456,8 +456,10 @@ internal class WorkspaceAutoCrawler(
     }
 
     private fun scrollToFraction(fraction: Double) {
-        runCatching {
-            page.evaluate(
+        val passes = if (fraction <= 0.0 || fraction >= 1.0) 3 else 1
+        repeat(passes) {
+            runCatching {
+                page.evaluate(
                 """
                 (fraction) => {
                   const nodes = [document.scrollingElement, ...document.querySelectorAll('*')].filter(Boolean);
@@ -471,10 +473,11 @@ internal class WorkspaceAutoCrawler(
                   if (root) window.scrollTo(0, Math.round((root.scrollHeight - window.innerHeight) * fraction));
                 }
                 """.trimIndent(),
-                fraction,
-            )
+                    fraction,
+                )
+            }
+            settle()
         }
-        settle()
     }
 
     private fun settle() {
