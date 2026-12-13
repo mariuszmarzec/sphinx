@@ -21,6 +21,10 @@ data class WorkspaceAutoCrawlerOptions(
     val excludedTargetDataQa: Set<String> = emptySet(),
     /** Exact accessible names of benign assistant dialogs whose own Close button should be used. */
     val dismissDialogAriaLabels: Set<String> = emptySet(),
+    /** Maximum wall-clock time for one crawl. The crawler stops at a safe checkpoint. */
+    val maxRuntimeMillis: Long = 30 * 60 * 1_000L,
+    /** How often progress is reported to the caller. */
+    val progressIntervalMillis: Long = 30 * 1_000L,
 ) {
     init {
         require(maxStates in 1..5_000)
@@ -28,11 +32,22 @@ data class WorkspaceAutoCrawlerOptions(
         require(maxDepth in 0..20)
         require(maxTargetsPerState in 1..2_000)
         require(settleMillis in 0.0..10_000.0)
+        require(maxRuntimeMillis in 1_000L..3 * 60 * 60 * 1_000L)
+        require(progressIntervalMillis in 1_000L..5 * 60 * 1_000L)
         require(excludedTargetDataQa.size <= 50 && excludedTargetDataQa.all { it.isNotBlank() && it.length <= 120 })
         require(dismissDialogAriaLabels.size <= 20 &&
             dismissDialogAriaLabels.all { it.isNotBlank() && it.length <= 160 && '"' !in it && '\\' !in it })
     }
 }
+
+data class WorkspaceAutoCrawlerProgress(
+    val statesCaptured: Int,
+    val actionsAttempted: Int,
+    val actionsSkipped: Int,
+    val actionFailures: Int,
+    val queuedViews: Int,
+    val elapsedMillis: Long,
+)
 
 data class WorkspaceAutoCrawlerReport(
     val statesCaptured: Int,
@@ -43,6 +58,7 @@ data class WorkspaceAutoCrawlerReport(
     val limitReached: Boolean,
     val elapsedMillis: Long,
     val skippedByReason: Map<String, Int> = emptyMap(),
+    val stopReason: String? = null,
 )
 
 /** Breadth-first Playwright crawler for rendered controls in an authenticated workspace. */
@@ -52,6 +68,7 @@ internal class WorkspaceAutoCrawler(
     private val captureState: (String) -> CapturedWorkspaceState,
     private val recordAction: (WorkspaceRecorderAction) -> Unit,
     private val options: WorkspaceAutoCrawlerOptions,
+    private val onProgress: (WorkspaceAutoCrawlerProgress) -> Unit = {},
 ) {
     private val runId = UUID.randomUUID().toString().take(8)
     private val queue = ArrayDeque<Visit>()
@@ -64,11 +81,39 @@ internal class WorkspaceAutoCrawler(
     private var actionSequence = 0
     private var sentTestMessages = 0
     private val skippedByReason = linkedMapOf<String, Int>()
+    private var nextProgressAtMillis = 0L
     private lateinit var rootUrl: String
 
     private fun recordSkipped(reason: String) {
         actionsSkipped++
         skippedByReason[reason] = (skippedByReason[reason] ?: 0) + 1
+    }
+
+    private fun elapsedMillis(startedAtNanos: Long): Long =
+        (System.nanoTime() - startedAtNanos) / 1_000_000
+
+    private fun runtimeLimitReached(startedAtNanos: Long): Boolean =
+        elapsedMillis(startedAtNanos) >= options.maxRuntimeMillis
+
+    private fun progressSnapshot(startedAtNanos: Long) = WorkspaceAutoCrawlerProgress(
+        statesCaptured = visitedStates.size,
+        actionsAttempted = actionsAttempted,
+        actionsSkipped = actionsSkipped,
+        actionFailures = actionFailures,
+        queuedViews = queue.size,
+        elapsedMillis = elapsedMillis(startedAtNanos),
+    )
+
+    private fun reportProgress(startedAtNanos: Long) {
+        runCatching { onProgress(progressSnapshot(startedAtNanos)) }
+    }
+
+    private fun reportProgressIfDue(startedAtNanos: Long) {
+        val elapsed = elapsedMillis(startedAtNanos)
+        if (elapsed >= nextProgressAtMillis) {
+            reportProgress(startedAtNanos)
+            nextProgressAtMillis = elapsed + options.progressIntervalMillis
+        }
     }
 
     fun run(): WorkspaceAutoCrawlerReport {
@@ -79,6 +124,7 @@ internal class WorkspaceAutoCrawler(
         }
 
         val startedAt = System.nanoTime()
+        nextProgressAtMillis = options.progressIntervalMillis
         captureUniqueState("workspace-root")
         val rootFingerprint = stateFingerprint()
         queue += Visit(
@@ -90,13 +136,29 @@ internal class WorkspaceAutoCrawler(
         )
         queuedPaths += visitKey(emptyList(), rootFingerprint, scrollFraction = 0.0)
 
-        while (queue.isNotEmpty() &&
-            visitedStates.size < options.maxStates &&
-            actionsAttempted < options.maxActions
-        ) {
+        var stopReason: String? = null
+        crawlLoop@ while (queue.isNotEmpty()) {
+            val elapsedBeforeVisit = elapsedMillis(startedAt)
+            reportProgressIfDue(startedAt)
+            when {
+                elapsedBeforeVisit >= options.maxRuntimeMillis -> {
+                    stopReason = "runtime-limit"
+                    break@crawlLoop
+                }
+                visitedStates.size >= options.maxStates -> {
+                    stopReason = "state-limit"
+                    break@crawlLoop
+                }
+                actionsAttempted >= options.maxActions -> {
+                    stopReason = "action-limit"
+                    break@crawlLoop
+                }
+            }
+
             val visit = queue.removeFirst()
             if (!restore(visit)) {
                 recordSkipped("visit-state-restore-failed")
+                reportProgressIfDue(startedAt)
                 continue
             }
 
@@ -105,7 +167,11 @@ internal class WorkspaceAutoCrawler(
             // restored parent after scrolling back below.
             val beforeScrollFingerprint = stateFingerprint()
             if (visit.sweepScrollPositions) {
-                SCROLL_FRACTIONS.filter { it > visit.scrollFraction }.forEach { fraction ->
+                for (fraction in SCROLL_FRACTIONS.filter { it > visit.scrollFraction }) {
+                    if (runtimeLimitReached(startedAt)) {
+                        stopReason = "runtime-limit"
+                        break
+                    }
                     scrollToFraction(fraction)
                     val scrolledFingerprint = stateFingerprint()
                     if (scrolledFingerprint != beforeScrollFingerprint) {
@@ -121,7 +187,9 @@ internal class WorkspaceAutoCrawler(
                             )
                         }
                     }
+                    reportProgressIfDue(startedAt)
                 }
+                if (stopReason != null) break@crawlLoop
                 scrollToFraction(visit.scrollFraction)
                 settle()
             }
@@ -136,13 +204,27 @@ internal class WorkspaceAutoCrawler(
                 .take(options.maxTargetsPerState)
 
             for (initialTarget in initialTargets) {
-                if (actionsAttempted >= options.maxActions || visitedStates.size >= options.maxStates) break
+                when {
+                    runtimeLimitReached(startedAt) -> {
+                        stopReason = "runtime-limit"
+                        break
+                    }
+                    actionsAttempted >= options.maxActions -> {
+                        stopReason = "action-limit"
+                        break
+                    }
+                    visitedStates.size >= options.maxStates -> {
+                        stopReason = "state-limit"
+                        break
+                    }
+                }
                 val attemptKey = parentFingerprint + "|" + initialTarget.key + "|" + initialTarget.occurrence
                 if (!attemptedActions.add(attemptKey)) continue
 
                 val reason = skipReason(initialTarget)
                 if (reason != null) {
                     recordSkipped(reason)
+                    reportProgressIfDue(startedAt)
                     continue
                 }
 
@@ -154,6 +236,7 @@ internal class WorkspaceAutoCrawler(
                 }
                 if (currentTarget == null) {
                     recordSkipped("target-not-present-after-parent-restore")
+                    reportProgressIfDue(startedAt)
                     continue
                 }
 
@@ -229,21 +312,37 @@ internal class WorkspaceAutoCrawler(
 
                 // Prefer browser history / Escape to return to the parent state. Reload
                 // and replay the path only when the UI cannot be restored in-place.
-                if (!restoreAfterAction(visit, parentFingerprint, beforeUrl)) break
+                reportProgressIfDue(startedAt)
+                if (!restoreAfterAction(visit, parentFingerprint, beforeUrl)) {
+                    stopReason = "restore-after-action-failed"
+                    break
+                }
             }
+            if (stopReason == "runtime-limit" || stopReason == "action-limit" ||
+                stopReason == "state-limit" || stopReason == "restore-after-action-failed"
+            ) break@crawlLoop
         }
 
+        if (stopReason == null) {
+            stopReason = when {
+                queue.isEmpty() -> "queue-drained"
+                visitedStates.size >= options.maxStates -> "state-limit"
+                actionsAttempted >= options.maxActions -> "action-limit"
+                runtimeLimitReached(startedAt) -> "runtime-limit"
+                else -> "stopped"
+            }
+        }
+        reportProgress(startedAt)
         return WorkspaceAutoCrawlerReport(
             statesCaptured = visitedStates.size,
             actionsAttempted = actionsAttempted,
             actionsSkipped = actionsSkipped,
             actionFailures = actionFailures,
             queuedViews = queuedPaths.size,
-            limitReached = queue.isNotEmpty() ||
-                visitedStates.size >= options.maxStates ||
-                actionsAttempted >= options.maxActions,
-            elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000,
+            limitReached = stopReason != "queue-drained",
+            elapsedMillis = elapsedMillis(startedAt),
             skippedByReason = skippedByReason.toMap(),
+            stopReason = stopReason,
         )
     }
 

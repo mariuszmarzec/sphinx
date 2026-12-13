@@ -74,12 +74,23 @@ object SlackWorkspaceRecorder {
                     maxDepth = 8,
                     maxTargetsPerState = 300,
                     settleMillis = 500.0,
+                    maxRuntimeMillis = 30 * 60 * 1_000L,
+                    progressIntervalMillis = 30 * 1_000L,
                     allowStateChangingActions = isConfiguredTestSpace,
                     // This launcher repeatedly opens a promotional assistant pane over Threads.
                     excludedTargetDataQa = setOf("slackbot-ai-button"),
                     // Close the assistant pane itself; do not select "No thanks", which opens basic Slackbot.
                     dismissDialogAriaLabels = setOf("Slackbot AI"),
                 ),
+                onProgress = { progress ->
+                    val elapsedSeconds = progress.elapsedMillis / 1_000L
+                    val elapsed = "%02d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60)
+                    println(
+                        "Crawl progress [$elapsed]: states=${progress.statesCaptured}, " +
+                            "actions=${progress.actionsAttempted}, skipped=${progress.actionsSkipped}, " +
+                            "failures=${progress.actionFailures}, queued=${progress.queuedViews}",
+                    )
+                },
             )
             println()
             println("Automatic crawl finished.")
@@ -94,7 +105,8 @@ object SlackWorkspaceRecorder {
             }
             println("Interaction failures: " + report.actionFailures)
             println("Queued navigation/overlay paths: " + report.queuedViews)
-            println("Safety/size limit reached: " + report.limitReached)
+            println("Safety/size/runtime limit reached: " + report.limitReached)
+            println("Stop reason: " + report.stopReason)
             println("Elapsed seconds: " + (report.elapsedMillis / 1_000.0))
         }
         println("Recorder closed. Review the local manifest before sanitizing fixtures.")
