@@ -1,60 +1,40 @@
 # Authenticated browser workspace recorder
 
-The browser recorder provides a provider-neutral Playwright lifecycle with a small provider adapter contract. Provider adapters describe safe workspace URLs, expose named capture scenarios, and classify actions as read-only, state-changing, forbidden, or unknown. The generic recorder enforces the declared scenario classification at manual capture start and finish. Unknown actions are never treated as read-only.
+The generic Playwright recorder supports bounded automatic UI exploration through a provider adapter. The Slack adapter uses it as a breadth-first crawler: it discovers visible links, buttons, tabs, menu items, inputs, selectors, upload fields and content-editable areas; clicks or fills them; records distinct rendered states; and replays navigation/menu paths to explore nested UI without manual scenario commands.
 
-The generic recorder does not expose a Playwright `Page`, a click API, a programmatic action callback, or a post-start navigation method. An optional initial workspace URL is validated and opened during `BrowserWorkspaceRecorder.open()`; after startup the API can only capture states and manage the declared manual scenario lifecycle. The visible authenticated browser remains an operator-trust boundary: the recorder cannot technically prevent a human from clicking a mutation control in the provider UI. Follow only the catalogued READ_ONLY instruction for the active scenario; never send/edit/delete messages, add/remove reactions, alter read state, join channels, or invite users. Do not treat the scenario label as proof of the actual human interaction.
+The crawler runs in a dedicated persistent Chromium profile. The operator signs in once if required; the process detects when Slack is authenticated and starts automatically. It does not require READY, scenario start/finish, or manual navigation. The crawler is bounded by state, action, depth and per-view control limits so the run terminates instead of looping forever.
 
-The Slack adapter is the reference implementation. The generic recorder core does not contain Slack routes, selectors, channel IDs, message IDs, or action names.
+The configured test workspace T0CJ373PAR1 enables ordinary state-changing UI interactions. It uses synthetic test values and sends at most two clearly marked test messages per run. It skips sign-out and workspace/account destruction controls. Other workspace IDs use the conservative mode and do not send synthetic messages or run controls classified as state-changing. This crawler is intended for a dedicated test workspace, not a production Slack workspace.
+
+The crawler reads and interacts with the rendered web UI only. It does not use Slack Web API, Events API, Socket Mode, OAuth tokens or bot tokens. The generic recorder core contains no Slack-specific selectors or route rules.
 
 ## Linux and WSL setup
 
-Use a Linux checkout and the repository Gradle wrapper:
+Use a Linux checkout and an installed Gradle CLI. This repository currently has no gradlew wrapper script, so use gradle rather than ./gradlew or ./gradle.
 
-\`\`\`bash
-./gradlew :connectors:slack:installSlackBrowser
-\`\`\`
+~~~bash
+gradle :connectors:slack:installSlackBrowser
 
-The interactive Slack recorder launches a headed Chromium window. Complete Slack sign-in, SSO, or MFA in that browser window; never paste passwords or one-time codes into the terminal. WSL users need a working graphical session (for example, WSLg) for headed Chromium.
-
-The defaults are intentionally outside the checkout:
-
-- Browser profile: \`~/.local/share/sphinx/slack-workspace-recorder-profile\`
-- Raw capture: \`~/.local/share/sphinx/slack-workspace-recorder\`
-
-Override them only with private local paths:
-
-\`\`\`bash
-./gradlew :connectors:slack:captureSlackWorkspace \
+gradle :connectors:slack:crawlSlackWorkspace \
   -PslackRecorderWorkspaceUrl=https://app.slack.com/client/T0CJ373PAR1 \
   -PslackRecorderWorkspaceId=T0CJ373PAR1 \
   -PslackRecorderProfile="$HOME/.local/share/sphinx/slack-workspace-recorder-profile" \
-  -PslackRecorderOutput="$HOME/.local/share/sphinx/slack-workspace-recorder" \
-  -PslackRecorderAuthHosts=accounts.example.com,login.identity.example.com
-\`\`\`
+  -PslackRecorderOutput="$HOME/.local/share/sphinx/slack-workspace-recorder"
+~~~
 
-The profile and output directories must be separate, must not be inside any Git repository, and must not contain one another. The recorder applies owner-only directory permissions where the filesystem supports POSIX permissions.
+The legacy task name captureSlackWorkspace runs the same automatic crawler. The profile and output directories default to ~/.local/share/sphinx/slack-workspace-recorder-profile and ~/.local/share/sphinx/slack-workspace-recorder. Override them only with private local paths.
 
-Redirects to other hosts are blocked before navigation. SSO/authentication hosts are **not** allowed by default. Add only the exact HTTPS host names required by your identity provider using `-PslackRecorderAuthHosts=host1.example.com,host2.example.com`; wildcards are supported only when explicitly supplied. Auth hosts permit login navigation but never count as a workspace page and cannot be captured. Return to the configured Slack workspace before starting any scenario.
+The Chromium window is visible. If the persistent profile is already authenticated, the crawl starts without input. Otherwise, complete Slack sign-in, SSO or MFA in that browser window; the process waits for the authenticated workspace and then starts automatically. Never paste passwords or one-time codes into the terminal. WSL users need a working graphical session (for example, WSLg) for headed Chromium.
 
-## Interactive capture workflow
+Redirects to other hosts are blocked before navigation. SSO/authentication hosts are not allowed by default. Add only exact HTTPS host names required by your identity provider using -PslackRecorderAuthHosts=host1.example.com,host2.example.com. Authentication hosts permit login navigation but never count as a workspace page and cannot be captured.
 
-After the browser displays the configured workspace, type \`READY\` in the terminal. List the reviewed scenario catalogue:
+## Automatic crawl behaviour
 
-\`\`\`text
-scenarios
-scenario report
-\`\`\`
+The crawler starts at the configured workspace root and explores discovered UI states breadth-first. It captures the initial shell, follows internal Slack navigation, opens menus/popovers/dialogs, explores visible menu items, fills search and other text fields with synthetic values, selects available options, toggles controls, and attaches a generated local text fixture to visible file inputs. It records each distinct DOM/screenshot state and an action summary in manifest.json.
 
-For each safe UI state:
+The default crawl budget is 750 distinct states, 8,000 interactions, depth 8, and up to 300 discovered controls per state. These limits prevent infinite loops and unbounded output. The report printed at the end lists states, interactions, skipped controls, failures, queued views and whether a limit was reached.
 
-1. Type \`scenario start <id>\`.
-2. Perform only the read-only UI navigation described by that scenario.
-3. Type \`scenario finish\`.
-4. Use \`scenario report\` to see captured, skipped, interrupted, and not-started scenarios.
-
-Use \`scenario skip <id> <reason>\` to record a state that is unavailable or unsafe. The recorder never sends, edits, deletes, reacts, joins, invites, or changes read state on the operator's behalf. Opening a conversation or thread can itself affect unread state; skip it unless the operator has confirmed that opening it is safe.
-
-The progress file is local to the raw capture directory. It records scenario status and attempt counts, not workspace content.
+For the configured test workspace, ordinary state-changing controls are exercised too. Synthetic composer messages are marked [SPHINX CRAWL ...] and capped at two per run. Sign-out and workspace/account destruction controls are deliberately not clicked because they would terminate the crawl or destroy its target. The crawl is not intended for a production workspace.
 
 ## Raw data handling
 
