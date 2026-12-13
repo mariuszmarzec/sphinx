@@ -1,6 +1,8 @@
 package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.application.ConnectorHealthTracker
+import dev.mariusz.sphinx.application.EmojiReactionProposalService
+import dev.mariusz.sphinx.application.EmojiReactionProposalStore
 import dev.mariusz.sphinx.application.SlackDiagnosticEvent
 import dev.mariusz.sphinx.application.IntakeLogRecord
 import dev.mariusz.sphinx.application.InboxService
@@ -22,6 +24,7 @@ import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
 import dev.mariusz.sphinx.infrastructure.manul.ManulPromptAdapter
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteAutomationGuardrailStore
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteEmojiReactionProposalStore
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
@@ -69,6 +72,7 @@ class SphinxDesktopRuntime private constructor(
     val healthTracker: ConnectorHealthTracker,
     val mcpHost: LocalMcpHost?,
     val manualSendConfirmationService: ManualSendConfirmationService?,
+    val emojiReactionProposalService: EmojiReactionProposalService?,
     val sendMessagesSupported: Boolean,
     val startupMessage: String?,
     private val automationOrchestrator: AutomationOrchestrator?,
@@ -174,6 +178,7 @@ class SphinxDesktopRuntime private constructor(
             var initializedAutomationOrchestrator: AutomationOrchestrator? = null
             var slackConnectorReference: AtomicReference<SlackMessagingConnector?>? = null
             var manualSendServiceReference: AtomicReference<ManualSendConfirmationService?>? = null
+            var emojiReactionProposalServiceReference: AtomicReference<EmojiReactionProposalService?>? = null
             val crashHandler = CoroutineExceptionHandler { _, error ->
                 DesktopCrashDiagnostics.recordBackgroundFailure("COROUTINE", "UNHANDLED_CHILD_FAILURE", error)
             }
@@ -226,6 +231,7 @@ class SphinxDesktopRuntime private constructor(
                     healthTracker = healthTracker,
                     mcpHost = null,
                     manualSendConfirmationService = null,
+                    emojiReactionProposalService = null,
                     sendMessagesSupported = false,
                     startupMessage = "Slack watcher is not configured. Create $configFile using config/sphinx.example.json; no Slack session is started.",
                     automationOrchestrator = null,
@@ -238,11 +244,14 @@ class SphinxDesktopRuntime private constructor(
                 val root = Json.parseToJsonElement(configFile.toFile().readText()).jsonObject
                 val slackConnectorRef = AtomicReference<SlackMessagingConnector?>(null)
                 val manualSendServiceRef = AtomicReference<ManualSendConfirmationService?>(null)
+                val emojiReactionProposalServiceRef = AtomicReference<EmojiReactionProposalService?>(null)
                 slackConnectorReference = slackConnectorRef
                 manualSendServiceReference = manualSendServiceRef
+                emojiReactionProposalServiceReference = emojiReactionProposalServiceRef
                 val slackMcpProvider = SlackMcpProviderModule(
                     connectorProvider = { slackConnectorRef.get() },
                     manualSendConfirmationServiceProvider = { manualSendServiceRef.get() },
+                    emojiReactionProposalServiceProvider = { emojiReactionProposalServiceRef.get() },
                 )
                 mcpHost = try {
                     createMcpHost(root, listOf(slackMcpProvider), mcpTokenProvider)
@@ -358,6 +367,17 @@ class SphinxDesktopRuntime private constructor(
                     diagnostics = diagnostics,
                 )
                 initializationHook?.invoke(source, automationOrchestrator, scope)
+                val emojiReactionProposalStore = SqliteEmojiReactionProposalStore(appDirectory.resolve("emoji_reactions.db"))
+                val emojiReactionProposalService = EmojiReactionProposalService(
+                    store = emojiReactionProposalStore,
+                    policy = outboundPolicy,
+                    auditRecorder = outboundAuditStore,
+                    denialNotifier = outboundAuditStore,
+                    connector = slackConnector,
+                    clock = Clock.systemUTC(),
+                )
+                emojiReactionProposalServiceRef.set(emojiReactionProposalService)
+
                 SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
@@ -368,6 +388,7 @@ class SphinxDesktopRuntime private constructor(
                     healthTracker = healthTracker,
                     mcpHost = mcpHost,
                     manualSendConfirmationService = manualSendConfirmationService,
+                    emojiReactionProposalService = emojiReactionProposalService,
                     sendMessagesSupported = slackConnector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES),
                     startupMessage = buildString {
                         append("Slack Playwright watcher configured.")
@@ -398,6 +419,7 @@ class SphinxDesktopRuntime private constructor(
                 }
                 cleanupInitializationResource { manualSendServiceReference?.set(null) }
                 cleanupInitializationResource { slackConnectorReference?.set(null) }
+                cleanupInitializationResource { emojiReactionProposalServiceReference?.set(null) }
                 cleanupInitializationResource { initializedSlackSource?.close() }
                 cleanupInitializationResource { initializedAutomationOrchestrator?.shutdown() }
                 cleanupInitializationResource { scope.cancel() }
@@ -413,6 +435,7 @@ class SphinxDesktopRuntime private constructor(
                     healthTracker = healthTracker,
                     mcpHost = mcpHost,
                     manualSendConfirmationService = null,
+                    emojiReactionProposalService = null,
                     sendMessagesSupported = false,
                     startupMessage = buildString {
                         append("Slack watcher configuration failed: ${error.message ?: error::class.simpleName}. No Slack session was started.")

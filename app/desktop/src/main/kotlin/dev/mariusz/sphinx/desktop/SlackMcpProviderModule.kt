@@ -2,6 +2,8 @@ package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
+import dev.mariusz.sphinx.application.EmojiReactionProposalService
+import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
 import dev.mariusz.sphinx.application.ManualSendConfirmationService
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.ConnectorError
@@ -48,6 +50,7 @@ import java.time.Instant
 class SlackMcpProviderModule(
     private val connectorProvider: () -> SlackMessagingConnector?,
     private val manualSendConfirmationServiceProvider: () -> ManualSendConfirmationService? = { null },
+    private val emojiReactionProposalServiceProvider: () -> EmojiReactionProposalService? = { null },
 ) : McpProviderModule {
     override val providerId: String = "slack"
 
@@ -138,14 +141,16 @@ class SlackMcpProviderModule(
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(connector, request) }
 
-        if (connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
-            server.addTool(
-                name = MODIFY_EMOJI_REACTION_TOOL,
-                title = "Add or remove the operator's emoji reaction on a Slack message",
-                description = "Add or remove the operator's exact emoji reaction on the exact message that is currently open and visible in the dedicated Slack UI session. The conversation must be positively READ; the message identity (conversation scope + message ID + visibility) is confirmed before any click. If the requested post-state already holds, the call is an idempotent no-op and no provider-side click happens. When the target, state or post-click outcome cannot be confirmed, the operation fails closed without a second attempt. The tool is registered only when the complete evidence-backed reaction selectors and read-state gate are configured.",
-                inputSchema = modifyEmojiReactionSchema(),
-                toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
-            ) { request -> callModifyEmojiReaction(connector, request) }
+        emojiReactionProposalServiceProvider()?.let { service ->
+            if (connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
+                server.addTool(
+                    name = MODIFY_EMOJI_REACTION_TOOL,
+                    title = "Prepare an emoji reaction modification for operator review",
+                    description = "Prepare an emoji reaction to be confirmed via the desktop panel. This is a prepare-only operation; the reaction is never sent, scheduled or confirmed by MCP. Destination resolution refreshes Slack through the browser and may navigate between conversations, which can affect read state; the same explicit READ-state and leave-unseen preference gate applies. Use REQUEST_ID_CONFLICT to detect duplicate submissions with different content. The desktop operator UI will confirm or cancel the proposal. The tool is registered only when the complete evidence-backed reaction selectors and read-state gate are configured.",
+                    inputSchema = modifyEmojiReactionSchema(),
+                    toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
+                ) { request -> callPrepareEmojiReactionProposal(connector, service, request) }
+            }
         }
     }
 
@@ -537,8 +542,9 @@ class SlackMcpProviderModule(
         }
     }
 
-    private suspend fun callModifyEmojiReaction(
+    private suspend fun callPrepareEmojiReactionProposal(
         connector: SlackMessagingConnector,
+        service: EmojiReactionProposalService,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -574,19 +580,43 @@ class SlackMcpProviderModule(
             requestId = requestId,
         )
 
-        return when (val result = connector.modifyReaction(command)) {
-            is ConnectorResult.Success -> success(
+        val canonicalDestination = "slack://${connector.workspaceReference.id.value}/${kind.name}/$conversationId"
+
+        val proposal = try {
+            service.prepare(command)
+        } catch (e: IllegalStateException) {
+            // IllegalStateException: REQUEST_ID_CONFLICT (payload mismatch)
+            return toolError("REQUEST_ID_CONFLICT")
+        }
+
+        return when (proposal.status) {
+            EmojiReactionProposalStatus.PENDING_REVIEW -> success(
                 buildJsonObject {
-                    put("requestId", command.requestId)
-                    put("action", result.value.action.name)
-                    put("emoji", result.value.emoji)
-                    put("changed", result.value.changed)
-                    put("postActionState", result.value.postActionState)
-                    put("conversationId", result.value.message.conversation.id.value)
-                    put("messageId", result.value.message.id.value)
+                    put("status", "PENDING_REVIEW")
+                    put("requestId", proposal.requestId)
+                    put("canonicalDestination", canonicalDestination)
+                    put("emoji", emoji)
+                    put("action", action.name)
+                    put("preparedAt", proposal.preparedAt.toString())
+                    put("expiresAt", proposal.expiresAt.toString())
                 },
             )
-            is ConnectorResult.Failure -> connectorError(result.error)
+            EmojiReactionProposalStatus.DENIED -> connectorError(
+                ConnectorError.OutboundDenied(
+                    canonicalAddress = canonicalDestination,
+                    reason = proposal.denialReason ?: "OUTBOUND_DENIED",
+                    policyVersion = 0,
+                ),
+            )
+            else -> success(
+                buildJsonObject {
+                    put("status", proposal.status.name)
+                    put("requestId", proposal.requestId)
+                    put("emoji", emoji)
+                    put("action", action.name)
+                    put("canonicalDestination", canonicalDestination)
+                },
+            )
         }
     }
 
@@ -936,11 +966,11 @@ class SlackMcpProviderModule(
             openWorldHint = true,
         )
 
-        // A reaction operation makes at most one exact provider-side click on the
-        // already-open message and never navigates or opens a conversation.
+        // A reaction operation creates a prepare-only proposal; the actual click occurs
+        // only after desktop Confirm, making this an outbound mutation.
         val MODIFY_REACTION_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = false,
-            destructiveHint = false,
+            destructiveHint = true,
             idempotentHint = true,
             openWorldHint = true,
         )
