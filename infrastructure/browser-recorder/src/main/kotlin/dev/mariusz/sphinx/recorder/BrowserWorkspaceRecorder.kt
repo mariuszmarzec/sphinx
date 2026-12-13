@@ -111,8 +111,10 @@ data class WorkspaceRecorderAction(
  * workspace integrations. It records only explicitly requested states/actions;
  * provider-specific traversal and selectors belong in adapter modules.
  *
- * This class does not submit forms or perform workspace mutations on its own.
- * Callers must expose only reviewed, read-only capture actions.
+ * This class exposes only validated navigation, state capture and a declared
+ * manual-scenario lifecycle. It intentionally does not expose Playwright's Page
+ * or an arbitrary action callback. The visible browser remains an operator-trust
+ * boundary; adapters classify the declared scenario but cannot verify human clicks.
  */
 class BrowserWorkspaceRecorder private constructor(
     private val playwright: Playwright,
@@ -196,7 +198,13 @@ class BrowserWorkspaceRecorder private constructor(
                         .setHeadless(config.headless)
                         .setViewportSize(config.viewportWidth, config.viewportHeight)
                         .setAcceptDownloads(false)
-                        .setArgs(listOf("--no-first-run", "--disable-session-crashed-bubble")),
+                        .setArgs(
+                            listOf(
+                                "--no-first-run",
+                                "--disable-session-crashed-bubble",
+                                "--disable-session-restore",
+                            ),
+                        ),
                 )
                 WorkspaceNavigationGuard(resolvedConfig.urlPolicy).install(context)
                 val page = context.pages().firstOrNull() ?: context.newPage()
@@ -275,11 +283,6 @@ class BrowserWorkspaceRecorder private constructor(
         return captured
     }
 
-    /**
-     * Records a reviewed interaction with before/after state evidence.
-     * The action itself is supplied by a provider adapter; this generic core
-     * intentionally has no built-in click, submit, reaction or messaging action.
-     */
     /**
      * Starts a manually performed action only after the provider adapter marks it
      * READ_ONLY and confirms the current page belongs to its configured workspace.
