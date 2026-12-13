@@ -68,6 +68,8 @@ Do not commit or share:
 
 The recorder's network event manifest stores only allowlisted origins plus bounded method/resource-type/status metadata. Paths, queries, headers, and request/response bodies are not emitted. The trace archive is separate raw diagnostic data and is not covered by this manifest guarantee.
 
+Before the first workspace navigation, a BrowserContext route guard intercepts document/frame navigation requests and aborts destinations outside the configured workspace host/path or explicitly configured authentication hosts. Authentication hosts default to an empty set and must be supplied explicitly. Authenticated pages are never captured while outside the configured workspace.
+
 ## Sanitizing a capture
 
 Create a sanitized fixture bundle into a new directory outside the raw input directory:
@@ -84,7 +86,9 @@ The sanitized HTML is intended for selector and interaction testing, not as a vi
 
 ## Redirect and navigation boundary
 
-A configured workspace URL is HTTPS-only and constrained by both an allowed host set and path-segment boundary. Encoded path traversal, credentials, non-standard ports, backslashes, and unrelated hosts are rejected. The generic recorder validates the current page again before capture, so a redirect that leaves the configured workspace boundary cannot be captured. Authentication flows may temporarily navigate elsewhere; return to the configured workspace before recording a scenario.
+A configured workspace URL is HTTPS-only and constrained by both an allowed host set and path-segment boundary. Encoded and double-encoded path traversal, credentials, non-standard ports, backslashes, and unrelated hosts are rejected. The BrowserContext navigation route guard is installed before use and aborts disallowed top-level/frame navigation requests, including redirect targets, before they are followed. Redirects to SSO/identity hosts are blocked unless those exact hosts are explicitly added with `slackRecorderAuthHosts`; auth hosts are never accepted as capture destinations. Return to the configured workspace before recording a scenario.
+
+This guard is a navigation boundary, not a complete outbound-network firewall: non-navigation page subresources are not blocked by this route. The trace archive and raw DOM remain sensitive.
 
 ## Verification
 
@@ -96,4 +100,4 @@ Run the focused checks from the repository root:
 ./gradlew :connectors:slack:build
 \`\`\`
 
-GitHub Actions may be disabled when the repository has exhausted its hosted minutes. In that case, record local Gradle output and exact test counts; do not describe the branch as CI-green.
+GitHub Actions are disabled in this repository because hosted minutes were exhausted. Record local Gradle output and exact test counts; do not describe the branch as CI-green.
