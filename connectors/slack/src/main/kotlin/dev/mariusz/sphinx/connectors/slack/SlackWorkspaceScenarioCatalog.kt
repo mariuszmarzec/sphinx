@@ -29,7 +29,12 @@ object SlackWorkspaceScenarioCatalog {
         Scenario("emoji-picker-search", "emoji", "Search for a common emoji; do not select it."),
         Scenario("custom-emoji", "emoji", "Capture the custom emoji tab/list if available."),
         Scenario("reaction-picker", "reactions", "Open the reaction picker from a message; do not add a reaction."),
-        Scenario("thread-panel", "threads", "Open a thread only if opening it cannot alter unread state."),
+        Scenario(
+            "thread-panel",
+            "threads",
+            "Open a thread only if opening it cannot alter unread state.",
+            risk = Risk.MAY_CHANGE_READ_STATE,
+        ),
         Scenario("thread-reply-composer", "threads", "Capture the empty thread reply composer; do not submit."),
         Scenario("global-threads", "threads", "Open the global Threads view and capture its list."),
         Scenario("user-profile-popover", "profiles", "Open a user profile popover from a visible avatar."),
