@@ -96,9 +96,7 @@ class BrowserWorkspaceRecorder private constructor(
     private val states = CopyOnWriteArrayList<CapturedWorkspaceState>()
     private val actions = CopyOnWriteArrayList<WorkspaceRecorderAction>()
     private val diagnostics = CopyOnWriteArrayList<String>()
-    private val networkEvents = CopyOnWriteArrayList<NetworkEvent>()
-    @Volatile
-    private var networkEventsTruncated = false
+    private val networkEvents = BoundedRecorderEventBuffer<NetworkEvent>(MAX_NETWORK_EVENTS)
     private var pendingManualAction: Pair<String, CapturedWorkspaceState>? = null
     private var closed = false
 
@@ -330,13 +328,7 @@ class BrowserWorkspaceRecorder private constructor(
     }
 
     private fun recordNetworkEvent(event: NetworkEvent) {
-        synchronized(networkEvents) {
-            if (networkEvents.size >= MAX_NETWORK_EVENTS) {
-                networkEventsTruncated = true
-                return
-            }
-            networkEvents += event
-        }
+        networkEvents.add(event)
     }
 
     private fun safeMethod(value: String): String =
@@ -346,6 +338,7 @@ class BrowserWorkspaceRecorder private constructor(
         value.lowercase().takeIf { it in SAFE_RESOURCE_TYPES } ?: "other"
 
     private fun writeManifest() {
+        val networkSnapshot = networkEvents.snapshot()
         val manifest = buildJsonObject {
             put("schemaVersion", 1)
             put("recorder", "sphinx-browser-workspace-recorder")
@@ -361,7 +354,7 @@ class BrowserWorkspaceRecorder private constructor(
             put("manifestNetworkEventsIncludeHeaders", false)
             put("manifestNetworkEventsIncludeBodies", false)
             put("networkEventLimit", MAX_NETWORK_EVENTS)
-            put("networkEventsTruncated", networkEventsTruncated)
+            put("networkEventsTruncated", networkSnapshot.truncated)
             put("networkEventUrlsContainPathsOrQueries", false)
             put("traceMayContainSensitiveNetworkMetadata", true)
             put("rawDomContainsPotentiallySensitiveContent", true)
@@ -388,7 +381,7 @@ class BrowserWorkspaceRecorder private constructor(
                 }
             })
             put("networkEvents", buildJsonArray {
-                networkEvents.forEach { event ->
+                networkSnapshot.events.forEach { event ->
                     add(buildJsonObject {
                         put("kind", event.kind)
                         put("method", event.method)
