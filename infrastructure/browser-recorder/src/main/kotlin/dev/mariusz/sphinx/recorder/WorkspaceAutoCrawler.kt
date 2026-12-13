@@ -66,8 +66,14 @@ internal class WorkspaceAutoCrawler(
         val startedAt = System.nanoTime()
         captureUniqueState("workspace-root")
         val rootFingerprint = stateFingerprint()
-        queue += Visit(emptyList(), 0, rootFingerprint, scrollBottom = false)
-        queuedPaths += visitKey(emptyList(), rootFingerprint, scrollBottom = false)
+        queue += Visit(
+            path = emptyList(),
+            depth = 0,
+            expectedFingerprint = rootFingerprint,
+            scrollFraction = 0.0,
+            sweepScrollPositions = true,
+        )
+        queuedPaths += visitKey(emptyList(), rootFingerprint, scrollFraction = 0.0)
 
         while (queue.isNotEmpty() &&
             visitedStates.size < options.maxStates &&
@@ -82,19 +88,27 @@ internal class WorkspaceAutoCrawler(
             val parentFingerprint = stateFingerprint()
             val parentState = visitedStates[parentFingerprint] ?: captureUniqueState("crawl-state")
 
-            // Slack virtualizes long lists. Visit the lower end of each scrollable
-            // region too, so lazily rendered channels/messages enter the crawl.
-            if (!visit.scrollBottom) {
-                scrollAllToBottom()
-                val bottomFingerprint = stateFingerprint()
-                if (bottomFingerprint != parentFingerprint) {
-                    captureUniqueState("crawl-scroll-bottom")
-                    val bottomKey = visitKey(visit.path, bottomFingerprint, scrollBottom = true)
-                    if (queuedPaths.add(bottomKey)) {
-                        queue += Visit(visit.path, visit.depth, bottomFingerprint, scrollBottom = true)
+            // Slack virtualizes long lists. Sample several positions in every
+            // scrollable panel so older/newer messages and off-screen channels appear.
+            if (visit.sweepScrollPositions) {
+                SCROLL_FRACTIONS.filter { it > visit.scrollFraction }.forEach { fraction ->
+                    scrollToFraction(fraction)
+                    val scrolledFingerprint = stateFingerprint()
+                    if (scrolledFingerprint != parentFingerprint) {
+                        captureUniqueState("crawl-scroll")
+                        val scrollKey = visitKey(visit.path, scrolledFingerprint, fraction)
+                        if (queuedPaths.add(scrollKey)) {
+                            queue += Visit(
+                                path = visit.path,
+                                depth = visit.depth,
+                                expectedFingerprint = scrolledFingerprint,
+                                scrollFraction = fraction,
+                                sweepScrollPositions = false,
+                            )
+                        }
                     }
                 }
-                scrollAllToTop()
+                scrollToFraction(visit.scrollFraction)
                 settle()
             }
 
@@ -144,16 +158,28 @@ internal class WorkspaceAutoCrawler(
                             afterState != null
                         ) {
                             val nextPath = visit.path + replayStep(currentTarget)
-                            val nextKey = visitKey(nextPath, afterFingerprint, scrollBottom = visit.scrollBottom)
+                            val nextKey = visitKey(nextPath, afterFingerprint, scrollFraction = visit.scrollFraction)
                             if (queuedPaths.add(nextKey)) {
-                                queue += Visit(nextPath, visit.depth + 1, afterFingerprint, visit.scrollBottom)
+                                queue += Visit(
+                                    path = nextPath,
+                                    depth = visit.depth + 1,
+                                    expectedFingerprint = afterFingerprint,
+                                    scrollFraction = visit.scrollFraction,
+                                    sweepScrollPositions = true,
+                                )
                             }
                         } else if (afterFingerprint != parentFingerprint) {
                             // Persisted mutations (for example a synthetic message or reaction)
                             // create a fresh crawl node without replaying the mutation itself.
-                            val nextKey = visitKey(visit.path, afterFingerprint, scrollBottom = visit.scrollBottom)
+                            val nextKey = visitKey(visit.path, afterFingerprint, scrollFraction = visit.scrollFraction)
                             if (queuedPaths.add(nextKey)) {
-                                queue += Visit(visit.path, visit.depth, afterFingerprint, visit.scrollBottom)
+                                queue += Visit(
+                                    path = visit.path,
+                                    depth = visit.depth,
+                                    expectedFingerprint = afterFingerprint,
+                                    scrollFraction = visit.scrollFraction,
+                                    sweepScrollPositions = true,
+                                )
                             }
                         }
                     } else {
@@ -213,9 +239,8 @@ internal class WorkspaceAutoCrawler(
             settle()
             if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
         }
-        if (visit.scrollBottom) {
-            scrollAllToBottom()
-        }
+        scrollToFraction(visit.scrollFraction)
+        settle()
         !verifyFingerprint || visit.expectedFingerprint == null ||
             stateFingerprint() == visit.expectedFingerprint
     }.getOrDefault(false)
@@ -391,43 +416,26 @@ internal class WorkspaceAutoCrawler(
         }
     }
 
-    private fun scrollAllToBottom() {
+    private fun scrollToFraction(fraction: Double) {
         runCatching {
             page.evaluate(
                 """
-                () => {
+                (fraction) => {
                   const nodes = [document.scrollingElement, ...document.querySelectorAll('*')].filter(Boolean);
                   for (const el of nodes) {
                     if (el.scrollHeight > el.clientHeight + 120) {
-                      el.scrollTop = el.scrollHeight;
+                      el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * fraction);
                       el.dispatchEvent(new Event('scroll', { bubbles: true }));
                     }
                   }
-                  window.scrollTo(0, document.body.scrollHeight);
+                  const root = document.scrollingElement;
+                  if (root) window.scrollTo(0, Math.round((root.scrollHeight - window.innerHeight) * fraction));
                 }
                 """.trimIndent(),
+                fraction,
             )
         }
         settle()
-    }
-
-    private fun scrollAllToTop() {
-        runCatching {
-            page.evaluate(
-                """
-                () => {
-                  const nodes = [document.scrollingElement, ...document.querySelectorAll('*')].filter(Boolean);
-                  for (const el of nodes) {
-                    if (el.scrollHeight > el.clientHeight + 120) {
-                      el.scrollTop = 0;
-                      el.dispatchEvent(new Event('scroll', { bubbles: true }));
-                    }
-                  }
-                  window.scrollTo(0, 0);
-                }
-                """.trimIndent(),
-            )
-        }
     }
 
     private fun settle() {
@@ -440,14 +448,15 @@ internal class WorkspaceAutoCrawler(
     private fun visitKey(
         path: List<ReplayStep>,
         fingerprint: String,
-        scrollBottom: Boolean,
-    ): String = pathKey(path) + "@" + fingerprint + if (scrollBottom) "|bottom" else "|top"
+        scrollFraction: Double,
+    ): String = pathKey(path) + "@" + fingerprint + "|scroll=" + "%.2f".format(scrollFraction)
 
     private data class Visit(
         val path: List<ReplayStep>,
         val depth: Int,
         val expectedFingerprint: String?,
-        val scrollBottom: Boolean,
+        val scrollFraction: Double,
+        val sweepScrollPositions: Boolean,
     )
     private data class ReplayStep(val key: String, val occurrence: Int, val value: String?)
     private data class Target(
@@ -477,6 +486,8 @@ internal class WorkspaceAutoCrawler(
             "invite people", "invite members", "upload file", "delete message", "delete file",
             "remove member",
         )
+        val SCROLL_FRACTIONS = listOf(0.25, 0.5, 0.75, 1.0)
+
         val REPLAYABLE_LABELS = listOf(
             "open", "show", "view", "more", "menu", "thread", "reply", "profile",
             "search", "emoji", "reaction", "attach", "format", "details", "tabs", "channel",
