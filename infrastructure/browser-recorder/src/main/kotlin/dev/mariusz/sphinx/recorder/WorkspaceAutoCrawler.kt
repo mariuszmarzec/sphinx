@@ -702,6 +702,10 @@ internal class WorkspaceAutoCrawler(
         if (navigatedBack) {
             runCatching { page.goBack() }
             settle()
+            // Full-page history navigation can recreate configured provider dialogs.
+            // Dismiss only explicitly configured benign overlays before verifying
+            // that the original parent view has been restored.
+            dismissConfiguredOverlays()
         }
         if (adapter.isWorkspaceUrlAllowed(page.url()) &&
             currentViewNodeIdentity().id == parentViewNodeId
