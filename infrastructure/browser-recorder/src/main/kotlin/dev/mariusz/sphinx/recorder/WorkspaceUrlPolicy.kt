@@ -39,6 +39,16 @@ data class WorkspaceUrlPolicy(
         return pathMatches(uri.path.orEmpty())
     }
 
+    /** Only an explicitly configured path-prefix root can be used as initial browser page. */
+    fun isAllowedWorkspaceEntryUrl(rawUrl: String): Boolean {
+        val uri = parseHttpsUrl(rawUrl) ?: return false
+        if (!isAllowedHost(uri.host.orEmpty())) return false
+        val path = uri.path.orEmpty().trimEnd('/').ifEmpty { "/" }
+        return allowedPathPrefixes.any { prefix ->
+            path == prefix.trimEnd('/').ifEmpty { "/" }
+        }
+    }
+
     /**
      * Navigation destinations are restricted to the configured workspace routes
      * plus authentication hosts explicitly opted into by the operator. Auth hosts

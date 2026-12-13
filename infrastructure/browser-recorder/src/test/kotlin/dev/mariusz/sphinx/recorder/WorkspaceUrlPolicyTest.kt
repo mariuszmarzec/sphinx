@@ -48,6 +48,18 @@ class WorkspaceUrlPolicyTest {
     }
 
     @Test
+    fun `initial entry must be an exact configured workspace path prefix root`() {
+        val policy = WorkspaceUrlPolicy(
+            allowedHosts = setOf("app.slack.com"),
+            allowedPathPrefixes = setOf("/client/T1234567"),
+        )
+        assertTrue(policy.isAllowedWorkspaceEntryUrl("https://app.slack.com/client/T1234567"))
+        assertTrue(policy.isAllowedWorkspaceEntryUrl("https://app.slack.com/client/T1234567/"))
+        assertFalse(policy.isAllowedWorkspaceEntryUrl("https://app.slack.com/client/T1234567/C12345678"))
+        assertFalse(policy.isAllowedWorkspaceEntryUrl("https://app.slack.com/client/T12345678"))
+    }
+
+    @Test
     fun `authentication redirect hosts must be explicitly configured`() {
         val defaultPolicy = WorkspaceUrlPolicy(
             allowedHosts = setOf("app.slack.com"),

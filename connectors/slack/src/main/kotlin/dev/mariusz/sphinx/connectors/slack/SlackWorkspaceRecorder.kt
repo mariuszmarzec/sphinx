@@ -223,7 +223,7 @@ object SlackWorkspaceRecorder {
                 uri.host?.lowercase()?.endsWith(".slack.com") == true &&
                 uri.userInfo == null &&
                 (uri.port == -1 || uri.port == 443) &&
-                (uri.path == expectedPath || uri.path.orEmpty().startsWith(expectedPath + "/")) &&
+                uri.path == expectedPath &&
                 uri.rawQuery == null &&
                 uri.rawFragment == null,
         ) {

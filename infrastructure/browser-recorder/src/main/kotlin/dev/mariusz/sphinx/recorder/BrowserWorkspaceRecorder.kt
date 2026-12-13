@@ -82,8 +82,8 @@ data class BrowserWorkspaceRecorderConfig(
         require(navigationTimeoutMillis in 1_000.0..300_000.0) {
             "navigationTimeoutMillis must be between 1000 and 300000."
         }
-        require(initialUrl == null || urlPolicy.isAllowedWorkspaceUrl(initialUrl)) {
-            "Initial recorder URL must be inside the configured HTTPS workspace boundary."
+        require(initialUrl == null || urlPolicy.isAllowedWorkspaceEntryUrl(initialUrl)) {
+            "Initial recorder URL must exactly match a configured workspace entry path."
         }
         val profile = resolveRecorderDirectory(profileDirectory)
         val output = resolveRecorderDirectory(outputDirectory)
