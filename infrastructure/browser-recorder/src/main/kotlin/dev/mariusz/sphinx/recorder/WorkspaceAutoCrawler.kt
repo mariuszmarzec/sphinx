@@ -592,8 +592,11 @@ internal class WorkspaceAutoCrawler(
             if (tag == "a" && (safeHref == null || !adapter.isWorkspaceUrlAllowed(safeHref))) {
                 return@mapNotNull null
             }
+            // Do not include rendered text in element identity. Slack changes
+            // message previews, unread labels and dynamic counters while the same
+            // control remains present; identity is structural and occurrence-based.
             val key = listOf(
-                tag, role, dataQa, dataItemKey, title, type, placeholder, label.trim(),
+                tag, role, dataQa, dataItemKey, title, type, placeholder,
                 safeHref.orEmpty(), hasPopup.toString(),
             ).joinToString("|")
             val occurrence = occurrences.getOrDefault(key, 0)
