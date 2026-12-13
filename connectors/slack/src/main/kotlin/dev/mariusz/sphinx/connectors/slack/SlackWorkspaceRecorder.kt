@@ -205,7 +205,7 @@ object SlackWorkspaceRecorder {
                 "--auth-hosts" -> {
                     val rawHosts = args.getOrNull(++index) ?: error("Missing value for --auth-hosts")
                     allowedAuthenticationHosts = rawHosts.split(',')
-                        .map(String::trim)
+                        .map { it.trim() }
                         .filter(String::isNotBlank)
                         .toSet()
                 }
