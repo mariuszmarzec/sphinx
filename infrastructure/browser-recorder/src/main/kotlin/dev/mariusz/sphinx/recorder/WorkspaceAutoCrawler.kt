@@ -16,15 +16,15 @@ data class WorkspaceAutoCrawlerOptions(
     val maxDepth: Int = 7,
     val maxTargetsPerState: Int = 250,
     val settleMillis: Double = 450.0,
-    /** Maximum wall-clock time for one crawl. The crawler stops at a safe checkpoint. */
-    val maxRuntimeMillis: Long = 30 * 60 * 1_000L,
-    /** How often progress is reported to the caller. */
-    val progressIntervalMillis: Long = 30 * 1_000L,
     val allowStateChangingActions: Boolean = false,
     /** Stable provider control IDs to ignore, such as a persistent assistant launcher. */
     val excludedTargetDataQa: Set<String> = emptySet(),
     /** Exact accessible names of benign assistant dialogs whose own Close button should be used. */
     val dismissDialogAriaLabels: Set<String> = emptySet(),
+    /** Maximum wall-clock time for one crawl. The crawler stops at a safe checkpoint. */
+    val maxRuntimeMillis: Long = 30 * 60 * 1_000L,
+    /** How often progress is reported to the caller. */
+    val progressIntervalMillis: Long = 30 * 1_000L,
 ) {
     init {
         require(maxStates in 1..5_000)
