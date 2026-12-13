@@ -678,16 +678,17 @@ internal class WorkspaceAutoCrawler(
             () => {
               const controls = Array.from(document.querySelectorAll(
                 'a[href],button,input:not([type="hidden"]),textarea,select,[role="button"],' +
-                '[role="tab"],[role="menuitem"],[role="option"],[contenteditable="true"],' +
+                '[role="tab"],[role="menuitem"],[role="option"],[role="treeitem"],[contenteditable="true"],' +
                 '[aria-haspopup],[aria-expanded],[data-qa],[data-testid],[onclick]'
               )).filter(el => {
                 const r = el.getBoundingClientRect();
                 return r.width > 0 && r.height > 0;
               }).slice(0, 180).map(el => [
                 el.tagName, el.getAttribute('role') || '', el.getAttribute('aria-label') || '',
-                el.getAttribute('data-qa') || '', el.getAttribute('href') || '',
-                el.getAttribute('placeholder') || '', el.getAttribute('aria-expanded') || '',
-                el.getAttribute('aria-selected') || '', el.value || '', el.innerText || ''
+                el.getAttribute('data-qa') || '', el.getAttribute('data-item-key') || '',
+                el.getAttribute('href') || '', el.getAttribute('placeholder') || '',
+                el.getAttribute('aria-expanded') || '', el.getAttribute('aria-selected') || '',
+                el.getAttribute('aria-current') || '', el.value || '', el.innerText || ''
               ].join(':'));
               return location.pathname + '|' + document.title + '|' +
                 (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 9000) +
