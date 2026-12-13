@@ -714,6 +714,12 @@ internal class WorkspaceAutoCrawler(
     }
 
     private fun skipReason(target: Target): String? {
+        // Slack section headings are toggles, not navigation destinations.
+        // Clicking an already-expanded heading collapses the entire channel/DM list.
+        if (target.role == "treeitem" &&
+            target.dataItemKey.startsWith("sectionHeading-") &&
+            target.expanded
+        ) return "sidebar-section-already-expanded"
         if (target.disabled) return "disabled"
         if (target.type == "password") return "password-field"
         if (target.kind == "file" && !options.allowStateChangingActions) return "file-upload-disabled"
