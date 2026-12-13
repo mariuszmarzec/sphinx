@@ -731,7 +731,7 @@ internal class WorkspaceAutoCrawler(
         repeat(3) {
             clearMarkers()
             val collapsed = discoverTargets().filter {
-                isSidebarSectionHeading(it) && !it.expanded
+                isChannelOrDmSectionHeading(it) && !it.expanded
             }
             if (collapsed.isEmpty()) {
                 clearMarkers()
@@ -751,7 +751,7 @@ internal class WorkspaceAutoCrawler(
         }
 
         clearMarkers()
-        discoverTargets().none { isSidebarSectionHeading(it) && !it.expanded }
+        discoverTargets().none { isChannelOrDmSectionHeading(it) && !it.expanded }
             .also { clearMarkers() }
     }.getOrDefault(false)
 
@@ -790,6 +790,11 @@ internal class WorkspaceAutoCrawler(
 
     private fun isSidebarSectionHeading(target: Target): Boolean =
         target.dataItemKey.startsWith("sectionHeading-", ignoreCase = true)
+
+    private fun isChannelOrDmSectionHeading(target: Target): Boolean =
+        isSidebarSectionHeading(target) &&
+            (target.dataItemKey.contains("CHANNEL", ignoreCase = true) ||
+                target.dataItemKey.contains("DM", ignoreCase = true))
 
     private fun isReplayable(target: Target): Boolean {
         val label = target.label.lowercase()
