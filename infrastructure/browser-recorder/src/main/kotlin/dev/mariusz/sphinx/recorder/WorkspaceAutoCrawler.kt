@@ -47,6 +47,33 @@ data class WorkspaceAutoCrawlerProgress(
     val actionFailures: Int,
     val queuedViews: Int,
     val elapsedMillis: Long,
+    val visitedViewNodes: Int = 0,
+    val viewEdges: Int = 0,
+    val duplicateViewVisitsSkipped: Int = 0,
+)
+
+data class WorkspaceAutoCrawlerViewNode(
+    val id: String,
+    val route: String,
+    val overlayKey: String,
+    val firstStateLabel: String?,
+)
+
+data class WorkspaceAutoCrawlerViewEdge(
+    val sourceNodeId: String,
+    val targetNodeId: String,
+    val targetKind: String,
+    val targetTag: String,
+    val targetRole: String?,
+    val targetDataQa: String?,
+    val targetItemKey: String?,
+    val targetHrefPath: String?,
+)
+
+data class WorkspaceAutoCrawlerGraph(
+    val nodes: List<WorkspaceAutoCrawlerViewNode> = emptyList(),
+    val edges: List<WorkspaceAutoCrawlerViewEdge> = emptyList(),
+    val duplicateViewVisitsSkipped: Int = 0,
 )
 
 data class WorkspaceAutoCrawlerReport(
@@ -59,6 +86,9 @@ data class WorkspaceAutoCrawlerReport(
     val elapsedMillis: Long,
     val skippedByReason: Map<String, Int> = emptyMap(),
     val stopReason: String? = null,
+    val visitedViewNodes: Int = 0,
+    val viewEdges: Int = 0,
+    val duplicateViewVisitsSkipped: Int = 0,
 )
 
 /** Breadth-first Playwright crawler for rendered controls in an authenticated workspace. */
@@ -69,12 +99,17 @@ internal class WorkspaceAutoCrawler(
     private val recordAction: (WorkspaceRecorderAction) -> Unit,
     private val options: WorkspaceAutoCrawlerOptions,
     private val onProgress: (WorkspaceAutoCrawlerProgress) -> Unit = {},
+    private val onGraph: (WorkspaceAutoCrawlerGraph) -> Unit = {},
 ) {
     private val runId = UUID.randomUUID().toString().take(8)
     private val queue = ArrayDeque<Visit>()
-    private val queuedPaths = mutableSetOf<String>()
+    private val queuedViewVisits = mutableSetOf<String>()
+    private val exploredViewVisits = mutableSetOf<String>()
     private val visitedStates = linkedMapOf<String, String>()
     private val attemptedActions = mutableSetOf<String>()
+    private val viewNodes = linkedMapOf<String, WorkspaceAutoCrawlerViewNode>()
+    private val viewEdges = linkedMapOf<String, WorkspaceAutoCrawlerViewEdge>()
+    private var duplicateViewVisitsSkipped = 0
     private var actionsAttempted = 0
     private var actionsSkipped = 0
     private var actionFailures = 0
@@ -100,8 +135,11 @@ internal class WorkspaceAutoCrawler(
         actionsAttempted = actionsAttempted,
         actionsSkipped = actionsSkipped,
         actionFailures = actionFailures,
-        queuedViews = queue.size,
+        queuedViews = queuedViewVisits.size,
         elapsedMillis = elapsedMillis(startedAtNanos),
+        visitedViewNodes = viewNodes.size,
+        viewEdges = viewEdges.size,
+        duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
     )
 
     private fun reportProgress(startedAtNanos: Long) {
@@ -125,16 +163,18 @@ internal class WorkspaceAutoCrawler(
 
         val startedAt = System.nanoTime()
         nextProgressAtMillis = options.progressIntervalMillis
-        captureUniqueState("workspace-root")
+        val rootState = captureUniqueState("workspace-root")
         val rootFingerprint = stateFingerprint()
+        val rootViewNode = registerViewNode(rootState)
         queue += Visit(
             path = emptyList(),
             depth = 0,
             expectedFingerprint = rootFingerprint,
+            expectedViewNodeId = rootViewNode.id,
             scrollFraction = 0.0,
             sweepScrollPositions = true,
         )
-        queuedPaths += visitKey(emptyList(), rootFingerprint, scrollFraction = 0.0)
+        queuedViewVisits += viewVisitKey(rootViewNode.id, scrollFraction = 0.0)
 
         var stopReason: String? = null
         crawlLoop@ while (queue.isNotEmpty()) {
@@ -175,13 +215,15 @@ internal class WorkspaceAutoCrawler(
                     scrollToFraction(fraction)
                     val scrolledFingerprint = stateFingerprint()
                     if (scrolledFingerprint != beforeScrollFingerprint) {
-                        captureUniqueState("crawl-scroll")
-                        val scrollKey = visitKey(visit.path, scrolledFingerprint, fraction)
-                        if (queuedPaths.add(scrollKey)) {
+                        val scrollState = captureUniqueState("crawl-scroll")
+                        val scrollViewNode = registerViewNode(scrollState)
+                        val scrollKey = viewVisitKey(scrollViewNode.id, fraction)
+                        if (queuedViewVisits.add(scrollKey)) {
                             queue += Visit(
                                 path = visit.path,
                                 depth = visit.depth,
                                 expectedFingerprint = scrolledFingerprint,
+                                expectedViewNodeId = scrollViewNode.id,
                                 scrollFraction = fraction,
                                 sweepScrollPositions = false,
                             )
@@ -199,6 +241,14 @@ internal class WorkspaceAutoCrawler(
             // the actual restored parent only after all scrolling has finished.
             val parentFingerprint = stateFingerprint()
             val parentState = visitedStates[parentFingerprint] ?: captureUniqueState("crawl-state")
+            val parentViewNode = registerViewNode(parentState)
+            val parentVisitKey = viewVisitKey(parentViewNode.id, visit.scrollFraction)
+            if (!exploredViewVisits.add(parentVisitKey)) {
+                duplicateViewVisitsSkipped++
+                reportProgressIfDue(startedAt)
+                emitGraph()
+                continue@crawlLoop
+            }
             val initialTargets = discoverTargets()
                 .sortedBy(::targetPriority)
                 .take(options.maxTargetsPerState)
@@ -218,7 +268,7 @@ internal class WorkspaceAutoCrawler(
                         break
                     }
                 }
-                val attemptKey = parentFingerprint + "|" + initialTarget.key + "|" + initialTarget.occurrence
+                val attemptKey = parentViewNode.id + "|" + initialTarget.key + "|" + initialTarget.occurrence
                 if (!attemptedActions.add(attemptKey)) continue
 
                 val reason = skipReason(initialTarget)
@@ -255,31 +305,20 @@ internal class WorkspaceAutoCrawler(
                         afterState = captureUniqueState("crawl")
                         succeeded = true
                         val afterFingerprint = stateFingerprint()
-                        if (afterFingerprint != parentFingerprint &&
+                        val afterViewNode = registerViewNode(afterState)
+                        recordViewEdge(parentViewNode, afterViewNode, currentTarget)
+                        if (afterViewNode.id != parentViewNode.id &&
                             visit.depth < options.maxDepth &&
-                            isReplayable(currentTarget) &&
-                            afterState != null
+                            isReplayable(currentTarget)
                         ) {
                             val nextPath = visit.path + replayStep(currentTarget)
-                            val nextKey = visitKey(nextPath, afterFingerprint, scrollFraction = visit.scrollFraction)
-                            if (queuedPaths.add(nextKey)) {
+                            val nextKey = viewVisitKey(afterViewNode.id, scrollFraction = visit.scrollFraction)
+                            if (queuedViewVisits.add(nextKey)) {
                                 queue += Visit(
                                     path = nextPath,
                                     depth = visit.depth + 1,
                                     expectedFingerprint = afterFingerprint,
-                                    scrollFraction = visit.scrollFraction,
-                                    sweepScrollPositions = true,
-                                )
-                            }
-                        } else if (afterFingerprint != parentFingerprint) {
-                            // Persisted mutations (for example a synthetic message or reaction)
-                            // create a fresh crawl node without replaying the mutation itself.
-                            val nextKey = visitKey(visit.path, afterFingerprint, scrollFraction = visit.scrollFraction)
-                            if (queuedPaths.add(nextKey)) {
-                                queue += Visit(
-                                    path = visit.path,
-                                    depth = visit.depth,
-                                    expectedFingerprint = afterFingerprint,
+                                    expectedViewNodeId = afterViewNode.id,
                                     scrollFraction = visit.scrollFraction,
                                     sweepScrollPositions = true,
                                 )
@@ -338,22 +377,26 @@ internal class WorkspaceAutoCrawler(
             actionsAttempted = actionsAttempted,
             actionsSkipped = actionsSkipped,
             actionFailures = actionFailures,
-            queuedViews = queuedPaths.size,
+            queuedViews = queuedViewVisits.size,
             limitReached = stopReason != "queue-drained",
             elapsedMillis = elapsedMillis(startedAt),
             skippedByReason = skippedByReason.toMap(),
             stopReason = stopReason,
+            visitedViewNodes = viewNodes.size,
+            viewEdges = viewEdges.size,
+            duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
         )
     }
 
     private fun restore(visit: Visit, verifyFingerprint: Boolean = true): Boolean = runCatching {
         if (page.isClosed()) return false
-        if (adapter.isWorkspaceUrlAllowed(page.url()) &&
-            verifyFingerprint &&
-            visit.expectedFingerprint != null
-        ) {
+        if (adapter.isWorkspaceUrlAllowed(page.url()) && verifyFingerprint) {
             scrollToFraction(visit.scrollFraction)
-            if (stateFingerprint() == visit.expectedFingerprint) return true
+            val expectedViewNodeId = visit.expectedViewNodeId
+            if (expectedViewNodeId != null && currentViewNodeIdentity().id == expectedViewNodeId) return true
+            if (expectedViewNodeId == null && visit.expectedFingerprint != null &&
+                stateFingerprint() == visit.expectedFingerprint
+            ) return true
         }
         page.navigate(
             rootUrl,
@@ -382,6 +425,85 @@ internal class WorkspaceAutoCrawler(
     }.getOrDefault(false)
 
     @Suppress("UNCHECKED_CAST")
+
+    private fun currentViewNodeIdentity(): ViewNodeIdentity {
+        val descriptor = page.evaluate(VIEW_NODE_SCRIPT) as? Map<*, *>
+        val route = descriptor?.get("route")?.toString()
+            ?: runCatching { java.net.URI(page.url()).path }.getOrNull().orEmpty()
+        val overlayKey = descriptor?.get("overlayKey")?.toString().orEmpty()
+        val idSource = route + "|" + overlayKey
+        val id = MessageDigest.getInstance("SHA-256")
+            .digest(idSource.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return ViewNodeIdentity(id = id, route = route, overlayKey = overlayKey)
+    }
+
+    private fun registerViewNode(stateLabel: String?): WorkspaceAutoCrawlerViewNode {
+        val identity = currentViewNodeIdentity()
+        val existing = viewNodes[identity.id]
+        val node = if (existing == null) {
+            WorkspaceAutoCrawlerViewNode(
+                id = identity.id,
+                route = identity.route,
+                overlayKey = identity.overlayKey,
+                firstStateLabel = stateLabel,
+            )
+        } else if (existing.firstStateLabel == null && stateLabel != null) {
+            existing.copy(firstStateLabel = stateLabel)
+        } else {
+            existing
+        }
+        if (node != existing) {
+            viewNodes[identity.id] = node
+            emitGraph()
+        }
+        return node
+    }
+
+    private fun recordViewEdge(
+        source: WorkspaceAutoCrawlerViewNode,
+        target: WorkspaceAutoCrawlerViewNode,
+        action: Target,
+    ) {
+        val edge = WorkspaceAutoCrawlerViewEdge(
+            sourceNodeId = source.id,
+            targetNodeId = target.id,
+            targetKind = action.kind,
+            targetTag = action.tag,
+            targetRole = action.role.takeIf(String::isNotBlank),
+            targetDataQa = action.dataQa.takeIf(String::isNotBlank),
+            targetItemKey = action.dataItemKey.takeIf(String::isNotBlank),
+            targetHrefPath = action.href?.let(::safeHrefPath),
+        )
+        val edgeKey = listOf(
+            edge.sourceNodeId,
+            edge.targetNodeId,
+            edge.targetKind,
+            edge.targetTag,
+            edge.targetRole.orEmpty(),
+            edge.targetDataQa.orEmpty(),
+            edge.targetItemKey.orEmpty(),
+            edge.targetHrefPath.orEmpty(),
+        ).joinToString("|")
+        if (viewEdges.putIfAbsent(edgeKey, edge) == null) emitGraph()
+    }
+
+    private fun graphSnapshot(): WorkspaceAutoCrawlerGraph = WorkspaceAutoCrawlerGraph(
+        nodes = viewNodes.values.toList(),
+        edges = viewEdges.values.toList(),
+        duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
+    )
+
+    private fun emitGraph() {
+        runCatching { onGraph(graphSnapshot()) }
+    }
+
+    private data class ViewNodeIdentity(
+        val id: String,
+        val route: String,
+        val overlayKey: String,
+    )
+
     private fun discoverTargets(): List<Target> {
         val raw = page.evaluate(DISCOVER_TARGETS_SCRIPT) as? List<Map<String, Any?>> ?: return emptyList()
         val occurrences = mutableMapOf<String, Int>()
@@ -666,14 +788,8 @@ internal class WorkspaceAutoCrawler(
         if (options.settleMillis > 0) runCatching { page.waitForTimeout(options.settleMillis) }
     }
 
-    private fun pathKey(path: List<ReplayStep>): String =
-        path.joinToString(" > ") { it.key + "#" + it.occurrence + "=" + it.value.orEmpty() }
-
-    private fun visitKey(
-        path: List<ReplayStep>,
-        fingerprint: String,
-        scrollFraction: Double,
-    ): String = pathKey(path) + "@" + fingerprint + "|scroll=" + "%.2f".format(scrollFraction)
+    private fun viewVisitKey(viewNodeId: String, scrollFraction: Double): String =
+        viewNodeId + "|scroll=" + "%.2f".format(java.util.Locale.ROOT, scrollFraction)
 
     private data class Visit(
         val path: List<ReplayStep>,
@@ -681,6 +797,7 @@ internal class WorkspaceAutoCrawler(
         val expectedFingerprint: String?,
         val scrollFraction: Double,
         val sweepScrollPositions: Boolean,
+        val expectedViewNodeId: String? = null,
     )
     private data class ReplayStep(val key: String, val occurrence: Int, val value: String?)
     private data class Target(
@@ -724,6 +841,68 @@ internal class WorkspaceAutoCrawler(
             "search", "emoji", "reaction", "attach", "format", "details", "tabs", "channel",
             "conversation", "sidebar", "browse", "directory", "add reaction", "create", "new",
         )
+
+        val VIEW_NODE_SCRIPT = """
+            () => {
+              const visible = (el) => {
+                const r = el.getBoundingClientRect();
+                const s = getComputedStyle(el);
+                return r.width > 0 && r.height > 0 &&
+                  s.display !== 'none' && s.visibility !== 'hidden' &&
+                  s.pointerEvents !== 'none' && !el.closest('[aria-hidden="true"]');
+              };
+              const describe = (el) => [
+                el.tagName.toLowerCase(),
+                el.getAttribute('role') || '',
+                el.getAttribute('data-qa') || '',
+                el.getAttribute('data-item-key') || '',
+                el.getAttribute('type') || ''
+              ].join(':');
+              const interactive = [
+                'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
+                '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
+                '[role="option"]', '[role="treeitem"]', '[contenteditable="true"]'
+              ].join(',');
+              const overlaySelector = [
+                '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]',
+                '[role="listbox"]', '[role="grid"]', '[role="tooltip"]',
+                '[data-qa*="thread_panel"]', '[data-qa*="thread-view"]',
+                '[data-qa*="thread_view"]', '[data-qa*="right_pane"]',
+                '[data-qa*="modal"]', '[data-qa*="popover"]'
+              ].join(',');
+              const overlays = Array.from(document.querySelectorAll(overlaySelector))
+                .filter(visible)
+                .map(root => {
+                  const controls = Array.from(root.querySelectorAll(interactive))
+                    .filter(visible)
+                    .slice(0, 40)
+                    .map(el => describe(el) + ':' +
+                      (el.getAttribute('aria-expanded') || '') + ':' +
+                      (el.getAttribute('aria-selected') || ''));
+                  return describe(root) + '{' + controls.join(',') + '}';
+                }).sort();
+              const expandedSidebar = Array.from(
+                document.querySelectorAll('[aria-expanded="true"]')
+              ).filter(visible)
+                .filter(el => (el.getAttribute('data-qa') || '').toLowerCase().includes('sidebar') ||
+                  !!el.getAttribute('data-item-key'))
+                .map(describe).sort();
+              const selectedItems = Array.from(document.querySelectorAll(
+                '[role="treeitem"][aria-selected="true"],' +
+                '[role="tab"][aria-selected="true"],' +
+                '[role="option"][aria-selected="true"]'
+              )).filter(visible).map(describe).sort();
+              const queryKeys = Array.from(new URLSearchParams(location.search).keys()).sort();
+              return {
+                route: location.pathname + (queryKeys.length ? '?' + queryKeys.join('&') : ''),
+                overlayKey: JSON.stringify({
+                  overlays,
+                  expandedSidebar,
+                  selectedItems
+                })
+              };
+            }
+        """.trimIndent()
 
         val DISCOVER_TARGETS_SCRIPT = """
             () => {
