@@ -499,6 +499,7 @@ class BrowserWorkspaceRecorder private constructor(
     fun automaticCrawl(
         adapter: WorkspaceRecorderAdapter,
         options: WorkspaceAutoCrawlerOptions = WorkspaceAutoCrawlerOptions(),
+        onProgress: (WorkspaceAutoCrawlerProgress) -> Unit = {},
     ): WorkspaceAutoCrawlerReport {
         check(!closed) { "Recorder is already closed." }
         check(pendingManualAction == null) { "Finish the pending manual action before crawling." }
@@ -511,6 +512,7 @@ class BrowserWorkspaceRecorder private constructor(
             captureState = ::captureCurrentState,
             recordAction = ::recordAutomaticAction,
             options = options,
+            onProgress = onProgress,
         ).run()
     }
 
