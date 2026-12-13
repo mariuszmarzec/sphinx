@@ -11,9 +11,24 @@ import kotlin.test.assertFailsWith
 class WorkspaceAutoCrawlerTest {
     @Test
     fun crawlerCapturesInteractiveStatesAndReplaysMenuPathsWithoutManualPrompts() {
-        val fixture = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
-            .bufferedReader()
-            .use { it.readText() }
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock Slack</title></head>
+            <body>
+              <button id="menu-trigger" aria-label="More actions"
+                onclick="document.getElementById('menu').hidden = false">More actions</button>
+              <div id="menu" role="menu" hidden>
+                <button role="menuitem" aria-label="Menu option"
+                  onclick="document.getElementById('result').textContent = 'menu-selected';
+                           document.getElementById('menu').hidden = true">Select option</button>
+              </div>
+              <a href="/client/T-MOCK/next" aria-label="Open another view">Open another view</a>
+              <input type="search" aria-label="Search" placeholder="Search"
+                onkeydown="if(event.key === 'Enter') document.getElementById('result').textContent = this.value">
+              <div contenteditable="true" role="textbox" aria-label="Message"></div>
+              <output id="result"></output>
+            </body></html>
+        """.trimIndent()
         val playwright = Playwright.create()
         val browser = playwright.chromium().launch(
             BrowserType.LaunchOptions().setHeadless(true),
