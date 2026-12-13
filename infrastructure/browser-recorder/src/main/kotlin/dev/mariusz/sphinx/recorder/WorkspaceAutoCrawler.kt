@@ -349,9 +349,16 @@ internal class WorkspaceAutoCrawler(
                 file.toFile().deleteOnExit()
                 locator.setInputFiles(file)
             }
-            "link", "click" -> locator.click(
-                Locator.ClickOptions().setTimeout(4_000.0).setNoWaitAfter(true),
-            )
+            "link", "click" -> {
+                locator.click(Locator.ClickOptions().setTimeout(4_000.0).setNoWaitAfter(true))
+                if (options.allowStateChangingActions &&
+                    (target.label.contains("send", ignoreCase = true) ||
+                        target.label.contains("submit message", ignoreCase = true) ||
+                        target.label.contains("send reply", ignoreCase = true))
+                ) {
+                    sentTestMessages++
+                }
+            }
         }
     }
 
@@ -380,6 +387,12 @@ internal class WorkspaceAutoCrawler(
         if (target.type == "password") return "password-field"
         if (target.kind == "file" && !options.allowStateChangingActions) return "file-upload-disabled"
         val label = target.label.lowercase()
+        if (options.allowStateChangingActions &&
+            sentTestMessages >= 2 &&
+            (label.contains("send") || label.contains("submit message") || label.contains("send reply"))
+        ) {
+            return "synthetic-message-limit-reached"
+        }
         if (HARD_STOP_LABELS.any(label::contains)) return "session-or-workspace-destructive-control"
         if (!options.allowStateChangingActions && STATE_CHANGING_LABELS.any(label::contains)) {
             return "state-changing-action-disabled"
