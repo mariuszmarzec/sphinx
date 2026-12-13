@@ -117,7 +117,7 @@ data class WorkspaceRecorderAction(
 class BrowserWorkspaceRecorder private constructor(
     private val playwright: Playwright,
     private val context: BrowserContext,
-    val page: Page,
+    private val page: Page,
     private val config: BrowserWorkspaceRecorderConfig,
 ) : AutoCloseable {
     private val startedAt = Instant.now()
@@ -127,6 +127,11 @@ class BrowserWorkspaceRecorder private constructor(
     private val networkEvents = BoundedRecorderEventBuffer<NetworkEvent>(MAX_NETWORK_EVENTS)
     private var pendingManualAction: PendingManualAction? = null
     private var closed = false
+
+    /** Read-only page metadata; the raw Playwright Page is intentionally not exposed. */
+    val currentUrl: String get() = page.url()
+    val currentTitle: String get() = page.title()
+    val hasPasswordField: Boolean get() = page.locator("input[type='password']").count() > 0
 
     init {
         context.tracing().start(
@@ -193,6 +198,7 @@ class BrowserWorkspaceRecorder private constructor(
                         .setAcceptDownloads(false)
                         .setArgs(listOf("--no-first-run", "--disable-session-crashed-bubble")),
                 )
+                WorkspaceNavigationGuard(resolvedConfig.urlPolicy).install(context)
                 val page = context.pages().firstOrNull() ?: context.newPage()
                 page.setDefaultTimeout(8_000.0)
                 return BrowserWorkspaceRecorder(playwright, context, page, resolvedConfig)
@@ -274,46 +280,6 @@ class BrowserWorkspaceRecorder private constructor(
      * The action itself is supplied by a provider adapter; this generic core
      * intentionally has no built-in click, submit, reaction or messaging action.
      */
-    fun recordAction(
-        adapter: WorkspaceRecorderAdapter,
-        actionId: String,
-        label: String,
-        action: () -> Unit,
-    ): WorkspaceRecorderAction {
-        check(!closed) { "Recorder is already closed." }
-        require(label.isNotBlank()) { "Action label must not be blank." }
-        WorkspaceRecorderActionGuard.requireReadOnly(adapter, actionId, page.url())
-        val before = captureCurrentState("$label-before")
-        return try {
-            action()
-            WorkspaceRecorderActionGuard.requireReadOnly(adapter, actionId, page.url())
-            val after = captureCurrentState("$label-after")
-            WorkspaceRecorderAction(
-                label = label,
-                beforeState = before.label,
-                afterState = after.label,
-                completed = true,
-                failureType = null,
-            ).also {
-                actions += it
-                writeManifest()
-            }
-        } catch (failure: Throwable) {
-            WorkspaceRecorderAction(
-                label = label,
-                beforeState = before.label,
-                afterState = null,
-                completed = false,
-                failureType = failure::class.simpleName ?: "UnknownFailure",
-            ).also {
-                actions += it
-                diagnostics += "action-failed"
-                writeManifest()
-            }
-            throw failure
-        }
-    }
-
     /**
      * Starts a manually performed action only after the provider adapter marks it
      * READ_ONLY and confirms the current page belongs to its configured workspace.
@@ -395,6 +361,10 @@ class BrowserWorkspaceRecorder private constructor(
             put(
                 "allowedPathPrefixes",
                 JsonArray(config.urlPolicy.allowedPathPrefixes.sorted().map { JsonPrimitive(it) }),
+            )
+            put(
+                "allowedAuthenticationHosts",
+                JsonArray(config.urlPolicy.allowedAuthenticationHosts.sorted().map { JsonPrimitive(it) }),
             )
             put("profileDirectoryStored", false)
             put("cookiesOrStorageExported", false)
