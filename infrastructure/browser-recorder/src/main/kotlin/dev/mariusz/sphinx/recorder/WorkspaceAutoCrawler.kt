@@ -992,7 +992,7 @@ internal class WorkspaceAutoCrawler(
             () => {
               const selector = [
                 'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
-                '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
+                '[data-item-key]', '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
                 '[role="option"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
                 '[role="treeitem"]',
                 '[role="textbox"]', '[contenteditable="true"]',
@@ -1015,7 +1015,9 @@ internal class WorkspaceAutoCrawler(
                   const semantic = ['a','button','input','textarea','select','summary'].includes(tag) ||
                     ['button','link','tab','menuitem','option','checkbox','radio','switch','textbox','treeitem'].includes(role) ||
                     el.isContentEditable || el.hasAttribute('tabindex') ||
-                    el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded');
+                    el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded') ||
+                    (el.hasAttribute('data-item-key') &&
+                      el.getAttribute('data-item-key').toLowerCase().startsWith('sectionheading-'));
                   return semantic || style.cursor === 'pointer' || el.hasAttribute('onclick');
                 });
               // A Slack section header may be a button nested inside the keyed row.
@@ -1034,8 +1036,7 @@ internal class WorkspaceAutoCrawler(
                   : [];
                 const sectionKey = el.getAttribute('data-item-key') || '';
                 const isSectionHeading = sectionKey.toLowerCase().startsWith('sectionheading-');
-                const treeRoot = el.closest('[role="tree"]') || el.parentElement?.parentElement || document;
-                const keyedRows = Array.from(treeRoot.querySelectorAll('[data-item-key]'));
+                const keyedRows = Array.from(document.querySelectorAll('[data-item-key]'));
                 const sectionIndex = keyedRows.indexOf(el);
                 const followingRows = (() => {
                   if (sectionIndex < 0) return [];
