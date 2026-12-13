@@ -117,6 +117,7 @@ data class WorkspaceRecorderAction(
     val targetTag: String? = null,
     val targetRole: String? = null,
     val targetDataQa: String? = null,
+    val targetItemKey: String? = null,
     val targetHrefPath: String? = null,
 )
 
