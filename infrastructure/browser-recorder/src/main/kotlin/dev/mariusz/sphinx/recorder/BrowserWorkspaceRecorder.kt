@@ -125,7 +125,7 @@ class BrowserWorkspaceRecorder private constructor(
     private val actions = CopyOnWriteArrayList<WorkspaceRecorderAction>()
     private val diagnostics = CopyOnWriteArrayList<String>()
     private val networkEvents = BoundedRecorderEventBuffer<NetworkEvent>(MAX_NETWORK_EVENTS)
-    private var pendingManualAction: Pair<String, CapturedWorkspaceState>? = null
+    private var pendingManualAction: PendingManualAction? = null
     private var closed = false
 
     init {
@@ -274,13 +274,19 @@ class BrowserWorkspaceRecorder private constructor(
      * The action itself is supplied by a provider adapter; this generic core
      * intentionally has no built-in click, submit, reaction or messaging action.
      */
-    fun recordAction(label: String, action: () -> Unit): WorkspaceRecorderAction {
+    fun recordAction(
+        adapter: WorkspaceRecorderAdapter,
+        actionId: String,
+        label: String,
+        action: () -> Unit,
+    ): WorkspaceRecorderAction {
+        check(!closed) { "Recorder is already closed." }
+        require(label.isNotBlank()) { "Action label must not be blank." }
+        WorkspaceRecorderActionGuard.requireReadOnly(adapter, actionId, page.url())
         val before = captureCurrentState("$label-before")
         return try {
             action()
-            require(config.urlPolicy.isAllowedWorkspaceUrl(page.url())) {
-                "Interaction navigated outside the configured workspace scope."
-            }
+            WorkspaceRecorderActionGuard.requireReadOnly(adapter, actionId, page.url())
             val after = captureCurrentState("$label-after")
             WorkspaceRecorderAction(
                 label = label,
@@ -308,32 +314,41 @@ class BrowserWorkspaceRecorder private constructor(
         }
     }
 
-
     /**
-     * Starts recording an interaction performed manually in the visible browser.
-     * Call this immediately before the operator performs one UI action, then call
-     * [finishManualAction] immediately afterwards.
+     * Starts a manually performed action only after the provider adapter marks it
+     * READ_ONLY and confirms the current page belongs to its configured workspace.
+     * The same checks are repeated by finishManualAction before after-state capture.
      */
-    fun beginManualAction(label: String): CapturedWorkspaceState {
+    fun beginManualAction(
+        adapter: WorkspaceRecorderAdapter,
+        actionId: String,
+        label: String = actionId,
+    ): CapturedWorkspaceState {
         check(!closed) { "Recorder is already closed." }
         check(pendingManualAction == null) { "Finish the pending manual action first." }
+        require(actionId.isNotBlank()) { "Action ID must not be blank." }
         require(label.isNotBlank()) { "Action label must not be blank." }
+        WorkspaceRecorderActionGuard.requireReadOnly(adapter, actionId, page.url())
         val before = captureCurrentState("$label-before")
-        pendingManualAction = label to before
+        pendingManualAction = PendingManualAction(adapter.providerId, actionId, label, before)
         return before
     }
 
-    /** Completes a manually performed interaction and records its after-state. */
-    fun finishManualAction(): WorkspaceRecorderAction {
+    /** Revalidates provider, action classification and workspace before capturing the after-state. */
+    fun finishManualAction(adapter: WorkspaceRecorderAdapter): WorkspaceRecorderAction {
         check(!closed) { "Recorder is already closed." }
-        val (label, before) = checkNotNull(pendingManualAction) {
-            "No manual action is currently pending. Use begin <label> first."
+        val pending = checkNotNull(pendingManualAction) {
+            "No manual action is currently pending. Use begin <scenario-id> first."
+        }
+        require(adapter.providerId == pending.providerId) {
+            "Pending action belongs to a different recorder provider."
         }
         return try {
-            val after = captureCurrentState("$label-after")
+            WorkspaceRecorderActionGuard.requireReadOnly(adapter, pending.actionId, page.url())
+            val after = captureCurrentState(pending.label + "-after")
             WorkspaceRecorderAction(
-                label = label,
-                beforeState = before.label,
+                label = pending.label,
+                beforeState = pending.beforeState.label,
                 afterState = after.label,
                 completed = true,
                 failureType = null,
@@ -344,8 +359,8 @@ class BrowserWorkspaceRecorder private constructor(
             }
         } catch (failure: Throwable) {
             WorkspaceRecorderAction(
-                label = label,
-                beforeState = before.label,
+                label = pending.label,
+                beforeState = pending.beforeState.label,
                 afterState = null,
                 completed = false,
                 failureType = failure::class.simpleName ?: "UnknownFailure",
@@ -433,10 +448,10 @@ class BrowserWorkspaceRecorder private constructor(
 
     override fun close() {
         if (closed) return
-        pendingManualAction?.let { (label, before) ->
+        pendingManualAction?.let { pending ->
             actions += WorkspaceRecorderAction(
-                label = label,
-                beforeState = before.label,
+                label = pending.label,
+                beforeState = pending.beforeState.label,
                 afterState = null,
                 completed = false,
                 failureType = "RecorderClosedBeforeActionFinished",
@@ -458,6 +473,13 @@ class BrowserWorkspaceRecorder private constructor(
 
     private fun safeFilePart(value: String): String =
         value.trim().replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-').take(72)
+
+    private data class PendingManualAction(
+        val providerId: String,
+        val actionId: String,
+        val label: String,
+        val beforeState: CapturedWorkspaceState,
+    )
 
     private data class NetworkEvent(
         val kind: String,
