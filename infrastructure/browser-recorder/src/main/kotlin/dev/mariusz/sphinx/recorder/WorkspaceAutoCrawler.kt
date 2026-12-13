@@ -468,6 +468,11 @@ internal class WorkspaceAutoCrawler(
             execute(target, replay = true, replayValue = step.value)
             settle()
             if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
+            // Replaying a full-page route can recreate provider welcome/assistant
+            // dialogs. Remove only explicitly configured benign overlays so the
+            // restored view matches the captured node and later path steps remain
+            // actionable.
+            dismissConfiguredOverlays()
         }
         scrollToFraction(visit.scrollFraction)
         settle()
