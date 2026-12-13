@@ -68,6 +68,54 @@ class SlackWorkspaceCaptureProgressTest {
     }
 
     @Test
+    fun `only one scenario may be in progress at a time`() {
+        val output = Files.createTempDirectory("slack-capture-progress-single-active")
+        val progress = SlackWorkspaceCaptureProgress(output)
+
+        progress.start("workspace-shell")
+        assertFailsWith<IllegalArgumentException> { progress.start("channel-list") }
+        assertFailsWith<IllegalArgumentException> {
+            progress.skip("channel-list", "Not safe to inspect")
+        }
+
+        progress.complete("workspace-shell")
+        progress.skip("channel-list", "Not safe to inspect")
+        assertContains(progress.renderReport(), "channel-list — skipped (Not safe to inspect)")
+    }
+
+    @Test
+    fun `malformed progress file is preserved and fails with a recovery message`() {
+        val output = Files.createTempDirectory("slack-capture-progress-corrupt")
+        val progressFile = output.resolve("scenario-progress.json")
+        val malformed = """{"schemaVersion":1,"scenarios":"""
+        Files.writeString(progressFile, malformed)
+
+        val error = assertFailsWith<IllegalStateException> {
+            SlackWorkspaceCaptureProgress(output)
+        }
+
+        assertContains(error.message.orEmpty(), "was left untouched")
+        assertEquals(malformed, Files.readString(progressFile))
+    }
+
+    @Test
+    fun `unsupported schema and unknown statuses are rejected`() {
+        val output = Files.createTempDirectory("slack-capture-progress-schema")
+        val progressFile = output.resolve("scenario-progress.json")
+        Files.writeString(
+            progressFile,
+            """{"schemaVersion":2,"scenarios":{}}""",
+        )
+        assertFailsWith<IllegalArgumentException> { SlackWorkspaceCaptureProgress(output) }
+
+        Files.writeString(
+            progressFile,
+            """{"schemaVersion":1,"scenarios":{"workspace-shell":{"status":"DONE","attempts":0}}}""",
+        )
+        assertFailsWith<IllegalArgumentException> { SlackWorkspaceCaptureProgress(output) }
+    }
+
+    @Test
     fun `null reasons remain absent after progress is reloaded`() {
         val output = Files.createTempDirectory("slack-capture-progress-null-reason")
         SlackWorkspaceCaptureProgress(output)
