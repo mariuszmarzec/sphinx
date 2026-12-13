@@ -40,12 +40,21 @@ class WorkspaceAutoCrawlerTest {
                          document.getElementById('result').textContent = 'channel-opened'">#sample-channel</div>
               <div id="dm-group" role="button" tabindex="0"
                 data-qa="virtual-list-item" data-item-key="sectionHeading-LDM"
-                onclick="this.setAttribute('aria-expanded', 'false');
-                         document.getElementById('sample-dm').hidden = true">Direct Messages</div>
-              <div id="sample-dm" role="treeitem" tabindex="0"
+                aria-expanded="false"
+                onclick="this.setAttribute('aria-expanded', 'true');
+                         document.getElementById('sample-dm').hidden = false">Direct Messages</div>
+              <div id="sample-dm" role="treeitem" tabindex="0" hidden
                 data-qa="virtual-list-item" data-item-key="D-MOCK"
                 onclick="this.setAttribute('aria-selected', 'true');
                          document.getElementById('result').textContent = 'dm-opened'">Test DM</div>
+              <div id="archive-dm-group" role="button" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="sectionHeading-LDMARCHIVE"
+                onclick="this.setAttribute('aria-expanded', 'false');
+                         document.getElementById('archive-dm').hidden = true">Archived Direct Messages</div>
+              <div id="archive-dm" role="treeitem" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="D-ARCHIVE"
+                onclick="this.setAttribute('aria-selected', 'true');
+                         document.getElementById('result').textContent = 'archive-dm-opened'">Archived DM</div>
               <div id="scrollbox" style="height: 40px; overflow: auto">
                 <div style="height: 600px">Virtualized Slack list</div>
               </div>
@@ -146,8 +155,10 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.any { it.targetItemKey == "Vall_threads" })
             assertTrue(actions.any { it.targetItemKey == "sectionHeading-LCHANNELS" })
             assertTrue(actions.any { it.targetItemKey == "C-MOCK" })
-            assertTrue(actions.none { it.targetItemKey == "sectionHeading-LDM" })
+            assertTrue(actions.any { it.targetItemKey == "sectionHeading-LDM" })
             assertTrue(actions.any { it.targetItemKey == "D-MOCK" })
+            assertTrue(actions.none { it.targetItemKey == "sectionHeading-LDMARCHIVE" })
+            assertTrue(actions.any { it.targetItemKey == "D-ARCHIVE" })
             assertTrue((report.skippedByReason["sidebar-section-already-expanded"] ?: 0) >= 1)
             assertTrue(
                 actions.indexOfFirst { it.targetItemKey == "sectionHeading-LCHANNELS" } <
@@ -178,7 +189,9 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(progressEvents.isNotEmpty(), "Crawler must emit a final progress snapshot.")
             assertEquals(report.statesCaptured, progressEvents.last().statesCaptured)
             assertEquals(report.actionsAttempted, progressEvents.last().actionsAttempted)
-            assertFalse(page.locator("#sample-dm").isHidden(), "An expanded sidebar group must remain expanded.")
+            assertFalse(page.locator("#sample-channel").isHidden(), "The Channels section must remain expanded.")
+            assertFalse(page.locator("#sample-dm").isHidden(), "The Direct Messages section must be expanded.")
+            assertFalse(page.locator("#archive-dm").isHidden(), "Already-visible DM child must remain visible.")
             assertEquals(
                 "queue-drained",
                 report.stopReason,
