@@ -38,6 +38,15 @@ class WorkspaceAutoCrawlerTest {
                 data-qa="virtual-list-item" data-item-key="C-MOCK"
                 onclick="this.setAttribute('aria-selected', 'true');
                          document.getElementById('result').textContent = 'channel-opened'">#sample-channel</div>
+              <div id="dm-group" role="treeitem" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="sectionHeading-LDM"
+                aria-expanded="true"
+                onclick="this.setAttribute('aria-expanded', 'false');
+                         document.getElementById('sample-dm').hidden = true">Direct Messages</div>
+              <div id="sample-dm" role="treeitem" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="D-MOCK"
+                onclick="this.setAttribute('aria-selected', 'true');
+                         document.getElementById('result').textContent = 'dm-opened'">Test DM</div>
               <div id="scrollbox" style="height: 40px; overflow: auto">
                 <div style="height: 600px">Virtualized Slack list</div>
               </div>
@@ -138,6 +147,9 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.any { it.targetItemKey == "Vall_threads" })
             assertTrue(actions.any { it.targetItemKey == "sectionHeading-LCHANNELS" })
             assertTrue(actions.any { it.targetItemKey == "C-MOCK" })
+            assertTrue(actions.none { it.targetItemKey == "sectionHeading-LDM" })
+            assertTrue(actions.any { it.targetItemKey == "D-MOCK" })
+            assertTrue((report.skippedByReason["sidebar-section-already-expanded"] ?: 0) >= 1)
             assertTrue(
                 actions.indexOfFirst { it.targetItemKey == "sectionHeading-LCHANNELS" } <
                     actions.indexOfFirst { it.targetDataQa == "dynamic-counter" },
@@ -167,6 +179,7 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(progressEvents.isNotEmpty(), "Crawler must emit a final progress snapshot.")
             assertEquals(report.statesCaptured, progressEvents.last().statesCaptured)
             assertEquals(report.actionsAttempted, progressEvents.last().actionsAttempted)
+            assertFalse(page.locator("#sample-dm").isHidden(), "An expanded sidebar group must remain expanded.")
             assertEquals(
                 "queue-drained",
                 report.stopReason,
