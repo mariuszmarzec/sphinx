@@ -134,7 +134,7 @@ class WorkspaceAutoCrawlerTest {
                 },
                 recordAction = { action -> actions.add(action); Unit },
                 options = WorkspaceAutoCrawlerOptions(
-                    maxStates = 30,
+                    maxStates = 500, // Match the crawler default; maxActions below still bounds fixture work.
                     maxActions = 60,
                     maxDepth = 3,
                     maxTargetsPerState = 50,
