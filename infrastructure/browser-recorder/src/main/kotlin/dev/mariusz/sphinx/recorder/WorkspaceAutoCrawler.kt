@@ -260,13 +260,22 @@ internal class WorkspaceAutoCrawler(
             val pendingTargets = ArrayDeque<Target>()
             val pendingTargetKeys = mutableSetOf<String>()
             fun enqueueCurrentTargets() {
+                val newlyDiscovered = mutableListOf<Target>()
                 discoverTargets()
                     .sortedBy(::targetPriority)
                     .take(options.maxTargetsPerState)
                     .forEach { target ->
                         val key = stableTargetKey(target) + "|" + target.occurrence
-                        if (pendingTargetKeys.add(key)) pendingTargets.addLast(target)
+                        if (pendingTargetKeys.add(key)) newlyDiscovered += target
                     }
+                if (newlyDiscovered.isNotEmpty()) {
+                    // A newly expanded channel row must jump ahead of generic controls
+                    // that were discovered earlier while its section was still collapsed.
+                    val prioritized = (pendingTargets.toList() + newlyDiscovered)
+                        .sortedBy(::targetPriority)
+                    pendingTargets.clear()
+                    pendingTargets.addAll(prioritized)
+                }
             }
             enqueueCurrentTargets()
 
