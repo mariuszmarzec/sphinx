@@ -6,6 +6,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -23,16 +25,54 @@ class SlackWorkspaceCaptureProgress(outputDirectory: Path) {
     private val records = linkedMapOf<String, Record>()
 
     init {
+        require(!Files.isSymbolicLink(outputDirectory)) {
+            "Capture progress directory must not be a symbolic link: $outputDirectory"
+        }
         Files.createDirectories(outputDirectory)
         if (Files.exists(file)) {
-            val root = json.parseToJsonElement(Files.readString(file)).jsonObject
-            root["scenarios"]?.jsonObject?.forEach { (id, value) ->
+            require(!Files.isSymbolicLink(file)) {
+                "Capture progress file must not be a symbolic link: $file"
+            }
+            val root = runCatching {
+                json.parseToJsonElement(Files.readString(file)).jsonObject
+            }.getOrElse {
+                throw IllegalStateException(
+                    "Capture progress file is unreadable and was left untouched: $file",
+                    it,
+                )
+            }
+            val schemaVersion = root["schemaVersion"]?.jsonPrimitive?.intOrNull
+            require(schemaVersion == 1) {
+                "Unsupported capture progress schema version: $schemaVersion (expected 1)."
+            }
+            val scenarios = root["scenarios"]?.jsonObject
+                ?: throw IllegalArgumentException("Capture progress file has no scenarios object: $file")
+            val knownIds = SlackWorkspaceScenarioCatalog.scenarios.map { it.id }.toSet()
+            val unknownIds = scenarios.keys - knownIds
+            require(unknownIds.isEmpty()) {
+                "Capture progress file contains unknown scenario IDs: ${unknownIds.sorted().joinToString()}"
+            }
+            scenarios.forEach { (id, value) ->
                 val item = value.jsonObject
+                val status = item["status"]?.jsonPrimitive?.content ?: Status.NOT_STARTED.name
+                require(Status.values().any { it.name == status }) {
+                    "Capture progress file has an invalid status for '$id': $status"
+                }
+                val attempts = item["attempts"]?.jsonPrimitive?.intOrNull ?: 0
+                require(attempts >= 0) {
+                    "Capture progress file has a negative attempt count for '$id'."
+                }
+                val reasonElement = item["reason"]
+                val reason = if (reasonElement == null || reasonElement == JsonNull) {
+                    null
+                } else {
+                    reasonElement.jsonPrimitive.content
+                }
                 records[id] = Record(
-                    status = item["status"]?.toString()?.trim('"') ?: Status.NOT_STARTED.name,
-                    updatedAt = item["updatedAt"]?.toString()?.trim('"') ?: "",
-                    reason = item["reason"]?.takeUnless { it == JsonNull }?.toString()?.trim('"'),
-                    attempts = item["attempts"]?.toString()?.toIntOrNull() ?: 0,
+                    status = status,
+                    updatedAt = item["updatedAt"]?.jsonPrimitive?.content ?: "",
+                    reason = reason,
+                    attempts = attempts,
                 )
             }
         }
@@ -54,6 +94,12 @@ class SlackWorkspaceCaptureProgress(outputDirectory: Path) {
         requireKnown(id)
         val current = records[id]
         require(current?.status != Status.IN_PROGRESS.name) { "Scenario '$id' is already in progress." }
+        val otherActiveScenario = records.entries.firstOrNull {
+            it.key != id && it.value.status == Status.IN_PROGRESS.name
+        }
+        require(otherActiveScenario == null) {
+            "Scenario '${otherActiveScenario?.key}' is already in progress; finish or interrupt it first."
+        }
         records[id] = Record(
             status = Status.IN_PROGRESS.name,
             updatedAt = Instant.now().toString(),
@@ -83,8 +129,11 @@ class SlackWorkspaceCaptureProgress(outputDirectory: Path) {
         requireKnown(id)
         require(reason.isNotBlank()) { "A skip reason is required." }
         require(records[id]?.status != Status.CAPTURED.name) { "Captured scenario '$id' cannot be marked skipped." }
-        require(records[id]?.status != Status.IN_PROGRESS.name) {
-            "Finish or interrupt the active scenario before skipping another one."
+        val activeScenario = records.entries.firstOrNull {
+            it.value.status == Status.IN_PROGRESS.name
+        }
+        require(activeScenario == null) {
+            "Finish or interrupt active scenario '${activeScenario?.key}' before skipping another one."
         }
         val current = records[id]
         records[id] = Record(
