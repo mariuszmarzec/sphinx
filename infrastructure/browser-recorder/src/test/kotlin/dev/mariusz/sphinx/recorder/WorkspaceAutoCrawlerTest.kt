@@ -150,7 +150,11 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(report.visitedViewNodes > 0)
             assertTrue(report.viewEdges > 0)
             assertTrue(graphSnapshots.isNotEmpty())
-            assertEquals(report.visitedViewNodes, graphSnapshots.last().nodes.size)
+            assertEquals(
+                report.visitedViewNodes,
+                graphSnapshots.last().nodes.count { it.visited },
+                "The report must count only graph nodes that were actually explored.",
+            )
             assertEquals(report.viewEdges, graphSnapshots.last().edges.size)
             assertTrue(report.actionsAttempted > 1, "Crawler should continue after virtualized scroll changes the DOM.")
             assertEquals(report.actionsSkipped, report.skippedByReason.values.sum())
