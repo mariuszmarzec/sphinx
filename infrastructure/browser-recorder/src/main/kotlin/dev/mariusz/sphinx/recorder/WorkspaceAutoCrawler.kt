@@ -254,11 +254,24 @@ internal class WorkspaceAutoCrawler(
                 continue@crawlLoop
             }
             markViewNodeVisited(parentViewNode.id)
-            val initialTargets = discoverTargets()
-                .sortedBy(::targetPriority)
-                .take(options.maxTargetsPerState)
+            // The sidebar is virtualized and section headers reveal channel/DM rows
+            // only after they are expanded. Keep discovering controls as the current
+            // route changes structurally; a one-time snapshot misses those descendants.
+            val pendingTargets = ArrayDeque<Target>()
+            val pendingTargetKeys = mutableSetOf<String>()
+            fun enqueueCurrentTargets() {
+                discoverTargets()
+                    .sortedBy(::targetPriority)
+                    .take(options.maxTargetsPerState)
+                    .forEach { target ->
+                        val key = stableTargetKey(target) + "|" + target.occurrence
+                        if (pendingTargetKeys.add(key)) pendingTargets.addLast(target)
+                    }
+            }
+            enqueueCurrentTargets()
 
-            for (initialTarget in initialTargets) {
+            while (pendingTargets.isNotEmpty()) {
+                val initialTarget = pendingTargets.removeFirst()
                 when {
                     runtimeLimitReached(startedAt) -> {
                         stopReason = "runtime-limit"
@@ -381,6 +394,9 @@ internal class WorkspaceAutoCrawler(
                     stopReason = "restore-after-action-failed"
                     break
                 }
+                // Re-scan after every completed interaction. Expanding a sidebar
+                // section reveals its child treeitems without changing the route.
+                enqueueCurrentTargets()
             }
             if (stopReason == "runtime-limit" || stopReason == "action-limit" ||
                 stopReason == "state-limit" || stopReason == "restore-after-action-failed"
@@ -934,13 +950,12 @@ internal class WorkspaceAutoCrawler(
                       (el.getAttribute('aria-selected') || ''));
                   return describe(root) + '{' + controls.join(',') + '}';
                 }).sort();
-              const expandedControls = Array.from(
-                document.querySelectorAll('[aria-expanded="true"]')
-              ).filter(visible).map(describe).sort();
+              // Sidebar expansion and selected treeitems are navigation state,
+              // not a distinct content view: Slack may preserve them across reloads
+              // and browser history. The pathname already identifies channel/DM
+              // navigation. Active tabs and visible overlays remain view-defining.
               const selectedItems = Array.from(document.querySelectorAll(
-                '[role="treeitem"][aria-selected="true"],' +
                 '[role="tab"][aria-selected="true"],' +
-                '[role="option"][aria-selected="true"],' +
                 '[aria-current="page"]'
               )).filter(visible).map(describe).sort();
               const queryKeys = Array.from(new URLSearchParams(location.search).keys()).sort();
@@ -948,7 +963,6 @@ internal class WorkspaceAutoCrawler(
                 route: location.pathname + (queryKeys.length ? '?' + queryKeys.join('&') : ''),
                 overlayKey: JSON.stringify({
                   overlays,
-                  expandedControls,
                   selectedItems
                 })
               };
