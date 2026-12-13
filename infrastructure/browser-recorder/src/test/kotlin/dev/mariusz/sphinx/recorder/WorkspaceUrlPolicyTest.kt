@@ -3,6 +3,7 @@ package dev.mariusz.sphinx.recorder
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -42,6 +43,31 @@ class WorkspaceUrlPolicyTest {
     fun `rejects hosts outside the allowlist`() {
         assertFalse(policy.isAllowedWorkspaceUrl("https://evil-slack.com/client/T1234567"))
         assertFalse(policy.isAllowedWorkspaceUrl("https://accounts.google.com/client/T1234567"))
+    }
+
+    @Test
+    fun `safe origin removes workspace paths query and fragments`() {
+        assertEquals(
+            "https://app.slack.com",
+            policy.safeOrigin("https://app.slack.com/client/T1234567/C1234567?token=secret#reply"),
+        )
+        assertNull(policy.safeOrigin("https://evil-slack.com/client/T1234567"))
+    }
+
+    @Test
+    fun `rejects unsafe configured path prefixes`() {
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceUrlPolicy(
+                allowedHosts = setOf("app.slack.com"),
+                allowedPathPrefixes = setOf("/client/../admin"),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceUrlPolicy(
+                allowedHosts = setOf("app.slack.com"),
+                allowedPathPrefixes = setOf("/client\\\\workspace"),
+            )
+        }
     }
 
     @Test
