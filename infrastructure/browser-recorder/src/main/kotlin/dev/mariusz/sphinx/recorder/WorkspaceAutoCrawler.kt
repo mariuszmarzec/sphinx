@@ -144,14 +144,14 @@ internal class WorkspaceAutoCrawler(
                             afterState != null
                         ) {
                             val nextPath = visit.path + replayStep(currentTarget)
-                            val nextKey = visitKey(nextPath, afterFingerprint)
+                            val nextKey = visitKey(nextPath, afterFingerprint, scrollBottom = visit.scrollBottom)
                             if (queuedPaths.add(nextKey)) {
                                 queue += Visit(nextPath, visit.depth + 1, afterFingerprint, visit.scrollBottom)
                             }
                         } else if (afterFingerprint != parentFingerprint) {
                             // Persisted mutations (for example a synthetic message or reaction)
                             // create a fresh crawl node without replaying the mutation itself.
-                            val nextKey = visitKey(visit.path, afterFingerprint)
+                            val nextKey = visitKey(visit.path, afterFingerprint, scrollBottom = visit.scrollBottom)
                             if (queuedPaths.add(nextKey)) {
                                 queue += Visit(visit.path, visit.depth, afterFingerprint, visit.scrollBottom)
                             }
