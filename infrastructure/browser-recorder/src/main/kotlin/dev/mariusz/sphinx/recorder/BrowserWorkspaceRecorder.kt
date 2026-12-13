@@ -532,7 +532,7 @@ class BrowserWorkspaceRecorder private constructor(
     private fun writeManifest() {
         val networkSnapshot = networkEvents.snapshot()
         val manifest = buildJsonObject {
-            put("schemaVersion", 1)
+            put("schemaVersion", 2)
             put("recorder", "sphinx-browser-workspace-recorder")
             put("captureStartedAt", startedAt.toString())
             put("manifestUpdatedAt", Instant.now().toString())
@@ -554,6 +554,8 @@ class BrowserWorkspaceRecorder private constructor(
             put("networkEventUrlsContainPathsOrQueries", false)
             put("traceMayContainSensitiveNetworkMetadata", true)
             put("rawDomContainsPotentiallySensitiveContent", true)
+            put("structuralSnapshotsContainRenderedText", false)
+            put("structuralSnapshotsContainFormValues", false)
             put("states", buildJsonArray {
                 states.forEach { state ->
                     add(buildJsonObject {
