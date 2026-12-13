@@ -23,6 +23,8 @@ class WorkspaceAutoCrawlerTest {
                            document.getElementById('menu').hidden = true">Select option</button>
               </div>
               <a href="/client/T-MOCK/next" aria-label="Open another view">Open another view</a>
+              <button data-qa="tab_rail_dms_button"
+                onclick="window.location.href = '/client/T-MOCK/dms'">Direct Messages app rail</button>
               <input type="search" aria-label="Search" placeholder="Search"
                 onkeydown="if(event.key === 'Enter') document.getElementById('result').textContent = this.value">
               <div contenteditable="true" role="textbox" aria-label="Message"></div>
@@ -166,6 +168,8 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(page.locator("#slackbot-dialog").isHidden())
             assertEquals(0, (page.evaluate("window.slackbotLauncherClicks") as Number).toInt())
             assertTrue(actions.none { it.targetDataQa == "slackbot-ai-button" })
+            assertTrue(actions.none { it.targetDataQa == "tab_rail_dms_button" })
+            assertEquals(1, report.skippedByReason["workspace-app-rail-navigation"])
             assertTrue(actions.any { it.targetDataQa == "menu-trigger" })
             assertTrue(
                 actions.any { it.targetHrefPath == "/client/T-MOCK/next" },
