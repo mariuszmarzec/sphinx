@@ -11,6 +11,7 @@ dependencies {
     implementation(libs.coroutines.core)
     implementation(libs.playwright)
     implementation(libs.serialization.json)
+    implementation("org.jsoup:jsoup:1.19.1")
     testImplementation(kotlin("test-junit5"))
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
@@ -49,6 +50,22 @@ tasks.register<JavaExec>("captureSlackWorkspace") {
             cliArgs += listOf("--output-dir", it)
         }
         setArgs(cliArgs)
+    }
+}
+
+
+tasks.register<JavaExec>("sanitizeSlackWorkspaceCapture") {
+    group = "playwright"
+    description = "Sanitize a raw authenticated Slack capture into deterministic offline DOM fixtures."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("dev.mariusz.sphinx.connectors.slack.SlackWorkspaceCaptureSanitizer")
+
+    doFirst {
+        val input = project.providers.gradleProperty("slackCaptureInput").orNull
+            ?: error("Set -PslackCaptureInput=/path/to/raw-capture")
+        val output = project.providers.gradleProperty("slackCaptureOutput").orNull
+            ?: error("Set -PslackCaptureOutput=/path/to/sanitized-fixtures")
+        setArgs(listOf(input, output))
     }
 }
 
