@@ -56,7 +56,7 @@ Before the first workspace navigation, a BrowserContext route guard intercepts d
 
 ## Preparing repository fixtures
 
-The recorder emits privacy-reduced `*.structure.json` files, but there is not yet a supported end-to-end fixture exporter that anonymizes workspace/channel/member IDs and produces a curated local Slack mock. Do not commit the raw capture directory: its HTML, screenshots and trace can contain private messages, names, workspace identifiers and account data. Structural snapshots are a useful index, not a finished mock.
+The recorder emits structural `*.structure.json` files, but there is not yet a supported end-to-end exporter that packages a complete offline Slack mock. The Slack Lab workspace content is synthetic, so channel/member IDs, names and messages may be reused directly as Sphinx fixture source without anonymization. Structural snapshots are an index; raw HTML is useful for extracting realistic DOM and message fixtures, but must be decoupled from Slack-hosted runtime assets for deterministic offline tests.
 
 The Slack Lab content is already synthetic and intentionally prepared for this project. Preserve channel/member IDs, names and messages where that helps reproduce the real UI structure; do not waste time anonymizing them. Use the capture to build a deterministic offline mock: keep the DOM fragments and message data that matter, replace Slack-hosted scripts/styles with local fixtures or controlled stubs, and include only the states needed by tests. Raw HTML/screenshot captures may be retained as test evidence when useful; never include the persistent browser profile or authentication state.
 
