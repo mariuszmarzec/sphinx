@@ -254,11 +254,33 @@ internal class WorkspaceAutoCrawler(
                 continue@crawlLoop
             }
             markViewNodeVisited(parentViewNode.id)
-            val initialTargets = discoverTargets()
-                .sortedBy(::targetPriority)
-                .take(options.maxTargetsPerState)
+            // The sidebar is virtualized and section headers reveal channel/DM rows
+            // only after they are expanded. Keep discovering controls as the current
+            // route changes structurally; a one-time snapshot misses those descendants.
+            val pendingTargets = ArrayDeque<Target>()
+            val pendingTargetKeys = mutableSetOf<String>()
+            fun enqueueCurrentTargets() {
+                val newlyDiscovered = mutableListOf<Target>()
+                discoverTargets()
+                    .sortedBy(::targetPriority)
+                    .take(options.maxTargetsPerState)
+                    .forEach { target ->
+                        val key = stableTargetKey(target) + "|" + target.occurrence
+                        if (pendingTargetKeys.add(key)) newlyDiscovered += target
+                    }
+                if (newlyDiscovered.isNotEmpty()) {
+                    // A newly expanded channel row must jump ahead of generic controls
+                    // that were discovered earlier while its section was still collapsed.
+                    val prioritized = (pendingTargets.toList() + newlyDiscovered)
+                        .sortedBy(::targetPriority)
+                    pendingTargets.clear()
+                    pendingTargets.addAll(prioritized)
+                }
+            }
+            enqueueCurrentTargets()
 
-            for (initialTarget in initialTargets) {
+            while (pendingTargets.isNotEmpty()) {
+                val initialTarget = pendingTargets.removeFirst()
                 when {
                     runtimeLimitReached(startedAt) -> {
                         stopReason = "runtime-limit"
@@ -277,7 +299,7 @@ internal class WorkspaceAutoCrawler(
                 // is rendered on every conversation route and must be clicked only once.
                 // Controls inside a dialog/menu are scoped to that overlay node; other
                 // background controls are scoped to their route.
-                val sidebarItem = initialTarget.role == "treeitem" && (
+                val sidebarItem = (
                     initialTarget.dataItemKey.startsWith("C") ||
                         initialTarget.dataItemKey.startsWith("D") ||
                         initialTarget.dataItemKey.startsWith("sectionHeading-") ||
@@ -381,6 +403,9 @@ internal class WorkspaceAutoCrawler(
                     stopReason = "restore-after-action-failed"
                     break
                 }
+                // Re-scan after every completed interaction. Expanding a sidebar
+                // section reveals its child treeitems without changing the route.
+                enqueueCurrentTargets()
             }
             if (stopReason == "runtime-limit" || stopReason == "action-limit" ||
                 stopReason == "state-limit" || stopReason == "restore-after-action-failed"
@@ -576,8 +601,11 @@ internal class WorkspaceAutoCrawler(
             if (tag == "a" && (safeHref == null || !adapter.isWorkspaceUrlAllowed(safeHref))) {
                 return@mapNotNull null
             }
+            // Do not include rendered text in element identity. Slack changes
+            // message previews, unread labels and dynamic counters while the same
+            // control remains present; identity is structural and occurrence-based.
             val key = listOf(
-                tag, role, dataQa, dataItemKey, title, type, placeholder, label.trim(),
+                tag, role, dataQa, dataItemKey, title, type, placeholder,
                 safeHref.orEmpty(), hasPopup.toString(),
             ).joinToString("|")
             val occurrence = occurrences.getOrDefault(key, 0)
@@ -686,6 +714,11 @@ internal class WorkspaceAutoCrawler(
     }
 
     private fun skipReason(target: Target): String? {
+        // Slack section headings are toggles, not navigation destinations.
+        // Clicking an already-expanded heading collapses the entire channel/DM list.
+        if (isSidebarSectionHeading(target) && target.expanded) {
+            return "sidebar-section-already-expanded"
+        }
         if (target.disabled) return "disabled"
         if (target.type == "password") return "password-field"
         if (target.kind == "file" && !options.allowStateChangingActions) return "file-upload-disabled"
@@ -702,6 +735,9 @@ internal class WorkspaceAutoCrawler(
         }
         return null
     }
+
+    private fun isSidebarSectionHeading(target: Target): Boolean =
+        target.dataItemKey.startsWith("sectionHeading-", ignoreCase = true)
 
     private fun isReplayable(target: Target): Boolean {
         val label = target.label.lowercase()
@@ -757,13 +793,12 @@ internal class WorkspaceAutoCrawler(
     }.getOrNull()
 
     private fun targetPriority(target: Target): Int = when {
-        target.role == "treeitem" &&
-            (target.dataItemKey == "Vall_threads" ||
-                target.label.trim().equals("Threads", ignoreCase = true)) -> 0
+        target.dataItemKey == "Vall_threads" ||
+            (target.role == "treeitem" && target.label.trim().equals("Threads", ignoreCase = true)) -> 0
         // Expand every sidebar group before spending the action budget on unrelated controls.
-        target.role == "treeitem" && target.dataItemKey.startsWith("sectionHeading-") -> 1
-        target.role == "treeitem" && target.dataItemKey.startsWith("C") -> 2
-        target.role == "treeitem" && target.dataItemKey.startsWith("D") -> 3
+        isSidebarSectionHeading(target) -> 1
+        target.dataItemKey.startsWith("C") -> 2
+        target.dataItemKey.startsWith("D") -> 3
         target.role == "tab" && target.label.trim().equals("Threads", ignoreCase = true) -> 4
         target.kind == "link" && target.href?.contains("/archives/") == true -> 5
         else -> 10
@@ -934,13 +969,12 @@ internal class WorkspaceAutoCrawler(
                       (el.getAttribute('aria-selected') || ''));
                   return describe(root) + '{' + controls.join(',') + '}';
                 }).sort();
-              const expandedControls = Array.from(
-                document.querySelectorAll('[aria-expanded="true"]')
-              ).filter(visible).map(describe).sort();
+              // Sidebar expansion and selected treeitems are navigation state,
+              // not a distinct content view: Slack may preserve them across reloads
+              // and browser history. The pathname already identifies channel/DM
+              // navigation. Active tabs and visible overlays remain view-defining.
               const selectedItems = Array.from(document.querySelectorAll(
-                '[role="treeitem"][aria-selected="true"],' +
                 '[role="tab"][aria-selected="true"],' +
-                '[role="option"][aria-selected="true"],' +
                 '[aria-current="page"]'
               )).filter(visible).map(describe).sort();
               const queryKeys = Array.from(new URLSearchParams(location.search).keys()).sort();
@@ -948,7 +982,6 @@ internal class WorkspaceAutoCrawler(
                 route: location.pathname + (queryKeys.length ? '?' + queryKeys.join('&') : ''),
                 overlayKey: JSON.stringify({
                   overlays,
-                  expandedControls,
                   selectedItems
                 })
               };
@@ -959,7 +992,7 @@ internal class WorkspaceAutoCrawler(
             () => {
               const selector = [
                 'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
-                '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
+                '[data-item-key]', '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]',
                 '[role="option"]', '[role="checkbox"]', '[role="radio"]', '[role="switch"]',
                 '[role="treeitem"]',
                 '[role="textbox"]', '[contenteditable="true"]',
@@ -973,7 +1006,7 @@ internal class WorkspaceAutoCrawler(
                   s.display !== 'none' && s.visibility !== 'hidden' &&
                   s.pointerEvents !== 'none' && !el.closest('[aria-hidden="true"]');
               };
-              const elements = Array.from(document.querySelectorAll(selector))
+              const rawElements = Array.from(document.querySelectorAll(selector))
                 .filter(visible)
                 .filter(el => {
                   const tag = el.tagName.toLowerCase();
@@ -982,11 +1015,24 @@ internal class WorkspaceAutoCrawler(
                   const semantic = ['a','button','input','textarea','select','summary'].includes(tag) ||
                     ['button','link','tab','menuitem','option','checkbox','radio','switch','textbox','treeitem'].includes(role) ||
                     el.isContentEditable || el.hasAttribute('tabindex') ||
-                    el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded');
+                    el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded') ||
+                    (el.hasAttribute('data-item-key') &&
+                      el.getAttribute('data-item-key').toLowerCase().startsWith('sectionheading-'));
                   return semantic || style.cursor === 'pointer' || el.hasAttribute('onclick');
-                })
-                .filter((el, index, all) => all.indexOf(el) === index)
-                .slice(0, 3000);
+                });
+              // Slack sidebar controls are often nested inside a keyed row.
+              // Normalize the section, channel, DM or Threads item to that row so
+              // wrapper + child button cannot become two independent clicks.
+              const elements = Array.from(new Set(rawElements.map(el => {
+                const owner = el.closest('[data-item-key]');
+                const key = owner?.getAttribute('data-item-key') || '';
+                const normalizedKey = key.toLowerCase();
+                const sidebarItem = normalizedKey.startsWith('sectionheading-') ||
+                  normalizedKey.startsWith('c') ||
+                  normalizedKey.startsWith('d') ||
+                  key === 'Vall_threads';
+                return sidebarItem ? owner : el;
+              }))).filter(visible).slice(0, 3000);
               return elements.map((el, id) => {
                 el.setAttribute('data-sphinx-auto-crawl-id', String(id));
                 const text = (el.getAttribute('aria-label') || el.getAttribute('title') ||
@@ -995,6 +1041,29 @@ internal class WorkspaceAutoCrawler(
                 const options = el.tagName.toLowerCase() === 'select'
                   ? Array.from(el.options).filter(o => !o.disabled).map(o => o.value).slice(0, 20)
                   : [];
+                const sectionKey = el.getAttribute('data-item-key') || '';
+                const isSectionHeading = sectionKey.toLowerCase().startsWith('sectionheading-');
+                const keyedRows = Array.from(document.querySelectorAll('[data-item-key]'));
+                const sectionIndex = keyedRows.indexOf(el);
+                const followingRows = (() => {
+                  if (sectionIndex < 0) return [];
+                  const rows = [];
+                  for (const row of keyedRows.slice(sectionIndex + 1)) {
+                    const key = row.getAttribute('data-item-key') || '';
+                    if (key.toLowerCase().startsWith('sectionheading-')) break;
+                    rows.push(row);
+                  }
+                  return rows;
+                })();
+                const visibleSectionChildren = isSectionHeading && followingRows.some(row => {
+                  const key = row.getAttribute('data-item-key') || '';
+                  const expectedPrefix = sectionKey.toUpperCase().includes('CHANNEL')
+                    ? 'C' : sectionKey.toUpperCase().includes('DM') ? 'D' : '';
+                  return visible(row) && (expectedPrefix === '' || key.startsWith(expectedPrefix));
+                });
+                const expanded = el.getAttribute('aria-expanded') === 'true' ||
+                  !!el.querySelector('[aria-expanded="true"]') ||
+                  visibleSectionChildren;
                 return {
                   id: String(id),
                   tag: el.tagName.toLowerCase(),
@@ -1007,7 +1076,7 @@ internal class WorkspaceAutoCrawler(
                   dataItemKey: el.getAttribute('data-item-key') || '',
                   title: el.getAttribute('title') || '',
                   hasPopup: !!el.getAttribute('aria-haspopup'),
-                  expanded: el.getAttribute('aria-expanded') === 'true',
+                  expanded,
                   insideOverlay: !!el.closest(
                     '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],' +
                     '[data-qa*="thread_panel"],[data-qa*="thread-view"],[data-qa*="thread_view"]'

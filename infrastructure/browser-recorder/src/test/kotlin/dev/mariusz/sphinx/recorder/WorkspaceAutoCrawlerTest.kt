@@ -29,15 +29,36 @@ class WorkspaceAutoCrawlerTest {
               <div role="treeitem" tabindex="-1" data-qa="virtual-list-item"
                 data-item-key="Vall_threads"
                 onclick="document.getElementById('result').textContent = 'threads-opened'">Threads</div>
-              <div id="channel-group" role="treeitem" tabindex="0"
+              <div id="channel-group" tabindex="0"
                 data-qa="virtual-list-item" data-item-key="sectionHeading-LCHANNELS"
                 aria-expanded="false"
                 onclick="this.setAttribute('aria-expanded', 'true');
-                         document.getElementById('sample-channel').hidden = false">Channels</div>
+                         document.getElementById('sample-channel').hidden = false">
+                <button aria-expanded="false">Channels</button>
+              </div>
               <div id="sample-channel" role="treeitem" tabindex="0" hidden
                 data-qa="virtual-list-item" data-item-key="C-MOCK"
                 onclick="this.setAttribute('aria-selected', 'true');
                          document.getElementById('result').textContent = 'channel-opened'">#sample-channel</div>
+              <div id="dm-group" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="sectionHeading-LDM"
+                aria-expanded="false"
+                onclick="this.setAttribute('aria-expanded', 'true');
+                         document.getElementById('sample-dm').hidden = false">
+                <button aria-expanded="false">Direct Messages</button>
+              </div>
+              <div id="sample-dm" role="treeitem" tabindex="0" hidden
+                data-qa="virtual-list-item" data-item-key="D-MOCK"
+                onclick="this.setAttribute('aria-selected', 'true');
+                         document.getElementById('result').textContent = 'dm-opened'">Test DM</div>
+              <div id="archive-dm-group" role="button" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="sectionHeading-LDMARCHIVE"
+                onclick="this.setAttribute('aria-expanded', 'false');
+                         document.getElementById('archive-dm').hidden = true">Archived Direct Messages</div>
+              <div id="archive-dm" role="treeitem" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="D-ARCHIVE"
+                onclick="this.setAttribute('aria-selected', 'true');
+                         document.getElementById('result').textContent = 'archive-dm-opened'">Archived DM</div>
               <div id="scrollbox" style="height: 40px; overflow: auto">
                 <div style="height: 600px">Virtualized Slack list</div>
               </div>
@@ -52,6 +73,7 @@ class WorkspaceAutoCrawlerTest {
               <button data-qa="dynamic-counter"
                 onclick="const next = Number(localStorage.getItem('dynamic-counter') || '0') + 1;
                          localStorage.setItem('dynamic-counter', String(next));
+                         this.textContent = 'Dynamic button ' + next;
                          document.getElementById('dynamic-output').textContent = 'dynamic-' + next">
                 Change rendered text without changing the view</button>
               <output id="dynamic-output"></output>
@@ -137,10 +159,20 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.any { it.targetItemKey == "Vall_threads" })
             assertTrue(actions.any { it.targetItemKey == "sectionHeading-LCHANNELS" })
             assertTrue(actions.any { it.targetItemKey == "C-MOCK" })
+            assertTrue(actions.any { it.targetItemKey == "sectionHeading-LDM" })
+            assertTrue(actions.any { it.targetItemKey == "D-MOCK" })
+            assertTrue(actions.none { it.targetItemKey == "sectionHeading-LDMARCHIVE" })
+            assertTrue(actions.any { it.targetItemKey == "D-ARCHIVE" })
+            assertTrue((report.skippedByReason["sidebar-section-already-expanded"] ?: 0) >= 1)
             assertTrue(
                 actions.indexOfFirst { it.targetItemKey == "sectionHeading-LCHANNELS" } <
                     actions.indexOfFirst { it.targetDataQa == "dynamic-counter" },
                 "The crawler must expand sidebar groups before exploring generic controls.",
+            )
+            assertTrue(
+                actions.indexOfFirst { it.targetItemKey == "C-MOCK" } <
+                    actions.indexOfFirst { it.targetDataQa == "dynamic-counter" },
+                "Newly revealed channel rows must jump ahead of generic controls.",
             )
             assertEquals(
                 "1",
@@ -161,7 +193,15 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(progressEvents.isNotEmpty(), "Crawler must emit a final progress snapshot.")
             assertEquals(report.statesCaptured, progressEvents.last().statesCaptured)
             assertEquals(report.actionsAttempted, progressEvents.last().actionsAttempted)
-            assertTrue(report.stopReason != null)
+            assertFalse(page.locator("#sample-channel").isHidden(), "The Channels section must remain expanded.")
+            assertFalse(page.locator("#sample-dm").isHidden(), "The Direct Messages section must be expanded.")
+            assertFalse(page.locator("#archive-dm").isHidden(), "Already-visible DM child must remain visible.")
+            assertEquals(
+                "queue-drained",
+                report.stopReason,
+                "Expanding a sidebar group or changing a control label must not break parent restoration.",
+            )
+            assertEquals(0, report.actionFailures)
             assertFalse(page.isClosed())
         } finally {
             browser.close()
