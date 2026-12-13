@@ -44,11 +44,11 @@ object SlackWorkspaceCaptureSanitizer {
     )
 
     private val sensitivePatterns = listOf(
-        Regex("(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}"),
-        Regex("(?i)xox[baprs]-[a-z0-9-]{8,}"),
-        Regex("(?i)bearer\\s+[a-z0-9._-]{8,}"),
-        Regex("(?i)(?:password|passwd|secret|token)\\s*[:=]\\s*[^\\s\\"']{6,}"),
-        Regex("https?://[^\\s\\"'<>]+\\?[^\\s\\"'<>]+"),
+        Regex("""(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}"""),
+        Regex("""(?i)xox[baprs]-[a-z0-9-]{8,}"""),
+        Regex("""(?i)bearer\s+[a-z0-9._-]{8,}"""),
+        Regex("""(?i)(?:password|passwd|secret|token)\s*[:=]\s*[^\s"']{6,}"""),
+        Regex("""https?://[^\s"'<>]+\?[^\s"'<>]+"""),
     )
 
     data class Result(val stateCount: Int, val outputDirectory: Path, val files: List<String>)
@@ -194,7 +194,7 @@ object SlackWorkspaceCaptureSanitizer {
         document.getAllElements().forEach { element ->
             val attributes = element.attributes().asList()
                 .associate { it.key.lowercase() to it.value }
-            element.attributes().clear()
+            element.attributes().asList().forEach { attribute -> element.removeAttr(attribute.key) }
             attributes.forEach { (name, value) ->
                 sanitizeAttribute(name, value, refAliases, classAliases)?.let { element.attr(name, it) }
             }
