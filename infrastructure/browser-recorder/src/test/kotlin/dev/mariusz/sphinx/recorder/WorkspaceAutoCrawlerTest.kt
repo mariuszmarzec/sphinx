@@ -79,6 +79,15 @@ class WorkspaceAutoCrawlerTest {
                          document.getElementById('dynamic-output').textContent = 'dynamic-' + next">
                 Change rendered text without changing the view</button>
               <output id="dynamic-output"></output>
+              <script>
+                // Background controls are intentionally crawled once per route.
+                // Keep this counter control on the root fixture view only so the
+                // text-only identity assertion measures repeated work in one view,
+                // not the expected attempt on the separate /next route.
+                if (window.location.pathname.endsWith('/next')) {
+                  document.querySelector('[data-qa="dynamic-counter"]').hidden = true;
+                }
+              </script>
               <script>window.slackbotLauncherClicks = 0;</script>
               <button data-qa="slackbot-ai-button"
                 onclick="window.slackbotLauncherClicks++">Open Slackbot</button>
