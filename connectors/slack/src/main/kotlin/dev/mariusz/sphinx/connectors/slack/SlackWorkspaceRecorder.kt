@@ -31,7 +31,9 @@ object SlackWorkspaceRecorder {
         val policy = WorkspaceUrlPolicy(
             allowedHosts = allowedHosts,
             allowedPathPrefixes = setOf("/client/" + options.workspaceId),
-            allowedAuthenticationHosts = options.allowedAuthenticationHosts,
+            // Slack may serve its own sign-in form on app.slack.com outside /client/<workspace>.
+            // This host is navigable for authentication but never accepted as a capture destination.
+            allowedAuthenticationHosts = options.allowedAuthenticationHosts + configuredWorkspaceHost,
         )
         val adapter = SlackWorkspaceRecorderAdapter(
             workspaceId = options.workspaceId,
