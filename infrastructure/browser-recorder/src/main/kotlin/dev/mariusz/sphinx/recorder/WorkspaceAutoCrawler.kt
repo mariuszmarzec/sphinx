@@ -135,7 +135,7 @@ internal class WorkspaceAutoCrawler(
         actionsAttempted = actionsAttempted,
         actionsSkipped = actionsSkipped,
         actionFailures = actionFailures,
-        queuedViews = queuedViewVisits.size,
+        queuedViews = queue.size,
         elapsedMillis = elapsedMillis(startedAtNanos),
         visitedViewNodes = viewNodes.size,
         viewEdges = viewEdges.size,
