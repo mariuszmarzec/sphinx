@@ -104,8 +104,8 @@ object SlackWorkspaceRecorder {
                 }
             }
             println("Interaction failures: " + report.actionFailures)
-            println("Queued view visits: " + report.queuedViews)
-            println("Unique view nodes: " + report.visitedViewNodes)
+            println("Discovered view visits: " + report.queuedViews)
+            println("Visited view nodes: " + report.visitedViewNodes)
             println("View graph edges: " + report.viewEdges)
             println("Duplicate view visits skipped: " + report.duplicateViewVisitsSkipped)
             println("Safety/size/runtime limit reached: " + report.limitReached)
