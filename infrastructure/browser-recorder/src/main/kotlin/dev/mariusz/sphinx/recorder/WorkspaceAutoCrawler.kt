@@ -1037,12 +1037,16 @@ internal class WorkspaceAutoCrawler(
                 const treeRoot = el.closest('[role="tree"]') || el.parentElement?.parentElement || document;
                 const keyedRows = Array.from(treeRoot.querySelectorAll('[data-item-key]'));
                 const sectionIndex = keyedRows.indexOf(el);
-                const followingRows = sectionIndex >= 0
-                  ? keyedRows.slice(sectionIndex + 1).filter(row => {
-                      const key = row.getAttribute('data-item-key') || '';
-                      return !key.toLowerCase().startsWith('sectionheading-');
-                    })
-                  : [];
+                const followingRows = (() => {
+                  if (sectionIndex < 0) return [];
+                  const rows = [];
+                  for (const row of keyedRows.slice(sectionIndex + 1)) {
+                    const key = row.getAttribute('data-item-key') || '';
+                    if (key.toLowerCase().startsWith('sectionheading-')) break;
+                    rows.push(row);
+                  }
+                  return rows;
+                })();
                 const visibleSectionChildren = isSectionHeading && followingRows.some(row => {
                   const key = row.getAttribute('data-item-key') || '';
                   const expectedPrefix = sectionKey.toUpperCase().includes('CHANNEL')
