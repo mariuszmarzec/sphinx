@@ -29,14 +29,34 @@ object SlackWorkspaceScenarioCatalog {
         Scenario("emoji-picker-search", "emoji", "Search for a common emoji; do not select it."),
         Scenario("custom-emoji", "emoji", "Capture the custom emoji tab/list if available."),
         Scenario("reaction-picker", "reactions", "Open the reaction picker from a message; do not add a reaction."),
-        Scenario("thread-panel", "threads", "Open a thread only if opening it cannot alter unread state."),
-        Scenario("thread-reply-composer", "threads", "Capture the empty thread reply composer; do not submit."),
-        Scenario("global-threads", "threads", "Open the global Threads view and capture its list."),
+        Scenario(
+            "thread-panel",
+            "threads",
+            "Open a thread only if opening it cannot alter unread state.",
+            risk = Risk.MAY_CHANGE_READ_STATE,
+        ),
+        Scenario(
+            "thread-reply-composer",
+            "threads",
+            "Capture the empty thread reply composer; do not submit.",
+            risk = Risk.MAY_CHANGE_READ_STATE,
+        ),
+        Scenario(
+            "global-threads",
+            "threads",
+            "Open the global Threads view only when the workspace's unread state can be preserved.",
+            risk = Risk.MAY_CHANGE_READ_STATE,
+        ),
         Scenario("user-profile-popover", "profiles", "Open a user profile popover from a visible avatar."),
         Scenario("user-profile-full", "profiles", "Open the full profile view from a profile popover."),
         Scenario("search-empty", "search", "Focus the global search field without submitting a query."),
         Scenario("search-autocomplete", "search", "Type a synthetic/non-sensitive query and capture suggestions; clear it afterwards."),
-        Scenario("search-results", "search", "Capture search results only for content the operator is authorized to inspect."),
+        Scenario(
+            "search-results",
+            "search",
+            "Capture search results only when opening a result cannot change unread state.",
+            risk = Risk.MAY_CHANGE_READ_STATE,
+        ),
         Scenario("search-filters", "search", "Open search filters and capture their controls without applying changes."),
         Scenario("attachment-preview", "attachments", "Open a safe preview for an attachment the operator is allowed to view."),
         Scenario("modal-and-tooltip", "overlays", "Capture a non-destructive modal and tooltip state."),
@@ -47,7 +67,7 @@ object SlackWorkspaceScenarioCatalog {
 
     fun render(): String = buildString {
         appendLine("Slack UI capture scenarios (" + scenarios.size + ")")
-        appendLine("Use: begin <id>, perform the read-only UI step, finish")
+        appendLine("Use: scenario start <id>, perform the read-only UI step, scenario finish")
         appendLine("Never send/edit/delete messages, add/remove reactions, mark unread, join, or invite.")
         scenarios.forEach { scenario ->
             appendLine()

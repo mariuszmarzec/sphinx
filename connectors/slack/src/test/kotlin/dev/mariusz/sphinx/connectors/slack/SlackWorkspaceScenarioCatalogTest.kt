@@ -41,10 +41,15 @@ class SlackWorkspaceScenarioCatalogTest {
     }
 
     @Test
-    fun `every scenario requires manual navigation and is non-mutating by default`() {
+    fun `every scenario has explicit classification and safe defaults`() {
         assertTrue(SlackWorkspaceScenarioCatalog.scenarios.isNotEmpty())
+        // All scenarios are explicitly classified; unknown risk would be UNSAFE
         assertTrue(SlackWorkspaceScenarioCatalog.scenarios.all {
-            it.requiresManualNavigation && it.risk == SlackWorkspaceScenarioCatalog.Risk.READ_ONLY
+            it.risk in listOf(SlackWorkspaceScenarioCatalog.Risk.READ_ONLY, SlackWorkspaceScenarioCatalog.Risk.MAY_CHANGE_READ_STATE)
+        })
+        // Manual navigation is the default
+        assertTrue(SlackWorkspaceScenarioCatalog.scenarios.all {
+            it.requiresManualNavigation
         })
     }
 
@@ -58,7 +63,7 @@ class SlackWorkspaceScenarioCatalogTest {
     fun `rendered checklist explains capture sequence and prohibited mutations`() {
         val rendered = SlackWorkspaceScenarioCatalog.render()
 
-        assertTrue(rendered.contains("begin <id>"))
+        assertTrue(rendered.contains("scenario start <id>"))
         assertTrue(rendered.contains("emoji-picker-open"))
         assertTrue(rendered.contains("global-threads"))
         assertTrue(rendered.contains("Never send/edit/delete messages"))

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.time.Instant
@@ -27,10 +28,37 @@ import java.util.concurrent.CopyOnWriteArrayList
  * [outputDirectory] contains raw DOM and screenshots and should be treated as
  * sensitive workspace data.
  */
+private fun resolveRecorderDirectory(path: Path): Path {
+    val absolute = path.toAbsolutePath().normalize()
+    require(!Files.isSymbolicLink(absolute)) {
+        "Recorder profile/output directory must not itself be a symbolic link: $absolute"
+    }
+
+    val missingSegments = java.util.ArrayDeque<Path>()
+    var existing = absolute
+    while (!Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+        val segment = existing.fileName
+            ?: throw IllegalArgumentException("Recorder directory has no resolvable parent: $absolute")
+        missingSegments.addFirst(segment)
+        existing = existing.parent
+            ?: throw IllegalArgumentException("Recorder directory has no existing ancestor: $absolute")
+    }
+
+    val realAncestor = existing.toRealPath()
+    require(Files.isDirectory(realAncestor)) {
+        "Recorder directory ancestor is not a directory: $realAncestor"
+    }
+    var resolved = realAncestor
+    while (missingSegments.isNotEmpty()) {
+        resolved = resolved.resolve(missingSegments.removeFirst())
+    }
+    return resolved.normalize()
+}
+
 private fun requireOutsideGitRepository(path: Path) {
     var current: Path? = path.toAbsolutePath().normalize()
     while (current != null) {
-        require(!Files.exists(current.resolve(".git"))) {
+        require(!Files.exists(current.resolve(".git"), LinkOption.NOFOLLOW_LINKS)) {
             "Recorder profiles and raw captures must be stored outside Git repositories: $path"
         }
         current = current.parent
@@ -41,6 +69,8 @@ data class BrowserWorkspaceRecorderConfig(
     val urlPolicy: WorkspaceUrlPolicy,
     val profileDirectory: Path,
     val outputDirectory: Path,
+    /** Optional first workspace page; no later programmatic navigation API is exposed. */
+    val initialUrl: String? = null,
     val headless: Boolean = false,
     val viewportWidth: Int = 1440,
     val viewportHeight: Int = 1000,
@@ -52,12 +82,15 @@ data class BrowserWorkspaceRecorderConfig(
         require(navigationTimeoutMillis in 1_000.0..300_000.0) {
             "navigationTimeoutMillis must be between 1000 and 300000."
         }
-        val profile = profileDirectory.toAbsolutePath().normalize()
-        val output = outputDirectory.toAbsolutePath().normalize()
+        require(initialUrl == null || urlPolicy.isAllowedWorkspaceEntryUrl(initialUrl)) {
+            "Initial recorder URL must exactly match a configured workspace entry path."
+        }
+        val profile = resolveRecorderDirectory(profileDirectory)
+        val output = resolveRecorderDirectory(outputDirectory)
         requireOutsideGitRepository(profile)
         requireOutsideGitRepository(output)
         require(profile != output && !output.startsWith(profile) && !profile.startsWith(output)) {
-            "Browser profile and capture output must be separate directories."
+            "Browser profile and capture output must be separate directories after resolving symlinks."
         }
     }
 }
@@ -83,22 +116,29 @@ data class WorkspaceRecorderAction(
  * workspace integrations. It records only explicitly requested states/actions;
  * provider-specific traversal and selectors belong in adapter modules.
  *
- * This class does not submit forms or perform workspace mutations on its own.
- * Callers must expose only reviewed, read-only capture actions.
+ * This class exposes only validated navigation, state capture and a declared
+ * manual-scenario lifecycle. It intentionally does not expose Playwright's Page
+ * or an arbitrary action callback. The visible browser remains an operator-trust
+ * boundary; adapters classify the declared scenario but cannot verify human clicks.
  */
 class BrowserWorkspaceRecorder private constructor(
     private val playwright: Playwright,
     private val context: BrowserContext,
-    val page: Page,
+    private val page: Page,
     private val config: BrowserWorkspaceRecorderConfig,
 ) : AutoCloseable {
     private val startedAt = Instant.now()
     private val states = CopyOnWriteArrayList<CapturedWorkspaceState>()
     private val actions = CopyOnWriteArrayList<WorkspaceRecorderAction>()
     private val diagnostics = CopyOnWriteArrayList<String>()
-    private val networkEvents = CopyOnWriteArrayList<NetworkEvent>()
-    private var pendingManualAction: Pair<String, CapturedWorkspaceState>? = null
+    private val networkEvents = BoundedRecorderEventBuffer<NetworkEvent>(MAX_NETWORK_EVENTS)
+    private var pendingManualAction: PendingManualAction? = null
     private var closed = false
+
+    /** Read-only page metadata; the raw Playwright Page is intentionally not exposed. */
+    val currentUrl: String get() = page.url()
+    val currentTitle: String get() = page.title()
+    val hasPasswordField: Boolean get() = page.locator("input[type='password']").count() > 0
 
     init {
         context.tracing().start(
@@ -112,54 +152,83 @@ class BrowserWorkspaceRecorder private constructor(
         }
         page.onPageError { diagnostics += "page-error" }
         page.onRequest { request ->
-            val safeUrl = config.urlPolicy.safeUrl(request.url())
-            if (safeUrl != null) {
-                networkEvents += NetworkEvent(
-                    kind = "request",
-                    method = request.method(),
-                    safeUrl = safeUrl,
-                    resourceType = request.resourceType(),
-                    status = null,
+            val safeOrigin = config.urlPolicy.safeOrigin(request.url())
+            if (safeOrigin != null) {
+                recordNetworkEvent(
+                    NetworkEvent(
+                        kind = "request",
+                        method = safeMethod(request.method()),
+                        safeOrigin = safeOrigin,
+                        resourceType = safeResourceType(request.resourceType()),
+                        status = null,
+                    ),
                 )
             }
         }
         page.onResponse { response ->
-            val safeUrl = config.urlPolicy.safeUrl(response.url())
-            if (safeUrl != null) {
-                networkEvents += NetworkEvent(
-                    kind = "response",
-                    method = response.request().method(),
-                    safeUrl = safeUrl,
-                    resourceType = response.request().resourceType(),
-                    status = response.status(),
+            val safeOrigin = config.urlPolicy.safeOrigin(response.url())
+            if (safeOrigin != null) {
+                recordNetworkEvent(
+                    NetworkEvent(
+                        kind = "response",
+                        method = safeMethod(response.request().method()),
+                        safeOrigin = safeOrigin,
+                        resourceType = safeResourceType(response.request().resourceType()),
+                        status = response.status(),
+                    ),
                 )
             }
         }
     }
 
     companion object {
+        private const val MAX_NETWORK_EVENTS = 512
+        val SAFE_HTTP_METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD")
+        val SAFE_RESOURCE_TYPES = setOf(
+            "document", "stylesheet", "image", "media", "font", "script", "texttrack",
+            "xhr", "fetch", "eventsource", "websocket", "manifest", "other",
+        )
         private val json = Json { prettyPrint = true }
 
         fun open(config: BrowserWorkspaceRecorderConfig): BrowserWorkspaceRecorder {
-            config.validate()
-            Files.createDirectories(config.profileDirectory)
-            Files.createDirectories(config.outputDirectory)
-            restrictDirectoryPermissions(config.profileDirectory)
-            restrictDirectoryPermissions(config.outputDirectory)
+            val resolvedConfig = config.copy(
+                profileDirectory = resolveRecorderDirectory(config.profileDirectory),
+                outputDirectory = resolveRecorderDirectory(config.outputDirectory),
+            )
+            resolvedConfig.validate()
+            Files.createDirectories(resolvedConfig.profileDirectory)
+            Files.createDirectories(resolvedConfig.outputDirectory)
+            restrictDirectoryPermissions(resolvedConfig.profileDirectory)
+            restrictDirectoryPermissions(resolvedConfig.outputDirectory)
 
             val playwright = Playwright.create()
             try {
                 val context = playwright.chromium().launchPersistentContext(
-                    config.profileDirectory,
+                    resolvedConfig.profileDirectory,
                     BrowserType.LaunchPersistentContextOptions()
                         .setHeadless(config.headless)
                         .setViewportSize(config.viewportWidth, config.viewportHeight)
                         .setAcceptDownloads(false)
-                        .setArgs(listOf("--no-first-run", "--disable-session-crashed-bubble")),
+                        .setArgs(
+                            listOf(
+                                "--no-first-run",
+                                "--disable-session-crashed-bubble",
+                                "--disable-session-restore",
+                            ),
+                        ),
                 )
+                WorkspaceNavigationGuard(resolvedConfig.urlPolicy).install(context)
                 val page = context.pages().firstOrNull() ?: context.newPage()
                 page.setDefaultTimeout(8_000.0)
-                return BrowserWorkspaceRecorder(playwright, context, page, config)
+                resolvedConfig.initialUrl?.let { initialUrl ->
+                    page.navigate(
+                        initialUrl,
+                        Page.NavigateOptions()
+                            .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
+                            .setTimeout(resolvedConfig.navigationTimeoutMillis),
+                    )
+                }
+                return BrowserWorkspaceRecorder(playwright, context, page, resolvedConfig)
             } catch (failure: Throwable) {
                 runCatching { playwright.close() }
                 throw failure
@@ -178,20 +247,6 @@ class BrowserWorkspaceRecorder private constructor(
                 )
             }
         }
-    }
-
-    /** Opens a configured workspace URL; arbitrary hosts and paths are rejected. */
-    fun navigate(url: String) {
-        check(!closed) { "Recorder is already closed." }
-        require(config.urlPolicy.isAllowedWorkspaceUrl(url)) {
-            "Navigation target is outside the configured HTTPS workspace scope."
-        }
-        page.navigate(
-            url,
-            Page.NavigateOptions()
-                .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
-                .setTimeout(config.navigationTimeoutMillis),
-        )
     }
 
     /**
@@ -234,70 +289,40 @@ class BrowserWorkspaceRecorder private constructor(
     }
 
     /**
-     * Records a reviewed interaction with before/after state evidence.
-     * The action itself is supplied by a provider adapter; this generic core
-     * intentionally has no built-in click, submit, reaction or messaging action.
+     * Starts a manually performed action only after the provider adapter marks it
+     * READ_ONLY and confirms the current page belongs to its configured workspace.
+     * The same checks are repeated by finishManualAction before after-state capture.
      */
-    fun recordAction(label: String, action: () -> Unit): WorkspaceRecorderAction {
-        val before = captureCurrentState("$label-before")
-        return try {
-            action()
-            require(config.urlPolicy.isAllowedWorkspaceUrl(page.url())) {
-                "Interaction navigated outside the configured workspace scope."
-            }
-            val after = captureCurrentState("$label-after")
-            WorkspaceRecorderAction(
-                label = label,
-                beforeState = before.label,
-                afterState = after.label,
-                completed = true,
-                failureType = null,
-            ).also {
-                actions += it
-                writeManifest()
-            }
-        } catch (failure: Throwable) {
-            WorkspaceRecorderAction(
-                label = label,
-                beforeState = before.label,
-                afterState = null,
-                completed = false,
-                failureType = failure::class.simpleName ?: "UnknownFailure",
-            ).also {
-                actions += it
-                diagnostics += "action-failed"
-                writeManifest()
-            }
-            throw failure
-        }
-    }
-
-
-    /**
-     * Starts recording an interaction performed manually in the visible browser.
-     * Call this immediately before the operator performs one UI action, then call
-     * [finishManualAction] immediately afterwards.
-     */
-    fun beginManualAction(label: String): CapturedWorkspaceState {
+    fun beginManualAction(
+        adapter: WorkspaceRecorderAdapter,
+        actionId: String,
+        label: String = actionId,
+    ): CapturedWorkspaceState {
         check(!closed) { "Recorder is already closed." }
         check(pendingManualAction == null) { "Finish the pending manual action first." }
+        require(actionId.isNotBlank()) { "Action ID must not be blank." }
         require(label.isNotBlank()) { "Action label must not be blank." }
+        WorkspaceRecorderActionGuard.requireReadOnly(adapter, actionId, page.url())
         val before = captureCurrentState("$label-before")
-        pendingManualAction = label to before
+        pendingManualAction = PendingManualAction(adapter.providerId, actionId, label, before)
         return before
     }
 
-    /** Completes a manually performed interaction and records its after-state. */
-    fun finishManualAction(): WorkspaceRecorderAction {
+    /** Revalidates provider, action classification and workspace before capturing the after-state. */
+    fun finishManualAction(adapter: WorkspaceRecorderAdapter): WorkspaceRecorderAction {
         check(!closed) { "Recorder is already closed." }
-        val (label, before) = checkNotNull(pendingManualAction) {
-            "No manual action is currently pending. Use begin <label> first."
+        val pending = checkNotNull(pendingManualAction) {
+            "No manual action is currently pending. Use begin <scenario-id> first."
+        }
+        require(adapter.providerId == pending.providerId) {
+            "Pending action belongs to a different recorder provider."
         }
         return try {
-            val after = captureCurrentState("$label-after")
+            WorkspaceRecorderActionGuard.requireReadOnly(adapter, pending.actionId, page.url())
+            val after = captureCurrentState(pending.label + "-after")
             WorkspaceRecorderAction(
-                label = label,
-                beforeState = before.label,
+                label = pending.label,
+                beforeState = pending.beforeState.label,
                 afterState = after.label,
                 completed = true,
                 failureType = null,
@@ -308,8 +333,8 @@ class BrowserWorkspaceRecorder private constructor(
             }
         } catch (failure: Throwable) {
             WorkspaceRecorderAction(
-                label = label,
-                beforeState = before.label,
+                label = pending.label,
+                beforeState = pending.beforeState.label,
                 afterState = null,
                 completed = false,
                 failureType = failure::class.simpleName ?: "UnknownFailure",
@@ -323,7 +348,18 @@ class BrowserWorkspaceRecorder private constructor(
         }
     }
 
+    private fun recordNetworkEvent(event: NetworkEvent) {
+        networkEvents.add(event)
+    }
+
+    private fun safeMethod(value: String): String =
+        value.uppercase().takeIf { it in SAFE_HTTP_METHODS } ?: "OTHER"
+
+    private fun safeResourceType(value: String): String =
+        value.lowercase().takeIf { it in SAFE_RESOURCE_TYPES } ?: "other"
+
     private fun writeManifest() {
+        val networkSnapshot = networkEvents.snapshot()
         val manifest = buildJsonObject {
             put("schemaVersion", 1)
             put("recorder", "sphinx-browser-workspace-recorder")
@@ -334,10 +370,17 @@ class BrowserWorkspaceRecorder private constructor(
                 "allowedPathPrefixes",
                 JsonArray(config.urlPolicy.allowedPathPrefixes.sorted().map { JsonPrimitive(it) }),
             )
+            put(
+                "allowedAuthenticationHosts",
+                JsonArray(config.urlPolicy.allowedAuthenticationHosts.sorted().map { JsonPrimitive(it) }),
+            )
             put("profileDirectoryStored", false)
             put("cookiesOrStorageExported", false)
             put("manifestNetworkEventsIncludeHeaders", false)
             put("manifestNetworkEventsIncludeBodies", false)
+            put("networkEventLimit", MAX_NETWORK_EVENTS)
+            put("networkEventsTruncated", networkSnapshot.truncated)
+            put("networkEventUrlsContainPathsOrQueries", false)
             put("traceMayContainSensitiveNetworkMetadata", true)
             put("rawDomContainsPotentiallySensitiveContent", true)
             put("states", buildJsonArray {
@@ -363,11 +406,11 @@ class BrowserWorkspaceRecorder private constructor(
                 }
             })
             put("networkEvents", buildJsonArray {
-                networkEvents.forEach { event ->
+                networkSnapshot.events.forEach { event ->
                     add(buildJsonObject {
                         put("kind", event.kind)
                         put("method", event.method)
-                        put("url", event.safeUrl)
+                        put("origin", event.safeOrigin)
                         put("resourceType", event.resourceType)
                         put("status", event.status)
                     })
@@ -383,10 +426,10 @@ class BrowserWorkspaceRecorder private constructor(
 
     override fun close() {
         if (closed) return
-        pendingManualAction?.let { (label, before) ->
+        pendingManualAction?.let { pending ->
             actions += WorkspaceRecorderAction(
-                label = label,
-                beforeState = before.label,
+                label = pending.label,
+                beforeState = pending.beforeState.label,
                 afterState = null,
                 completed = false,
                 failureType = "RecorderClosedBeforeActionFinished",
@@ -409,10 +452,17 @@ class BrowserWorkspaceRecorder private constructor(
     private fun safeFilePart(value: String): String =
         value.trim().replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-').take(72)
 
+    private data class PendingManualAction(
+        val providerId: String,
+        val actionId: String,
+        val label: String,
+        val beforeState: CapturedWorkspaceState,
+    )
+
     private data class NetworkEvent(
         val kind: String,
         val method: String,
-        val safeUrl: String,
+        val safeOrigin: String,
         val resourceType: String,
         val status: Int?,
     )

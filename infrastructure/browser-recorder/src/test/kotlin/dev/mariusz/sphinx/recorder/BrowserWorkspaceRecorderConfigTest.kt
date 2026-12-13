@@ -1,53 +1,101 @@
 package dev.mariusz.sphinx.recorder
 
-import java.nio.file.Path
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 
 class BrowserWorkspaceRecorderConfigTest {
-    private val policy = WorkspaceUrlPolicy(
-        allowedHosts = setOf("app.slack.com"),
-        allowedPathPrefixes = setOf("/client/T1234567"),
-    )
-
     @Test
-    fun `rejects profile and capture paths inside the current Git repository`() {
-        val repositoryPath = Path.of("").toAbsolutePath().normalize()
+    fun rejectsAnInitialUrlThatPointsInsideAConversation() {
+        val root = Files.createTempDirectory("recorder-initial-url")
         val config = BrowserWorkspaceRecorderConfig(
-            urlPolicy = policy,
-            profileDirectory = repositoryPath.resolve("build/test-recorder-profile"),
-            outputDirectory = Path.of(System.getProperty("java.io.tmpdir"))
-                .resolve("sphinx-recorder-output"),
+            urlPolicy = WorkspaceUrlPolicy(
+                allowedHosts = setOf("app.example.test"),
+                allowedPathPrefixes = setOf("/workspace/123"),
+            ),
+            profileDirectory = root.resolve("profile"),
+            outputDirectory = root.resolve("capture"),
+            initialUrl = "https://app.example.test/workspace/123/channel/C1",
         )
 
-        val error = assertFailsWith<IllegalArgumentException> { config.validate() }
-
-        assertTrue(error.message.orEmpty().contains("outside Git repositories"))
+        assertFailsWith<IllegalArgumentException> { config.validate() }
     }
 
     @Test
-    fun `rejects capture output nested inside browser profile`() {
-        val root = Path.of(System.getProperty("java.io.tmpdir")).resolve("sphinx-recorder-test")
+    fun acceptsOnlyTheConfiguredWorkspaceEntryAsInitialUrl() {
+        val root = Files.createTempDirectory("recorder-initial-url-root")
         val config = BrowserWorkspaceRecorderConfig(
-            urlPolicy = policy,
+            urlPolicy = WorkspaceUrlPolicy(
+                allowedHosts = setOf("app.example.test"),
+                allowedPathPrefixes = setOf("/workspace/123"),
+            ),
             profileDirectory = root.resolve("profile"),
-            outputDirectory = root.resolve("profile/captures"),
+            outputDirectory = root.resolve("capture"),
+            initialUrl = "https://app.example.test/workspace/123",
         )
 
-        val error = assertFailsWith<IllegalArgumentException> { config.validate() }
-
-        assertTrue(error.message.orEmpty().contains("separate directories"))
+        config.validate()
     }
 
     @Test
-    fun `rejects invalid viewport dimensions before launching Chromium`() {
-        val root = Path.of(System.getProperty("java.io.tmpdir")).resolve("sphinx-recorder-test")
+    fun rejectsProfileAndOutputThatOverlapAfterResolvingSymlinkedParents() {
+        val root = Files.createTempDirectory("recorder-profile-output-symlink")
+        val actual = Files.createDirectory(root.resolve("actual"))
+        val alias = root.resolve("alias")
+        try {
+            Files.createSymbolicLink(alias, actual)
+        } catch (_: Exception) {
+            // Symlink creation may be unavailable on Windows without Developer Mode.
+            return
+        }
+
         val config = BrowserWorkspaceRecorderConfig(
-            urlPolicy = policy,
-            profileDirectory = root.resolve("profile"),
-            outputDirectory = root.resolve("output"),
-            viewportWidth = 320,
+            urlPolicy = WorkspaceUrlPolicy(setOf("app.example.test")),
+            profileDirectory = alias.resolve("session"),
+            outputDirectory = actual.resolve("session").resolve("capture"),
+        )
+
+        assertFailsWith<IllegalArgumentException> { config.validate() }
+    }
+
+    @Test
+    fun rejectsProfilePathDisguisedInsideRepositoryBySymlinkedParent() {
+        val root = Files.createTempDirectory("recorder-profile-git-symlink")
+        val repository = Files.createDirectory(root.resolve("repository"))
+        Files.createDirectory(repository.resolve(".git"))
+        val alias = root.resolve("repository-alias")
+        try {
+            Files.createSymbolicLink(alias, repository)
+        } catch (_: Exception) {
+            // Symlink creation may be unavailable on Windows without Developer Mode.
+            return
+        }
+
+        val config = BrowserWorkspaceRecorderConfig(
+            urlPolicy = WorkspaceUrlPolicy(setOf("app.example.test")),
+            profileDirectory = alias.resolve("browser-profile"),
+            outputDirectory = root.resolve("safe-output"),
+        )
+
+        assertFailsWith<IllegalArgumentException> { config.validate() }
+    }
+
+    @Test
+    fun rejectsProfileOrOutputDirectoryThatIsItselfASymbolicLink() {
+        val root = Files.createTempDirectory("recorder-profile-final-symlink")
+        val actual = Files.createDirectory(root.resolve("actual"))
+        val alias = root.resolve("profile-link")
+        try {
+            Files.createSymbolicLink(alias, actual)
+        } catch (_: Exception) {
+            // Symlink creation may be unavailable on Windows without Developer Mode.
+            return
+        }
+
+        val config = BrowserWorkspaceRecorderConfig(
+            urlPolicy = WorkspaceUrlPolicy(setOf("app.example.test")),
+            profileDirectory = alias,
+            outputDirectory = root.resolve("capture"),
         )
 
         assertFailsWith<IllegalArgumentException> { config.validate() }

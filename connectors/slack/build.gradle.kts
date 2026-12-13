@@ -48,6 +48,9 @@ tasks.register<JavaExec>("captureSlackWorkspace") {
         project.providers.gradleProperty("slackRecorderOutput").orNull?.let {
             cliArgs += listOf("--output-dir", it)
         }
+        project.providers.gradleProperty("slackRecorderAuthHosts").orNull?.let {
+            cliArgs += listOf("--auth-hosts", it)
+        }
         setArgs(cliArgs)
     }
 }

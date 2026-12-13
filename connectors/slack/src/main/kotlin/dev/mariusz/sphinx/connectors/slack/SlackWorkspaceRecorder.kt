@@ -26,15 +26,22 @@ object SlackWorkspaceRecorder {
         val profileDirectory = options.profileDirectory
         val outputDirectory = options.outputDirectory
         val configuredWorkspaceHost = requireNotNull(java.net.URI(options.workspaceUrl).host)
+        val allowedHosts = setOf("app.slack.com", configuredWorkspaceHost)
         val policy = WorkspaceUrlPolicy(
-            allowedHosts = setOf("app.slack.com", configuredWorkspaceHost),
+            allowedHosts = allowedHosts,
             allowedPathPrefixes = setOf("/client/" + options.workspaceId),
+            allowedAuthenticationHosts = options.allowedAuthenticationHosts,
+        )
+        val adapter = SlackWorkspaceRecorderAdapter(
+            workspaceId = options.workspaceId,
+            allowedHosts = allowedHosts,
         )
         val recorder = BrowserWorkspaceRecorder.open(
             BrowserWorkspaceRecorderConfig(
                 urlPolicy = policy,
                 profileDirectory = profileDirectory,
                 outputDirectory = outputDirectory,
+                initialUrl = options.workspaceUrl,
                 headless = false,
             ),
         )
@@ -47,21 +54,20 @@ object SlackWorkspaceRecorder {
             println()
             println("Sign in manually in the browser if needed. Complete any SSO or MFA there.")
             println("Do not paste passwords or one-time codes into this terminal.")
-            session.navigate(options.workspaceUrl)
             println()
             if (!confirm("When the target workspace is loaded in the browser", "READY")) {
                 println("Capture cancelled.")
                 return
             }
-            checkAuthenticatedWorkspace(session.page, policy)
+            checkAuthenticatedWorkspace(session, policy)
             val progress = SlackWorkspaceCaptureProgress(outputDirectory)
             progress.start("workspace-shell")
             session.captureCurrentState("workspace-shell")
             progress.complete("workspace-shell")
             println("Captured workspace shell. Navigate in Slack to a state you want to preserve.")
             var activeScenario: String? = null
-            println("Commands: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <label> | finish | url | quit")
-            println("Capture does not send messages, add reactions, change read state, or join channels.")
+            println("Commands: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <scenario-id> | finish | url | quit")
+            println("Recorder permits only adapter-classified READ_ONLY actions; unknown, mutating and read-state-sensitive actions are refused.")
 
             while (true) {
                 print("recorder> ")
@@ -70,7 +76,7 @@ object SlackWorkspaceRecorder {
                     command.equals("quit", ignoreCase = true) ||
                         command.equals("q", ignoreCase = true) -> break
                     command.equals("url", ignoreCase = true) -> {
-                        println(policy.safeUrl(session.page.url()) ?: "<outside configured workspace scope>")
+                        println(policy.safeUrl(session.currentUrl) ?: "<outside configured workspace scope>")
                     }
                     command.equals("scenarios", ignoreCase = true) -> {
                         println(SlackWorkspaceScenarioCatalog.render())
@@ -84,16 +90,24 @@ object SlackWorkspaceRecorder {
                         require(SlackWorkspaceScenarioCatalog.find(id) != null) {
                             "Unknown scenario '$id'. Type scenarios to list valid IDs."
                         }
-                        checkAuthenticatedWorkspace(session.page, policy)
-                        session.beginManualAction(id)
-                        progress.start(id)
-                        activeScenario = id
-                        println("Started scenario '$id'. Perform exactly one safe UI interaction, then type scenario finish.")
+                        checkAuthenticatedWorkspace(session, policy)
+                        val classification = adapter.classifyAction(id)
+                        if (classification != dev.mariusz.sphinx.recorder.WorkspaceActionClassification.READ_ONLY) {
+                            println(
+                                "Refused to start '$id': classification is $classification. " +
+                                    "Use scenario skip <id> <reason> if it cannot be captured safely.",
+                            )
+                        } else {
+                            session.beginManualAction(adapter, actionId = id)
+                            progress.start(id)
+                            activeScenario = id
+                            println("Started scenario '$id'. Perform exactly one read-only UI interaction, then type scenario finish.")
+                        }
                     }
                     command.equals("scenario finish", ignoreCase = true) -> {
                         val id = checkNotNull(activeScenario) { "No scenario is active. Use scenario start <id>." }
-                        checkAuthenticatedWorkspace(session.page, policy)
-                        session.finishManualAction()
+                        checkAuthenticatedWorkspace(session, policy)
+                        session.finishManualAction(adapter)
                         progress.complete(id)
                         activeScenario = null
                         println("Scenario '$id' captured. Type scenario report to inspect remaining gaps.")
@@ -110,27 +124,35 @@ object SlackWorkspaceRecorder {
                         println("Scenario '$id' marked skipped: $reason")
                     }
                     command.startsWith("capture ", ignoreCase = true) -> {
-                        checkAuthenticatedWorkspace(session.page, policy)
+                        checkAuthenticatedWorkspace(session, policy)
                         val label = command.substringAfter(' ').trim()
                         require(label.isNotBlank()) { "Provide a state label, e.g. capture emoji-picker-open." }
                         val state = session.captureCurrentState(label)
                         println("Captured " + state.htmlFile + " and " + state.screenshotFile)
                     }
                     command.startsWith("begin ", ignoreCase = true) -> {
-                        checkAuthenticatedWorkspace(session.page, policy)
+                        checkAuthenticatedWorkspace(session, policy)
                         val label = command.substringAfter(' ').trim()
-                        require(label.isNotBlank()) { "Provide an action label, e.g. begin open-emoji-picker." }
-                        val state = session.beginManualAction(label)
-                        println("Started " + label + "; now perform exactly one UI interaction in Chromium.")
-                        println("Before state: " + state.htmlFile)
+                        require(label.isNotBlank()) { "Provide an action label, e.g. begin emoji-picker-open." }
+                        val classification = adapter.classifyAction(label)
+                        if (classification != dev.mariusz.sphinx.recorder.WorkspaceActionClassification.READ_ONLY) {
+                            println(
+                                "Refused to start '$label': classification is $classification. " +
+                                    "Use a catalog scenario with a READ_ONLY classification.",
+                            )
+                        } else {
+                            val state = session.beginManualAction(adapter, actionId = label)
+                            println("Started " + label + "; now perform exactly one read-only UI interaction in Chromium.")
+                            println("Before state: " + state.htmlFile)
+                        }
                     }
                     command.equals("finish", ignoreCase = true) -> {
-                        checkAuthenticatedWorkspace(session.page, policy)
-                        val action = session.finishManualAction()
+                        checkAuthenticatedWorkspace(session, policy)
+                        val action = session.finishManualAction(adapter)
                         println("Finished " + action.label + "; after state recorded.")
                     }
                     command.isBlank() -> Unit
-                    else -> println("Unknown command. Use: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <label> | finish | url | quit")
+                    else -> println("Unknown command. Use: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <scenario-id> | finish | url | quit")
                 }
             }
         }
@@ -138,19 +160,19 @@ object SlackWorkspaceRecorder {
     }
 
     private fun checkAuthenticatedWorkspace(
-        page: com.microsoft.playwright.Page,
+        recorder: BrowserWorkspaceRecorder,
         policy: WorkspaceUrlPolicy,
     ) {
-        check(policy.isAllowedWorkspaceUrl(page.url())) {
+        val currentUrl = recorder.currentUrl
+        check(policy.isAllowedWorkspaceUrl(currentUrl)) {
             "The current page is not the configured workspace. Current location: " +
-                (policy.safeUrl(page.url()) ?: "<outside configured host scope>")
+                (policy.safeUrl(currentUrl) ?: "<outside configured host scope>")
         }
-        val path = java.net.URI(page.url()).path.orEmpty().lowercase()
-        val title = page.title().lowercase()
+        val path = java.net.URI(currentUrl).path.orEmpty().lowercase()
+        val title = recorder.currentTitle.lowercase()
         val loginRoute = path.contains("signin") || path.contains("sign_in") || path.contains("login")
         val loginTitle = title.contains("sign in") || title.contains("log in")
-        val passwordFieldVisible = page.locator("input[type='password']").count() > 0
-        check(!loginRoute && !loginTitle && !passwordFieldVisible) {
+        check(!loginRoute && !loginTitle && !recorder.hasPasswordField) {
             "Slack appears to be signed out. Complete login/SSO/MFA in the recorder browser, then try again."
         }
     }
@@ -166,6 +188,7 @@ object SlackWorkspaceRecorder {
         val dataDirectory = defaultDataDirectory()
         var profileDirectory = dataDirectory.resolve("slack-workspace-recorder-profile")
         var outputDirectory = dataDirectory.resolve("slack-workspace-recorder")
+        var allowedAuthenticationHosts = emptySet<String>()
         var help = false
         var index = 0
         while (index < args.size) {
@@ -179,6 +202,13 @@ object SlackWorkspaceRecorder {
                     ?: error("Missing value for --profile-dir"))
                 "--output-dir" -> outputDirectory = Path.of(args.getOrNull(++index)
                     ?: error("Missing value for --output-dir"))
+                "--auth-hosts" -> {
+                    val rawHosts = args.getOrNull(++index) ?: error("Missing value for --auth-hosts")
+                    allowedAuthenticationHosts = rawHosts.split(',')
+                        .map { it.trim() }
+                        .filter(String::isNotBlank)
+                        .toSet()
+                }
                 else -> error("Unknown argument: " + argument)
             }
             index++
@@ -193,7 +223,7 @@ object SlackWorkspaceRecorder {
                 uri.host?.lowercase()?.endsWith(".slack.com") == true &&
                 uri.userInfo == null &&
                 (uri.port == -1 || uri.port == 443) &&
-                (uri.path == expectedPath || uri.path.orEmpty().startsWith(expectedPath + "/")) &&
+                uri.path == expectedPath &&
                 uri.rawQuery == null &&
                 uri.rawFragment == null,
         ) {
@@ -204,6 +234,7 @@ object SlackWorkspaceRecorder {
             workspaceUrl = workspaceUrl,
             profileDirectory = profileDirectory.toAbsolutePath().normalize(),
             outputDirectory = outputDirectory.toAbsolutePath().normalize(),
+            allowedAuthenticationHosts = allowedAuthenticationHosts,
             help = help,
         )
     }
@@ -226,9 +257,13 @@ object SlackWorkspaceRecorder {
                 [-PslackRecorderWorkspaceId=T0CJ373PAR1]
                 [-PslackRecorderProfile=/path/to/dedicated-profile]
                 [-PslackRecorderOutput=/path/to/local-capture]
+                [-PslackRecorderAuthHosts=accounts.example.com,login.identity.example.com]
 
             Sign in once in the dedicated Chromium profile. On later runs, the
             persistent profile reuses the Slack session until Slack expires it.
+            Authentication redirects are blocked unless their exact hosts are
+            explicitly provided with slackRecorderAuthHosts. Workspace capture
+            still requires returning to the configured Slack workspace.
             Navigate manually to the desired UI state and type:
               capture <label>  - save the current state
               scenarios        - list the Slack-first read-only capture checklist
@@ -236,14 +271,16 @@ object SlackWorkspaceRecorder {
               scenario finish  - complete the active scenario after its after-state is saved
               scenario skip <id> <reason> - record a skipped scenario and why
               scenario report  - print captured coverage and remaining gaps
-              begin <label>    - save before-state, then perform one UI action
+              begin <scenario-id> - save before-state only for a catalogued READ_ONLY action
               finish           - save after-state and close the action record
               url
               quit
 
             Raw HTML and screenshots may contain private workspace content.
             Keep the profile and capture output outside Git and do not share them
-            before sanitization. Capture mode does not perform workspace mutations.
+            before sanitization. The recorder exposes no API that clicks controls,
+            submits messages, adds reactions, changes read state or performs mutations.
+            The operator controls the visible UI and must follow READ_ONLY scenario steps.
             """.trimIndent(),
         )
     }
@@ -253,6 +290,7 @@ object SlackWorkspaceRecorder {
         val workspaceUrl: String,
         val profileDirectory: Path,
         val outputDirectory: Path,
+        val allowedAuthenticationHosts: Set<String>,
         val help: Boolean,
     )
 }
