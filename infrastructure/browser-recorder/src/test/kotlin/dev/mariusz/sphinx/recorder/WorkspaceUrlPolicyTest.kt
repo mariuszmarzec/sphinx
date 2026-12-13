@@ -37,6 +37,8 @@ class WorkspaceUrlPolicyTest {
     fun `rejects path traversal even when the path begins with the allowed workspace prefix`() {
         assertFalse(policy.isAllowedWorkspaceUrl("https://app.slack.com/client/T1234567/../admin"))
         assertFalse(policy.isAllowedWorkspaceUrl("https://app.slack.com/client/T1234567/%2e%2e/admin"))
+        assertFalse(policy.isAllowedWorkspaceUrl("https://app.slack.com/client/T1234567/%252e%252e/admin"))
+        assertFalse(policy.isAllowedWorkspaceUrl("https://app.slack.com/client/T1234567/%252fadmin"))
     }
 
     @Test
@@ -66,6 +68,12 @@ class WorkspaceUrlPolicyTest {
             WorkspaceUrlPolicy(
                 allowedHosts = setOf("app.slack.com"),
                 allowedPathPrefixes = setOf("/client\\workspace"),
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceUrlPolicy(
+                allowedHosts = setOf("app.slack.com"),
+                allowedPathPrefixes = setOf("/client/%2e%2e/admin"),
             )
         }
     }
