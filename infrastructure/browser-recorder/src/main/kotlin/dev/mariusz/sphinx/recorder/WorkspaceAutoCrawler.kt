@@ -369,7 +369,7 @@ internal class WorkspaceAutoCrawler(
                 // Prefer browser history / Escape to return to the parent state. Reload
                 // and replay the path only when the UI cannot be restored in-place.
                 reportProgressIfDue(startedAt)
-                if (!restoreAfterAction(visit, parentFingerprint, beforeUrl)) {
+                if (!restoreAfterAction(visit, parentViewNode.id, beforeUrl)) {
                     stopReason = "restore-after-action-failed"
                     break
                 }
@@ -435,10 +435,12 @@ internal class WorkspaceAutoCrawler(
         }
         scrollToFraction(visit.scrollFraction)
         settle()
-        // Fingerprints include live message text and virtualized controls, both of
-        // which can legitimately differ after replay (new messages, timestamps,
-        // list hydration). Successful in-workspace replay is the correctness check.
-        adapter.isWorkspaceUrlAllowed(page.url())
+        // The graph identity deliberately ignores live message text and timestamps,
+        // but must match the node that was queued. Never process a different view
+        // merely because replay ended somewhere inside the workspace.
+        adapter.isWorkspaceUrlAllowed(page.url()) &&
+            (visit.expectedViewNodeId == null ||
+                currentViewNodeIdentity().id == visit.expectedViewNodeId)
     }.getOrDefault(false)
 
     private fun currentViewNodeIdentity(): ViewNodeIdentity {
@@ -644,7 +646,7 @@ internal class WorkspaceAutoCrawler(
 
     private fun restoreAfterAction(
         visit: Visit,
-        parentFingerprint: String,
+        parentViewNodeId: String,
         beforeUrl: String,
     ): Boolean {
         clearMarkers()
@@ -652,11 +654,16 @@ internal class WorkspaceAutoCrawler(
             runCatching { page.goBack() }
             settle()
         }
-        if (stateFingerprint() != parentFingerprint) {
-            runCatching { page.keyboard().press("Escape") }
-            settle()
+        if (adapter.isWorkspaceUrlAllowed(page.url()) &&
+            currentViewNodeIdentity().id == parentViewNodeId
+        ) {
+            return true
         }
-        if (adapter.isWorkspaceUrlAllowed(page.url()) && stateFingerprint() == parentFingerprint) {
+        runCatching { page.keyboard().press("Escape") }
+        settle()
+        if (adapter.isWorkspaceUrlAllowed(page.url()) &&
+            currentViewNodeIdentity().id == parentViewNodeId
+        ) {
             return true
         }
         return restore(visit, verifyFingerprint = false)
