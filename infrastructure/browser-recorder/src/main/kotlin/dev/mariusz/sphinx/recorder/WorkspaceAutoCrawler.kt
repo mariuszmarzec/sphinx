@@ -109,6 +109,7 @@ internal class WorkspaceAutoCrawler(
                 actionSequence++
                 actionsAttempted++
                 val actionLabel = "auto-%05d-%s".format(actionSequence, currentTarget.kind)
+                val beforeUrl = page.url()
                 var succeeded = false
                 var afterState: String? = null
                 var failureType: String? = null
@@ -159,7 +160,7 @@ internal class WorkspaceAutoCrawler(
 
                 // Prefer browser history / Escape to return to the parent state. Reload
                 // and replay the path only when the UI cannot be restored in-place.
-                if (!restoreAfterAction(visit, parentFingerprint)) break
+                if (!restoreAfterAction(visit, parentFingerprint, beforeUrl)) break
             }
         }
 
@@ -292,9 +293,13 @@ internal class WorkspaceAutoCrawler(
         }
     }
 
-    private fun restoreAfterAction(visit: Visit, parentFingerprint: String): Boolean {
+    private fun restoreAfterAction(
+        visit: Visit,
+        parentFingerprint: String,
+        beforeUrl: String,
+    ): Boolean {
         clearMarkers()
-        if (!adapter.isWorkspaceUrlAllowed(page.url())) {
+        if (page.url() != beforeUrl) {
             runCatching { page.goBack() }
             settle()
         }
