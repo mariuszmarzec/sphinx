@@ -22,6 +22,9 @@ data class WorkspaceUrlPolicy(
         require(allowedPathPrefixes.all { prefix ->
             prefix.startsWith("/") &&
                 !prefix.contains('\\') &&
+                !prefix.contains('%') &&
+                !prefix.contains('?') &&
+                !prefix.contains('#') &&
                 prefix.split('/').none { it == "." || it == ".." }
         }) {
             "Allowed path prefixes must be absolute paths without traversal segments or backslashes."
@@ -80,11 +83,13 @@ data class WorkspaceUrlPolicy(
         URI(rawUrl).takeIf { uri ->
             val path = uri.path.orEmpty()
             val hasTraversalSegment = path.split('/').any { it == "." || it == ".." }
+            val hasEncodedTraversal = Regex("(?i)%(?:2e|2f|5c|25)").containsMatchIn(uri.rawPath.orEmpty())
             uri.scheme.equals("https", ignoreCase = true) &&
                 uri.host != null &&
                 uri.userInfo == null &&
                 (uri.port == -1 || uri.port == 443) &&
                 !hasTraversalSegment &&
+                !hasEncodedTraversal &&
                 !path.contains('\\')
         }
     }.getOrNull()
