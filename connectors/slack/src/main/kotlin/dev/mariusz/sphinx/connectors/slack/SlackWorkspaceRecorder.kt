@@ -65,7 +65,7 @@ object SlackWorkspaceRecorder {
             progress.complete("workspace-shell")
             println("Captured workspace shell. Navigate in Slack to a state you want to preserve.")
             var activeScenario: String? = null
-            println("Commands: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <label> | finish | url | quit")
+            println("Commands: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <scenario-id> | finish | url | quit")
             println("Recorder permits only adapter-classified READ_ONLY actions; unknown, mutating and read-state-sensitive actions are refused.")
 
             while (true) {
@@ -132,7 +132,7 @@ object SlackWorkspaceRecorder {
                     command.startsWith("begin ", ignoreCase = true) -> {
                         checkAuthenticatedWorkspace(session.page, policy)
                         val label = command.substringAfter(' ').trim()
-                        require(label.isNotBlank()) { "Provide an action label, e.g. begin open-emoji-picker." }
+                        require(label.isNotBlank()) { "Provide an action label, e.g. begin emoji-picker-open." }
                         val classification = adapter.classifyAction(label)
                         if (classification != dev.mariusz.sphinx.recorder.WorkspaceActionClassification.READ_ONLY) {
                             println(
@@ -151,7 +151,7 @@ object SlackWorkspaceRecorder {
                         println("Finished " + action.label + "; after state recorded.")
                     }
                     command.isBlank() -> Unit
-                    else -> println("Unknown command. Use: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <label> | finish | url | quit")
+                    else -> println("Unknown command. Use: scenarios | scenario start <id> | scenario finish | scenario skip <id> <reason> | scenario report | capture <label> | begin <scenario-id> | finish | url | quit")
                 }
             }
         }
