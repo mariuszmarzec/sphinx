@@ -69,7 +69,7 @@ data class BrowserWorkspaceRecorderConfig(
     val urlPolicy: WorkspaceUrlPolicy,
     val profileDirectory: Path,
     val outputDirectory: Path,
-    /** Optional first workspace page; no later programmatic navigation API is exposed. */
+    /** Optional first workspace page; subsequent navigation is internal to the bounded crawler. */
     val initialUrl: String? = null,
     val headless: Boolean = false,
     val viewportWidth: Int = 1440,
@@ -112,14 +112,12 @@ data class WorkspaceRecorderAction(
 )
 
 /**
- * Authenticated persistent-browser recorder shared by all browser-backed
- * workspace integrations. It records only explicitly requested states/actions;
- * provider-specific traversal and selectors belong in adapter modules.
+ * Authenticated persistent-browser recorder shared by browser-backed workspace
+ * integrations. It captures rendered DOM/screenshot states and bounded action
+ * metadata. Provider adapters own scope validation and provider-specific discovery.
  *
- * This class exposes only validated navigation, state capture and a declared
- * manual-scenario lifecycle. It intentionally does not expose Playwright's Page
- * or an arbitrary action callback. The visible browser remains an operator-trust
- * boundary; adapters classify the declared scenario but cannot verify human clicks.
+ * Playwright's Page stays private. Callers can request a bounded automatic crawl
+ * but cannot obtain arbitrary browser access or navigation callbacks.
  */
 class BrowserWorkspaceRecorder private constructor(
     private val playwright: Playwright,
