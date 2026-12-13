@@ -17,6 +17,10 @@ data class WorkspaceAutoCrawlerOptions(
     val maxTargetsPerState: Int = 250,
     val settleMillis: Double = 450.0,
     val allowStateChangingActions: Boolean = false,
+    /** Stable provider control IDs to ignore, such as a persistent assistant launcher. */
+    val excludedTargetDataQa: Set<String> = emptySet(),
+    /** Exact visible button names for benign onboarding prompts that should be dismissed. */
+    val dismissTargetLabels: Set<String> = emptySet(),
 ) {
     init {
         require(maxStates in 1..5_000)
@@ -24,6 +28,8 @@ data class WorkspaceAutoCrawlerOptions(
         require(maxDepth in 0..20)
         require(maxTargetsPerState in 1..2_000)
         require(settleMillis in 0.0..10_000.0)
+        require(excludedTargetDataQa.size <= 50 && excludedTargetDataQa.all { it.isNotBlank() && it.length <= 120 })
+        require(dismissTargetLabels.size <= 20 && dismissTargetLabels.all { it.isNotBlank() && it.length <= 160 })
     }
 }
 
@@ -198,6 +204,11 @@ internal class WorkspaceAutoCrawler(
                             afterState = afterState,
                             completed = succeeded,
                             failureType = failureType,
+                            targetKind = currentTarget.kind,
+                            targetTag = currentTarget.tag,
+                            targetRole = currentTarget.role.takeIf(String::isNotBlank),
+                            targetDataQa = currentTarget.dataQa.takeIf(String::isNotBlank),
+                            targetHrefPath = currentTarget.href?.let(::safeHrefPath),
                         ),
                     )
                 }
@@ -238,6 +249,7 @@ internal class WorkspaceAutoCrawler(
         )
         settle()
         if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
+        dismissConfiguredOverlays()
 
         for (step in visit.path) {
             val target = discoverTargets().firstOrNull {
@@ -266,6 +278,7 @@ internal class WorkspaceAutoCrawler(
             val type = item["type"]?.toString().orEmpty().lowercase()
             val placeholder = item["placeholder"]?.toString().orEmpty()
             val dataQa = item["dataQa"]?.toString().orEmpty()
+            if (dataQa in options.excludedTargetDataQa) return@mapNotNull null
             val title = item["title"]?.toString().orEmpty()
             val hasPopup = item["hasPopup"] == true
             val expanded = item["expanded"] == true
@@ -301,6 +314,7 @@ internal class WorkspaceAutoCrawler(
                 occurrence = occurrence,
                 tag = tag,
                 role = role,
+                dataQa = dataQa,
                 label = label,
                 type = type,
                 placeholder = placeholder,
@@ -428,6 +442,7 @@ internal class WorkspaceAutoCrawler(
     )
 
     private fun captureUniqueState(prefix: String): String {
+        dismissConfiguredOverlays()
         clearMarkers()
         val fingerprint = stateFingerprint()
         return visitedStates.getOrPut(fingerprint) {
@@ -447,6 +462,31 @@ internal class WorkspaceAutoCrawler(
     private fun resolveHref(rawHref: String): String? = runCatching {
         java.net.URI(page.url()).resolve(rawHref).toString().substringBefore('#')
     }.getOrNull()
+
+    private fun safeHrefPath(rawHref: String): String? = runCatching {
+        java.net.URI(rawHref).path
+    }.getOrNull()
+
+    /**
+     * Close only explicitly configured, benign onboarding prompts. This runs
+     * before each snapshot so an assistant promotion cannot occupy the pane
+     * needed for real Slack surfaces such as Threads.
+     */
+    private fun dismissConfiguredOverlays() {
+        if (options.dismissTargetLabels.isEmpty() || page.isClosed()) return
+        options.dismissTargetLabels.forEach { dismissLabel ->
+            val target = discoverTargets().firstOrNull {
+                it.kind == "click" &&
+                    it.tag == "button" &&
+                    it.label.trim().equals(dismissLabel, ignoreCase = true)
+            } ?: return@forEach
+            runCatching {
+                execute(target, replay = false)
+                settle()
+            }
+            clearMarkers()
+        }
+    }
 
     private fun clearMarkers() {
         runCatching {
@@ -518,6 +558,7 @@ internal class WorkspaceAutoCrawler(
         val occurrence: Int,
         val tag: String,
         val role: String,
+        val dataQa: String,
         val label: String,
         val type: String,
         val placeholder: String,
