@@ -348,6 +348,34 @@ class BrowserWorkspaceRecorder private constructor(
         }
     }
 
+    /**
+     * Automatically explores the current authenticated workspace using the
+     * provider adapter's workspace boundary. Only this method owns the Page;
+     * callers receive a summary, never a Playwright Page reference.
+     */
+    fun automaticCrawl(
+        adapter: WorkspaceRecorderAdapter,
+        options: WorkspaceAutoCrawlerOptions = WorkspaceAutoCrawlerOptions(),
+    ): WorkspaceAutoCrawlerReport {
+        check(!closed) { "Recorder is already closed." }
+        check(pendingManualAction == null) { "Finish the pending manual action before crawling." }
+        require(adapter.isWorkspaceUrlAllowed(page.url())) {
+            "The current page is outside the configured provider workspace."
+        }
+        return WorkspaceAutoCrawler(
+            page = page,
+            adapter = adapter,
+            captureState = ::captureCurrentState,
+            recordAction = ::recordAutomaticAction,
+            options = options,
+        ).run()
+    }
+
+    private fun recordAutomaticAction(action: WorkspaceRecorderAction) {
+        actions += action
+        writeManifest()
+    }
+
     private fun recordNetworkEvent(event: NetworkEvent) {
         networkEvents.add(event)
     }
