@@ -83,6 +83,12 @@ object SlackWorkspaceRecorder {
                     // This run is an evidence capture, not a synthetic interaction test.
                     // Never send messages, submit forms, change toggles or upload test files.
                     allowStateChangingActions = false,
+                    // Opening a conversation/thread can mark it read in Slack. This dedicated
+                    // Sphinx Lab capture explicitly accepts that read-state side effect so the
+                    // crawler can inspect all discovered conversations; message mutations remain blocked.
+                    allowReadStateChanges = true,
+                    // Unknown controls must be classified by the Slack adapter or be skipped.
+                    requireProviderClassification = true,
                     allowFormInteractions = false,
                     // Open menus/popovers to capture their DOM, but never activate
                     // items inside them (reaction choices, message actions, etc.).
@@ -137,7 +143,13 @@ object SlackWorkspaceRecorder {
             println("Duplicate view visits skipped: " + report.duplicateViewVisitsSkipped)
             println("Unvisited view nodes: " + report.unvisitedViewNodes)
             println("Unvisited queued view visits: " + report.unvisitedViewVisits)
-            println("Coverage complete: " + report.coverageComplete)
+            println("Discovered-visit queue complete: " + report.coverageComplete)
+            println("Workspace coverage complete: " + report.workspaceCoverageComplete)
+            if (report.workspaceCoverageBlockers.isNotEmpty()) {
+                println("Workspace coverage blockers:")
+                report.workspaceCoverageBlockers.sorted().forEach { println("  " + it) }
+            }
+            println("Read-state changes allowed: " + report.readStateChangesAllowed)
             println("Safety/size/runtime limit reached: " + report.limitReached)
             println("Stop reason: " + report.stopReason)
             println("Elapsed seconds: " + (report.elapsedMillis / 1_000.0))
@@ -255,11 +267,12 @@ object SlackWorkspaceRecorder {
 
             Sign in once in the visible Chromium window when needed. The crawler
             starts automatically after the authenticated workspace is detected.
-            It discovers and clicks UI controls, fills fields with synthetic test
-            values, explores menus and routes, and captures distinct DOM/screenshots.
-            Test-workspace state changes are enabled for T0CJ373PAR1. Sign-out and
-            workspace/account destruction controls are skipped. Raw HTML, screenshots
-            and Playwright traces may contain private content; sanitize before sharing.
+            It opens approved navigation and menu controls, but does not fill forms,
+            send/edit/delete messages, react, upload files, invite, join or leave.
+            Opening conversations/threads may mark them read; this is explicitly
+            enabled for the dedicated Sphinx Lab capture. Unknown controls are skipped.
+            Sign-out and workspace/account destruction controls are never activated.
+            Raw HTML, screenshots and Playwright traces may contain private content.
             """.trimIndent(),
         )
     }
