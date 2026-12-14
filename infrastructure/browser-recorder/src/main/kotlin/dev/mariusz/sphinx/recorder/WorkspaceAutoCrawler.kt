@@ -431,7 +431,9 @@ internal class WorkspaceAutoCrawler(
             actionsSkipped = actionsSkipped,
             actionFailures = actionFailures,
             queuedViews = queuedViewVisits.size,
-            limitReached = stopReason != "queue-drained",
+            // Restore failures are not size/runtime/action limits. Keep this flag
+            // tied to the configured crawler bounds rather than every non-drained exit.
+            limitReached = stopReason in setOf("runtime-limit", "state-limit", "action-limit"),
             elapsedMillis = elapsedMillis(startedAt),
             skippedByReason = skippedByReason.toMap(),
             stopReason = stopReason,
@@ -459,6 +461,9 @@ internal class WorkspaceAutoCrawler(
         )
         settle()
         if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
+        // Slack can expose its workspace URL before its SPA shell and selected view
+        // have hydrated. Wait for usable controls before restoring the sidebar/replay.
+        if (!waitForWorkspaceUiReady()) return false
         dismissConfiguredOverlays()
         // A full navigation can reset Slack's expanded sidebar groups. Restore
         // them before replaying a path that may need channel/DM rows.
@@ -471,6 +476,7 @@ internal class WorkspaceAutoCrawler(
             execute(target, replay = true, replayValue = step.value)
             settle()
             if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
+            if (!waitForWorkspaceUiReady()) return false
             // Replaying a full-page route can recreate provider welcome/assistant
             // dialogs. Remove only explicitly configured benign overlays so the
             // restored view matches the captured node and later path steps remain
@@ -483,10 +489,52 @@ internal class WorkspaceAutoCrawler(
         // The graph identity deliberately ignores live message text and timestamps,
         // but must match the node that was queued. Never process a different view
         // merely because replay ended somewhere inside the workspace.
-        adapter.isWorkspaceUrlAllowed(page.url()) &&
-            (visit.expectedViewNodeId == null ||
-                currentViewNodeIdentity().id == visit.expectedViewNodeId)
+        if (!adapter.isWorkspaceUrlAllowed(page.url())) return false
+        val expectedViewNodeId = visit.expectedViewNodeId ?: return true
+        // Provider dialogs can appear several seconds after the initial SPA shell.
+        // Require the expected view to remain stable while dismissing only the
+        // explicitly configured benign overlays; a one-shot identity check races
+        // Slack hydration and falsely stops the crawl.
+        waitForStableViewNodeIdentity(expectedViewNodeId)
     }.getOrDefault(false)
+
+    private fun waitForWorkspaceUiReady(timeoutMillis: Long = RESTORE_UI_TIMEOUT_MILLIS): Boolean {
+        val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (page.isClosed() || !adapter.isWorkspaceUrlAllowed(page.url())) return false
+            val ready = runCatching {
+                page.evaluate(WORKSPACE_UI_READY_SCRIPT) as? Boolean == true
+            }.getOrDefault(false)
+            if (ready) return true
+            page.waitForTimeout(200.0)
+        }
+        return false
+    }
+
+    private fun waitForStableViewNodeIdentity(
+        expectedViewNodeId: String,
+        timeoutMillis: Long = RESTORE_IDENTITY_TIMEOUT_MILLIS,
+        stabilityMillis: Long = RESTORE_IDENTITY_STABILITY_MILLIS,
+    ): Boolean {
+        val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
+        var matchingSinceNanos: Long? = null
+        while (System.nanoTime() < deadline) {
+            if (page.isClosed() || !adapter.isWorkspaceUrlAllowed(page.url())) return false
+            dismissConfiguredOverlays()
+            val matches = runCatching {
+                currentViewNodeIdentity().id == expectedViewNodeId
+            }.getOrDefault(false)
+            val now = System.nanoTime()
+            if (matches) {
+                val since = matchingSinceNanos ?: now.also { matchingSinceNanos = it }
+                if ((now - since) / 1_000_000L >= stabilityMillis) return true
+            } else {
+                matchingSinceNanos = null
+            }
+            page.waitForTimeout(200.0)
+        }
+        return false
+    }
 
     private fun currentViewNodeIdentity(): ViewNodeIdentity {
         val descriptor = page.evaluate(VIEW_NODE_SCRIPT) as? Map<*, *>
@@ -776,6 +824,13 @@ internal class WorkspaceAutoCrawler(
             return "workspace-app-rail-navigation"
         }
 
+        // Slack exposes date separators as keyed virtual-list items. They are
+        // structural boundaries, not actionable rows, and a synthetic click only
+        // times out waiting for an element action.
+        if (target.dataItemKey.endsWith("divider", ignoreCase = true)) {
+            return "non-interactive-list-divider"
+        }
+
         // The channel/DM represented by the current route has already been
         // captured as the root (or parent) view. Clicking its selected sidebar row
         // is redundant and can open contextual profile UI in Slack.
@@ -793,6 +848,9 @@ internal class WorkspaceAutoCrawler(
         }
         if (target.disabled) return "disabled"
         if (target.type == "password") return "password-field"
+        if (target.kind == "text" && target.tag == "input" && target.type !in TEXT_INPUT_TYPES) {
+            return "unsupported-input-type"
+        }
         if (target.kind == "file" && !options.allowStateChangingActions) return "file-upload-disabled"
         val label = target.label.lowercase()
         if (options.allowStateChangingActions &&
@@ -985,6 +1043,30 @@ internal class WorkspaceAutoCrawler(
     )
 
     private companion object {
+        const val RESTORE_UI_TIMEOUT_MILLIS = 20_000L
+        const val RESTORE_IDENTITY_TIMEOUT_MILLIS = 20_000L
+        const val RESTORE_IDENTITY_STABILITY_MILLIS = 3_500L
+        val TEXT_INPUT_TYPES = setOf("", "text", "search", "email", "url", "tel", "number")
+
+        val WORKSPACE_UI_READY_SCRIPT = """
+            () => {
+              if (document.readyState === "loading" || !document.body) return false;
+              const selector = [
+                "a[href]", "button", "input:not([type=\"hidden\"])", "textarea", "select",
+                "[role=\"button\"]", "[role=\"link\"]", "[role=\"tab\"]",
+                "[role=\"menuitem\"]", "[role=\"textbox\"]", "[contenteditable=\"true\"]"
+              ].join(",");
+              const visibleCount = Array.from(document.querySelectorAll(selector)).filter(el => {
+                const rect = el.getBoundingClientRect();
+                const style = getComputedStyle(el);
+                return rect.width > 0 && rect.height > 0 &&
+                  style.display !== "none" && style.visibility !== "hidden" &&
+                  style.pointerEvents !== "none" && !el.closest("[aria-hidden=\"true\"]");
+              }).length;
+              return visibleCount >= 5 && (document.body.innerText || "").trim().length >= 20;
+            }
+        """.trimIndent()
+
         val HARD_STOP_LABELS = listOf(
             "sign out", "log out", "logout", "delete workspace", "remove workspace",
             "close workspace", "leave workspace", "delete account", "deactivate account",
