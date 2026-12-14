@@ -434,14 +434,18 @@ internal class WorkspaceAutoCrawler(
                             isReplayable(currentTarget)
                         ) {
                             val nextPath = visit.path + replayStep(currentTarget)
-                            val nextKey = viewVisitKey(afterViewNode.id, scrollFraction = visit.scrollFraction)
+                            // A newly opened route/overlay has its own independent scroll regions.
+                            // Never inherit the parent's scroll fraction or the child's first viewport
+                            // positions can be skipped entirely.
+                            val nextScrollFraction = 0.0
+                            val nextKey = viewVisitKey(afterViewNode.id, scrollFraction = nextScrollFraction)
                             if (queuedViewVisits.add(nextKey)) {
                                 queue += Visit(
                                     path = nextPath,
                                     depth = visit.depth + 1,
                                     expectedFingerprint = afterFingerprint,
                                     expectedViewNodeId = afterViewNode.id,
-                                    scrollFraction = visit.scrollFraction,
+                                    scrollFraction = nextScrollFraction,
                                     sweepScrollPositions = true,
                                 )
                             } else {
