@@ -89,6 +89,9 @@ object SlackWorkspaceRecorder {
                     allowReadStateChanges = true,
                     // Unknown controls must be classified by the Slack adapter or be skipped.
                     requireProviderClassification = true,
+                    // Attempt visible app-rail sections; the crawler records each tab as
+                    // visited only when it creates a distinct replayable view.
+                    allowWorkspaceAppRailNavigation = true,
                     allowFormInteractions = false,
                     // Open menus/popovers to capture their DOM, but never activate
                     // items inside them (reaction choices, message actions, etc.).
