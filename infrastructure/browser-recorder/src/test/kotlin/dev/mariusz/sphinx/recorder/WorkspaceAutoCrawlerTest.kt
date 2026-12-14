@@ -81,8 +81,7 @@ class WorkspaceAutoCrawlerTest {
               <div id="sample-group-dm" role="treeitem" tabindex="0"
                 data-qa="virtual-list-item" data-item-key="G-MOCK"
                 onclick="window.groupDmRowClicks++">
-                <button data-qa="group-dm-open-button"
-                  onclick="window.groupDmRowClicks++">Group conversation</button>
+                <button data-qa="group-dm-open-button">Group conversation</button>
               </div>
               <div id="scrollbox" style="height: 40px; overflow: auto">
                 <div style="height: 600px">Virtualized Slack list</div>
