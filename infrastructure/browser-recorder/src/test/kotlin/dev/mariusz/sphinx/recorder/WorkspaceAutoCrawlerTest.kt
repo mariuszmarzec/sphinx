@@ -826,4 +826,168 @@ class WorkspaceAutoCrawlerTest {
         assertEquals(5_000L, options.restoreIdentityStabilityMillis)
         assertEquals(listOf("[data-qa='whats-new-help-flexpane']"), options.ambientOverlaySelectors)
     }
+
+    @Test
+    fun readOnlyCrawlObservesFormsAndMenusWithoutActivatingTheirControls() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <script>window.crawlerMutations = 0;</script>
+              <button data-qa="menu-trigger" onclick="document.getElementById('menu').hidden = false">More actions</button>
+              <div id="menu" role="menu" hidden>
+                <button role="menuitem" aria-label="Archive message"
+                  onclick="window.crawlerMutations++">Archive message</button>
+              </div>
+              <input data-qa="profile-name" type="text" aria-label="Profile name">
+              <input data-qa="search" type="search" aria-label="Search"
+                onkeydown="if(event.key === 'Enter') document.getElementById('search-result').textContent = this.value">
+              <input data-qa="toggle" type="checkbox" aria-label="Enable option">
+              <select data-qa="select"><option value="first">First</option><option value="second">Second</option></select>
+              <div data-qa="composer" contenteditable="true" role="textbox" aria-label="Message"></div>
+              <output id="search-result"></output>
+              <script>
+                window.addEventListener('keydown', event => {
+                  if (event.key === 'Escape') document.getElementById('menu').hidden = true;
+                });
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun workspaceUiReadyScript(): String =
+                    "() => !location.pathname.endsWith('/broken')"
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 30,
+                    maxActions = 30,
+                    maxDepth = 3,
+                    maxTargetsPerState = 30,
+                    settleMillis = 0.0,
+                    allowStateChangingActions = false,
+                    allowFormInteractions = false,
+                    allowOverlayInteractions = false,
+                    scrollFractions = listOf(1.0),
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertTrue(actions.any { it.targetDataQa == "menu-trigger" && it.completed })
+            assertTrue(actions.none { it.targetDataQa == "profile-name" || it.targetDataQa == "toggle" ||
+                it.targetDataQa == "select" || it.targetDataQa == "composer" })
+            assertTrue(actions.none { it.targetRole == "menuitem" })
+            assertEquals(0, (page.evaluate("window.crawlerMutations") as Number).toInt())
+            assertEquals("", page.locator("[data-qa='profile-name']").inputValue())
+            assertFalse(page.locator("[data-qa='toggle']").isChecked())
+            assertEquals("first", page.locator("[data-qa='select']").inputValue())
+            assertEquals("", page.locator("[data-qa='composer']").innerText())
+            assertEquals("sphinx crawler search", page.locator("#search-result").innerText())
+            assertTrue((report.skippedByReason["form-interaction-disabled"] ?: 0) >= 4)
+            assertTrue((report.skippedByReason["overlay-control-not-activated"] ?: 0) >= 1)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
+    fun drainedQueueWithUnrestorableDiscoveredViewIsReportedAsIncomplete() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <a href="/client/T-MOCK/broken" data-qa="broken-view">Open broken view</a>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun workspaceUiReadyScript(): String =
+                    "() => !location.pathname.endsWith('/broken')"
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = {},
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 10,
+                    maxDepth = 2,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    restoreUiTimeoutMillis = 5_000L,
+                    restoreIdentityStabilityMillis = 500L,
+                    scrollFractions = listOf(1.0),
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertEquals("queue-drained-incomplete", report.stopReason)
+            assertFalse(report.coverageComplete)
+            assertTrue(report.unvisitedViewNodes >= 1)
+            assertEquals(1, report.skippedByReason["visit-state-restore-failed"])
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
 }
