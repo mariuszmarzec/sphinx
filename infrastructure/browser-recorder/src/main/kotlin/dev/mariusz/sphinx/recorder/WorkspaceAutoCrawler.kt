@@ -17,6 +17,10 @@ data class WorkspaceAutoCrawlerOptions(
     val maxTargetsPerState: Int = 250,
     val settleMillis: Double = 450.0,
     val allowStateChangingActions: Boolean = false,
+    /** Permit opening known conversations/threads even though Slack may update their read state. */
+    val allowReadStateChanges: Boolean = false,
+    /** In provider capture profiles, reject interactive controls not classified by the adapter. */
+    val requireProviderClassification: Boolean = false,
     /** Stable provider control IDs to ignore, such as a persistent assistant launcher. */
     val excludedTargetDataQa: Set<String> = emptySet(),
     /** Exact accessible names of benign assistant dialogs whose own Close button should be used. */
@@ -123,7 +127,11 @@ data class WorkspaceAutoCrawlerReport(
     val duplicateViewVisitsSkipped: Int = 0,
     val unvisitedViewNodes: Int = 0,
     val unvisitedViewVisits: Int = 0,
+    /** True only when the discovered graph is drained and no required workspace area is known to be skipped. */
     val coverageComplete: Boolean = false,
+    val workspaceCoverageComplete: Boolean = false,
+    val workspaceCoverageBlockers: Set<String> = emptySet(),
+    val readStateChangesAllowed: Boolean = false,
 )
 
 /** Breadth-first Playwright crawler for rendered controls in an authenticated workspace. */
@@ -484,6 +492,23 @@ internal class WorkspaceAutoCrawler(
         } else {
             stopReason
         }
+        val queueCoverageComplete = reportedStopReason == "queue-drained" && unvisitedViewVisitCount == 0
+        val workspaceCoverageBlockers = buildSet {
+            if (!queueCoverageComplete) add("discovered-view-visits-incomplete")
+            if (actionFailures > 0) add("action-failures")
+            if ((skippedByReason["workspace-app-rail-navigation"] ?: 0) > 0) {
+                add("workspace-app-rail-navigation")
+            }
+            if ((skippedByReason["provider-action-unclassified"] ?: 0) > 0) {
+                add("provider-action-unclassified")
+            }
+            if ((skippedByReason["provider-state-changing-action"] ?: 0) > 0) {
+                add("workspace-state-changing-actions-skipped")
+            }
+            if ((skippedByReason["provider-read-state-change-disabled"] ?: 0) > 0) {
+                add("read-state-navigation-disabled")
+            }
+        }
         reportProgress(startedAt)
         return WorkspaceAutoCrawlerReport(
             statesCaptured = visitedStates.size,
@@ -502,7 +527,10 @@ internal class WorkspaceAutoCrawler(
             duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
             unvisitedViewNodes = unvisitedViewNodeCount,
             unvisitedViewVisits = unvisitedViewVisitCount,
-            coverageComplete = reportedStopReason == "queue-drained" && unvisitedViewVisitCount == 0,
+            coverageComplete = queueCoverageComplete,
+            workspaceCoverageComplete = workspaceCoverageBlockers.isEmpty(),
+            workspaceCoverageBlockers = workspaceCoverageBlockers,
+            readStateChangesAllowed = options.allowReadStateChanges,
         )
     }
 
@@ -973,6 +1001,22 @@ internal class WorkspaceAutoCrawler(
             providerClassifications.any { it == WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE }
         ) {
             return "provider-state-changing-action"
+        }
+        if (!options.allowStateChangingActions && !options.allowReadStateChanges &&
+            providerClassifications.any { it == WorkspaceActionClassification.MAY_CHANGE_READ_STATE }
+        ) {
+            return "provider-read-state-change-disabled"
+        }
+        val hasProviderClassification = providerClassifications.any {
+            it != WorkspaceActionClassification.UNKNOWN
+        }
+        val safeGenericNavigation = target.kind == "link" || target.kind == "search" ||
+            target.hasPopup || isSidebarSectionHeading(target)
+        if (options.requireProviderClassification &&
+            !hasProviderClassification &&
+            !safeGenericNavigation
+        ) {
+            return "provider-action-unclassified"
         }
 
         // Slack section headings are toggles, not navigation destinations.
