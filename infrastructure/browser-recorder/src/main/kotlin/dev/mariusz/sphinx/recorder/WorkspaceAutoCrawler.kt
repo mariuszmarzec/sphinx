@@ -796,8 +796,9 @@ internal class WorkspaceAutoCrawler(
         if (parentOverlayKey.contains("close_flexpane") || page.isClosed()) return false
 
         var dismissed = false
-        for (attempt in 0 until MAX_TRANSIENT_FLEXPANES_TO_DISMISS) {
-            if (page.isClosed()) break
+        var attempts = 0
+        while (attempts < MAX_TRANSIENT_FLEXPANES_TO_DISMISS && !page.isClosed()) {
+            attempts++
             val closeButton = page.locator(
                 "[role='dialog'] button[data-qa='close_flexpane']",
             ).last()
