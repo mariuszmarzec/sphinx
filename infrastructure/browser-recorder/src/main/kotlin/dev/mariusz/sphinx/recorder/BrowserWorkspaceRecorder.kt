@@ -144,6 +144,12 @@ class BrowserWorkspaceRecorder private constructor(
     private var traceFileAvailable = false
     private var traceStopStatus = "pending"
     private var automaticViewGraph: WorkspaceAutoCrawlerGraph? = null
+    private var automaticCrawlStatus = "not-started"
+    private var automaticCrawlStartedAt: String? = null
+    private var automaticCrawlFailureType: String? = null
+    private var automaticCrawlProgress: WorkspaceAutoCrawlerProgress? = null
+    private var automaticCrawlReport: WorkspaceAutoCrawlerReport? = null
+    private var automaticCrawlOptions: WorkspaceAutoCrawlerOptions? = null
     private var closed = false
 
     /** Read-only page metadata; the raw Playwright Page is intentionally not exposed. */
@@ -508,20 +514,45 @@ class BrowserWorkspaceRecorder private constructor(
         require(adapter.isWorkspaceUrlAllowed(page.url())) {
             "The current page is outside the configured provider workspace."
         }
-        return WorkspaceAutoCrawler(
-            page = page,
-            adapter = adapter,
-            captureState = ::captureCurrentState,
-            recordAction = ::recordAutomaticAction,
-            options = options,
-            onProgress = onProgress,
-            onGraph = { graph ->
-                // Keep the latest graph in memory; action persistence and recorder
-                // shutdown write it alongside the manifest without O(n²) full rewrites.
-                automaticViewGraph = graph
-                onGraph(graph)
-            },
-        ).run()
+        automaticCrawlStatus = "running"
+        automaticCrawlStartedAt = Instant.now().toString()
+        automaticCrawlFailureType = null
+        automaticCrawlProgress = null
+        automaticCrawlReport = null
+        automaticCrawlOptions = options
+        writeManifest()
+
+        return try {
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = ::captureCurrentState,
+                recordAction = ::recordAutomaticAction,
+                options = options,
+                onProgress = { progress ->
+                    automaticCrawlProgress = progress
+                    // Persist the latest checkpoint, not only console output. A process
+                    // interruption therefore leaves a recoverable RUNNING snapshot.
+                    writeManifest()
+                    onProgress(progress)
+                },
+                onGraph = { graph ->
+                    // Keep the latest graph in memory; action persistence and progress
+                    // checkpoints write it alongside the manifest without O(n²) rewrites.
+                    automaticViewGraph = graph
+                    onGraph(graph)
+                },
+            ).run()
+            automaticCrawlReport = report
+            automaticCrawlStatus = if (report.workspaceCoverageComplete) "completed" else "completed-incomplete"
+            writeManifest()
+            report
+        } catch (failure: Throwable) {
+            automaticCrawlStatus = "failed"
+            automaticCrawlFailureType = failure::class.simpleName ?: "UnknownFailure"
+            runCatching { writeManifest() }
+            throw failure
+        }
     }
 
     private fun recordAutomaticAction(action: WorkspaceRecorderAction) {
@@ -542,7 +573,7 @@ class BrowserWorkspaceRecorder private constructor(
     private fun writeManifest() {
         val networkSnapshot = networkEvents.snapshot()
         val manifest = buildJsonObject {
-            put("schemaVersion", 3)
+            put("schemaVersion", 4)
             put("recorder", "sphinx-browser-workspace-recorder")
             put("captureStartedAt", startedAt.toString())
             put("manifestUpdatedAt", Instant.now().toString())
@@ -639,11 +670,75 @@ class BrowserWorkspaceRecorder private constructor(
             put("diagnostics", buildJsonArray {
                 diagnostics.distinct().forEach { add(JsonPrimitive(it)) }
             })
+            put("automaticCrawl", buildJsonObject {
+                put("status", automaticCrawlStatus)
+                put("startedAt", automaticCrawlStartedAt)
+                put("failureType", automaticCrawlFailureType)
+                put("options", automaticCrawlOptions?.let(::crawlOptionsJson) ?: JsonNull)
+                put("progress", automaticCrawlProgress?.let(::crawlProgressJson) ?: JsonNull)
+                put("report", automaticCrawlReport?.let(::crawlReportJson) ?: JsonNull)
+            })
             put("traceFile", if (traceFileAvailable) JsonPrimitive("trace.zip") else JsonNull)
             put("traceFileAvailable", traceFileAvailable)
             put("traceStopStatus", traceStopStatus)
         }
         Files.writeString(config.outputDirectory.resolve("manifest.json"), json.encodeToString(manifest))
+    }
+
+    private fun crawlOptionsJson(options: WorkspaceAutoCrawlerOptions) = buildJsonObject {
+        put("maxStates", options.maxStates)
+        put("maxActions", options.maxActions)
+        put("maxDepth", options.maxDepth)
+        put("maxTargetsPerState", options.maxTargetsPerState)
+        put("maxRuntimeMillis", options.maxRuntimeMillis)
+        put("progressIntervalMillis", options.progressIntervalMillis)
+        put("allowStateChangingActions", options.allowStateChangingActions)
+        put("allowReadStateChanges", options.allowReadStateChanges)
+        put("requireProviderClassification", options.requireProviderClassification)
+        put("allowFormInteractions", options.allowFormInteractions)
+        put("allowOverlayInteractions", options.allowOverlayInteractions)
+        put("scrollFractions", buildJsonArray {
+            options.scrollFractions.forEach { add(JsonPrimitive(it)) }
+        })
+    }
+
+    private fun crawlProgressJson(progress: WorkspaceAutoCrawlerProgress) = buildJsonObject {
+        put("statesCaptured", progress.statesCaptured)
+        put("actionsAttempted", progress.actionsAttempted)
+        put("actionsSkipped", progress.actionsSkipped)
+        put("actionFailures", progress.actionFailures)
+        put("queuedViews", progress.queuedViews)
+        put("elapsedMillis", progress.elapsedMillis)
+        put("visitedViewNodes", progress.visitedViewNodes)
+        put("viewEdges", progress.viewEdges)
+        put("duplicateViewVisitsSkipped", progress.duplicateViewVisitsSkipped)
+        put("unvisitedViewNodes", progress.unvisitedViewNodes)
+        put("unvisitedViewVisits", progress.unvisitedViewVisits)
+    }
+
+    private fun crawlReportJson(report: WorkspaceAutoCrawlerReport) = buildJsonObject {
+        put("statesCaptured", report.statesCaptured)
+        put("actionsAttempted", report.actionsAttempted)
+        put("actionsSkipped", report.actionsSkipped)
+        put("actionFailures", report.actionFailures)
+        put("queuedViews", report.queuedViews)
+        put("limitReached", report.limitReached)
+        put("elapsedMillis", report.elapsedMillis)
+        put("stopReason", report.stopReason)
+        put("visitedViewNodes", report.visitedViewNodes)
+        put("viewEdges", report.viewEdges)
+        put("duplicateViewVisitsSkipped", report.duplicateViewVisitsSkipped)
+        put("unvisitedViewNodes", report.unvisitedViewNodes)
+        put("unvisitedViewVisits", report.unvisitedViewVisits)
+        put("coverageComplete", report.coverageComplete)
+        put("workspaceCoverageComplete", report.workspaceCoverageComplete)
+        put("workspaceCoverageBlockers", buildJsonArray {
+            report.workspaceCoverageBlockers.sorted().forEach { add(JsonPrimitive(it)) }
+        })
+        put("readStateChangesAllowed", report.readStateChangesAllowed)
+        put("skippedByReason", buildJsonObject {
+            report.skippedByReason.toSortedMap().forEach { (reason, count) -> put(reason, count) }
+        })
     }
 
     override fun close() {
@@ -658,6 +753,9 @@ class BrowserWorkspaceRecorder private constructor(
             )
             pendingManualAction = null
             diagnostics += "manual-action-not-finished"
+        }
+        if (automaticCrawlStatus == "running") {
+            automaticCrawlStatus = "interrupted"
         }
         closed = true
 
