@@ -953,6 +953,22 @@ internal class WorkspaceAutoCrawler(
             target.dataItemKey == currentRouteItemKey
         ) return "already-active-sidebar-item"
 
+        // Provider adapters own the authoritative classification of known actions.
+        // Apply it before the generic label heuristics so custom/translated Slack UI
+        // controls cannot bypass provider-specific forbidden/state-changing rules.
+        val providerClassifications = sequenceOf(target.dataQa, target.dataItemKey, target.label)
+            .filter(String::isNotBlank)
+            .mapNotNull { actionId -> runCatching { adapter.classifyAction(actionId) }.getOrNull() }
+            .toList()
+        if (providerClassifications.any { it == WorkspaceActionClassification.FORBIDDEN }) {
+            return "provider-forbidden-action"
+        }
+        if (!options.allowStateChangingActions &&
+            providerClassifications.any { it == WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE }
+        ) {
+            return "provider-state-changing-action"
+        }
+
         // Slack section headings are toggles, not navigation destinations.
         // Clicking an already-expanded heading collapses the entire channel/DM list.
         if (isSidebarSectionHeading(target) && target.expanded) {
