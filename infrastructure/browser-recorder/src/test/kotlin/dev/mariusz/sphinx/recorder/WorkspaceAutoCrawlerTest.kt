@@ -804,5 +804,26 @@ class WorkspaceAutoCrawlerTest {
         assertFailsWith<IllegalArgumentException> {
             WorkspaceAutoCrawlerOptions(progressIntervalMillis = 0L)
         }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(restoreUiTimeoutMillis = 1_000L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(restoreIdentityStabilityMillis = 100L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(ambientOverlaySelectors = listOf("   "))
+        }
+    }
+
+    @Test
+    fun crawlerOptionsAcceptCustomRestoreTimeoutsAndAmbientOverlaySelectors() {
+        val options = WorkspaceAutoCrawlerOptions(
+            restoreUiTimeoutMillis = 45_000L,
+            restoreIdentityStabilityMillis = 5_000L,
+            ambientOverlaySelectors = listOf("[data-qa='whats-new-help-flexpane']"),
+        )
+        assertEquals(45_000L, options.restoreUiTimeoutMillis)
+        assertEquals(5_000L, options.restoreIdentityStabilityMillis)
+        assertEquals(listOf("[data-qa='whats-new-help-flexpane']"), options.ambientOverlaySelectors)
     }
 }

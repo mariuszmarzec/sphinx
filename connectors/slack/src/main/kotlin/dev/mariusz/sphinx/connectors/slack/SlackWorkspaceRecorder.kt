@@ -76,12 +76,28 @@ object SlackWorkspaceRecorder {
                     settleMillis = 500.0,
                     maxRuntimeMillis = 30 * 60 * 1_000L,
                     progressIntervalMillis = 30 * 1_000L,
+                    // Slack hydrates its SPA shell, view header and menus progressively.
+                    // Give restore/identity checks more headroom than the generic defaults
+                    // so overlay views (menus, search, threads) are not abandoned mid-hydration.
+                    restoreUiTimeoutMillis = 45_000L,
+                    restoreIdentityStabilityMillis = 5_000L,
                     allowStateChangingActions = isConfiguredTestSpace,
                     // Keep non-replayable entry points out of the unattended crawl.
                     // The assistant launcher and invite card can open flows that do not restore the parent view.
-                    excludedTargetDataQa = setOf("slackbot-ai-button", "action_card_invite"),
+                    // Account switcher and team icon can cause navigation issues that break parent restoration.
+                    // Scroll states (auto-00006, etc.) are transient and should not be enqueued.
+                    excludedTargetDataQa = setOf(
+                        "slackbot-ai-button", "action_card_invite",
+                        "account_switcher_team_icon",
+                    ),
                     // Close the assistant pane itself; do not select "No thanks", which opens basic Slackbot.
                     dismissDialogAriaLabels = setOf("Slackbot AI"),
+                    // Slack's "What's New" help flexpane appears on first load and gets baked into
+                    // the initial view's overlay key, preventing restore on replay. Exclude it from
+                    // view identity so losing it cannot abort the whole crawl.
+                    ambientOverlaySelectors = listOf(
+                        "[data-qa='whats-new-help-flexpane']",
+                    ),
                 ),
                 onProgress = { progress ->
                     val elapsedSeconds = progress.elapsedMillis / 1_000L

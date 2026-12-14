@@ -25,6 +25,17 @@ data class WorkspaceAutoCrawlerOptions(
     val maxRuntimeMillis: Long = 30 * 60 * 1_000L,
     /** How often progress is reported to the caller. */
     val progressIntervalMillis: Long = 30 * 1_000L,
+    /** Timeout for UI restoration and identity verification (milliseconds). */
+    val restoreUiTimeoutMillis: Long = 20_000L,
+    /** Stability period for view identity verification (milliseconds). */
+    val restoreIdentityStabilityMillis: Long = 3_500L,
+    /**
+     * CSS selectors for ambient overlays that should NOT participate in view identity.
+     * These are UI elements that may appear/disappear without signaling a distinct
+     * navigation state (e.g., Slack's "What's New" help flexpane, transient toasts).
+     * The overlay key script will exclude matching elements from identity hashing.
+     */
+    val ambientOverlaySelectors: List<String> = emptyList(),
 ) {
     init {
         require(maxStates in 1..5_000)
@@ -37,6 +48,12 @@ data class WorkspaceAutoCrawlerOptions(
         require(excludedTargetDataQa.size <= 50 && excludedTargetDataQa.all { it.isNotBlank() && it.length <= 120 })
         require(dismissDialogAriaLabels.size <= 20 &&
             dismissDialogAriaLabels.all { it.isNotBlank() && it.length <= 160 && '"' !in it && '\\' !in it })
+        require(restoreUiTimeoutMillis in 5_000L..120_000L) { "Restore UI timeout must be between 5 and 120 seconds." }
+        require(restoreIdentityStabilityMillis in 500L..30_000L) { "Stability period must be between 500ms and 30 seconds." }
+        require(ambientOverlaySelectors.size <= 50 &&
+            ambientOverlaySelectors.all { it.isNotBlank() && it.length <= 500 }) {
+            "Ambient overlay selectors must be 1-50 non-empty strings up to 500 chars each."
+        }
     }
 }
 
@@ -508,10 +525,12 @@ internal class WorkspaceAutoCrawler(
         // Require the expected view to remain stable while dismissing only the
         // explicitly configured benign overlays; a one-shot identity check races
         // Slack hydration and falsely stops the crawl.
-        waitForStableViewNodeIdentity(expectedViewNodeId)
+        if (!waitForStableViewNodeIdentity(expectedViewNodeId)) return false
+        return true
     }.getOrDefault(false)
 
-    private fun waitForWorkspaceUiReady(timeoutMillis: Long = RESTORE_UI_TIMEOUT_MILLIS): Boolean {
+    private fun waitForWorkspaceUiReady(): Boolean {
+        val timeoutMillis = options.restoreUiTimeoutMillis
         val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
         val readinessScript = adapter.workspaceUiReadyScript() ?: WORKSPACE_UI_READY_SCRIPT
         while (System.nanoTime() < deadline) {
@@ -525,11 +544,9 @@ internal class WorkspaceAutoCrawler(
         return false
     }
 
-    private fun waitForStableViewNodeIdentity(
-        expectedViewNodeId: String,
-        timeoutMillis: Long = RESTORE_IDENTITY_TIMEOUT_MILLIS,
-        stabilityMillis: Long = RESTORE_IDENTITY_STABILITY_MILLIS,
-    ): Boolean {
+    private fun waitForStableViewNodeIdentity(expectedViewNodeId: String): Boolean {
+        val timeoutMillis = options.restoreUiTimeoutMillis
+        val stabilityMillis = options.restoreIdentityStabilityMillis
         val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
         var matchingSinceNanos: Long? = null
         while (System.nanoTime() < deadline) {
@@ -551,6 +568,15 @@ internal class WorkspaceAutoCrawler(
     }
 
     private fun currentViewNodeIdentity(): ViewNodeIdentity {
+        // Inject provider-specific ambient overlay markers before computing identity.
+        // These elements should not participate in view-key hashing since they may
+        // appear/disappear without signaling a distinct navigation state.
+        if (options.ambientOverlaySelectors.isNotEmpty()) {
+            page.evaluate(
+                "(markers) => window.sphinxAmbientOverlayMarkers = markers",
+                options.ambientOverlaySelectors
+            )
+        }
         val descriptor = page.evaluate(VIEW_NODE_SCRIPT) as? Map<*, *>
         val route = descriptor?.get("route")?.toString()
             ?: runCatching { java.net.URI(page.url()).path }.getOrNull().orEmpty()
@@ -1102,9 +1128,6 @@ internal class WorkspaceAutoCrawler(
     )
 
     private companion object {
-        const val RESTORE_UI_TIMEOUT_MILLIS = 20_000L
-        const val RESTORE_IDENTITY_TIMEOUT_MILLIS = 20_000L
-        const val RESTORE_IDENTITY_STABILITY_MILLIS = 3_500L
         val TEXT_INPUT_TYPES = setOf("", "text", "search", "email", "url", "tel", "number")
 
         val WORKSPACE_UI_READY_SCRIPT = """
@@ -1185,6 +1208,16 @@ internal class WorkspaceAutoCrawler(
                 // discovered/captured normally; exclude only its presence from the
                 // navigation identity so losing the popover cannot abort the whole crawl.
                 .filter(root => root.querySelector('[data-qa^="member_profile_"]') === null)
+                // Provider-specific ambient overlays may appear briefly during SPA
+                // transitions or notifications. They should not participate in view
+                // identity since navigation can succeed without them. Adapter can
+                // supply custom ambient markers via workspaceUiReadyScript().
+                .filter(root => {
+                  if (typeof window.sphinxAmbientOverlayMarkers === 'undefined') return true;
+                  return !Array.from(window.sphinxAmbientOverlayMarkers).every(sel => {
+                    return root.matches(sel) || root.querySelector(sel) !== null;
+                  });
+                })
                 .map(root => {
                   const controls = Array.from(root.querySelectorAll(interactive))
                     .filter(visible)
