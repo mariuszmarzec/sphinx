@@ -478,6 +478,9 @@ class WorkspaceAutoCrawlerTest {
               <button disabled data-qa="disabled-fixture-control-3">Disabled fixture control</button>
               <output id="result"></output>
               <script>
+                if (sessionStorage.getItem('continued-after-profile') === 'true') {
+                  document.getElementById('result').textContent = 'continued';
+                }
                 window.addEventListener('keydown', event => {
                   if (event.key === 'Escape') event.preventDefault();
                 });
@@ -499,6 +502,7 @@ class WorkspaceAutoCrawlerTest {
                 }
                 document.querySelector('[data-qa="continue-after-profile"]')
                   .addEventListener('click', () => {
+                    sessionStorage.setItem('continued-after-profile', 'true');
                     document.getElementById('result').textContent = 'continued';
                   });
               </script>
