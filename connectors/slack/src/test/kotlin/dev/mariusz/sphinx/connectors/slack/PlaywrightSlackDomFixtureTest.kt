@@ -867,6 +867,35 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `conversation message window limit is surfaced as partial scan diagnostic`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-message-window-test")
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                maxMessagesPerConversation = 1,
+            ),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        val truncation = events.single {
+            it.stage == "CONVERSATION_MESSAGE_WINDOW_LIMIT" &&
+                it.conversationId == "C-MOCK-CHANNEL"
+        }
+        assertEquals("PARTIAL", truncation.outcome)
+        assertEquals("MAX_MESSAGES_PER_CONVERSATION", truncation.reasonCode)
+        assertTrue((truncation.messageCount ?: 0) > 1)
+    }
+
+    @Test
     fun `missing conversation selector is diagnosed without navigating`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
