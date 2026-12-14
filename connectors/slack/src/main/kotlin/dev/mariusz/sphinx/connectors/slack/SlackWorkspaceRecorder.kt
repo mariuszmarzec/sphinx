@@ -77,8 +77,9 @@ object SlackWorkspaceRecorder {
                     maxRuntimeMillis = 30 * 60 * 1_000L,
                     progressIntervalMillis = 30 * 1_000L,
                     allowStateChangingActions = isConfiguredTestSpace,
-                    // This launcher repeatedly opens a promotional assistant pane over Threads.
-                    excludedTargetDataQa = setOf("slackbot-ai-button"),
+                    // Keep non-replayable entry points out of the unattended crawl.
+                    // The assistant launcher and invite card can open flows that do not restore the parent view.
+                    excludedTargetDataQa = setOf("slackbot-ai-button", "action_card_invite"),
                     // Close the assistant pane itself; do not select "No thanks", which opens basic Slackbot.
                     dismissDialogAriaLabels = setOf("Slackbot AI"),
                 ),
