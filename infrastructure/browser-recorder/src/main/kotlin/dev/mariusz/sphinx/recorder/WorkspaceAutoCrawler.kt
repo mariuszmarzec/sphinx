@@ -348,6 +348,7 @@ internal class WorkspaceAutoCrawler(
                 val sidebarItem = (
                     initialTarget.dataItemKey.startsWith("C") ||
                         initialTarget.dataItemKey.startsWith("D") ||
+                        initialTarget.dataItemKey.startsWith("G") ||
                         initialTarget.dataItemKey.startsWith("sectionHeading-") ||
                         initialTarget.dataItemKey == "Vall_threads" ||
                         initialTarget.dataQa.contains("channel_sidebar") ||
@@ -983,7 +984,7 @@ internal class WorkspaceAutoCrawler(
         val currentRouteItemKey = runCatching {
             java.net.URI(page.url()).path.substringAfterLast('/')
         }.getOrDefault("")
-        if ((target.dataItemKey.startsWith("C") || target.dataItemKey.startsWith("D")) &&
+        if ((target.dataItemKey.startsWith("C") || target.dataItemKey.startsWith("D") || target.dataItemKey.startsWith("G")) &&
             target.dataItemKey == currentRouteItemKey
         ) return "already-active-sidebar-item"
 
@@ -1122,6 +1123,7 @@ internal class WorkspaceAutoCrawler(
         isSidebarSectionHeading(target) -> 1
         target.dataItemKey.startsWith("C") -> 2
         target.dataItemKey.startsWith("D") -> 3
+        target.dataItemKey.startsWith("G") -> 3
         target.role == "tab" && target.label.trim().equals("Threads", ignoreCase = true) -> 4
         target.kind == "link" && target.href?.contains("/archives/") == true -> 5
         else -> 10
