@@ -256,10 +256,15 @@ class WorkspaceAutoCrawlerTest {
             assertFalse(page.locator("#sample-dm").isHidden(), "The Direct Messages section must be expanded.")
             assertFalse(page.locator("#archive-dm").isHidden(), "Already-visible DM child must remain visible.")
             assertEquals(
-                "queue-drained",
+                "queue-drained-incomplete",
                 report.stopReason,
-                "Expanding a sidebar group or changing a control label must not break parent restoration.",
+                "A drained queue with an unrestorable queued visit must not be reported as complete.",
             )
+            assertFalse(report.coverageComplete)
+            assertFalse(report.workspaceCoverageComplete)
+            assertTrue(report.unvisitedViewVisits >= 1)
+            assertTrue("discovered-view-visits-incomplete" in report.workspaceCoverageBlockers)
+            assertTrue("workspace-app-rail-navigation" in report.workspaceCoverageBlockers)
             assertEquals(0, report.actionFailures)
             assertFalse(report.limitReached, "A drained queue must not be reported as a configured limit.")
             assertFalse(page.isClosed())
@@ -931,6 +936,72 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.any { it.targetKind == "search" && it.completed })
             assertTrue((report.skippedByReason["form-interaction-disabled"] ?: 0) >= 4)
             assertTrue((report.skippedByReason["overlay-control-not-activated"] ?: 0) >= 1)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+
+    @Test
+    fun unclassifiedInteractiveControlsAreSkippedInStrictProviderCaptureMode() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <script>window.sideEffectCount = 0;</script>
+              <button data-qa="future-huddle-control"
+                onclick="window.sideEffectCount++">Start huddle</button>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.UNKNOWN
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 1,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    requireProviderClassification = true,
+                    scrollFractions = listOf(1.0),
+                ),
+            ).run()
+
+            assertTrue(actions.none { it.targetDataQa == "future-huddle-control" })
+            assertEquals(0, (page.evaluate("window.sideEffectCount") as Number).toInt())
+            assertEquals(1, report.skippedByReason["provider-action-unclassified"])
         } finally {
             browser.close()
             playwright.close()
