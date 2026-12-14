@@ -21,6 +21,8 @@ data class WorkspaceAutoCrawlerOptions(
     val allowReadStateChanges: Boolean = false,
     /** In provider capture profiles, reject interactive controls not classified by the adapter. */
     val requireProviderClassification: Boolean = false,
+    /** Allow app-rail destinations only when their resulting views can be discovered and replayed. */
+    val allowWorkspaceAppRailNavigation: Boolean = false,
     /** Stable provider control IDs to ignore, such as a persistent assistant launcher. */
     val excludedTargetDataQa: Set<String> = emptySet(),
     /** Exact accessible names of benign assistant dialogs whose own Close button should be used. */
@@ -104,6 +106,8 @@ data class WorkspaceAutoCrawlerProgress(
     val unvisitedViewVisits: Int = 0,
     val scrollSamplingLimitedViews: Int = 0,
     val maxRequiredScrollSamples: Int = 0,
+    val workspaceAppRailTargetsDiscovered: Int = 0,
+    val workspaceAppRailTargetsVisited: Int = 0,
 )
 
 data class WorkspaceAutoCrawlerViewNode(
@@ -153,6 +157,8 @@ data class WorkspaceAutoCrawlerReport(
     val readStateChangesAllowed: Boolean = false,
     val scrollSamplingLimitedViews: Int = 0,
     val maxRequiredScrollSamples: Int = 0,
+    val workspaceAppRailTargetsDiscovered: Set<String> = emptySet(),
+    val workspaceAppRailTargetsVisited: Set<String> = emptySet(),
 )
 
 /** Breadth-first Playwright crawler for rendered controls in an authenticated workspace. */
@@ -182,6 +188,8 @@ internal class WorkspaceAutoCrawler(
     private val skippedByReason = linkedMapOf<String, Int>()
     private val scrollSamplingLimitedViewIds = mutableSetOf<String>()
     private var maxRequiredScrollSamples = 0
+    private val workspaceAppRailTargetsDiscovered = mutableSetOf<String>()
+    private val workspaceAppRailTargetsVisited = mutableSetOf<String>()
     private var nextProgressAtMillis = 0L
     private lateinit var rootUrl: String
 
@@ -210,6 +218,8 @@ internal class WorkspaceAutoCrawler(
         unvisitedViewVisits = queuedViewVisits.count { it !in exploredViewVisits },
         scrollSamplingLimitedViews = scrollSamplingLimitedViewIds.size,
         maxRequiredScrollSamples = maxRequiredScrollSamples,
+        workspaceAppRailTargetsDiscovered = workspaceAppRailTargetsDiscovered.size,
+        workspaceAppRailTargetsVisited = workspaceAppRailTargetsVisited.size,
     )
 
     private fun reportProgress(startedAtNanos: Long) {
@@ -429,6 +439,15 @@ internal class WorkspaceAutoCrawler(
                         val afterFingerprint = stateFingerprint()
                         val afterViewNode = registerViewNode(afterState)
                         recordViewEdge(parentViewNode, afterViewNode, currentTarget)
+                        if (currentTarget.dataQa.startsWith("tab_rail_")) {
+                            if (afterViewNode.id == parentViewNode.id) {
+                                recordSkipped("workspace-app-rail-no-view-transition")
+                            } else if (visit.depth >= options.maxDepth || !isReplayable(currentTarget)) {
+                                recordSkipped("workspace-app-rail-not-replayable")
+                            } else {
+                                workspaceAppRailTargetsVisited += currentTarget.dataQa
+                            }
+                        }
                         if (afterViewNode.id != parentViewNode.id &&
                             visit.depth < options.maxDepth &&
                             isReplayable(currentTarget)
@@ -534,6 +553,12 @@ internal class WorkspaceAutoCrawler(
             if ((skippedByReason["workspace-app-rail-navigation"] ?: 0) > 0) {
                 add("workspace-app-rail-navigation")
             }
+            if (options.allowWorkspaceAppRailNavigation && workspaceAppRailTargetsDiscovered.isEmpty()) {
+                add("workspace-app-rail-not-observed")
+            }
+            if (workspaceAppRailTargetsVisited.size < workspaceAppRailTargetsDiscovered.size) {
+                add("workspace-app-rail-incomplete")
+            }
             if ((skippedByReason["provider-action-unclassified"] ?: 0) > 0) {
                 add("provider-action-unclassified")
             }
@@ -577,6 +602,8 @@ internal class WorkspaceAutoCrawler(
             readStateChangesAllowed = options.allowReadStateChanges,
             scrollSamplingLimitedViews = scrollSamplingLimitedViewIds.size,
             maxRequiredScrollSamples = maxRequiredScrollSamples,
+            workspaceAppRailTargetsDiscovered = workspaceAppRailTargetsDiscovered.toSet(),
+            workspaceAppRailTargetsVisited = workspaceAppRailTargetsVisited.toSet(),
         )
     }
 
@@ -773,7 +800,7 @@ internal class WorkspaceAutoCrawler(
     private fun discoverTargets(): List<Target> {
         val raw = page.evaluate(DISCOVER_TARGETS_SCRIPT) as? List<Map<String, Any?>> ?: return emptyList()
         val occurrences = mutableMapOf<String, Int>()
-        return raw.mapNotNull { item ->
+        val targets = raw.mapNotNull { item ->
             val id = item["id"]?.toString() ?: return@mapNotNull null
             val tag = item["tag"]?.toString().orEmpty().lowercase()
             val role = item["role"]?.toString().orEmpty().lowercase()
@@ -838,6 +865,10 @@ internal class WorkspaceAutoCrawler(
                 insideOverlay = insideOverlay,
             )
         }
+        workspaceAppRailTargetsDiscovered += targets
+            .map { it.dataQa }
+            .filter { it.startsWith("tab_rail_") }
+        return targets
     }
 
     private fun execute(target: Target, replay: Boolean, replayValue: String? = null) {
@@ -1004,7 +1035,7 @@ internal class WorkspaceAutoCrawler(
         // DMs), not an individual channel/DM. Slack may not retain a browser-history
         // entry for these transitions, so returning to the original URL cannot
         // reliably restore the previous parent view.
-        if (target.dataQa.startsWith("tab_rail_")) {
+        if (target.dataQa.startsWith("tab_rail_") && !options.allowWorkspaceAppRailNavigation) {
             return "workspace-app-rail-navigation"
         }
 
