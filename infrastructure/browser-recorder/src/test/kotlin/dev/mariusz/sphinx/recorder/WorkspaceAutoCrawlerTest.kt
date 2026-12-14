@@ -364,6 +364,93 @@ class WorkspaceAutoCrawlerTest {
         }
     }
 
+
+    @Test
+    fun transientMemberProfilePopoverCanCloseWithoutBreakingParentRestore() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock Slack transient profile popover</title></head>
+            <body>
+              <div role="tab" aria-selected="true" aria-disabled="true" data-qa="channel-tab">Channel</div>
+              <div id="profile-card" role="dialog">
+                <button disabled data-qa="member_profile_more_btn">More</button>
+              </div>
+              <button data-qa="dismiss-profile"
+                onclick="document.getElementById('profile-card').remove()">Dismiss profile</button>
+              <button data-qa="continue-control"
+                onclick="document.getElementById('result').textContent = 'continued'">Continue</button>
+              <output id="result"></output>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(
+            BrowserType.LaunchOptions().setHeadless(true),
+        )
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK/C-MOCK")
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val captured = mutableListOf<String>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    captured += label
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 20,
+                    maxDepth = 2,
+                    maxTargetsPerState = 20,
+                    settleMillis = 0.0,
+                    allowStateChangingActions = false,
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertEquals(2, report.actionsAttempted)
+            assertEquals(2, actions.count { it.completed })
+            assertTrue(actions.any { it.targetDataQa == "dismiss-profile" })
+            assertTrue(actions.any { it.targetDataQa == "continue-control" })
+            assertEquals(0, report.actionFailures)
+            assertEquals("queue-drained", report.stopReason)
+            assertEquals(1, report.visitedViewNodes)
+            assertEquals(2, report.viewEdges)
+            assertFalse(report.limitReached)
+            assertEquals(0, page.locator("#profile-card").count())
+            assertEquals("continued", page.locator("#result").innerText())
+            assertEquals(report.statesCaptured, captured.size)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
     @Test
     fun crawlerOptionsRejectUnboundedOrInvalidLimits() {
         assertFailsWith<IllegalArgumentException> {
