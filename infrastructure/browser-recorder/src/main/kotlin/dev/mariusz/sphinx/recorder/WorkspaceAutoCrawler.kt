@@ -289,9 +289,11 @@ internal class WorkspaceAutoCrawler(
             val beforeScrollFingerprint = stateFingerprint()
             if (visit.sweepScrollPositions) {
                 val scrollPlan = scrollSamplingPlan()
+                // Report the measured requirement for every adaptive sweep, not
+                // only the capped ones. Otherwise a complete scan misleadingly reports 0.
+                maxRequiredScrollSamples = maxOf(maxRequiredScrollSamples, scrollPlan.requiredSamples)
                 if (scrollPlan.truncated) {
                     scrollSamplingLimitedViewIds += visit.expectedViewNodeId ?: stateFingerprint()
-                    maxRequiredScrollSamples = maxOf(maxRequiredScrollSamples, scrollPlan.requiredSamples)
                 }
                 for (fraction in scrollPlan.fractions.filter { it > visit.scrollFraction }) {
                     if (runtimeLimitReached(startedAt)) {
