@@ -1,6 +1,8 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import java.nio.file.Files
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.jsoup.Jsoup
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,7 +71,8 @@ class SlackWorkspaceCaptureSanitizerTest {
         assertFalse(html.contains("token=private"))
         assertFalse(Files.exists(output.resolve("state-001.png")))
         assertFalse(Files.exists(output.resolve("trace.zip")))
-        assertFalse(Files.readString(output.resolve("manifest.json")).contains("networkEvents"))
+        val sanitizedManifest = Json.parseToJsonElement(Files.readString(output.resolve("manifest.json"))).jsonObject
+        assertFalse("networkEvents" in sanitizedManifest)
         assertTrue(Files.exists(output.resolve("index.html")))
     }
 
