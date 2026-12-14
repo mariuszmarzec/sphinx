@@ -1120,6 +1120,15 @@ internal class WorkspaceAutoCrawler(
               const overlays = Array.from(document.querySelectorAll(overlaySelector))
                 .filter(visible)
                 .map(root => {
+                  // Slack's floating member profile flexpane is a transient popover.
+                  // Its buttons vary between self-profile and member-profile cards, even
+                  // when restoring the same parent workspace view. Keep the card's
+                  // presence in the identity but ignore its changing action inventory.
+                  const isMemberProfileCard =
+                    root.querySelector('[data-qa^="member_profile_"]') !== null;
+                  if (isMemberProfileCard) {
+                    return describe(root) + '{member-profile-card}';
+                  }
                   const controls = Array.from(root.querySelectorAll(interactive))
                     .filter(visible)
                     .slice(0, 40)

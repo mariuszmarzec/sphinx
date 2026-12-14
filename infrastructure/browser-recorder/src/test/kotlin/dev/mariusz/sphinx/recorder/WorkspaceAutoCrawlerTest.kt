@@ -265,6 +265,105 @@ class WorkspaceAutoCrawlerTest {
         }
     }
 
+
+    @Test
+    fun memberProfilePopoverContentChangesDoNotChangeWorkspaceViewIdentity() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock Slack profile popover</title></head>
+            <body>
+              <div role="tab" aria-selected="true" aria-disabled="true" data-qa="channel-tab">Channel</div>
+              <div id="profile-card" role="dialog">
+                <button disabled data-qa="member_profile_status_btn">Status</button>
+                <button disabled data-qa="member_profile_preview_btn">Preview</button>
+                <button disabled data-qa="member_profile_more_btn">More</button>
+              </div>
+              <button data-qa="switch-profile" onclick="switchProfile()">Switch profile card</button>
+              <script>
+                function switchProfile() {
+                  const panel = document.getElementById("profile-card");
+                  panel.innerHTML = "";
+                  for (const [qa, label] of [
+                    ["member_profile_message_btn", "Message"],
+                    ["member_profile_huddle_btn", "Huddle"],
+                    ["member_profile_vip_btn", "VIP"],
+                    ["member_profile_more_btn", "More"]
+                  ]) {
+                    const button = document.createElement("button");
+                    button.disabled = true;
+                    button.setAttribute("data-qa", qa);
+                    button.textContent = label;
+                    panel.appendChild(button);
+                  }
+                }
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(
+            BrowserType.LaunchOptions().setHeadless(true),
+        )
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK/C-MOCK")
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val captured = mutableListOf<String>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    captured += label
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 20,
+                    maxDepth = 2,
+                    maxTargetsPerState = 20,
+                    settleMillis = 0.0,
+                    allowStateChangingActions = false,
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertEquals(2, report.statesCaptured)
+            assertEquals(1, report.visitedViewNodes)
+            assertEquals(1, report.viewEdges)
+            assertEquals(1, actions.count { it.targetDataQa == "switch-profile" && it.completed })
+            assertEquals(0, report.actionFailures)
+            assertEquals("queue-drained", report.stopReason)
+            assertFalse(report.limitReached)
+            assertEquals(report.statesCaptured, captured.size)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
     @Test
     fun crawlerOptionsRejectUnboundedOrInvalidLimits() {
         assertFailsWith<IllegalArgumentException> {
