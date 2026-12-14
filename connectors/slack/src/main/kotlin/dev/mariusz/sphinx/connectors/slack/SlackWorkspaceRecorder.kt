@@ -131,7 +131,8 @@ object SlackWorkspaceRecorder {
                             "visitedViews=${progress.visitedViewNodes}, unvisitedNodes=${progress.unvisitedViewNodes}, " +
                             "unvisitedVisits=${progress.unvisitedViewVisits}, " +
                             "scrollLimitedViews=${progress.scrollSamplingLimitedViews}, " +
-                            "maxRequiredScrollSamples=${progress.maxRequiredScrollSamples}",
+                            "maxRequiredScrollSamples=${progress.maxRequiredScrollSamples}, " +
+                            "appRail=${progress.workspaceAppRailTargetsVisited}/${progress.workspaceAppRailTargetsDiscovered}",
                     )
                 },
             )
@@ -162,6 +163,8 @@ object SlackWorkspaceRecorder {
             println("Read-state changes allowed: " + report.readStateChangesAllowed)
             println("Scroll-sampling-limited views: " + report.scrollSamplingLimitedViews)
             println("Maximum required scroll samples: " + report.maxRequiredScrollSamples)
+            println("App-rail targets discovered: " + report.workspaceAppRailTargetsDiscovered.sorted())
+            println("App-rail targets visited: " + report.workspaceAppRailTargetsVisited.sorted())
             println("Safety/size/runtime limit reached: " + report.limitReached)
             println("Stop reason: " + report.stopReason)
             println("Elapsed seconds: " + (report.elapsedMillis / 1_000.0))
