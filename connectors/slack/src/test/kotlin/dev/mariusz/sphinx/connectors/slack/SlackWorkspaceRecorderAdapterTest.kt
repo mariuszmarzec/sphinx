@@ -47,24 +47,44 @@ class SlackWorkspaceRecorderAdapterTest {
         assertEquals(WorkspaceActionClassification.FORBIDDEN, adapter.classifyAction("send-message"))
         assertEquals(WorkspaceActionClassification.FORBIDDEN, adapter.classifyAction("delete_message"))
         assertEquals(
-            WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE,
+            WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
             adapter.classifyAction("thread-panel"),
         )
         assertEquals(
-            WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE,
+            WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
             adapter.classifyAction("open-thread"),
         )
         assertEquals(
-            WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE,
+            WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
             adapter.classifyAction("thread-reply-composer"),
         )
         assertEquals(
-            WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE,
+            WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
             adapter.classifyAction("global-threads"),
         )
         assertEquals(
             WorkspaceActionClassification.READ_ONLY,
             adapter.classifyAction("message-hover-actions"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
+            adapter.classifyAction("channel-sidebar-channel"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
+            adapter.classifyAction("C12345678"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
+            adapter.classifyAction("Vall_threads"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("sectionHeading-LCHANNELS"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("more-actions"),
         )
         assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction("future-action"))
         assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction(" "))
