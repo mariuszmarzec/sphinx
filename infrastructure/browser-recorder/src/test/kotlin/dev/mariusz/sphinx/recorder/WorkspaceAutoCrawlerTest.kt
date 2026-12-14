@@ -589,6 +589,7 @@ class WorkspaceAutoCrawlerTest {
               <button disabled>Fixture control two</button>
               <button disabled>Fixture control three</button>
               <button disabled>Fixture control four</button>
+              <button disabled>Fixture control five</button>
               <output id="result"></output>
               <script>
                 const tab = document.getElementById('route-less-tab');
