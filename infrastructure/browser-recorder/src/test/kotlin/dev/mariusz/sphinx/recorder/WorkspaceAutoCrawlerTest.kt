@@ -945,6 +945,77 @@ class WorkspaceAutoCrawlerTest {
 
 
 
+
+    @Test
+    fun appRailDestinationIsVisitedOnlyAfterDistinctReplayableViewIsObserved() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <button data-qa="tab_rail_dms_button"
+                onclick="history.pushState({}, '', '/client/T-MOCK/dms');
+                         document.body.dataset.activeView = 'dms'">Direct Messages</button>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    if (actionId == "tab_rail_dms_button") {
+                        WorkspaceActionClassification.MAY_CHANGE_READ_STATE
+                    } else {
+                        WorkspaceActionClassification.UNKNOWN
+                    }
+            }
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = {},
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 20,
+                    maxDepth = 2,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    allowReadStateChanges = true,
+                    allowWorkspaceAppRailNavigation = true,
+                    scrollSettleMillis = 0.0,
+                ),
+            ).run()
+
+            assertEquals(setOf("tab_rail_dms_button"), report.workspaceAppRailTargetsDiscovered)
+            assertEquals(setOf("tab_rail_dms_button"), report.workspaceAppRailTargetsVisited)
+            assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
+            assertEquals(0, report.skippedByReason["workspace-app-rail-no-view-transition"] ?: 0)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
     @Test
     fun adaptiveScrollSamplingUsesViewportOverlapAndReportsTruncatedViews() {
         fun crawl(maxSamples: Int): WorkspaceAutoCrawlerReport {
