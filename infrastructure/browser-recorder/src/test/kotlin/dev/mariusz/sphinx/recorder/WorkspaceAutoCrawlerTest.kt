@@ -1005,4 +1005,75 @@ class WorkspaceAutoCrawlerTest {
         }
     }
 
+
+    @Test
+    fun providerForbiddenClassificationOverridesBroadCrawlerActionPermission() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <script>window.sideEffectCount = 0;</script>
+              <button data-qa="danger-control" aria-label="Launch"
+                onclick="window.sideEffectCount++">Launch</button>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    if (actionId == "danger-control") {
+                        WorkspaceActionClassification.FORBIDDEN
+                    } else {
+                        WorkspaceActionClassification.READ_ONLY
+                    }
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 1,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    allowStateChangingActions = true,
+                    scrollFractions = listOf(1.0),
+                ),
+            ).run()
+
+            assertTrue(actions.none { it.targetDataQa == "danger-control" })
+            assertEquals(0, (page.evaluate("window.sideEffectCount") as Number).toInt())
+            assertEquals(1, report.skippedByReason["provider-forbidden-action"])
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+
 }
