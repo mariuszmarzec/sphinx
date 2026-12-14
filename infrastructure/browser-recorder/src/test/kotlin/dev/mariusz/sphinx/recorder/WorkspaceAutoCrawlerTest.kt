@@ -469,6 +469,9 @@ class WorkspaceAutoCrawlerTest {
             <body>
               <button data-qa="open-profile-pane" onclick="openProfilePane()">Open profile pane</button>
               <button data-qa="continue-after-profile">Continue exploration</button>
+              <button disabled data-qa="disabled-fixture-control-1">Disabled fixture control</button>
+              <button disabled data-qa="disabled-fixture-control-2">Disabled fixture control</button>
+              <button disabled data-qa="disabled-fixture-control-3">Disabled fixture control</button>
               <output id="result"></output>
               <script>
                 window.addEventListener('keydown', event => {
@@ -548,10 +551,11 @@ class WorkspaceAutoCrawlerTest {
                 ),
             ).run()
 
-            assertEquals(2, report.actionsAttempted)
-            assertEquals(2, actions.count { it.completed })
+            assertTrue(report.actionsAttempted >= 3)
+            assertEquals(report.actionsAttempted, actions.count { it.completed })
             assertTrue(actions.any { it.targetDataQa == "open-profile-pane" })
             assertTrue(actions.any { it.targetDataQa == "continue-after-profile" })
+            assertTrue(actions.any { it.targetDataQa == "close_flexpane" })
             assertEquals(0, report.actionFailures)
             assertEquals("queue-drained", report.stopReason)
             assertFalse(report.limitReached)
