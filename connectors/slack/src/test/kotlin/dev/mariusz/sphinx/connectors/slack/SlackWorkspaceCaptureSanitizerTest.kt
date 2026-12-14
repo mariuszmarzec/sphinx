@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import java.nio.file.Files
+import org.jsoup.Jsoup
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -118,21 +119,19 @@ class SlackWorkspaceCaptureSanitizerTest {
 
         SlackWorkspaceCaptureSanitizer.sanitize(raw, output)
         val html = Files.readString(output.resolve("state-001-workspace-shell.html"))
+        val document = Jsoup.parse(html)
+        val qaValues = document.select("[data-qa]").map { it.attr("data-qa") }
+        val testIds = document.select("[data-testid]").map { it.attr("data-testid") }
 
-        assertTrue(html.contains("data-qa=\\"unstyled-button\\""))
-        assertTrue(html.contains("data-qa=\\"virtual-list-item\\""))
-        assertTrue(html.contains("data-testid=\\"user-profile-trigger\\""))
-        assertEquals(
-            2,
-            Regex("""data-qa=\\"channel_sidebar_name_fixture-ref-\\d{4}\\"""")
-                .findAll(html)
-                .count(),
-        )
-        assertTrue(html.contains("aria-labelledby-primary-fixture-ref-"))
-        assertFalse(html.contains("private-channel"))
-        assertFalse(html.contains("1795900415.971279"))
-        assertFalse(html.contains("C0ABCDEF12"))
-        assertFalse(html.contains("mariusz"))
+        assertTrue("unstyled-button" in qaValues)
+        assertTrue("virtual-list-item" in qaValues)
+        assertTrue("user-profile-trigger" in testIds)
+        assertEquals(2, qaValues.count { it.startsWith("channel_sidebar_name_fixture-ref-") })
+        assertTrue(qaValues.any { it.startsWith("aria-labelledby-primary-fixture-ref-") })
+        assertFalse("private-channel" in html)
+        assertFalse("1795900415.971279" in html)
+        assertFalse("C0ABCDEF12" in html)
+        assertFalse("mariusz" in html)
     }
 
     @Test
