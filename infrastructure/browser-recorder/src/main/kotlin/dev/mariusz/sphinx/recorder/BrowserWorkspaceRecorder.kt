@@ -692,6 +692,10 @@ class BrowserWorkspaceRecorder private constructor(
         put("maxTargetsPerState", options.maxTargetsPerState)
         put("maxRuntimeMillis", options.maxRuntimeMillis)
         put("progressIntervalMillis", options.progressIntervalMillis)
+        put("adaptiveScrollSampling", options.adaptiveScrollSampling)
+        put("maxScrollSamplesPerView", options.maxScrollSamplesPerView)
+        put("scrollViewportStepFraction", options.scrollViewportStepFraction)
+        put("scrollSettleMillis", options.scrollSettleMillis)
         put("allowStateChangingActions", options.allowStateChangingActions)
         put("allowReadStateChanges", options.allowReadStateChanges)
         put("requireProviderClassification", options.requireProviderClassification)
@@ -714,6 +718,8 @@ class BrowserWorkspaceRecorder private constructor(
         put("duplicateViewVisitsSkipped", progress.duplicateViewVisitsSkipped)
         put("unvisitedViewNodes", progress.unvisitedViewNodes)
         put("unvisitedViewVisits", progress.unvisitedViewVisits)
+        put("scrollSamplingLimitedViews", progress.scrollSamplingLimitedViews)
+        put("maxRequiredScrollSamples", progress.maxRequiredScrollSamples)
     }
 
     private fun crawlReportJson(report: WorkspaceAutoCrawlerReport) = buildJsonObject {
@@ -730,6 +736,8 @@ class BrowserWorkspaceRecorder private constructor(
         put("duplicateViewVisitsSkipped", report.duplicateViewVisitsSkipped)
         put("unvisitedViewNodes", report.unvisitedViewNodes)
         put("unvisitedViewVisits", report.unvisitedViewVisits)
+        put("scrollSamplingLimitedViews", report.scrollSamplingLimitedViews)
+        put("maxRequiredScrollSamples", report.maxRequiredScrollSamples)
         put("coverageComplete", report.coverageComplete)
         put("workspaceCoverageComplete", report.workspaceCoverageComplete)
         put("workspaceCoverageBlockers", buildJsonArray {
