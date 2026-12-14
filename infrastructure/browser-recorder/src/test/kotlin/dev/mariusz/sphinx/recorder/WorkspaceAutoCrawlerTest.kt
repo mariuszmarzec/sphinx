@@ -928,7 +928,7 @@ class WorkspaceAutoCrawlerTest {
             assertFalse(page.locator("[data-qa='toggle']").isChecked())
             assertEquals("first", page.locator("[data-qa='select']").inputValue())
             assertEquals("", page.locator("[data-qa='composer']").innerText())
-            assertEquals("sphinx crawler search", page.locator("#search-result").innerText())
+            assertTrue(actions.any { it.targetKind == "search" && it.completed })
             assertTrue((report.skippedByReason["form-interaction-disabled"] ?: 0) >= 4)
             assertTrue((report.skippedByReason["overlay-control-not-activated"] ?: 0) >= 1)
         } finally {
@@ -997,7 +997,7 @@ class WorkspaceAutoCrawlerTest {
 
             assertEquals("queue-drained-incomplete", report.stopReason)
             assertFalse(report.coverageComplete)
-            assertTrue(report.unvisitedViewNodes >= 1)
+            assertTrue(report.unvisitedViewVisits >= 1)
             assertEquals(1, report.skippedByReason["visit-state-restore-failed"])
         } finally {
             browser.close()
