@@ -61,8 +61,8 @@ class SlackWorkspaceRecorderAdapter(
           };
           const hasVisible = (selector) =>
             Array.from(document.querySelectorAll(selector)).some(visible);
-          const route = location.pathname.replace(/\\/+$/, "");
-          if (route.endsWith("/activity-inbox")) {
+          const route = location.pathname;
+          if (route.endsWith("/activity-inbox") || route.endsWith("/activity-inbox/")) {
             return hasVisible('[data-qa="activity-inbox-sidebar-header-title"]');
           }
           return hasVisible('[data-qa="channel-sidebar"]') &&
