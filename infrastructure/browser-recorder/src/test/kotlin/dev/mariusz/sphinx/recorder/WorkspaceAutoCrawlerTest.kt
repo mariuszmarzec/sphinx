@@ -944,6 +944,90 @@ class WorkspaceAutoCrawlerTest {
 
 
 
+
+    @Test
+    fun adaptiveScrollSamplingUsesViewportOverlapAndReportsTruncatedViews() {
+        fun crawl(maxSamples: Int): WorkspaceAutoCrawlerReport {
+            val fixture = """
+                <!doctype html>
+                <html><body>
+                  <div id="history" style="height: 100px; overflow-y: auto;">
+                    <div style="height: 1100px;">Virtualized history fixture</div>
+                  </div>
+                  <output id="scroll-position">0</output>
+                  <script>
+                    const history = document.getElementById('history');
+                    history.addEventListener('scroll', () => {
+                      document.getElementById('scroll-position').textContent =
+                        String(Math.round(history.scrollTop));
+                    });
+                  </script>
+                </body></html>
+            """.trimIndent()
+            val playwright = Playwright.create()
+            val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+            try {
+                val page = browser.newPage()
+                page.route("https://mock.invalid/**") { route ->
+                    route.fulfill(
+                        com.microsoft.playwright.Route.FulfillOptions()
+                            .setStatus(200)
+                            .setContentType("text/html; charset=utf-8")
+                            .setBody(fixture),
+                    )
+                }
+                page.navigate("https://mock.invalid/client/T-MOCK")
+                val adapter = object : WorkspaceRecorderAdapter {
+                    override val providerId: String = "test"
+                    override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                    override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                        url.startsWith("https://mock.invalid/client/T-MOCK")
+                    override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                        WorkspaceActionClassification.UNKNOWN
+                }
+                return WorkspaceAutoCrawler(
+                    page = page,
+                    adapter = adapter,
+                    captureState = { label ->
+                        CapturedWorkspaceState(
+                            label = label,
+                            safeUrl = page.url(),
+                            capturedAt = "test",
+                            htmlFile = label + ".html",
+                            screenshotFile = label + ".png",
+                        )
+                    },
+                    recordAction = {},
+                    options = WorkspaceAutoCrawlerOptions(
+                        maxStates = 100,
+                        maxActions = 10,
+                        maxDepth = 1,
+                        maxTargetsPerState = 10,
+                        settleMillis = 0.0,
+                        adaptiveScrollSampling = true,
+                        maxScrollSamplesPerView = maxSamples,
+                        scrollViewportStepFraction = 0.8,
+                        scrollSettleMillis = 0.0,
+                    ),
+                ).run()
+            } finally {
+                browser.close()
+                playwright.close()
+            }
+        }
+
+        val complete = crawl(maxSamples = 40)
+        assertEquals(0, complete.scrollSamplingLimitedViews)
+        assertEquals(13, complete.maxRequiredScrollSamples)
+        assertTrue(complete.workspaceCoverageComplete)
+
+        val capped = crawl(maxSamples = 6)
+        assertEquals(1, capped.scrollSamplingLimitedViews)
+        assertEquals(13, capped.maxRequiredScrollSamples)
+        assertTrue(capped.workspaceCoverageBlockers.contains("scroll-sampling-budget-exceeded"))
+        assertFalse(capped.workspaceCoverageComplete)
+    }
+
     @Test
     fun readStateChangingNavigationRequiresExplicitOptIn() {
         fun runCapture(allowReadStateChanges: Boolean): Pair<Int, WorkspaceAutoCrawlerReport> {
