@@ -777,7 +777,44 @@ internal class WorkspaceAutoCrawler(
         ) {
             return true
         }
+        // Slack profile/help panes can remain open after Escape and are not
+        // represented by the workspace URL. Close only a pane that exposes
+        // its explicit flexpane close control, and only when the parent view
+        // did not itself contain one.
+        dismissTransientFlexpanes(parentViewNodeId)
+        settle()
+        if (adapter.isWorkspaceUrlAllowed(page.url()) &&
+            currentViewNodeIdentity().id == parentViewNodeId
+        ) {
+            return true
+        }
         return restore(visit, verifyFingerprint = false)
+    }
+
+    private fun dismissTransientFlexpanes(parentViewNodeId: String): Boolean {
+        val parentOverlayKey = viewNodes[parentViewNodeId]?.overlayKey.orEmpty()
+        if (parentOverlayKey.contains("close_flexpane") || page.isClosed()) return false
+
+        var dismissed = false
+        var attempts = 0
+        while (attempts < MAX_TRANSIENT_FLEXPANES_TO_DISMISS && !page.isClosed()) {
+            attempts++
+            val closeButton = page.locator(
+                "[role='dialog'] button[data-qa='close_flexpane']",
+            ).last()
+            if (closeButton.count() == 0 || !closeButton.isVisible()) break
+
+            val closed = runCatching {
+                closeButton.click(
+                    Locator.ClickOptions().setTimeout(4_000.0).setNoWaitAfter(true),
+                )
+                settle()
+                true
+            }.getOrDefault(false)
+            if (!closed) break
+            dismissed = true
+        }
+        return dismissed
     }
 
     /**
@@ -822,6 +859,14 @@ internal class WorkspaceAutoCrawler(
         // reliably restore the previous parent view.
         if (target.dataQa.startsWith("tab_rail_")) {
             return "workspace-app-rail-navigation"
+        }
+
+        // Filtering the virtualized sidebar removes sibling channel/DM rows from
+        // the DOM without changing the route-based view identity. The pending
+        // targets then cannot be resolved after the filter action, so leave this
+        // navigation filter untouched during unattended crawling.
+        if (target.dataQa.startsWith("sidebar-text-filter")) {
+            return "sidebar-filter-mutates-navigation-tree"
         }
 
         // Slack exposes date separators as keyed virtual-list items. They are
@@ -1080,6 +1125,7 @@ internal class WorkspaceAutoCrawler(
             "save message", "unsave message", "star message", "archive", "snooze", "mute",
             "create channel", "create group", "edit profile",
         )
+        const val MAX_TRANSIENT_FLEXPANES_TO_DISMISS = 3
         val SCROLL_FRACTIONS = listOf(0.25, 0.5, 0.75, 1.0)
 
         val REPLAYABLE_LABELS = listOf(
