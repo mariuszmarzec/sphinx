@@ -431,6 +431,8 @@ class PlaywrightSlackDomFixtureTest {
             val browser = playwright.chromium().launch()
             try {
                 val page = browser.newPage()
+                val networkRequests = mutableListOf<String>()
+                page.onRequest { request -> networkRequests += request.url() }
                 page.setContent(fixture)
 
                 val conversations = page.locator("[data-sphinx='conversation']")
@@ -455,7 +457,7 @@ class PlaywrightSlackDomFixtureTest {
                 assertEquals("true", reaction.getAttribute("aria-pressed"))
                 assertEquals("1", reaction.locator("[data-sphinx='reaction-count']").innerText())
 
-                firstMessage.locator("[data-sphinx-action='edit']").click()
+                firstMessage.locator("[data-sphinx-action='edit']").last().click()
                 firstMessage.locator("[data-sphinx='edit-input']").fill("Updated release plan")
                 firstMessage.locator("[data-sphinx-action='save-edit']").click()
                 assertTrue(firstMessage.locator("[data-sphinx='message-text']").innerText().contains("Updated release plan"))
@@ -471,9 +473,14 @@ class PlaywrightSlackDomFixtureTest {
 
                 conversations.nth(2).click()
                 val group = page.locator("[data-sphinx='message'][data-message-id='1794852300.000100']")
-                group.locator("[data-sphinx-action='delete']").click()
+                group.locator("[data-sphinx-action='delete']").last().click()
                 assertEquals("true", group.getAttribute("data-deleted"))
                 assertTrue(group.locator("[data-sphinx='message-text']").innerText().contains("deleted"))
+
+                assertTrue(
+                    networkRequests.isEmpty(),
+                    "Offline mock navigation and modeled mutations must not issue network requests: $networkRequests",
+                )
             } finally {
                 browser.close()
             }
@@ -1223,6 +1230,158 @@ class PlaywrightSlackDomFixtureTest {
             assertFalse(source.isSafeLandingPage("https://app.slack.com/client/T1234567/D12345678"))
         } finally {
             source.close()
+        }
+    }
+
+    @Test
+    fun offlineMockSupportsSearchAutocompleteResultsAndAttachmentFiltersWithoutNetwork() {
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
+            .bufferedReader(StandardCharsets.UTF_8)
+            .use { it.readText() }
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                val networkRequests = mutableListOf<String>()
+                page.onRequest { request -> networkRequests += request.url() }
+                page.setContent(fixture)
+
+                val searchInput = page.locator("[data-sphinx='search-input']")
+                val autocomplete = page.locator("[data-sphinx='search-autocomplete']")
+                val results = page.locator("[data-sphinx='search-results']")
+                searchInput.fill("release")
+                assertTrue(autocomplete.isVisible())
+                page.locator("[data-sphinx='search-submit']").click()
+
+                assertTrue(results.isVisible())
+                assertEquals("1 results", page.locator("[data-sphinx='search-result-count']").innerText())
+                assertTrue(page.locator("[data-sphinx='search-result-list']").innerText().contains("release plan"))
+
+                page.locator("[data-sphinx='search-filter-toggle']").click()
+                assertTrue(page.locator("[data-sphinx='search-filter-panel']").isVisible())
+                page.locator("[data-sphinx='search-attachments-only']").check()
+                searchInput.fill("API")
+                page.locator("[data-sphinx='search-submit']").click()
+                assertEquals("0 results", page.locator("[data-sphinx='search-result-count']").innerText())
+
+                assertTrue(
+                    networkRequests.isEmpty(),
+                    "Offline search and filtering must not issue network requests: $networkRequests",
+                )
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun offlineMockSupportsEmojiSearchComposerFormattingAndUserProfilesWithoutNetwork() {
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
+            .bufferedReader(StandardCharsets.UTF_8)
+            .use { it.readText() }
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                val networkRequests = mutableListOf<String>()
+                page.onRequest { request -> networkRequests += request.url() }
+                page.setContent(fixture)
+
+                page.locator("[data-sphinx='emoji-picker-open']").click()
+                val picker = page.locator("[data-sphinx='emoji-picker']")
+                assertTrue(picker.isVisible())
+                page.locator("[data-sphinx='emoji-search']").fill("rocket")
+                val rocket = page.locator("[data-sphinx='emoji-choice'][data-name='rocket']")
+                assertTrue(rocket.isVisible())
+                assertFalse(page.locator("[data-sphinx='emoji-choice'][data-name='party']").isVisible())
+                rocket.click()
+                assertTrue(page.locator("[data-sphinx='composer-input']").inputValue().contains("🚀"))
+                assertFalse(picker.isVisible())
+
+                page.locator("[data-sphinx='formatting-toggle']").click()
+                assertTrue(page.locator("[data-sphinx='formatting-toolbar']").isVisible())
+                page.locator("[data-sphinx='format-bold']").click()
+                assertEquals("true", page.locator("[data-sphinx='format-bold']").getAttribute("aria-pressed"))
+
+                page.locator("[data-sphinx='profile-trigger']").click()
+                val popover = page.locator("[data-sphinx='profile-popover']")
+                assertTrue(popover.isVisible())
+                assertEquals("Alice Example", page.locator("[data-sphinx='profile-name']").innerText())
+                page.locator("[data-sphinx='profile-full']").click()
+                assertTrue(page.locator("[data-sphinx='profile-full-view']").isVisible())
+                assertEquals("Alice Example", page.locator("[data-sphinx='profile-full-name']").innerText())
+                page.locator("[data-sphinx='profile-close']").click()
+                assertFalse(page.locator("[data-sphinx='profile-full-view']").isVisible())
+
+                assertTrue(
+                    networkRequests.isEmpty(),
+                    "Offline emoji, formatting and profile interactions must not issue network requests: $networkRequests",
+                )
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun offlineMockSupportsOverflowReactionAttachmentPreviewAndOverlaysWithoutNetwork() {
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
+            .bufferedReader(StandardCharsets.UTF_8)
+            .use { it.readText() }
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                val networkRequests = mutableListOf<String>()
+                page.onRequest { request -> networkRequests += request.url() }
+                page.setContent(fixture)
+
+                val message = page.locator("[data-sphinx='message'][data-message-id='1794852000.000100']")
+                message.locator("[data-sphinx-action='overflow']").click()
+                val menu = message.locator("[data-sphinx='overflow-menu']")
+                assertTrue(menu.isVisible())
+                menu.locator("[role='menuitem'][data-sphinx-action='edit']").click()
+                assertTrue(message.locator("[data-sphinx='edit-form']").isVisible())
+                message.locator("[data-sphinx='edit-input']").fill("Edited using the offline menu")
+                message.locator("[data-sphinx-action='save-edit']").click()
+                assertTrue(message.locator("[data-sphinx='message-text']").innerText().contains("Edited using the offline menu"))
+
+                message.locator("[data-sphinx-action='reaction-picker']").click()
+                val reactionPicker = message.locator("[data-sphinx='reaction-picker-panel']")
+                assertTrue(reactionPicker.isVisible())
+                reactionPicker.locator("[data-sphinx='reaction-choice'][data-emoji='🚀']").click()
+                assertEquals("1", message.locator("[data-sphinx='reaction-count']").innerText())
+
+                message.locator("[data-sphinx='attachment']").click()
+                val preview = page.locator("[data-sphinx='attachment-preview']")
+                assertTrue(preview.isVisible())
+                assertEquals("release-plan.pdf", page.locator("[data-sphinx='attachment-preview-name']").innerText())
+                page.locator("[data-sphinx='attachment-preview-close']").click()
+
+                page.locator("[data-sphinx='modal-open']").click()
+                assertTrue(page.locator("[data-sphinx='modal'][role='dialog']").isVisible())
+                page.locator("[data-sphinx='modal-close']").click()
+                assertFalse(page.locator("[data-sphinx='modal']").isVisible())
+
+                page.locator("[data-sphinx='tooltip-trigger']").click()
+                assertTrue(page.locator("[data-sphinx='tooltip']").isVisible())
+                page.locator("[data-sphinx='reset']").click()
+                assertFalse(page.locator("[data-sphinx='emoji-picker']").isVisible())
+                assertFalse(page.locator("[data-sphinx='profile-popover']").isVisible())
+                assertFalse(page.locator("[data-sphinx='attachment-preview']").isVisible())
+                assertFalse(page.locator("[data-sphinx='tooltip']").isVisible())
+                assertFalse(page.locator("[data-sphinx='modal']").isVisible())
+
+                assertTrue(
+                    networkRequests.isEmpty(),
+                    "Offline message menus, reactions, previews and overlays must not issue network requests: $networkRequests",
+                )
+            } finally {
+                browser.close()
+            }
         }
     }
 
