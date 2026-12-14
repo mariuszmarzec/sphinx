@@ -585,6 +585,10 @@ class WorkspaceAutoCrawlerTest {
               <button id="route-less-tab" role="tab" aria-selected="false"
                 data-qa="route-less-tab">Open route-less view</button>
               <a href="/client/T-MOCK/next" data-qa="next-route">Open next route</a>
+              <button disabled>Fixture control one</button>
+              <button disabled>Fixture control two</button>
+              <button disabled>Fixture control three</button>
+              <button disabled>Fixture control four</button>
               <output id="result"></output>
               <script>
                 const tab = document.getElementById('route-less-tab');
@@ -599,6 +603,8 @@ class WorkspaceAutoCrawlerTest {
                 });
                 if (window.location.pathname.endsWith('/next')) {
                   document.getElementById('result').textContent = 'next-route-restored';
+                  tab.hidden = true;
+                  document.querySelector('[data-qa="next-route"]').hidden = true;
                 }
               </script>
             </body></html>
