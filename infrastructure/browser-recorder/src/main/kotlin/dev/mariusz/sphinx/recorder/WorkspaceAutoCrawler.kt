@@ -777,7 +777,42 @@ internal class WorkspaceAutoCrawler(
         ) {
             return true
         }
+        // Slack profile/help panes can remain open after Escape and are not
+        // represented by the workspace URL. Close only a pane that exposes
+        // its explicit flexpane close control, and only when the parent view
+        // did not itself contain one.
+        dismissTransientFlexpanes(parentViewNodeId)
+        settle()
+        if (adapter.isWorkspaceUrlAllowed(page.url()) &&
+            currentViewNodeIdentity().id == parentViewNodeId
+        ) {
+            return true
+        }
         return restore(visit, verifyFingerprint = false)
+    }
+
+    private fun dismissTransientFlexpanes(parentViewNodeId: String): Boolean {
+        val parentOverlayKey = viewNodes[parentViewNodeId]?.overlayKey.orEmpty()
+        if (parentOverlayKey.contains("close_flexpane") || page.isClosed()) return false
+
+        var dismissed = false
+        repeat(MAX_TRANSIENT_FLEXPANES_TO_DISMISS) {
+            if (page.isClosed()) return@repeat
+            val closeButton = page.locator(
+                "[role='dialog'] button[data-qa='close_flexpane']",
+            ).last()
+            if (closeButton.count() == 0 || !closeButton.isVisible()) return@repeat
+
+            val closed = runCatching {
+                closeButton.click(
+                    Locator.ClickOptions().setTimeout(4_000.0).setNoWaitAfter(true),
+                )
+                settle()
+                true
+            }.getOrDefault(false)
+            if (closed) dismissed = true else return@repeat
+        }
+        return dismissed
     }
 
     /**
@@ -1080,6 +1115,7 @@ internal class WorkspaceAutoCrawler(
             "save message", "unsave message", "star message", "archive", "snooze", "mute",
             "create channel", "create group", "edit profile",
         )
+        const val MAX_TRANSIENT_FLEXPANES_TO_DISMISS = 3
         val SCROLL_FRACTIONS = listOf(0.25, 0.5, 0.75, 1.0)
 
         val REPLAYABLE_LABELS = listOf(
