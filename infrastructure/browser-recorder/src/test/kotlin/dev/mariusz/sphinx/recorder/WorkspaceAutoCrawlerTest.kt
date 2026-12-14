@@ -577,6 +577,110 @@ class WorkspaceAutoCrawlerTest {
     }
 
     @Test
+    fun failedParentRestoreAbandonsOnlyCurrentVisitAndContinuesQueuedViews() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock route-less workspace navigation</title></head>
+            <body>
+              <button id="route-less-tab" role="tab" aria-selected="false"
+                data-qa="route-less-tab">Open route-less view</button>
+              <a href="/client/T-MOCK/next" data-qa="next-route">Open next route</a>
+              <button disabled>Fixture control one</button>
+              <button disabled>Fixture control two</button>
+              <button disabled>Fixture control three</button>
+              <button disabled>Fixture control four</button>
+              <button disabled>Fixture control five</button>
+              <output id="result"></output>
+              <script>
+                const tab = document.getElementById('route-less-tab');
+                const selected = sessionStorage.getItem('route-less-view') === 'true';
+                tab.setAttribute('aria-selected', String(selected));
+                tab.addEventListener('click', () => {
+                  sessionStorage.setItem('route-less-view', 'true');
+                  tab.setAttribute('aria-selected', 'true');
+                });
+                window.addEventListener('keydown', event => {
+                  if (event.key === 'Escape') event.preventDefault();
+                });
+                if (window.location.pathname.endsWith('/next')) {
+                  document.getElementById('result').textContent = 'next-route-restored';
+                  tab.hidden = true;
+                  document.querySelector('[data-qa="next-route"]').hidden = true;
+                }
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(
+            BrowserType.LaunchOptions().setHeadless(true),
+        )
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val captured = mutableListOf<String>()
+            val graphSnapshots = mutableListOf<WorkspaceAutoCrawlerGraph>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    captured += label
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 30,
+                    maxActions = 30,
+                    maxDepth = 4,
+                    maxTargetsPerState = 30,
+                    settleMillis = 0.0,
+                    allowStateChangingActions = false,
+                    progressIntervalMillis = 1_000L,
+                ),
+                onGraph = { graphSnapshots += it },
+            ).run()
+
+            assertEquals(2, actions.count { it.targetDataQa == "route-less-tab" || it.targetDataQa == "next-route" })
+            assertTrue(actions.any { it.targetDataQa == "route-less-tab" && it.completed })
+            assertTrue(actions.any { it.targetDataQa == "next-route" && it.completed })
+            assertEquals(0, report.actionFailures)
+            assertEquals(1, report.skippedByReason["parent-view-restore-failed"])
+            assertTrue(report.visitedViewNodes >= 3, "The BFS must continue to queued child views after one parent restore failure.")
+            assertEquals("queue-drained", report.stopReason)
+            assertFalse(report.limitReached)
+            assertTrue(captured.any { it.startsWith("crawl-") })
+            assertTrue(graphSnapshots.isNotEmpty())
+            assertEquals(report.visitedViewNodes, graphSnapshots.last().nodes.count { it.visited })
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
     fun crawlerOptionsRejectUnboundedOrInvalidLimits() {
         assertFailsWith<IllegalArgumentException> {
             WorkspaceAutoCrawlerOptions(maxActions = 0)

@@ -403,7 +403,20 @@ internal class WorkspaceAutoCrawler(
                 // and replay the path only when the UI cannot be restored in-place.
                 reportProgressIfDue(startedAt)
                 if (!restoreAfterAction(visit, parentViewNode.id, beforeUrl)) {
-                    stopReason = "restore-after-action-failed"
+                    val workspaceStillUsable = runCatching {
+                        !page.isClosed() && adapter.isWorkspaceUrlAllowed(page.url())
+                    }.getOrDefault(false)
+                    if (!workspaceStillUsable) {
+                        stopReason = "restore-after-action-failed"
+                        break
+                    }
+
+                    // A single view can contain navigation state that cannot be
+                    // reconstructed from its URL (for example Slack's Drafts/Huddles
+                    // sidebar destinations). Abandon only this visit's remaining
+                    // targets. The BFS queue already contains independent child views
+                    // with replay paths; a local restore failure must not discard them.
+                    recordSkipped("parent-view-restore-failed")
                     break
                 }
                 // Re-scan after every completed interaction. Expanding a sidebar
