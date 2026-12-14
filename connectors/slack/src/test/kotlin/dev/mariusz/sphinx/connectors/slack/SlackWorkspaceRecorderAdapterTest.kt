@@ -76,6 +76,10 @@ class SlackWorkspaceRecorderAdapterTest {
         )
         assertEquals(
             WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
+            adapter.classifyAction("G12345678"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
             adapter.classifyAction("Vall_threads"),
         )
         assertEquals(
