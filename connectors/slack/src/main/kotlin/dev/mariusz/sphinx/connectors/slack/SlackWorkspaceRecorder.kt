@@ -95,7 +95,12 @@ object SlackWorkspaceRecorder {
                     allowOverlayInteractions = false,
                     // Slack virtualizes long lists. Sample ten positions instead of
                     // four so longer sidebars and message panes expose more rows.
-                    scrollFractions = (1..10).map { it / 10.0 },
+                    // Scroll every visible virtualized pane in overlapping viewport-sized steps.
+                    // If a pane needs more than the per-view budget, the final report stays incomplete.
+                    adaptiveScrollSampling = true,
+                    maxScrollSamplesPerView = 40,
+                    scrollViewportStepFraction = 0.8,
+                    scrollSettleMillis = 450.0,
                     // Keep non-replayable entry points out of the unattended crawl.
                     // The assistant launcher and invite card can open flows that do not restore the parent view.
                     // Account switcher and team icon can cause navigation issues that break parent restoration.
@@ -121,7 +126,9 @@ object SlackWorkspaceRecorder {
                             "actions=${progress.actionsAttempted}, skipped=${progress.actionsSkipped}, " +
                             "failures=${progress.actionFailures}, queued=${progress.queuedViews}, " +
                             "visitedViews=${progress.visitedViewNodes}, unvisitedNodes=${progress.unvisitedViewNodes}, " +
-                            "unvisitedVisits=${progress.unvisitedViewVisits}",
+                            "unvisitedVisits=${progress.unvisitedViewVisits}, " +
+                            "scrollLimitedViews=${progress.scrollSamplingLimitedViews}, " +
+                            "maxRequiredScrollSamples=${progress.maxRequiredScrollSamples}",
                     )
                 },
             )
@@ -150,6 +157,8 @@ object SlackWorkspaceRecorder {
                 report.workspaceCoverageBlockers.sorted().forEach { println("  " + it) }
             }
             println("Read-state changes allowed: " + report.readStateChangesAllowed)
+            println("Scroll-sampling-limited views: " + report.scrollSamplingLimitedViews)
+            println("Maximum required scroll samples: " + report.maxRequiredScrollSamples)
             println("Safety/size/runtime limit reached: " + report.limitReached)
             println("Stop reason: " + report.stopReason)
             println("Elapsed seconds: " + (report.elapsedMillis / 1_000.0))
