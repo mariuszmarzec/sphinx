@@ -4,7 +4,7 @@ The generic Playwright recorder supports bounded automatic UI exploration throug
 
 The crawler runs in a dedicated persistent Chromium profile. The operator signs in once if required; the process detects when Slack is authenticated and starts automatically. It does not require READY, scenario start/finish, or manual navigation. The crawler is bounded by state, action, depth and per-view control limits so the run terminates instead of looping forever.
 
-The configured test workspace T0CJ373PAR1 enables ordinary state-changing UI interactions. It uses synthetic test values and sends at most two clearly marked test messages per run. It skips sign-out and workspace/account destruction controls. Other workspace IDs use the conservative mode and do not send synthetic messages or run controls classified as state-changing. This crawler is intended for a dedicated test workspace, not a production Slack workspace.
+The Slack workspace evidence crawl is read-only with respect to message content and forms: it never fills composers, sends messages, uploads files, toggles controls, selects form options or activates items inside menus/dialogs/pickers. It may open channels, DMs and UI views to inspect them; opening a conversation can still affect Slack's read state, so use the dedicated Sphinx Lab workspace and verify the workspace's unread-message preference before running. Sign-out and workspace/account destruction controls are never activated.
 
 The crawler reads and interacts with the rendered web UI only. It does not use Slack Web API, Events API, Socket Mode, OAuth tokens or bot tokens. The generic recorder core contains no Slack-specific selectors or route rules.
 
@@ -76,4 +76,4 @@ gradle :connectors:slack:test
 gradle :connectors:slack:build
 \`\`\`
 
-GitHub Actions are disabled in this repository because hosted minutes were exhausted. Record local Gradle output and exact test counts; do not describe the branch as CI-green.
+GitHub Actions verification is available for this repository. Record the exact tested commit and distinguish a successful build/test run from a successful real-workspace crawl.
