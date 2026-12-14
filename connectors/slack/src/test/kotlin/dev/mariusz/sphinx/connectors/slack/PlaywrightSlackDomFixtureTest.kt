@@ -457,7 +457,7 @@ class PlaywrightSlackDomFixtureTest {
                 assertEquals("true", reaction.getAttribute("aria-pressed"))
                 assertEquals("1", reaction.locator("[data-sphinx='reaction-count']").innerText())
 
-                firstMessage.locator("[data-sphinx-action='edit']").click()
+                firstMessage.locator("[data-sphinx-action='edit']").last().click()
                 firstMessage.locator("[data-sphinx='edit-input']").fill("Updated release plan")
                 firstMessage.locator("[data-sphinx-action='save-edit']").click()
                 assertTrue(firstMessage.locator("[data-sphinx='message-text']").innerText().contains("Updated release plan"))
@@ -473,7 +473,7 @@ class PlaywrightSlackDomFixtureTest {
 
                 conversations.nth(2).click()
                 val group = page.locator("[data-sphinx='message'][data-message-id='1794852300.000100']")
-                group.locator("[data-sphinx-action='delete']").click()
+                group.locator("[data-sphinx-action='delete']").last().click()
                 assertEquals("true", group.getAttribute("data-deleted"))
                 assertTrue(group.locator("[data-sphinx='message-text']").innerText().contains("deleted"))
 
@@ -1352,7 +1352,7 @@ class PlaywrightSlackDomFixtureTest {
                 message.locator("[data-sphinx-action='reaction-picker']").click()
                 val reactionPicker = message.locator("[data-sphinx='reaction-picker-panel']")
                 assertTrue(reactionPicker.isVisible())
-                reactionPicker.locator("[data-sphinx='reaction-choice']").click()
+                reactionPicker.locator("[data-sphinx='reaction-choice'][data-emoji='🚀']").click()
                 assertEquals("1", message.locator("[data-sphinx='reaction-count']").innerText())
 
                 message.locator("[data-sphinx='attachment']").click()
