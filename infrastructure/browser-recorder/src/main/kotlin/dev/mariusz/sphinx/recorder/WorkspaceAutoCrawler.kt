@@ -1523,6 +1523,7 @@ internal class WorkspaceAutoCrawler(
                 const sidebarItem = normalizedKey.startsWith('sectionheading-') ||
                   normalizedKey.startsWith('c') ||
                   normalizedKey.startsWith('d') ||
+                  normalizedKey.startsWith('g') ||
                   key === 'Vall_threads';
                 return sidebarItem ? owner : el;
               }))).filter(visible).slice(0, 3000);
@@ -1550,9 +1551,11 @@ internal class WorkspaceAutoCrawler(
                 })();
                 const visibleSectionChildren = isSectionHeading && followingRows.some(row => {
                   const key = row.getAttribute('data-item-key') || '';
-                  const expectedPrefix = sectionKey.toUpperCase().includes('CHANNEL')
-                    ? 'C' : sectionKey.toUpperCase().includes('DM') ? 'D' : '';
-                  return visible(row) && (expectedPrefix === '' || key.startsWith(expectedPrefix));
+                  const sectionType = sectionKey.toUpperCase();
+                  const expectedPrefixes = sectionType.includes('CHANNEL')
+                    ? ['C'] : sectionType.includes('DM') ? ['D', 'G'] : [];
+                  return visible(row) &&
+                    (expectedPrefixes.length === 0 || expectedPrefixes.some(prefix => key.startsWith(prefix)));
                 });
                 const expanded = el.getAttribute('aria-expanded') === 'true' ||
                   !!el.querySelector('[aria-expanded="true"]') ||
