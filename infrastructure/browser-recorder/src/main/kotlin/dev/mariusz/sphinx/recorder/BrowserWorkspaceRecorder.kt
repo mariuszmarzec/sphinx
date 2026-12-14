@@ -672,8 +672,8 @@ class BrowserWorkspaceRecorder private constructor(
             })
             put("automaticCrawl", buildJsonObject {
                 put("status", automaticCrawlStatus)
-                put("startedAt", automaticCrawlStartedAt)
-                put("failureType", automaticCrawlFailureType)
+                put("startedAt", automaticCrawlStartedAt?.let(::JsonPrimitive) ?: JsonNull)
+                put("failureType", automaticCrawlFailureType?.let(::JsonPrimitive) ?: JsonNull)
                 put("options", automaticCrawlOptions?.let(::crawlOptionsJson) ?: JsonNull)
                 put("progress", automaticCrawlProgress?.let(::crawlProgressJson) ?: JsonNull)
                 put("report", automaticCrawlReport?.let(::crawlReportJson) ?: JsonNull)
