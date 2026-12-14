@@ -272,7 +272,7 @@ class WorkspaceAutoCrawlerTest {
             <!doctype html>
             <html><head><title>Mock Slack profile popover</title></head>
             <body>
-              <div role="tab" aria-selected="true" data-qa="channel-tab">Channel</div>
+              <div role="tab" aria-selected="true" aria-disabled="true" data-qa="channel-tab">Channel</div>
               <div id="profile-card" role="dialog">
                 <button disabled data-qa="member_profile_status_btn">Status</button>
                 <button disabled data-qa="member_profile_preview_btn">Preview</button>
