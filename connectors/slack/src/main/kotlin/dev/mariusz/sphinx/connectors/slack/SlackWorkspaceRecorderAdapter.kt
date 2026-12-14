@@ -95,6 +95,10 @@ class SlackWorkspaceRecorderAdapter(
         if (normalized == "channel-sidebar-channel" ||
             normalized.matches(Regex("^[cdg][a-z0-9]{6,20}$")) ||
             normalized == "vall-threads" ||
+            normalized in setOf(
+                "reply-in-thread", "open-thread", "open-conversation",
+                "switch-channel", "open-direct-message",
+            ) ||
             normalized.startsWith("tab-rail-")
         ) {
             return WorkspaceActionClassification.MAY_CHANGE_READ_STATE
