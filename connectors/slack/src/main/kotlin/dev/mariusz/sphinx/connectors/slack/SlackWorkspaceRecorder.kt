@@ -65,7 +65,6 @@ object SlackWorkspaceRecorder {
             )
             println("Slack workspace UI ready ($visibleControls visible controls).")
 
-            val isConfiguredTestSpace = options.workspaceId == DEFAULT_WORKSPACE_ID
             val report = session.automaticCrawl(
                 adapter = adapter,
                 options = WorkspaceAutoCrawlerOptions(
@@ -73,7 +72,7 @@ object SlackWorkspaceRecorder {
                     maxActions = 8_000,
                     maxDepth = 8,
                     maxTargetsPerState = 300,
-                    settleMillis = 500.0,
+                    settleMillis = 900.0,
                     maxRuntimeMillis = 30 * 60 * 1_000L,
                     progressIntervalMillis = 30 * 1_000L,
                     // Slack hydrates its SPA shell, view header and menus progressively.
@@ -81,7 +80,16 @@ object SlackWorkspaceRecorder {
                     // so overlay views (menus, search, threads) are not abandoned mid-hydration.
                     restoreUiTimeoutMillis = 45_000L,
                     restoreIdentityStabilityMillis = 5_000L,
-                    allowStateChangingActions = isConfiguredTestSpace,
+                    // This run is an evidence capture, not a synthetic interaction test.
+                    // Never send messages, submit forms, change toggles or upload test files.
+                    allowStateChangingActions = false,
+                    allowFormInteractions = false,
+                    // Open menus/popovers to capture their DOM, but never activate
+                    // items inside them (reaction choices, message actions, etc.).
+                    allowOverlayInteractions = false,
+                    // Slack virtualizes long lists. Sample ten positions instead of
+                    // four so longer sidebars and message panes expose more rows.
+                    scrollFractions = (1..10).map { it / 10.0 },
                     // Keep non-replayable entry points out of the unattended crawl.
                     // The assistant launcher and invite card can open flows that do not restore the parent view.
                     // Account switcher and team icon can cause navigation issues that break parent restoration.
@@ -105,7 +113,8 @@ object SlackWorkspaceRecorder {
                     println(
                         "Crawl progress [$elapsed]: states=${progress.statesCaptured}, " +
                             "actions=${progress.actionsAttempted}, skipped=${progress.actionsSkipped}, " +
-                            "failures=${progress.actionFailures}, queued=${progress.queuedViews}",
+                            "failures=${progress.actionFailures}, queued=${progress.queuedViews}, " +
+                            "visitedViews=${progress.visitedViewNodes}, unvisitedViews=${progress.unvisitedViewNodes}",
                     )
                 },
             )
@@ -125,6 +134,8 @@ object SlackWorkspaceRecorder {
             println("Visited view nodes: " + report.visitedViewNodes)
             println("View graph edges: " + report.viewEdges)
             println("Duplicate view visits skipped: " + report.duplicateViewVisitsSkipped)
+            println("Unvisited view nodes: " + report.unvisitedViewNodes)
+            println("Coverage complete: " + report.coverageComplete)
             println("Safety/size/runtime limit reached: " + report.limitReached)
             println("Stop reason: " + report.stopReason)
             println("Elapsed seconds: " + (report.elapsedMillis / 1_000.0))
