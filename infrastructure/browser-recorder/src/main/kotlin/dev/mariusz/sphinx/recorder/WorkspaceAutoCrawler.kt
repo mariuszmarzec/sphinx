@@ -1218,7 +1218,7 @@ internal class WorkspaceAutoCrawler(
         val requiredSamples = runCatching {
             (page.evaluate(
                 """
-                () => {
+                (stepFraction) => {
                   const root = document.scrollingElement;
                   const nodes = Array.from(new Set([root, ...document.querySelectorAll('*')].filter(Boolean)));
                   let maxSamples = 1;
@@ -1232,14 +1232,15 @@ internal class WorkspaceAutoCrawler(
                     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
                     if (maxScroll < 120) continue;
                     const viewport = Math.max(1, isRoot ? window.innerHeight : el.clientHeight);
-                    const step = Math.max(1, Math.floor(viewport * \u0024{options.scrollViewportStepFraction}));
+                    const step = Math.max(1, Math.floor(viewport * stepFraction));
                     maxSamples = Math.max(maxSamples, Math.ceil(maxScroll / step));
                   }
                   return maxSamples;
                 }
                 """.trimIndent(),
+                options.scrollViewportStepFraction,
             ) as Number).toInt().coerceAtLeast(1)
-        }.getOrElse { options.scrollFractions.size }
+        }.getOrElse { options.maxScrollSamplesPerView + 1 }
         val boundedSamples = requiredSamples.coerceAtMost(options.maxScrollSamplesPerView)
         val fractions = (1..boundedSamples).map { it.toDouble() / boundedSamples }
         return ScrollSamplingPlan(
