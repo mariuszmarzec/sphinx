@@ -35,6 +35,12 @@ interface WorkspaceRecorderAdapter {
     /** Returns true only for HTTPS pages inside the configured workspace. */
     fun isWorkspaceUrlAllowed(url: String): Boolean
 
+    /**
+     * Optional provider-specific JavaScript predicate for workspace UI readiness.
+     * Return null to use the recorder's generic visible-control heuristic.
+     */
+    fun workspaceUiReadyScript(): String? = null
+
     /** Unknown action identifiers must return [WorkspaceActionClassification.UNKNOWN]. */
     fun classifyAction(actionId: String): WorkspaceActionClassification
 }

@@ -44,6 +44,32 @@ class SlackWorkspaceRecorderAdapter(
     override fun isWorkspaceUrlAllowed(url: String): Boolean =
         urlPolicy.isAllowedWorkspaceUrl(url)
 
+    /**
+     * Slack can render its global chrome and Help flexpane before the selected
+     * workspace view has hydrated. Require the actual content/navigation surface
+     * for the active route before replaying a captured view.
+     */
+    override fun workspaceUiReadyScript(): String = """
+        () => {
+          const visible = (el) => {
+            if (!el) return false;
+            const rect = el.getBoundingClientRect();
+            const style = getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 &&
+              style.display !== "none" && style.visibility !== "hidden" &&
+              style.pointerEvents !== "none" && !el.closest('[aria-hidden="true"]');
+          };
+          const hasVisible = (selector) =>
+            Array.from(document.querySelectorAll(selector)).some(visible);
+          const route = location.pathname;
+          if (route.endsWith("/activity-inbox") || route.endsWith("/activity-inbox/")) {
+            return hasVisible('[data-qa="activity-inbox-sidebar-header-title"]');
+          }
+          return hasVisible('[data-qa="channel-sidebar"]') &&
+            hasVisible('[data-qa="view_header"]');
+        }
+    """.trimIndent()
+
     override fun classifyAction(actionId: String): WorkspaceActionClassification {
         val normalized = actionId.trim().lowercase().replace(Regex("[_\\s]+"), "-")
         if (normalized.isBlank()) return WorkspaceActionClassification.UNKNOWN
