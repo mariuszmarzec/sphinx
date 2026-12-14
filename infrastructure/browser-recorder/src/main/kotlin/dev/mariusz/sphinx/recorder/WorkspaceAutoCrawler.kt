@@ -513,10 +513,11 @@ internal class WorkspaceAutoCrawler(
 
     private fun waitForWorkspaceUiReady(timeoutMillis: Long = RESTORE_UI_TIMEOUT_MILLIS): Boolean {
         val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
+        val readinessScript = adapter.workspaceUiReadyScript() ?: WORKSPACE_UI_READY_SCRIPT
         while (System.nanoTime() < deadline) {
             if (page.isClosed() || !adapter.isWorkspaceUrlAllowed(page.url())) return false
             val ready = runCatching {
-                page.evaluate(WORKSPACE_UI_READY_SCRIPT) as? Boolean == true
+                page.evaluate(readinessScript) as? Boolean == true
             }.getOrDefault(false)
             if (ready) return true
             page.waitForTimeout(200.0)
