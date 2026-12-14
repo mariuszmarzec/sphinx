@@ -380,6 +380,16 @@ class WorkspaceAutoCrawlerTest {
               <button data-qa="continue-control"
                 onclick="document.getElementById('result').textContent = 'continued'">Continue</button>
               <output id="result"></output>
+              <script>
+                // Slack does not recreate a transient profile popover from the
+                // workspace URL after a full navigation. Keep it on the first load
+                // only so the test catches regressions to URL-based parent restore.
+                if (sessionStorage.getItem('profile-popover-initialized') === 'true') {
+                  document.getElementById('profile-card').remove();
+                } else {
+                  sessionStorage.setItem('profile-popover-initialized', 'true');
+                }
+              </script>
             </body></html>
         """.trimIndent()
         val playwright = Playwright.create()
