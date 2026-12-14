@@ -1,16 +1,20 @@
 name: Build
 
-# CI is paused while the repository's Actions minutes are exhausted.
-# No triggers while GitHub Actions minutes are exhausted.
-# Restore push, pull_request and workflow_dispatch when CI is re-enabled.
-on: []
+# CI re-enabled for native self-hosted runner verification
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  assemble:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
