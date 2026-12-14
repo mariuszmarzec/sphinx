@@ -189,6 +189,7 @@ internal class WorkspaceAutoCrawler(
     private val scrollSamplingLimitedViewIds = mutableSetOf<String>()
     private var maxRequiredScrollSamples = 0
     private val workspaceAppRailTargetsDiscovered = mutableSetOf<String>()
+    private val workspaceAppRailTargetsAttempted = mutableSetOf<String>()
     private val workspaceAppRailTargetsVisited = mutableSetOf<String>()
     private var nextProgressAtMillis = 0L
     private lateinit var rootUrl: String
@@ -440,6 +441,7 @@ internal class WorkspaceAutoCrawler(
                         val afterViewNode = registerViewNode(afterState)
                         recordViewEdge(parentViewNode, afterViewNode, currentTarget)
                         if (currentTarget.dataQa.startsWith("tab_rail_")) {
+                            workspaceAppRailTargetsAttempted += currentTarget.dataQa
                             if (afterViewNode.id == parentViewNode.id) {
                                 recordSkipped("workspace-app-rail-no-view-transition")
                             } else if (visit.depth >= options.maxDepth || !isReplayable(currentTarget)) {
@@ -1035,8 +1037,10 @@ internal class WorkspaceAutoCrawler(
         // DMs), not an individual channel/DM. Slack may not retain a browser-history
         // entry for these transitions, so returning to the original URL cannot
         // reliably restore the previous parent view.
-        if (target.dataQa.startsWith("tab_rail_") && !options.allowWorkspaceAppRailNavigation) {
-            return "workspace-app-rail-navigation"
+        if (target.dataQa.startsWith("tab_rail_")) {
+            if (!options.allowWorkspaceAppRailNavigation) return "workspace-app-rail-navigation"
+            if (target.dataQa in workspaceAppRailTargetsVisited) return "workspace-app-rail-already-visited"
+            if (target.dataQa in workspaceAppRailTargetsAttempted) return "workspace-app-rail-already-attempted"
         }
 
         // Filtering the virtualized sidebar removes sibling channel/DM rows from
