@@ -35,6 +35,8 @@ class WorkspaceAutoCrawlerTest {
               <input type="date" data-qa="mock-date-input" aria-label="Date filter">
               <input type="search" aria-label="Search" placeholder="Search"
                 onkeydown="if(event.key === 'Enter') document.getElementById('result').textContent = this.value">
+              <input type="search" data-qa="sidebar-text-filter-input_input"
+                aria-label="Filter sidebar" placeholder="Filter channels">
               <div contenteditable="true" role="textbox" aria-label="Message"></div>
               <div role="treeitem" tabindex="0" data-qa="virtual-list-item"
                 data-item-key="C-ACTIVE" aria-current="true">Current channel</div>
@@ -202,6 +204,8 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.none { it.targetDataQa == "tab_rail_dms_button" })
             assertEquals(1, report.skippedByReason["workspace-app-rail-navigation"])
             assertTrue(actions.any { it.targetDataQa == "menu-trigger" })
+            assertEquals(1, report.skippedByReason["sidebar-filter-mutates-navigation-tree"])
+            assertTrue(actions.none { it.targetDataQa == "sidebar-text-filter-input_input" })
             assertTrue(
                 actions.any { it.targetHrefPath == "/client/T-MOCK/next" },
                 "The full-navigation action must run so the test covers sidebar restoration after history navigation.",
@@ -559,7 +563,7 @@ class WorkspaceAutoCrawlerTest {
             assertEquals(0, report.actionFailures)
             assertEquals("queue-drained", report.stopReason)
             assertFalse(report.limitReached)
-            assertEquals(0, page.locator("#profile-flexpane").count())
+            assertEquals(1, page.locator("#profile-flexpane").count())
             assertEquals("continued", page.locator("#result").innerText())
             assertEquals(report.statesCaptured, captured.size)
         } finally {
