@@ -15,6 +15,13 @@ class WorkspaceAutoCrawlerTest {
             <!doctype html>
             <html><head><title>Mock Slack</title></head>
             <body>
+              <button role="tab" type="button" disabled data-qa="mock-channel-tab" aria-selected="true">Channel view</button>
+              <button role="tab" type="button" disabled data-qa="mock-home-tab" aria-selected="true">Home view</button>
+              <button data-qa="restore-trigger"
+                onclick="document.getElementById('temporary-panel').hidden = false">Open temporary panel</button>
+              <div id="temporary-panel" role="dialog" aria-label="Temporary panel" hidden>
+                <button>Temporary panel control</button>
+              </div>
               <button id="menu-trigger" data-qa="menu-trigger" aria-label="More actions"
                 onclick="document.getElementById('menu').hidden = false">More actions</button>
               <div id="menu" role="menu" hidden>
@@ -25,6 +32,7 @@ class WorkspaceAutoCrawlerTest {
               <a href="/client/T-MOCK/next" aria-label="Open another view">Open another view</a>
               <button data-qa="tab_rail_dms_button"
                 onclick="window.location.href = '/client/T-MOCK/dms'">Direct Messages app rail</button>
+              <input type="date" data-qa="mock-date-input" aria-label="Date filter">
               <input type="search" aria-label="Search" placeholder="Search"
                 onkeydown="if(event.key === 'Enter') document.getElementById('result').textContent = this.value">
               <div contenteditable="true" role="textbox" aria-label="Message"></div>
@@ -74,6 +82,8 @@ class WorkspaceAutoCrawlerTest {
                 });
               </script>
               <output id="result"></output>
+              <div role="listitem" tabindex="0" data-qa="virtual-list-item"
+                data-item-key="123divider">Message date separator</div>
               <button data-qa="dynamic-counter"
                 onclick="const next = Number(localStorage.getItem('dynamic-counter') || '0') + 1;
                          localStorage.setItem('dynamic-counter', String(next));
@@ -92,14 +102,30 @@ class WorkspaceAutoCrawlerTest {
               </script>
               <script>window.slackbotLauncherClicks = 0;</script>
               <script>window.inviteCardClicks = 0;</script>
+              <script>window.slackbotCloseClicks = 0;</script>
               <button data-qa="action_card_invite" onclick="window.inviteCardClicks++">Invite teammates</button>
               <button data-qa="slackbot-ai-button"
                 onclick="window.slackbotLauncherClicks++">Open Slackbot</button>
-              <div id="slackbot-dialog" role="dialog" aria-label="Slackbot AI">
+              <div id="slackbot-dialog" role="dialog" aria-label="Slackbot AI" hidden>
                 <button aria-label="Close"
-                  onclick="document.getElementById('slackbot-dialog').hidden = true">×</button>
+                  onclick="window.slackbotCloseClicks++; document.getElementById('slackbot-dialog').hidden = true">×</button>
                 <button>No thanks, take me to basic Slackbot</button>
               </div>
+              <script>
+                // Reproduce Slack hydration: on a later document load, the active
+                // tab and provider dialog appear only after a short asynchronous delay.
+                const loadCount = Number(sessionStorage.getItem("mock-load-count") || "0") + 1;
+                sessionStorage.setItem("mock-load-count", String(loadCount));
+                if (loadCount >= 2) {
+                  document.querySelector("[data-qa='mock-channel-tab']")
+                    .setAttribute("aria-selected", "false");
+                  setTimeout(() => {
+                    document.querySelector("[data-qa='mock-channel-tab']")
+                      .setAttribute("aria-selected", "true");
+                    document.getElementById("slackbot-dialog").hidden = false;
+                  }, 900);
+                }
+              </script>
             </body></html>
         """.trimIndent()
         val playwright = Playwright.create()
@@ -170,6 +196,7 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(page.locator("#slackbot-dialog").isHidden())
             assertEquals(0, (page.evaluate("window.slackbotLauncherClicks") as Number).toInt())
             assertEquals(0, (page.evaluate("window.inviteCardClicks") as Number).toInt())
+            assertTrue((page.evaluate("window.slackbotCloseClicks") as Number).toInt() > 0)
             assertTrue(actions.none { it.targetDataQa == "action_card_invite" })
             assertTrue(actions.none { it.targetDataQa == "slackbot-ai-button" })
             assertTrue(actions.none { it.targetDataQa == "tab_rail_dms_button" })
@@ -182,6 +209,9 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.any { it.targetItemKey == "Vall_threads" })
             assertTrue(actions.none { it.targetItemKey == "C-ACTIVE" })
             assertEquals(1, report.skippedByReason["already-active-sidebar-item"])
+            assertTrue((report.skippedByReason["non-interactive-list-divider"] ?: 0) >= 1)
+            assertTrue((report.skippedByReason["unsupported-input-type"] ?: 0) >= 1)
+            assertTrue(actions.any { it.targetDataQa == "restore-trigger" })
             assertTrue(actions.any { it.targetItemKey == "sectionHeading-LCHANNELS" })
             assertTrue(actions.any { it.targetItemKey == "C-MOCK" })
             assertTrue(actions.any { it.targetItemKey == "sectionHeading-LDM" })
@@ -227,6 +257,7 @@ class WorkspaceAutoCrawlerTest {
                 "Expanding a sidebar group or changing a control label must not break parent restoration.",
             )
             assertEquals(0, report.actionFailures)
+            assertFalse(report.limitReached, "A drained queue must not be reported as a configured limit.")
             assertFalse(page.isClosed())
         } finally {
             browser.close()
