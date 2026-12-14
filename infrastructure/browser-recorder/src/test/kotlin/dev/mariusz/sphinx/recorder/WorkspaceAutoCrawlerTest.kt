@@ -813,6 +813,15 @@ class WorkspaceAutoCrawlerTest {
         assertFailsWith<IllegalArgumentException> {
             WorkspaceAutoCrawlerOptions(ambientOverlaySelectors = listOf("   "))
         }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(scrollFractions = emptyList())
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(scrollFractions = listOf(0.2, 0.1))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(scrollFractions = listOf(0.0, 0.5, 1.0))
+        }
     }
 
     @Test
@@ -821,10 +830,16 @@ class WorkspaceAutoCrawlerTest {
             restoreUiTimeoutMillis = 45_000L,
             restoreIdentityStabilityMillis = 5_000L,
             ambientOverlaySelectors = listOf("[data-qa='whats-new-help-flexpane']"),
+            allowFormInteractions = false,
+            allowOverlayInteractions = false,
+            scrollFractions = listOf(0.1, 0.5, 1.0),
         )
         assertEquals(45_000L, options.restoreUiTimeoutMillis)
         assertEquals(5_000L, options.restoreIdentityStabilityMillis)
         assertEquals(listOf("[data-qa='whats-new-help-flexpane']"), options.ambientOverlaySelectors)
+        assertFalse(options.allowFormInteractions)
+        assertFalse(options.allowOverlayInteractions)
+        assertEquals(listOf(0.1, 0.5, 1.0), options.scrollFractions)
     }
 
     @Test
