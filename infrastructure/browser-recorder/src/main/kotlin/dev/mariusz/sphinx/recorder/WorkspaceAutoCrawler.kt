@@ -1521,9 +1521,7 @@ internal class WorkspaceAutoCrawler(
                 const key = owner?.getAttribute('data-item-key') || '';
                 const normalizedKey = key.toLowerCase();
                 const sidebarItem = normalizedKey.startsWith('sectionheading-') ||
-                  normalizedKey.startsWith('c') ||
-                  normalizedKey.startsWith('d') ||
-                  normalizedKey.startsWith('g') ||
+                  /^[cdg][a-z0-9-]{4,30}$/.test(normalizedKey) ||
                   key === 'Vall_threads';
                 return sidebarItem ? owner : el;
               }))).filter(visible).slice(0, 3000);
