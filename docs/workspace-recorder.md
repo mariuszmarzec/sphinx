@@ -89,6 +89,25 @@ are not recorded.
 - If Slack signs out, complete sign-in manually in the recorder's browser and
   continue. Never bypass SSO, MFA or workspace access controls.
 
+## Sanitize local captures for offline fixtures
+
+Raw captures contain private workspace content and must stay local. The sanitizer
+keeps DOM structure and approved selector metadata while replacing visible text,
+dynamic identifiers and workspace-specific labels. It intentionally excludes
+screenshots, Playwright traces, browser profiles and network metadata.
+
+Run it against a completed capture, writing to a new sibling directory:
+
+```bash
+gradle :connectors:slack:sanitizeSlackWorkspaceCapture \
+  -PslackCaptureInput="$HOME/.local/share/sphinx/slack-workspace-recorder-v11" \
+  -PslackCaptureOutput="$HOME/.local/share/sphinx/slack-workspace-fixtures-v11"
+```
+
+The output directory must not already exist. The input and output directories
+must be separate and must not contain one another. Review the generated fixture
+bundle before committing it; never commit the raw capture or its trace.
+
 ## Generic recorder API
 
 Provider adapters create a `BrowserWorkspaceRecorderConfig` with an explicit
