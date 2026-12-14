@@ -860,6 +860,14 @@ internal class WorkspaceAutoCrawler(
             return "workspace-app-rail-navigation"
         }
 
+        // Filtering the virtualized sidebar removes sibling channel/DM rows from
+        // the DOM without changing the route-based view identity. The pending
+        // targets then cannot be resolved after the filter action, so leave this
+        // navigation filter untouched during unattended crawling.
+        if (target.dataQa.startsWith("sidebar-text-filter")) {
+            return "sidebar-filter-mutates-navigation-tree"
+        }
+
         // Slack exposes date separators as keyed virtual-list items. They are
         // structural boundaries, not actionable rows, and a synthetic click only
         // times out waiting for an element action.
