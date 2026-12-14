@@ -91,6 +91,8 @@ class WorkspaceAutoCrawlerTest {
                 }
               </script>
               <script>window.slackbotLauncherClicks = 0;</script>
+              <script>window.inviteCardClicks = 0;</script>
+              <button data-qa="action_card_invite" onclick="window.inviteCardClicks++">Invite teammates</button>
               <button data-qa="slackbot-ai-button"
                 onclick="window.slackbotLauncherClicks++">Open Slackbot</button>
               <div id="slackbot-dialog" role="dialog" aria-label="Slackbot AI">
@@ -151,7 +153,7 @@ class WorkspaceAutoCrawlerTest {
                     maxTargetsPerState = 50,
                     settleMillis = 0.0,
                     allowStateChangingActions = true,
-                    excludedTargetDataQa = setOf("slackbot-ai-button"),
+                    excludedTargetDataQa = setOf("slackbot-ai-button", "action_card_invite"),
                     dismissDialogAriaLabels = setOf("Slackbot AI"),
                     progressIntervalMillis = 1_000L,
                 ),
@@ -167,6 +169,8 @@ class WorkspaceAutoCrawlerTest {
             assertEquals(report.statesCaptured, captured.size)
             assertTrue(page.locator("#slackbot-dialog").isHidden())
             assertEquals(0, (page.evaluate("window.slackbotLauncherClicks") as Number).toInt())
+            assertEquals(0, (page.evaluate("window.inviteCardClicks") as Number).toInt())
+            assertTrue(actions.none { it.targetDataQa == "action_card_invite" })
             assertTrue(actions.none { it.targetDataQa == "slackbot-ai-button" })
             assertTrue(actions.none { it.targetDataQa == "tab_rail_dms_button" })
             assertEquals(1, report.skippedByReason["workspace-app-rail-navigation"])
