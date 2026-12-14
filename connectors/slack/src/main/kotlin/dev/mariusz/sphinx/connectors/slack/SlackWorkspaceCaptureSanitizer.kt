@@ -54,7 +54,7 @@ object SlackWorkspaceCaptureSanitizer {
         Regex("""(?i)^(section_heading_button_(?:plus|ellipsis|hidden_channels)__)(.+)$"""),
     )
 
-    private val slackIdPattern = Regex("""(?i)\b(?:T|C|D|G|U|W)[A-Z0-9]{8,}\b""")
+    private val slackIdPattern = Regex("""\b(?:T|C|D|G|U|W)[A-Z0-9]{8,}\b""")
     private val timestampPattern = Regex("""\b\d{10}(?:\.\d{1,9})?\b""")
 
     private val sensitivePatterns = listOf(
