@@ -48,6 +48,12 @@ class SlackWorkspaceRecorderAdapter(
      * Slack can render its global chrome and Help flexpane before the selected
      * workspace view has hydrated. Require the actual content/navigation surface
      * for the active route before replaying a captured view.
+     *
+     * For Activity Inbox, the workspace UI may appear before all activity tabs
+     * have hydrated. We relax the tab count requirement because the selected tab
+     * state is part of the view identity (overlayKey.selectedItems). The core
+     * content surface must be present, but 1+ visible tabs is acceptable during
+     * restoration as hydration completes.
      */
     override fun workspaceUiReadyScript(): String = """
         () => {
@@ -66,7 +72,10 @@ class SlackWorkspaceRecorderAdapter(
             const visibleActivityTabs = Array.from(document.querySelectorAll(
               '[role="tablist"] [role="tab"][data-qa^="activity-saved-view-tab-"]'
             )).filter(visible);
-            return visibleActivityTabs.length >= 2;
+            // Require at least 1 visible tab; the selected tab is part of view identity.
+            // Slack may hydrate tabs gradually after navigation, so we don't require 2+.
+            // The stability check in waitForStableViewNodeIdentity will ensure proper identity.
+            return visibleActivityTabs.length >= 1;
           }
           return hasVisible('[data-qa="channel-sidebar"]') &&
             hasVisible('[data-qa="view_header"]');

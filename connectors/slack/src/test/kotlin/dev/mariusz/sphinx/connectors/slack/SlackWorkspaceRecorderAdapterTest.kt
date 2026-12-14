@@ -38,7 +38,7 @@ class SlackWorkspaceRecorderAdapterTest {
         assertTrue(script.contains("[role=\"tablist\"]"))
         assertTrue(script.contains("[role=\"tab\"]"))
         assertTrue(script.contains("data-qa^=\"activity-saved-view-tab-\""))
-        assertTrue(script.contains("visibleActivityTabs.length >= 2"))
+        assertTrue(script.contains("visibleActivityTabs.length >= 1"))
         assertFalse(script.contains("activity-inbox-sidebar-header-title"))
     }
 
