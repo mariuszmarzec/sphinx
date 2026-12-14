@@ -31,6 +31,14 @@ class SlackWorkspaceRecorderAdapterTest {
     }
 
     @Test
+    fun workspaceReadinessRequiresTheRenderedSlackContentSurface() {
+        val script = adapter.workspaceUiReadyScript() ?: error("Slack readiness script must be provided")
+        assertTrue(script.contains("data-qa=\"channel-sidebar\""))
+        assertTrue(script.contains("data-qa=\"view_header\""))
+        assertTrue(script.contains("data-qa=\"activity-inbox-sidebar-header-title\""))
+    }
+
+    @Test
     fun classifiesMutatingAndReadStateSensitiveActionsFailClosed() {
         assertEquals(WorkspaceActionClassification.FORBIDDEN, adapter.classifyAction("send-message"))
         assertEquals(WorkspaceActionClassification.FORBIDDEN, adapter.classifyAction("delete_message"))
