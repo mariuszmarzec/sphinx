@@ -943,6 +943,83 @@ class WorkspaceAutoCrawlerTest {
     }
 
 
+
+    @Test
+    fun readStateChangingNavigationRequiresExplicitOptIn() {
+        fun runCapture(allowReadStateChanges: Boolean): Pair<Int, WorkspaceAutoCrawlerReport> {
+            val fixture = """
+                <!doctype html>
+                <html><body>
+                  <script>window.openCount = 0;</script>
+                  <button data-qa="channel-sidebar-channel"
+                    onclick="window.openCount++">Open test channel</button>
+                </body></html>
+            """.trimIndent()
+            val playwright = Playwright.create()
+            val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+            try {
+                val page = browser.newPage()
+                page.route("https://mock.invalid/**") { route ->
+                    route.fulfill(
+                        com.microsoft.playwright.Route.FulfillOptions()
+                            .setStatus(200)
+                            .setContentType("text/html; charset=utf-8")
+                            .setBody(fixture),
+                    )
+                }
+                page.navigate("https://mock.invalid/client/T-MOCK")
+                val adapter = object : WorkspaceRecorderAdapter {
+                    override val providerId: String = "test"
+                    override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                    override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                        url.startsWith("https://mock.invalid/client/T-MOCK")
+                    override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                        if (actionId == "channel-sidebar-channel") {
+                            WorkspaceActionClassification.MAY_CHANGE_READ_STATE
+                        } else {
+                            WorkspaceActionClassification.UNKNOWN
+                        }
+                }
+                val report = WorkspaceAutoCrawler(
+                    page = page,
+                    adapter = adapter,
+                    captureState = { label ->
+                        CapturedWorkspaceState(
+                            label = label,
+                            safeUrl = page.url(),
+                            capturedAt = "test",
+                            htmlFile = label + ".html",
+                            screenshotFile = label + ".png",
+                        )
+                    },
+                    recordAction = {},
+                    options = WorkspaceAutoCrawlerOptions(
+                        maxStates = 10,
+                        maxActions = 10,
+                        maxDepth = 1,
+                        maxTargetsPerState = 10,
+                        settleMillis = 0.0,
+                        allowReadStateChanges = allowReadStateChanges,
+                        requireProviderClassification = true,
+                        scrollFractions = listOf(1.0),
+                    ),
+                ).run()
+                return (page.evaluate("window.openCount") as Number).toInt() to report
+            } finally {
+                browser.close()
+                playwright.close()
+            }
+        }
+
+        val blocked = runCapture(allowReadStateChanges = false)
+        assertEquals(0, blocked.first)
+        assertEquals(1, blocked.second.skippedByReason["provider-read-state-change-disabled"])
+
+        val allowed = runCapture(allowReadStateChanges = true)
+        assertEquals(1, allowed.first)
+        assertTrue(allowed.second.readStateChangesAllowed)
+    }
+
     @Test
     fun unclassifiedInteractiveControlsAreSkippedInStrictProviderCaptureMode() {
         val fixture = """
