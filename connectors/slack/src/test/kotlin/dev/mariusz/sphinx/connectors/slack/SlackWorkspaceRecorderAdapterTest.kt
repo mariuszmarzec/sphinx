@@ -35,7 +35,11 @@ class SlackWorkspaceRecorderAdapterTest {
         val script = adapter.workspaceUiReadyScript() ?: error("Slack readiness script must be provided")
         assertTrue(script.contains("data-qa=\"channel-sidebar\""))
         assertTrue(script.contains("data-qa=\"view_header\""))
-        assertTrue(script.contains("data-qa=\"activity-inbox-sidebar-header-title\""))
+        assertTrue(script.contains("[role=\"tablist\"]"))
+        assertTrue(script.contains("[role=\"tab\"]"))
+        assertTrue(script.contains("data-qa^=\"activity-saved-view-tab-\""))
+        assertTrue(script.contains("visibleActivityTabs.length >= 2"))
+        assertFalse(script.contains("activity-inbox-sidebar-header-title"))
     }
 
     @Test
