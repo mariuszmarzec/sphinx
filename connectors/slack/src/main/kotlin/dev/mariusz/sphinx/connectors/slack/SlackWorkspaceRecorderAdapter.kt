@@ -86,25 +86,51 @@ class SlackWorkspaceRecorderAdapter(
         val normalized = actionId.trim().lowercase().replace(Regex("[_\\s]+"), "-")
         if (normalized.isBlank()) return WorkspaceActionClassification.UNKNOWN
 
-        if (normalized in FORBIDDEN_ACTIONS) return WorkspaceActionClassification.FORBIDDEN
+        if (normalized in FORBIDDEN_ACTIONS || FORBIDDEN_ACTIONS.any { normalized.startsWith("$it-") }) {
+            return WorkspaceActionClassification.FORBIDDEN
+        }
+
+        // Stable Slack DOM identifiers discovered in the Sphinx Lab workspace.
+        // Opening these destinations is navigation, but it can mark unread content as read.
+        if (normalized == "channel-sidebar-channel" ||
+            normalized.matches(Regex("^[cd][a-z0-9]{6,20}$")) ||
+            normalized == "vall-threads" ||
+            normalized.startsWith("tab-rail-")
+        ) {
+            return WorkspaceActionClassification.MAY_CHANGE_READ_STATE
+        }
+        // Expanding a collapsed sidebar group and opening a menu/search surface do not
+        // mutate messages. Menu *items* are separately blocked by the evidence profile.
+        if (normalized.startsWith("sectionheading-") ||
+            normalized in SAFE_NAVIGATION_OPENERS ||
+            normalized.startsWith("menu-") ||
+            normalized.endsWith("-menu-trigger") ||
+            normalized.endsWith("-more-actions")
+        ) {
+            return WorkspaceActionClassification.READ_ONLY
+        }
 
         val scenario = SlackWorkspaceScenarioCatalog.find(normalized)
             ?: return when (normalized) {
                 "open-thread", "open-conversation", "switch-channel", "open-direct-message" ->
-                    WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE
+                    WorkspaceActionClassification.MAY_CHANGE_READ_STATE
                 else -> WorkspaceActionClassification.UNKNOWN
             }
 
         return when (scenario.risk) {
             SlackWorkspaceScenarioCatalog.Risk.READ_ONLY -> WorkspaceActionClassification.READ_ONLY
             SlackWorkspaceScenarioCatalog.Risk.MAY_CHANGE_READ_STATE ->
-                WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE
+                WorkspaceActionClassification.MAY_CHANGE_READ_STATE
             SlackWorkspaceScenarioCatalog.Risk.FORBIDDEN_MUTATION ->
                 WorkspaceActionClassification.FORBIDDEN
         }
     }
 
     private companion object {
+        val SAFE_NAVIGATION_OPENERS = setOf(
+            "more", "more-actions", "open", "open-menu", "show", "show-menu",
+            "view", "profile", "search", "emoji", "reaction-picker",
+        )
         val FORBIDDEN_ACTIONS = setOf(
             "send", "send-message", "send-thread-reply", "submit-message",
             "edit-message", "delete-message", "add-reaction", "remove-reaction",
