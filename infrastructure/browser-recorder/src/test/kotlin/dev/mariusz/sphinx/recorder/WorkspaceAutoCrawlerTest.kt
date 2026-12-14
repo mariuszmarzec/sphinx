@@ -271,6 +271,113 @@ class WorkspaceAutoCrawlerTest {
 
 
     @Test
+    fun providerReadinessWaitsForTheWorkspaceSurfaceInsteadOfGlobalChrome() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Delayed workspace fixture</title></head>
+            <body>
+              <div id="help-panel">Help and documentation for this workspace while it is loading.</div>
+              <button disabled data-qa="global-control-1">History</button>
+              <button disabled data-qa="global-control-2">Search</button>
+              <button disabled data-qa="global-control-3">Help</button>
+              <button disabled data-qa="global-control-4">Profile</button>
+              <button disabled data-qa="global-control-5">Settings</button>
+              <div id="workspace-surface" data-qa="mock-workspace-surface">
+                <a id="open-child" href="/client/T-MOCK/next"
+                  onclick="sessionStorage.setItem('child-opened', 'true')">Open child view</a>
+                <button id="child-control" data-qa="child-control" hidden>Inspect child view</button>
+              </div>
+              <script>
+                const isChild = location.pathname.endsWith('/next');
+                const surface = document.getElementById('workspace-surface');
+                if (isChild) {
+                  document.getElementById('open-child').hidden = true;
+                  document.getElementById('child-control').hidden = false;
+                } else if (sessionStorage.getItem('child-opened') === 'true') {
+                  // Simulate Slack's global chrome appearing before its virtualized
+                  // workspace navigation and content surface are mounted.
+                  surface.hidden = true;
+                  setTimeout(() => { surface.hidden = false; }, 700);
+                }
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(
+            BrowserType.LaunchOptions().setHeadless(true),
+        )
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            page.setDefaultTimeout(2_000.0)
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+                override fun workspaceUiReadyScript(): String = """
+                    () => {
+                      const el = document.querySelector('[data-qa="mock-workspace-surface"]');
+                      if (!el) return false;
+                      const rect = el.getBoundingClientRect();
+                      const style = getComputedStyle(el);
+                      return rect.width > 0 && rect.height > 0 &&
+                        style.display !== "none" && style.visibility !== "hidden";
+                    }
+                """.trimIndent()
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val captured = mutableListOf<String>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    captured += label
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 20,
+                    maxDepth = 2,
+                    maxTargetsPerState = 20,
+                    settleMillis = 0.0,
+                    allowStateChangingActions = false,
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertEquals("queue-drained", report.stopReason)
+            assertEquals(2, report.visitedViewNodes)
+            assertEquals(0, report.skippedByReason["visit-state-restore-failed"] ?: 0)
+            assertTrue(actions.any { it.targetDataQa == "child-control" })
+            assertEquals(0, report.actionFailures)
+            assertFalse(report.limitReached)
+            assertEquals(report.statesCaptured, captured.size)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
     fun memberProfilePopoverContentChangesDoNotChangeWorkspaceViewIdentity() {
         val fixture = """
             <!doctype html>
