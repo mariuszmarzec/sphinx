@@ -73,6 +73,17 @@ class WorkspaceAutoCrawlerTest {
                 data-qa="virtual-list-item" data-item-key="D-ARCHIVE"
                 onclick="this.setAttribute('aria-selected', 'true');
                          document.getElementById('result').textContent = 'archive-dm-opened'">Archived DM</div>
+              <script>window.groupDmSectionClicks = 0; window.groupDmRowClicks = 0;</script>
+              <div id="group-dm-group" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="sectionHeading-LGDM"
+                onclick="window.groupDmSectionClicks++;
+                         document.getElementById('sample-group-dm').hidden = true">Group DMs</div>
+              <div id="sample-group-dm" role="treeitem" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="G-MOCK"
+                onclick="window.groupDmRowClicks++">
+                <button data-qa="group-dm-open-button"
+                  onclick="window.groupDmRowClicks++">Group conversation</button>
+              </div>
               <div id="scrollbox" style="height: 40px; overflow: auto">
                 <div style="height: 600px">Virtualized Slack list</div>
               </div>
@@ -222,6 +233,14 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.any { it.targetItemKey == "D-MOCK" })
             assertTrue(actions.none { it.targetItemKey == "sectionHeading-LDMARCHIVE" })
             assertTrue(actions.any { it.targetItemKey == "D-ARCHIVE" })
+            assertEquals(0, (page.evaluate("window.groupDmSectionClicks") as Number).toInt(),
+                "A section with a visible G-prefixed child must not be mistaken for collapsed.")
+            assertEquals(1, (page.evaluate("window.groupDmRowClicks") as Number).toInt(),
+                "The group-DM row must be activated exactly once.")
+            assertEquals(1, actions.count { it.targetItemKey == "G-MOCK" },
+                "The group-DM row and its nested control must normalize to one target.")
+            assertTrue(actions.none { it.targetDataQa == "group-dm-open-button" },
+                "A nested control must not become a duplicate click target for the group-DM row.")
             assertTrue((report.skippedByReason["sidebar-section-already-expanded"] ?: 0) >= 1)
             assertTrue(
                 actions.indexOfFirst { it.targetItemKey == "sectionHeading-LCHANNELS" } <
