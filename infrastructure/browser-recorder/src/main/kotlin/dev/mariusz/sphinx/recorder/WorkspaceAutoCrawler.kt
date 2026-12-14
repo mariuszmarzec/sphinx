@@ -40,7 +40,7 @@ data class WorkspaceAutoCrawlerOptions(
     val allowFormInteractions: Boolean = true,
     /** When false, controls inside menus, dialogs, pickers and popovers are observed but not activated. */
     val allowOverlayInteractions: Boolean = true,
-    /** Fractions at which independently scrollable workspace regions are sampled. */
+    /** Fractions of the visible page's scrollable regions sampled during each view sweep. */
     val scrollFractions: List<Double> = listOf(0.25, 0.5, 0.75, 1.0),
 ) {
     init {
@@ -80,6 +80,7 @@ data class WorkspaceAutoCrawlerProgress(
     val viewEdges: Int = 0,
     val duplicateViewVisitsSkipped: Int = 0,
     val unvisitedViewNodes: Int = 0,
+    val unvisitedViewVisits: Int = 0,
 )
 
 data class WorkspaceAutoCrawlerViewNode(
@@ -121,6 +122,7 @@ data class WorkspaceAutoCrawlerReport(
     val viewEdges: Int = 0,
     val duplicateViewVisitsSkipped: Int = 0,
     val unvisitedViewNodes: Int = 0,
+    val unvisitedViewVisits: Int = 0,
     val coverageComplete: Boolean = false,
 )
 
@@ -174,6 +176,7 @@ internal class WorkspaceAutoCrawler(
         viewEdges = viewEdges.size,
         duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
         unvisitedViewNodes = viewNodes.values.count { !it.visited },
+        unvisitedViewVisits = queuedViewVisits.count { it !in exploredViewVisits },
     )
 
     private fun reportProgress(startedAtNanos: Long) {
@@ -472,9 +475,11 @@ internal class WorkspaceAutoCrawler(
         }
         val visitedViewNodeCount = viewNodes.values.count { it.visited }
         val unvisitedViewNodeCount = viewNodes.size - visitedViewNodeCount
-        // Draining the queue is not proof of complete coverage: a visit may have
-        // failed restoration and been skipped while its node remains unvisited.
-        val reportedStopReason = if (stopReason == "queue-drained" && unvisitedViewNodeCount > 0) {
+        // View nodes can be captured as transient, non-replayable action results.
+        // Completeness must be measured against queued route/scroll visits, not
+        // every graph node ever observed.
+        val unvisitedViewVisitCount = queuedViewVisits.count { it !in exploredViewVisits }
+        val reportedStopReason = if (stopReason == "queue-drained" && unvisitedViewVisitCount > 0) {
             "queue-drained-incomplete"
         } else {
             stopReason
@@ -496,7 +501,8 @@ internal class WorkspaceAutoCrawler(
             viewEdges = viewEdges.size,
             duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
             unvisitedViewNodes = unvisitedViewNodeCount,
-            coverageComplete = reportedStopReason == "queue-drained" && unvisitedViewNodeCount == 0,
+            unvisitedViewVisits = unvisitedViewVisitCount,
+            coverageComplete = reportedStopReason == "queue-drained" && unvisitedViewVisitCount == 0,
         )
     }
 
