@@ -63,7 +63,10 @@ class SlackWorkspaceRecorderAdapter(
             Array.from(document.querySelectorAll(selector)).some(visible);
           const route = location.pathname;
           if (route.endsWith("/activity-inbox") || route.endsWith("/activity-inbox/")) {
-            return hasVisible('[data-qa="activity-inbox-sidebar-header-title"]');
+            const visibleActivityTabs = Array.from(document.querySelectorAll(
+              '[role="tablist"] [role="tab"][data-qa^="activity-saved-view-tab-"]'
+            )).filter(visible);
+            return visibleActivityTabs.length >= 2;
           }
           return hasVisible('[data-qa="channel-sidebar"]') &&
             hasVisible('[data-qa="view_header"]');
