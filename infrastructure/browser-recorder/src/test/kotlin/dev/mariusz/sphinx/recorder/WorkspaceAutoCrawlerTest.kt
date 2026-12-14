@@ -462,6 +462,109 @@ class WorkspaceAutoCrawlerTest {
     }
 
     @Test
+    fun transientFlexpaneWithExplicitCloseControlDoesNotAbortParentExploration() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock Slack flexpane restore</title></head>
+            <body>
+              <button data-qa="open-profile-pane" onclick="openProfilePane()">Open profile pane</button>
+              <button data-qa="continue-after-profile">Continue exploration</button>
+              <output id="result"></output>
+              <script>
+                window.addEventListener('keydown', event => {
+                  if (event.key === 'Escape') event.preventDefault();
+                });
+                function openProfilePane() {
+                  const pane = document.createElement('div');
+                  pane.id = 'profile-flexpane';
+                  pane.setAttribute('role', 'dialog');
+                  const close = document.createElement('button');
+                  close.setAttribute('data-qa', 'close_flexpane');
+                  close.textContent = 'Close profile pane';
+                  close.addEventListener('click', () => pane.remove());
+                  const tab = document.createElement('button');
+                  tab.setAttribute('role', 'tab');
+                  tab.setAttribute('data-qa', 'tabs_item');
+                  tab.setAttribute('aria-selected', 'true');
+                  tab.textContent = 'Profile tab';
+                  pane.append(close, tab);
+                  document.body.append(pane);
+                }
+                document.querySelector('[data-qa="continue-after-profile"]')
+                  .addEventListener('click', () => {
+                    document.getElementById('result').textContent = 'continued';
+                  });
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(
+            BrowserType.LaunchOptions().setHeadless(true),
+        )
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK/C-MOCK")
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val captured = mutableListOf<String>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    captured += label
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 20,
+                    maxDepth = 2,
+                    maxTargetsPerState = 20,
+                    settleMillis = 0.0,
+                    allowStateChangingActions = false,
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertEquals(2, report.actionsAttempted)
+            assertEquals(2, actions.count { it.completed })
+            assertTrue(actions.any { it.targetDataQa == "open-profile-pane" })
+            assertTrue(actions.any { it.targetDataQa == "continue-after-profile" })
+            assertEquals(0, report.actionFailures)
+            assertEquals("queue-drained", report.stopReason)
+            assertFalse(report.limitReached)
+            assertEquals(0, page.locator("#profile-flexpane").count())
+            assertEquals("continued", page.locator("#result").innerText())
+            assertEquals(report.statesCaptured, captured.size)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
     fun crawlerOptionsRejectUnboundedOrInvalidLimits() {
         assertFailsWith<IllegalArgumentException> {
             WorkspaceAutoCrawlerOptions(maxActions = 0)
