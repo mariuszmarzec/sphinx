@@ -1230,7 +1230,7 @@ internal class WorkspaceAutoCrawler(
                     const isRoot = el === root;
                     const rect = isRoot ? { width: window.innerWidth, height: window.innerHeight } : el.getBoundingClientRect();
                     const style = getComputedStyle(el);
-                    if (rect.width <= 0 || rect.height < 120 ||
+                    if (rect.width <= 0 || rect.height < 80 ||
                         style.display === 'none' || style.visibility === 'hidden' ||
                         el.closest('[aria-hidden="true"]')) continue;
                     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
