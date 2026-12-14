@@ -93,7 +93,7 @@ class SlackWorkspaceRecorderAdapter(
         // Stable Slack DOM identifiers discovered in the Sphinx Lab workspace.
         // Opening these destinations is navigation, but it can mark unread content as read.
         if (normalized == "channel-sidebar-channel" ||
-            normalized.matches(Regex("^[cd][a-z0-9]{6,20}$")) ||
+            normalized.matches(Regex("^[cdg][a-z0-9]{6,20}$")) ||
             normalized == "vall-threads" ||
             normalized.startsWith("tab-rail-")
         ) {
