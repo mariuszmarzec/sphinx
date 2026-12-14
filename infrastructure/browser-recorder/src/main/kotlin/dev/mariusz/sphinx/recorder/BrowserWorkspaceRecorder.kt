@@ -699,6 +699,7 @@ class BrowserWorkspaceRecorder private constructor(
         put("allowStateChangingActions", options.allowStateChangingActions)
         put("allowReadStateChanges", options.allowReadStateChanges)
         put("requireProviderClassification", options.requireProviderClassification)
+        put("allowWorkspaceAppRailNavigation", options.allowWorkspaceAppRailNavigation)
         put("allowFormInteractions", options.allowFormInteractions)
         put("allowOverlayInteractions", options.allowOverlayInteractions)
         put("scrollFractions", buildJsonArray {
@@ -720,6 +721,8 @@ class BrowserWorkspaceRecorder private constructor(
         put("unvisitedViewVisits", progress.unvisitedViewVisits)
         put("scrollSamplingLimitedViews", progress.scrollSamplingLimitedViews)
         put("maxRequiredScrollSamples", progress.maxRequiredScrollSamples)
+        put("workspaceAppRailTargetsDiscovered", progress.workspaceAppRailTargetsDiscovered)
+        put("workspaceAppRailTargetsVisited", progress.workspaceAppRailTargetsVisited)
     }
 
     private fun crawlReportJson(report: WorkspaceAutoCrawlerReport) = buildJsonObject {
@@ -744,6 +747,12 @@ class BrowserWorkspaceRecorder private constructor(
             report.workspaceCoverageBlockers.sorted().forEach { add(JsonPrimitive(it)) }
         })
         put("readStateChangesAllowed", report.readStateChangesAllowed)
+        put("workspaceAppRailTargetsDiscovered", buildJsonArray {
+            report.workspaceAppRailTargetsDiscovered.sorted().forEach { add(JsonPrimitive(it)) }
+        })
+        put("workspaceAppRailTargetsVisited", buildJsonArray {
+            report.workspaceAppRailTargetsVisited.sorted().forEach { add(JsonPrimitive(it)) }
+        })
         put("skippedByReason", buildJsonObject {
             report.skippedByReason.toSortedMap().forEach { (reason, count) -> put(reason, count) }
         })
