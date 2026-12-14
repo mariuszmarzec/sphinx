@@ -114,7 +114,8 @@ object SlackWorkspaceRecorder {
                         "Crawl progress [$elapsed]: states=${progress.statesCaptured}, " +
                             "actions=${progress.actionsAttempted}, skipped=${progress.actionsSkipped}, " +
                             "failures=${progress.actionFailures}, queued=${progress.queuedViews}, " +
-                            "visitedViews=${progress.visitedViewNodes}, unvisitedViews=${progress.unvisitedViewNodes}",
+                            "visitedViews=${progress.visitedViewNodes}, unvisitedNodes=${progress.unvisitedViewNodes}, " +
+                            "unvisitedVisits=${progress.unvisitedViewVisits}",
                     )
                 },
             )
@@ -135,6 +136,7 @@ object SlackWorkspaceRecorder {
             println("View graph edges: " + report.viewEdges)
             println("Duplicate view visits skipped: " + report.duplicateViewVisitsSkipped)
             println("Unvisited view nodes: " + report.unvisitedViewNodes)
+            println("Unvisited queued view visits: " + report.unvisitedViewVisits)
             println("Coverage complete: " + report.coverageComplete)
             println("Safety/size/runtime limit reached: " + report.limitReached)
             println("Stop reason: " + report.stopReason)
