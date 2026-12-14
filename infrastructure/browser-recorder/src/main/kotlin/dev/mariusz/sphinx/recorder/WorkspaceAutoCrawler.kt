@@ -36,6 +36,12 @@ data class WorkspaceAutoCrawlerOptions(
      * The overlay key script will exclude matching elements from identity hashing.
      */
     val ambientOverlaySelectors: List<String> = emptyList(),
+    /** When false, only search fields may be filled; ordinary forms and composers stay untouched. */
+    val allowFormInteractions: Boolean = true,
+    /** When false, controls inside menus, dialogs, pickers and popovers are observed but not activated. */
+    val allowOverlayInteractions: Boolean = true,
+    /** Fractions at which independently scrollable workspace regions are sampled. */
+    val scrollFractions: List<Double> = listOf(0.25, 0.5, 0.75, 1.0),
 ) {
     init {
         require(maxStates in 1..5_000)
@@ -54,6 +60,12 @@ data class WorkspaceAutoCrawlerOptions(
             ambientOverlaySelectors.all { it.isNotBlank() && it.length <= 500 }) {
             "Ambient overlay selectors must be 1-50 non-empty strings up to 500 chars each."
         }
+        require(scrollFractions.isNotEmpty() && scrollFractions.size <= 40 &&
+            scrollFractions.all { it.isFinite() && it > 0.0 && it <= 1.0 } &&
+            scrollFractions.distinct().size == scrollFractions.size &&
+            scrollFractions == scrollFractions.sorted()) {
+            "Scroll fractions must be 1-40 unique ascending values in (0, 1]."
+        }
     }
 }
 
@@ -67,6 +79,7 @@ data class WorkspaceAutoCrawlerProgress(
     val visitedViewNodes: Int = 0,
     val viewEdges: Int = 0,
     val duplicateViewVisitsSkipped: Int = 0,
+    val unvisitedViewNodes: Int = 0,
 )
 
 data class WorkspaceAutoCrawlerViewNode(
@@ -107,6 +120,8 @@ data class WorkspaceAutoCrawlerReport(
     val visitedViewNodes: Int = 0,
     val viewEdges: Int = 0,
     val duplicateViewVisitsSkipped: Int = 0,
+    val unvisitedViewNodes: Int = 0,
+    val coverageComplete: Boolean = false,
 )
 
 /** Breadth-first Playwright crawler for rendered controls in an authenticated workspace. */
@@ -158,6 +173,7 @@ internal class WorkspaceAutoCrawler(
         visitedViewNodes = viewNodes.values.count { it.visited },
         viewEdges = viewEdges.size,
         duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
+        unvisitedViewNodes = viewNodes.values.count { !it.visited },
     )
 
     private fun reportProgress(startedAtNanos: Long) {
@@ -225,7 +241,7 @@ internal class WorkspaceAutoCrawler(
             // restored parent after scrolling back below.
             val beforeScrollFingerprint = stateFingerprint()
             if (visit.sweepScrollPositions) {
-                for (fraction in SCROLL_FRACTIONS.filter { it > visit.scrollFraction }) {
+                for (fraction in options.scrollFractions.filter { it > visit.scrollFraction }) {
                     if (runtimeLimitReached(startedAt)) {
                         stopReason = "runtime-limit"
                         break
@@ -454,6 +470,15 @@ internal class WorkspaceAutoCrawler(
                 else -> "stopped"
             }
         }
+        val visitedViewNodeCount = viewNodes.values.count { it.visited }
+        val unvisitedViewNodeCount = viewNodes.size - visitedViewNodeCount
+        // Draining the queue is not proof of complete coverage: a visit may have
+        // failed restoration and been skipped while its node remains unvisited.
+        val reportedStopReason = if (stopReason == "queue-drained" && unvisitedViewNodeCount > 0) {
+            "queue-drained-incomplete"
+        } else {
+            stopReason
+        }
         reportProgress(startedAt)
         return WorkspaceAutoCrawlerReport(
             statesCaptured = visitedStates.size,
@@ -466,10 +491,12 @@ internal class WorkspaceAutoCrawler(
             limitReached = stopReason in setOf("runtime-limit", "state-limit", "action-limit"),
             elapsedMillis = elapsedMillis(startedAt),
             skippedByReason = skippedByReason.toMap(),
-            stopReason = stopReason,
-            visitedViewNodes = viewNodes.values.count { it.visited },
+            stopReason = reportedStopReason,
+            visitedViewNodes = visitedViewNodeCount,
             viewEdges = viewEdges.size,
             duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
+            unvisitedViewNodes = unvisitedViewNodeCount,
+            coverageComplete = reportedStopReason == "queue-drained" && unvisitedViewNodeCount == 0,
         )
     }
 
@@ -936,6 +963,16 @@ internal class WorkspaceAutoCrawler(
         if (target.kind == "text" && target.tag == "input" && target.type !in TEXT_INPUT_TYPES) {
             return "unsupported-input-type"
         }
+        if (!options.allowFormInteractions && target.kind in setOf("text", "toggle", "select", "file") &&
+            target.kind != "search"
+        ) {
+            return "form-interaction-disabled"
+        }
+        if (!options.allowOverlayInteractions && target.insideOverlay &&
+            target.kind in setOf("click", "toggle", "select", "file", "text")
+        ) {
+            return "overlay-control-not-activated"
+        }
         if (target.kind == "file" && !options.allowStateChangingActions) return "file-upload-disabled"
         val label = target.label.lowercase()
         if (options.allowStateChangingActions &&
@@ -1163,7 +1200,6 @@ internal class WorkspaceAutoCrawler(
             "create channel", "create group", "edit profile",
         )
         const val MAX_TRANSIENT_FLEXPANES_TO_DISMISS = 3
-        val SCROLL_FRACTIONS = listOf(0.25, 0.5, 0.75, 1.0)
 
         val REPLAYABLE_LABELS = listOf(
             "open", "show", "view", "more", "menu", "thread", "reply", "profile",
@@ -1214,7 +1250,7 @@ internal class WorkspaceAutoCrawler(
                 // supply custom ambient markers via workspaceUiReadyScript().
                 .filter(root => {
                   if (typeof window.sphinxAmbientOverlayMarkers === 'undefined') return true;
-                  return !Array.from(window.sphinxAmbientOverlayMarkers).every(sel => {
+                  return !Array.from(window.sphinxAmbientOverlayMarkers).some(sel => {
                     return root.matches(sel) || root.querySelector(sel) !== null;
                   });
                 })
