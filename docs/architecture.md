@@ -58,7 +58,7 @@ Outbound operations are separate from intake and from Manul draft generation:
 
 - Manual sending requires a prepared proposal and an explicit Desktop Confirm. It is restricted to the already-open exact 1:1 DM or channel and is disabled by default.
 - Automatic replies and proactive messages are separately controlled, independently default-off capabilities. The application fixes the destination; the agent returns text only.
-- Both outbound paths require the shared non-empty allowlist, durable audit/denial handling, capture-backed selectors and persistent rate-limit/idempotency/echo-loop guardrails.
+- Both outbound paths require the shared non-empty allowlist, durable audit/denial handling and capture-backed selectors. Automatic replies/proactive messages additionally require persistent rate-limit, idempotency and echo-loop guardrails.
 - The checked-in example configuration keeps all outbound switches disabled and the allowlist empty. No live send is part of release acceptance.
 - Emoji reaction execution is deferred beyond 1.0; the open proposal PR does not yet include a completed Desktop confirmation + Playwright operation.
 
