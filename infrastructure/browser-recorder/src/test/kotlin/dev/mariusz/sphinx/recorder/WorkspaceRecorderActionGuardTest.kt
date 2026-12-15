@@ -19,6 +19,7 @@ class WorkspaceRecorderActionGuardTest {
     @Test
     fun rejectsMutatingReadStateSensitiveAndUnknownActions() {
         listOf(
+            WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
             WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE,
             WorkspaceActionClassification.FORBIDDEN,
             WorkspaceActionClassification.UNKNOWN,

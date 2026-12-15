@@ -73,6 +73,17 @@ class WorkspaceAutoCrawlerTest {
                 data-qa="virtual-list-item" data-item-key="D-ARCHIVE"
                 onclick="this.setAttribute('aria-selected', 'true');
                          document.getElementById('result').textContent = 'archive-dm-opened'">Archived DM</div>
+              <div id="group-dm-group" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="sectionHeading-LGDM"
+                onclick="localStorage.setItem('group-dm-section-clicks',
+                         String(Number(localStorage.getItem('group-dm-section-clicks') || '0') + 1));
+                         document.getElementById('sample-group-dm').hidden = true">Group DMs</div>
+              <div id="sample-group-dm" role="treeitem" tabindex="0"
+                data-qa="virtual-list-item" data-item-key="G12345678"
+                onclick="localStorage.setItem('group-dm-row-clicks',
+                         String(Number(localStorage.getItem('group-dm-row-clicks') || '0') + 1))">
+                <button data-qa="group-dm-open-button">Group conversation</button>
+              </div>
               <div id="scrollbox" style="height: 40px; overflow: auto">
                 <div style="height: 600px">Virtualized Slack list</div>
               </div>
@@ -222,6 +233,20 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.any { it.targetItemKey == "D-MOCK" })
             assertTrue(actions.none { it.targetItemKey == "sectionHeading-LDMARCHIVE" })
             assertTrue(actions.any { it.targetItemKey == "D-ARCHIVE" })
+            assertEquals(
+                0,
+                (page.evaluate("Number(localStorage.getItem('group-dm-section-clicks') || '0')") as Number).toInt(),
+                "A section with a visible G-prefixed child must not be mistaken for collapsed.",
+            )
+            assertEquals(
+                1,
+                (page.evaluate("Number(localStorage.getItem('group-dm-row-clicks') || '0')") as Number).toInt(),
+                "The group-DM row must be activated exactly once, including across fixture reloads.",
+            )
+            assertEquals(1, actions.count { it.targetItemKey == "G12345678" },
+                "The group-DM row and its nested control must normalize to one target.")
+            assertTrue(actions.none { it.targetDataQa == "group-dm-open-button" },
+                "A nested control must not become a duplicate click target for the group-DM row.")
             assertTrue((report.skippedByReason["sidebar-section-already-expanded"] ?: 0) >= 1)
             assertTrue(
                 actions.indexOfFirst { it.targetItemKey == "sectionHeading-LCHANNELS" } <
@@ -256,10 +281,15 @@ class WorkspaceAutoCrawlerTest {
             assertFalse(page.locator("#sample-dm").isHidden(), "The Direct Messages section must be expanded.")
             assertFalse(page.locator("#archive-dm").isHidden(), "Already-visible DM child must remain visible.")
             assertEquals(
-                "queue-drained",
+                "queue-drained-incomplete",
                 report.stopReason,
-                "Expanding a sidebar group or changing a control label must not break parent restoration.",
+                "A drained queue with an unrestorable queued visit must not be reported as complete.",
             )
+            assertFalse(report.coverageComplete)
+            assertFalse(report.workspaceCoverageComplete)
+            assertTrue(report.unvisitedViewVisits >= 1)
+            assertTrue("discovered-view-visits-incomplete" in report.workspaceCoverageBlockers)
+            assertTrue("workspace-app-rail-navigation" in report.workspaceCoverageBlockers)
             assertEquals(0, report.actionFailures)
             assertFalse(report.limitReached, "A drained queue must not be reported as a configured limit.")
             assertFalse(page.isClosed())
@@ -813,6 +843,15 @@ class WorkspaceAutoCrawlerTest {
         assertFailsWith<IllegalArgumentException> {
             WorkspaceAutoCrawlerOptions(ambientOverlaySelectors = listOf("   "))
         }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(scrollFractions = emptyList())
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(scrollFractions = listOf(0.2, 0.1))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceAutoCrawlerOptions(scrollFractions = listOf(0.0, 0.5, 1.0))
+        }
     }
 
     @Test
@@ -821,9 +860,552 @@ class WorkspaceAutoCrawlerTest {
             restoreUiTimeoutMillis = 45_000L,
             restoreIdentityStabilityMillis = 5_000L,
             ambientOverlaySelectors = listOf("[data-qa='whats-new-help-flexpane']"),
+            allowFormInteractions = false,
+            allowOverlayInteractions = false,
+            scrollFractions = listOf(0.1, 0.5, 1.0),
         )
         assertEquals(45_000L, options.restoreUiTimeoutMillis)
         assertEquals(5_000L, options.restoreIdentityStabilityMillis)
         assertEquals(listOf("[data-qa='whats-new-help-flexpane']"), options.ambientOverlaySelectors)
+        assertFalse(options.allowFormInteractions)
+        assertFalse(options.allowOverlayInteractions)
+        assertEquals(listOf(0.1, 0.5, 1.0), options.scrollFractions)
     }
+
+    @Test
+    fun readOnlyCrawlObservesFormsAndMenusWithoutActivatingTheirControls() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <script>window.crawlerMutations = 0;</script>
+              <button data-qa="menu-trigger" onclick="document.getElementById('menu').hidden = false">More actions</button>
+              <div id="menu" role="menu" hidden>
+                <button role="menuitem" aria-label="Archive message"
+                  onclick="window.crawlerMutations++">Archive message</button>
+              </div>
+              <input data-qa="profile-name" type="text" aria-label="Profile name">
+              <input data-qa="search" type="search" aria-label="Search"
+                onkeydown="if(event.key === 'Enter') document.getElementById('search-result').textContent = this.value">
+              <input data-qa="toggle" type="checkbox" aria-label="Enable option">
+              <select data-qa="select"><option value="first">First</option><option value="second">Second</option></select>
+              <div data-qa="composer" contenteditable="true" role="textbox" aria-label="Message"></div>
+              <output id="search-result"></output>
+              <script>
+                window.addEventListener('keydown', event => {
+                  if (event.key === 'Escape') document.getElementById('menu').hidden = true;
+                });
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun workspaceUiReadyScript(): String =
+                    "() => !location.pathname.endsWith('/broken')"
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 30,
+                    maxActions = 30,
+                    maxDepth = 3,
+                    maxTargetsPerState = 30,
+                    settleMillis = 0.0,
+                    allowStateChangingActions = false,
+                    allowFormInteractions = false,
+                    allowOverlayInteractions = false,
+                    scrollFractions = listOf(1.0),
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertTrue(actions.any { it.targetDataQa == "menu-trigger" && it.completed })
+            assertTrue(actions.none { it.targetDataQa == "profile-name" || it.targetDataQa == "toggle" ||
+                it.targetDataQa == "select" || it.targetDataQa == "composer" })
+            assertTrue(actions.none { it.targetRole == "menuitem" })
+            assertEquals(0, (page.evaluate("window.crawlerMutations") as Number).toInt())
+            assertEquals("", page.locator("[data-qa='profile-name']").inputValue())
+            assertFalse(page.locator("[data-qa='toggle']").isChecked())
+            assertEquals("first", page.locator("[data-qa='select']").inputValue())
+            assertEquals("", page.locator("[data-qa='composer']").innerText())
+            assertTrue(actions.any { it.targetKind == "search" && it.completed })
+            assertTrue((report.skippedByReason["form-interaction-disabled"] ?: 0) >= 4)
+            assertTrue((report.skippedByReason["overlay-control-not-activated"] ?: 0) >= 1)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+
+
+
+
+    @Test
+    fun appRailDestinationIsVisitedOnlyAfterDistinctReplayableViewIsObserved() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <button data-qa="tab_rail_dms_button"
+                onclick="history.pushState({}, '', '/client/T-MOCK/dms');
+                         document.body.dataset.activeView = 'dms'">Direct Messages</button>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                // This fixture intentionally contains only the app-rail target.
+                // Keep readiness strict but scoped to that single known control.
+                override fun workspaceUiReadyScript(): String =
+                    "() => document.querySelector('[data-qa=\\\"tab_rail_dms_button\\\"]') !== null"
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    if (actionId == "tab_rail_dms_button") {
+                        WorkspaceActionClassification.MAY_CHANGE_READ_STATE
+                    } else {
+                        WorkspaceActionClassification.UNKNOWN
+                    }
+            }
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = {},
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 20,
+                    maxDepth = 2,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    allowReadStateChanges = true,
+                    allowWorkspaceAppRailNavigation = true,
+                    scrollSettleMillis = 0.0,
+                ),
+            ).run()
+
+            assertEquals(setOf("tab_rail_dms_button"), report.workspaceAppRailTargetsDiscovered)
+            assertEquals(setOf("tab_rail_dms_button"), report.workspaceAppRailTargetsVisited)
+            assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
+            assertEquals(0, report.skippedByReason["workspace-app-rail-no-view-transition"] ?: 0)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
+    fun adaptiveScrollSamplingUsesViewportOverlapAndReportsTruncatedViews() {
+        fun crawl(maxSamples: Int): WorkspaceAutoCrawlerReport {
+            val fixture = """
+                <!doctype html>
+                <html><body>
+                  <div id="history" style="height: 100px; overflow-y: auto;">
+                    <div style="height: 1100px;">Virtualized history fixture</div>
+                  </div>
+                  <output id="scroll-position">0</output>
+                  <script>
+                    const history = document.getElementById('history');
+                    history.addEventListener('scroll', () => {
+                      document.getElementById('scroll-position').textContent =
+                        String(Math.round(history.scrollTop));
+                    });
+                  </script>
+                </body></html>
+            """.trimIndent()
+            val playwright = Playwright.create()
+            val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+            try {
+                val page = browser.newPage()
+                page.route("https://mock.invalid/**") { route ->
+                    route.fulfill(
+                        com.microsoft.playwright.Route.FulfillOptions()
+                            .setStatus(200)
+                            .setContentType("text/html; charset=utf-8")
+                            .setBody(fixture),
+                    )
+                }
+                page.navigate("https://mock.invalid/client/T-MOCK")
+                val adapter = object : WorkspaceRecorderAdapter {
+                    override val providerId: String = "test"
+                    override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                    override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                        url.startsWith("https://mock.invalid/client/T-MOCK")
+                    override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                        WorkspaceActionClassification.UNKNOWN
+                }
+                return WorkspaceAutoCrawler(
+                    page = page,
+                    adapter = adapter,
+                    captureState = { label ->
+                        CapturedWorkspaceState(
+                            label = label,
+                            safeUrl = page.url(),
+                            capturedAt = "test",
+                            htmlFile = label + ".html",
+                            screenshotFile = label + ".png",
+                        )
+                    },
+                    recordAction = {},
+                    options = WorkspaceAutoCrawlerOptions(
+                        maxStates = 100,
+                        maxActions = 10,
+                        maxDepth = 1,
+                        maxTargetsPerState = 10,
+                        settleMillis = 0.0,
+                        adaptiveScrollSampling = true,
+                        maxScrollSamplesPerView = maxSamples,
+                        scrollViewportStepFraction = 0.8,
+                        scrollSettleMillis = 0.0,
+                    ),
+                ).run()
+            } finally {
+                browser.close()
+                playwright.close()
+            }
+        }
+
+        val complete = crawl(maxSamples = 40)
+        assertEquals(0, complete.scrollSamplingLimitedViews)
+        assertEquals(13, complete.maxRequiredScrollSamples)
+        assertTrue(complete.workspaceCoverageComplete)
+
+        val capped = crawl(maxSamples = 6)
+        assertEquals(1, capped.scrollSamplingLimitedViews)
+        assertEquals(13, capped.maxRequiredScrollSamples)
+        assertTrue(capped.workspaceCoverageBlockers.contains("scroll-sampling-budget-exceeded"))
+        assertFalse(capped.workspaceCoverageComplete)
+    }
+
+    @Test
+    fun readStateChangingNavigationRequiresExplicitOptIn() {
+        fun runCapture(allowReadStateChanges: Boolean): Pair<Int, WorkspaceAutoCrawlerReport> {
+            val fixture = """
+                <!doctype html>
+                <html><body>
+                  <script>window.openCount = 0;</script>
+                  <button data-qa="channel-sidebar-channel"
+                    onclick="window.openCount++">Open test channel</button>
+                </body></html>
+            """.trimIndent()
+            val playwright = Playwright.create()
+            val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+            try {
+                val page = browser.newPage()
+                page.route("https://mock.invalid/**") { route ->
+                    route.fulfill(
+                        com.microsoft.playwright.Route.FulfillOptions()
+                            .setStatus(200)
+                            .setContentType("text/html; charset=utf-8")
+                            .setBody(fixture),
+                    )
+                }
+                page.navigate("https://mock.invalid/client/T-MOCK")
+                val adapter = object : WorkspaceRecorderAdapter {
+                    override val providerId: String = "test"
+                    override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                    override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                        url.startsWith("https://mock.invalid/client/T-MOCK")
+                    override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                        if (actionId == "channel-sidebar-channel") {
+                            WorkspaceActionClassification.MAY_CHANGE_READ_STATE
+                        } else {
+                            WorkspaceActionClassification.UNKNOWN
+                        }
+                }
+                val report = WorkspaceAutoCrawler(
+                    page = page,
+                    adapter = adapter,
+                    captureState = { label ->
+                        CapturedWorkspaceState(
+                            label = label,
+                            safeUrl = page.url(),
+                            capturedAt = "test",
+                            htmlFile = label + ".html",
+                            screenshotFile = label + ".png",
+                        )
+                    },
+                    recordAction = {},
+                    options = WorkspaceAutoCrawlerOptions(
+                        maxStates = 10,
+                        maxActions = 10,
+                        maxDepth = 1,
+                        maxTargetsPerState = 10,
+                        settleMillis = 0.0,
+                        allowReadStateChanges = allowReadStateChanges,
+                        requireProviderClassification = true,
+                        scrollFractions = listOf(1.0),
+                    ),
+                ).run()
+                return (page.evaluate("window.openCount") as Number).toInt() to report
+            } finally {
+                browser.close()
+                playwright.close()
+            }
+        }
+
+        val blocked = runCapture(allowReadStateChanges = false)
+        assertEquals(0, blocked.first)
+        assertEquals(1, blocked.second.skippedByReason["provider-read-state-change-disabled"])
+
+        val allowed = runCapture(allowReadStateChanges = true)
+        assertEquals(1, allowed.first)
+        assertTrue(allowed.second.readStateChangesAllowed)
+    }
+
+    @Test
+    fun unclassifiedInteractiveControlsAreSkippedInStrictProviderCaptureMode() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <script>window.sideEffectCount = 0;</script>
+              <button data-qa="future-huddle-control"
+                onclick="window.sideEffectCount++">Start huddle</button>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.UNKNOWN
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 1,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    requireProviderClassification = true,
+                    scrollFractions = listOf(1.0),
+                ),
+            ).run()
+
+            assertTrue(actions.none { it.targetDataQa == "future-huddle-control" })
+            assertEquals(0, (page.evaluate("window.sideEffectCount") as Number).toInt())
+            assertEquals(1, report.skippedByReason["provider-action-unclassified"])
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
+    fun drainedQueueWithUnrestorableDiscoveredViewIsReportedAsIncomplete() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <a href="/client/T-MOCK/broken" data-qa="broken-view">Open broken view</a>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun workspaceUiReadyScript(): String =
+                    "() => !location.pathname.endsWith('/broken')"
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = {},
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 10,
+                    maxDepth = 2,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    restoreUiTimeoutMillis = 5_000L,
+                    restoreIdentityStabilityMillis = 500L,
+                    scrollFractions = listOf(1.0),
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertEquals("queue-drained-incomplete", report.stopReason)
+            assertFalse(report.coverageComplete)
+            assertTrue(report.unvisitedViewVisits >= 1)
+            assertEquals(1, report.skippedByReason["visit-state-restore-failed"])
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+
+    @Test
+    fun providerForbiddenClassificationOverridesBroadCrawlerActionPermission() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <script>window.sideEffectCount = 0;</script>
+              <button data-qa="danger-control" aria-label="Launch"
+                onclick="window.sideEffectCount++">Launch</button>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    if (actionId == "danger-control") {
+                        WorkspaceActionClassification.FORBIDDEN
+                    } else {
+                        WorkspaceActionClassification.READ_ONLY
+                    }
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 1,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    allowStateChangingActions = true,
+                    scrollFractions = listOf(1.0),
+                ),
+            ).run()
+
+            assertTrue(actions.none { it.targetDataQa == "danger-control" })
+            assertEquals(0, (page.evaluate("window.sideEffectCount") as Number).toInt())
+            assertEquals(1, report.skippedByReason["provider-forbidden-action"])
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+
 }

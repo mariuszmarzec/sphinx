@@ -1647,6 +1647,19 @@ class PlaywrightSlackMessageSource(
                 target.name
             }
 
+            if (count > config.maxMessagesPerConversation) {
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "CONVERSATION_MESSAGE_WINDOW_LIMIT",
+                    outcome = "PARTIAL",
+                    conversationId = target.id,
+                    messageCount = count,
+                    reasonCode = "MAX_MESSAGES_PER_CONVERSATION",
+                )
+            }
+            // This source is a bounded watcher over the currently rendered DOM,
+            // not a historical archive exporter. Make truncation explicit rather
+            // than silently treating the last N visible messages as a full scan.
             val startIndex = maxOf(0, count - config.maxMessagesPerConversation)
             for (index in startIndex until count) {
                 val message = containers[index]

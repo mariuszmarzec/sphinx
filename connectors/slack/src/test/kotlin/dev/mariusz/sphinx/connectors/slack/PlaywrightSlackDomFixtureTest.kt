@@ -867,6 +867,54 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `conversation message window limit is surfaced as partial scan diagnostic`() = runBlocking {
+        val originalFixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-message-window-test")
+        val originalHtml = Files.readString(originalFixture)
+        val additionalMessage = """
+            <article data-sphinx="message" data-conversation-id="C-MOCK-CHANNEL"
+                     data-message-id="1794852060.000100" data-thread-root="1794851900.000100">
+              <div data-sphinx="sender" data-user-id="U-ALICE">
+                <span data-sphinx="sender-name">Alice Example</span>
+              </div>
+              <time data-sphinx="timestamp" datetime="2026-11-16T18:01:00Z"></time>
+              <div data-sphinx="message-text">Second fixture message for truncation coverage.</div>
+              <a data-sphinx="permalink" href="https://example.invalid/slack/mock/p1794852060000100">Open second message</a>
+              <div data-sphinx="thread-context">Additional thread context</div>
+            </article>
+        """.trimIndent()
+        val fixture = temporaryDirectory.resolve("mock-workspace-with-extra-message.html")
+        check("</body>" in originalHtml) { "Mock workspace fixture is missing its body close tag." }
+        Files.writeString(
+            fixture,
+            originalHtml.replace("</body>", "$additionalMessage\n</body>"),
+        )
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                maxMessagesPerConversation = 1,
+            ),
+            diagnostics = SlackDiagnosticLogger { events += it },
+        )
+
+        try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        val truncation = events.single {
+            it.stage == "CONVERSATION_MESSAGE_WINDOW_LIMIT" &&
+                it.conversationId == "C-MOCK-CHANNEL"
+        }
+        assertEquals("PARTIAL", truncation.outcome)
+        assertEquals("MAX_MESSAGES_PER_CONVERSATION", truncation.reasonCode)
+        assertTrue((truncation.messageCount ?: 0) > 1)
+    }
+
+    @Test
     fun `missing conversation selector is diagnosed without navigating`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),

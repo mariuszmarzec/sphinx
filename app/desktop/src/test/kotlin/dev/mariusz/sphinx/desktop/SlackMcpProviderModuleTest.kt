@@ -173,6 +173,21 @@ class SlackMcpProviderModuleTest {
                 assertEquals(false, passiveThreadsTool.annotations?.destructiveHint)
                 assertEquals(true, passiveThreadsTool.annotations?.idempotentHint)
 
+                val historyTool = tools.single { it.name == "sphinx_conversation_history" }
+                assertTrue(historyTool.description.orEmpty().contains("currently captured DOM snapshot"))
+                assertTrue(historyTool.description.orEmpty().contains("not that Slack's full conversation history is exhausted"))
+                assertTrue(historyTool.description.orEmpty().contains("additional replies that are not loaded"))
+                val prepareDescription = tools.single { it.name == "sphinx_prepare_manual_send" }.description.orEmpty()
+                assertTrue(prepareDescription.contains("thread replies are not supported"))
+                assertTrue(prepareDescription.contains("THREAD_SEND_NOT_SUPPORTED"))
+                val recentTool = tools.single { it.name == "sphinx_recent_messages" }
+                assertTrue(recentTool.description.orEmpty().contains("bounded watcher read"))
+                val permalinkTool = tools.single { it.name == "sphinx_message_by_permalink" }
+                assertTrue(permalinkTool.description.orEmpty().contains("does not jump to the permalink, scroll older history"))
+                val threadsDescription = tools.single { it.name == "sphinx_threads_view" }.description.orEmpty()
+                assertTrue(threadsDescription.contains("currently visible window"))
+                assertTrue(threadsDescription.contains("hasMore remains null"))
+
                 val navigationTool = tools.single { it.name == "sphinx_navigate_threads_view" }
                 assertEquals(false, navigationTool.annotations?.readOnlyHint)
                 assertEquals(true, navigationTool.annotations?.destructiveHint)

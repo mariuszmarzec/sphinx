@@ -65,7 +65,6 @@ object SlackWorkspaceRecorder {
             )
             println("Slack workspace UI ready ($visibleControls visible controls).")
 
-            val isConfiguredTestSpace = options.workspaceId == DEFAULT_WORKSPACE_ID
             val report = session.automaticCrawl(
                 adapter = adapter,
                 options = WorkspaceAutoCrawlerOptions(
@@ -73,7 +72,7 @@ object SlackWorkspaceRecorder {
                     maxActions = 8_000,
                     maxDepth = 8,
                     maxTargetsPerState = 300,
-                    settleMillis = 500.0,
+                    settleMillis = 900.0,
                     maxRuntimeMillis = 30 * 60 * 1_000L,
                     progressIntervalMillis = 30 * 1_000L,
                     // Slack hydrates its SPA shell, view header and menus progressively.
@@ -81,7 +80,30 @@ object SlackWorkspaceRecorder {
                     // so overlay views (menus, search, threads) are not abandoned mid-hydration.
                     restoreUiTimeoutMillis = 45_000L,
                     restoreIdentityStabilityMillis = 5_000L,
-                    allowStateChangingActions = isConfiguredTestSpace,
+                    // This run is an evidence capture, not a synthetic interaction test.
+                    // Never send messages, submit forms, change toggles or upload test files.
+                    allowStateChangingActions = false,
+                    // Opening a conversation/thread can mark it read in Slack. This dedicated
+                    // Sphinx Lab capture explicitly accepts that read-state side effect so the
+                    // crawler can inspect all discovered conversations; message mutations remain blocked.
+                    allowReadStateChanges = true,
+                    // Unknown controls must be classified by the Slack adapter or be skipped.
+                    requireProviderClassification = true,
+                    // Attempt visible app-rail sections; the crawler records each tab as
+                    // visited only when it creates a distinct replayable view.
+                    allowWorkspaceAppRailNavigation = true,
+                    allowFormInteractions = false,
+                    // Open menus/popovers to capture their DOM, but never activate
+                    // items inside them (reaction choices, message actions, etc.).
+                    allowOverlayInteractions = false,
+                    // Slack virtualizes long lists. Sample ten positions instead of
+                    // four so longer sidebars and message panes expose more rows.
+                    // Scroll every visible virtualized pane in overlapping viewport-sized steps.
+                    // If a pane needs more than the per-view budget, the final report stays incomplete.
+                    adaptiveScrollSampling = true,
+                    maxScrollSamplesPerView = 40,
+                    scrollViewportStepFraction = 0.8,
+                    scrollSettleMillis = 450.0,
                     // Keep non-replayable entry points out of the unattended crawl.
                     // The assistant launcher and invite card can open flows that do not restore the parent view.
                     // Account switcher and team icon can cause navigation issues that break parent restoration.
@@ -105,7 +127,12 @@ object SlackWorkspaceRecorder {
                     println(
                         "Crawl progress [$elapsed]: states=${progress.statesCaptured}, " +
                             "actions=${progress.actionsAttempted}, skipped=${progress.actionsSkipped}, " +
-                            "failures=${progress.actionFailures}, queued=${progress.queuedViews}",
+                            "failures=${progress.actionFailures}, queued=${progress.queuedViews}, " +
+                            "visitedViews=${progress.visitedViewNodes}, unvisitedNodes=${progress.unvisitedViewNodes}, " +
+                            "unvisitedVisits=${progress.unvisitedViewVisits}, " +
+                            "scrollLimitedViews=${progress.scrollSamplingLimitedViews}, " +
+                            "maxRequiredScrollSamples=${progress.maxRequiredScrollSamples}, " +
+                            "appRail=${progress.workspaceAppRailTargetsVisited}/${progress.workspaceAppRailTargetsDiscovered}",
                     )
                 },
             )
@@ -125,6 +152,19 @@ object SlackWorkspaceRecorder {
             println("Visited view nodes: " + report.visitedViewNodes)
             println("View graph edges: " + report.viewEdges)
             println("Duplicate view visits skipped: " + report.duplicateViewVisitsSkipped)
+            println("Unvisited view nodes: " + report.unvisitedViewNodes)
+            println("Unvisited queued view visits: " + report.unvisitedViewVisits)
+            println("Discovered-visit queue complete: " + report.coverageComplete)
+            println("Workspace coverage complete: " + report.workspaceCoverageComplete)
+            if (report.workspaceCoverageBlockers.isNotEmpty()) {
+                println("Workspace coverage blockers:")
+                report.workspaceCoverageBlockers.sorted().forEach { println("  " + it) }
+            }
+            println("Read-state changes allowed: " + report.readStateChangesAllowed)
+            println("Scroll-sampling-limited views: " + report.scrollSamplingLimitedViews)
+            println("Maximum required scroll samples: " + report.maxRequiredScrollSamples)
+            println("App-rail targets discovered: " + report.workspaceAppRailTargetsDiscovered.sorted())
+            println("App-rail targets visited: " + report.workspaceAppRailTargetsVisited.sorted())
             println("Safety/size/runtime limit reached: " + report.limitReached)
             println("Stop reason: " + report.stopReason)
             println("Elapsed seconds: " + (report.elapsedMillis / 1_000.0))
@@ -242,11 +282,12 @@ object SlackWorkspaceRecorder {
 
             Sign in once in the visible Chromium window when needed. The crawler
             starts automatically after the authenticated workspace is detected.
-            It discovers and clicks UI controls, fills fields with synthetic test
-            values, explores menus and routes, and captures distinct DOM/screenshots.
-            Test-workspace state changes are enabled for T0CJ373PAR1. Sign-out and
-            workspace/account destruction controls are skipped. Raw HTML, screenshots
-            and Playwright traces may contain private content; sanitize before sharing.
+            It opens approved navigation and menu controls, but does not fill forms,
+            send/edit/delete messages, react, upload files, invite, join or leave.
+            Opening conversations/threads may mark them read; this is explicitly
+            enabled for the dedicated Sphinx Lab capture. Unknown controls are skipped.
+            Sign-out and workspace/account destruction controls are never activated.
+            Raw HTML, screenshots and Playwright traces may contain private content.
             """.trimIndent(),
         )
     }

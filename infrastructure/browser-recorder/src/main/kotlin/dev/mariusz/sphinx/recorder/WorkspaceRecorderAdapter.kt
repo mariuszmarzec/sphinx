@@ -6,6 +6,7 @@ package dev.mariusz.sphinx.recorder
  */
 enum class WorkspaceActionClassification {
     READ_ONLY,
+    MAY_CHANGE_READ_STATE,
     MAY_CHANGE_WORKSPACE_STATE,
     FORBIDDEN,
     UNKNOWN,

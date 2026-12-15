@@ -17,6 +17,12 @@ data class WorkspaceAutoCrawlerOptions(
     val maxTargetsPerState: Int = 250,
     val settleMillis: Double = 450.0,
     val allowStateChangingActions: Boolean = false,
+    /** Permit opening known conversations/threads even though Slack may update their read state. */
+    val allowReadStateChanges: Boolean = false,
+    /** In provider capture profiles, reject interactive controls not classified by the adapter. */
+    val requireProviderClassification: Boolean = false,
+    /** Allow app-rail destinations only when their resulting views can be discovered and replayed. */
+    val allowWorkspaceAppRailNavigation: Boolean = false,
     /** Stable provider control IDs to ignore, such as a persistent assistant launcher. */
     val excludedTargetDataQa: Set<String> = emptySet(),
     /** Exact accessible names of benign assistant dialogs whose own Close button should be used. */
@@ -36,6 +42,20 @@ data class WorkspaceAutoCrawlerOptions(
      * The overlay key script will exclude matching elements from identity hashing.
      */
     val ambientOverlaySelectors: List<String> = emptyList(),
+    /** When false, only search fields may be filled; ordinary forms and composers stay untouched. */
+    val allowFormInteractions: Boolean = true,
+    /** When false, controls inside menus, dialogs, pickers and popovers are observed but not activated. */
+    val allowOverlayInteractions: Boolean = true,
+    /** Derive scroll samples from the largest visible scroll region so virtualized history has overlapping coverage. */
+    val adaptiveScrollSampling: Boolean = false,
+    /** Maximum scroll positions sampled in one view before reporting an explicit coverage blocker. */
+    val maxScrollSamplesPerView: Int = 40,
+    /** Distance between adaptive samples, expressed as a fraction of the scroll viewport height. */
+    val scrollViewportStepFraction: Double = 0.8,
+    /** Settling delay after a scroll; distinct from the slower post-action hydration delay. */
+    val scrollSettleMillis: Double = 350.0,
+    /** Fractions used when adaptive scroll sampling is disabled. */
+    val scrollFractions: List<Double> = listOf(0.25, 0.5, 0.75, 1.0),
 ) {
     init {
         require(maxStates in 1..5_000)
@@ -54,6 +74,21 @@ data class WorkspaceAutoCrawlerOptions(
             ambientOverlaySelectors.all { it.isNotBlank() && it.length <= 500 }) {
             "Ambient overlay selectors must be 1-50 non-empty strings up to 500 chars each."
         }
+        require(maxScrollSamplesPerView in 1..200) {
+            "Maximum scroll samples per view must be between 1 and 200."
+        }
+        require(scrollViewportStepFraction.isFinite() && scrollViewportStepFraction in 0.5..1.0) {
+            "Scroll viewport step fraction must be between 0.5 and 1.0."
+        }
+        require(scrollSettleMillis.isFinite() && scrollSettleMillis in 0.0..10_000.0) {
+            "Scroll settle delay must be between 0 and 10000 milliseconds."
+        }
+        require(scrollFractions.isNotEmpty() && scrollFractions.size <= 40 &&
+            scrollFractions.all { it.isFinite() && it > 0.0 && it <= 1.0 } &&
+            scrollFractions.distinct().size == scrollFractions.size &&
+            scrollFractions == scrollFractions.sorted()) {
+            "Scroll fractions must be 1-40 unique ascending values in (0, 1]."
+        }
     }
 }
 
@@ -67,6 +102,12 @@ data class WorkspaceAutoCrawlerProgress(
     val visitedViewNodes: Int = 0,
     val viewEdges: Int = 0,
     val duplicateViewVisitsSkipped: Int = 0,
+    val unvisitedViewNodes: Int = 0,
+    val unvisitedViewVisits: Int = 0,
+    val scrollSamplingLimitedViews: Int = 0,
+    val maxRequiredScrollSamples: Int = 0,
+    val workspaceAppRailTargetsDiscovered: Int = 0,
+    val workspaceAppRailTargetsVisited: Int = 0,
 )
 
 data class WorkspaceAutoCrawlerViewNode(
@@ -107,6 +148,17 @@ data class WorkspaceAutoCrawlerReport(
     val visitedViewNodes: Int = 0,
     val viewEdges: Int = 0,
     val duplicateViewVisitsSkipped: Int = 0,
+    val unvisitedViewNodes: Int = 0,
+    val unvisitedViewVisits: Int = 0,
+    /** True only when the discovered graph is drained and no required workspace area is known to be skipped. */
+    val coverageComplete: Boolean = false,
+    val workspaceCoverageComplete: Boolean = false,
+    val workspaceCoverageBlockers: Set<String> = emptySet(),
+    val readStateChangesAllowed: Boolean = false,
+    val scrollSamplingLimitedViews: Int = 0,
+    val maxRequiredScrollSamples: Int = 0,
+    val workspaceAppRailTargetsDiscovered: Set<String> = emptySet(),
+    val workspaceAppRailTargetsVisited: Set<String> = emptySet(),
 )
 
 /** Breadth-first Playwright crawler for rendered controls in an authenticated workspace. */
@@ -134,6 +186,11 @@ internal class WorkspaceAutoCrawler(
     private var actionSequence = 0
     private var sentTestMessages = 0
     private val skippedByReason = linkedMapOf<String, Int>()
+    private val scrollSamplingLimitedViewIds = mutableSetOf<String>()
+    private var maxRequiredScrollSamples = 0
+    private val workspaceAppRailTargetsDiscovered = mutableSetOf<String>()
+    private val workspaceAppRailTargetsAttempted = mutableSetOf<String>()
+    private val workspaceAppRailTargetsVisited = mutableSetOf<String>()
     private var nextProgressAtMillis = 0L
     private lateinit var rootUrl: String
 
@@ -158,6 +215,12 @@ internal class WorkspaceAutoCrawler(
         visitedViewNodes = viewNodes.values.count { it.visited },
         viewEdges = viewEdges.size,
         duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
+        unvisitedViewNodes = viewNodes.values.count { !it.visited },
+        unvisitedViewVisits = queuedViewVisits.count { it !in exploredViewVisits },
+        scrollSamplingLimitedViews = scrollSamplingLimitedViewIds.size,
+        maxRequiredScrollSamples = maxRequiredScrollSamples,
+        workspaceAppRailTargetsDiscovered = workspaceAppRailTargetsDiscovered.size,
+        workspaceAppRailTargetsVisited = workspaceAppRailTargetsVisited.size,
     )
 
     private fun reportProgress(startedAtNanos: Long) {
@@ -225,7 +288,14 @@ internal class WorkspaceAutoCrawler(
             // restored parent after scrolling back below.
             val beforeScrollFingerprint = stateFingerprint()
             if (visit.sweepScrollPositions) {
-                for (fraction in SCROLL_FRACTIONS.filter { it > visit.scrollFraction }) {
+                val scrollPlan = scrollSamplingPlan()
+                // Report the measured requirement for every adaptive sweep, not
+                // only the capped ones. Otherwise a complete scan misleadingly reports 0.
+                maxRequiredScrollSamples = maxOf(maxRequiredScrollSamples, scrollPlan.requiredSamples)
+                if (scrollPlan.truncated) {
+                    scrollSamplingLimitedViewIds += visit.expectedViewNodeId ?: stateFingerprint()
+                }
+                for (fraction in scrollPlan.fractions.filter { it > visit.scrollFraction }) {
                     if (runtimeLimitReached(startedAt)) {
                         stopReason = "runtime-limit"
                         break
@@ -321,6 +391,7 @@ internal class WorkspaceAutoCrawler(
                 val sidebarItem = (
                     initialTarget.dataItemKey.startsWith("C") ||
                         initialTarget.dataItemKey.startsWith("D") ||
+                        initialTarget.dataItemKey.startsWith("G") ||
                         initialTarget.dataItemKey.startsWith("sectionHeading-") ||
                         initialTarget.dataItemKey == "Vall_threads" ||
                         initialTarget.dataQa.contains("channel_sidebar") ||
@@ -371,19 +442,33 @@ internal class WorkspaceAutoCrawler(
                         val afterFingerprint = stateFingerprint()
                         val afterViewNode = registerViewNode(afterState)
                         recordViewEdge(parentViewNode, afterViewNode, currentTarget)
+                        if (currentTarget.dataQa.startsWith("tab_rail_")) {
+                            workspaceAppRailTargetsAttempted += currentTarget.dataQa
+                            if (afterViewNode.id == parentViewNode.id) {
+                                recordSkipped("workspace-app-rail-no-view-transition")
+                            } else if (visit.depth >= options.maxDepth || !isReplayable(currentTarget)) {
+                                recordSkipped("workspace-app-rail-not-replayable")
+                            } else {
+                                workspaceAppRailTargetsVisited += currentTarget.dataQa
+                            }
+                        }
                         if (afterViewNode.id != parentViewNode.id &&
                             visit.depth < options.maxDepth &&
                             isReplayable(currentTarget)
                         ) {
                             val nextPath = visit.path + replayStep(currentTarget)
-                            val nextKey = viewVisitKey(afterViewNode.id, scrollFraction = visit.scrollFraction)
+                            // A newly opened route/overlay has its own independent scroll regions.
+                            // Never inherit the parent's scroll fraction or the child's first viewport
+                            // positions can be skipped entirely.
+                            val nextScrollFraction = 0.0
+                            val nextKey = viewVisitKey(afterViewNode.id, scrollFraction = nextScrollFraction)
                             if (queuedViewVisits.add(nextKey)) {
                                 queue += Visit(
                                     path = nextPath,
                                     depth = visit.depth + 1,
                                     expectedFingerprint = afterFingerprint,
                                     expectedViewNodeId = afterViewNode.id,
-                                    scrollFraction = visit.scrollFraction,
+                                    scrollFraction = nextScrollFraction,
                                     sweepScrollPositions = true,
                                 )
                             } else {
@@ -454,6 +539,49 @@ internal class WorkspaceAutoCrawler(
                 else -> "stopped"
             }
         }
+        val visitedViewNodeCount = viewNodes.values.count { it.visited }
+        val unvisitedViewNodeCount = viewNodes.size - visitedViewNodeCount
+        // View nodes can be captured as transient, non-replayable action results.
+        // Completeness must be measured against queued route/scroll visits, not
+        // every graph node ever observed.
+        val unvisitedViewVisitCount = queuedViewVisits.count { it !in exploredViewVisits }
+        val reportedStopReason = if (stopReason == "queue-drained" && unvisitedViewVisitCount > 0) {
+            "queue-drained-incomplete"
+        } else {
+            stopReason
+        }
+        val queueCoverageComplete = reportedStopReason == "queue-drained" && unvisitedViewVisitCount == 0
+        val workspaceCoverageBlockers = buildSet {
+            if (!queueCoverageComplete) add("discovered-view-visits-incomplete")
+            if (actionFailures > 0) add("action-failures")
+            if ((skippedByReason["workspace-app-rail-navigation"] ?: 0) > 0) {
+                add("workspace-app-rail-navigation")
+            }
+            if (options.allowWorkspaceAppRailNavigation && workspaceAppRailTargetsDiscovered.isEmpty()) {
+                add("workspace-app-rail-not-observed")
+            }
+            if (workspaceAppRailTargetsVisited.size < workspaceAppRailTargetsDiscovered.size) {
+                add("workspace-app-rail-incomplete")
+            }
+            if ((skippedByReason["provider-action-unclassified"] ?: 0) > 0) {
+                add("provider-action-unclassified")
+            }
+            if ((skippedByReason["provider-state-changing-action"] ?: 0) > 0) {
+                add("workspace-state-changing-actions-skipped")
+            }
+            if ((skippedByReason["provider-read-state-change-disabled"] ?: 0) > 0) {
+                add("read-state-navigation-disabled")
+            }
+            if (scrollSamplingLimitedViewIds.isNotEmpty()) {
+                add("scroll-sampling-budget-exceeded")
+            }
+            if ((skippedByReason["parent-view-restore-failed"] ?: 0) > 0) {
+                add("parent-view-restore-failed")
+            }
+            if ((skippedByReason["target-not-present-after-parent-restore"] ?: 0) > 0) {
+                add("target-not-present-after-parent-restore")
+            }
+        }
         reportProgress(startedAt)
         return WorkspaceAutoCrawlerReport(
             statesCaptured = visitedStates.size,
@@ -466,10 +594,20 @@ internal class WorkspaceAutoCrawler(
             limitReached = stopReason in setOf("runtime-limit", "state-limit", "action-limit"),
             elapsedMillis = elapsedMillis(startedAt),
             skippedByReason = skippedByReason.toMap(),
-            stopReason = stopReason,
-            visitedViewNodes = viewNodes.values.count { it.visited },
+            stopReason = reportedStopReason,
+            visitedViewNodes = visitedViewNodeCount,
             viewEdges = viewEdges.size,
             duplicateViewVisitsSkipped = duplicateViewVisitsSkipped,
+            unvisitedViewNodes = unvisitedViewNodeCount,
+            unvisitedViewVisits = unvisitedViewVisitCount,
+            coverageComplete = queueCoverageComplete,
+            workspaceCoverageComplete = workspaceCoverageBlockers.isEmpty(),
+            workspaceCoverageBlockers = workspaceCoverageBlockers,
+            readStateChangesAllowed = options.allowReadStateChanges,
+            scrollSamplingLimitedViews = scrollSamplingLimitedViewIds.size,
+            maxRequiredScrollSamples = maxRequiredScrollSamples,
+            workspaceAppRailTargetsDiscovered = workspaceAppRailTargetsDiscovered.toSet(),
+            workspaceAppRailTargetsVisited = workspaceAppRailTargetsVisited.toSet(),
         )
     }
 
@@ -666,7 +804,7 @@ internal class WorkspaceAutoCrawler(
     private fun discoverTargets(): List<Target> {
         val raw = page.evaluate(DISCOVER_TARGETS_SCRIPT) as? List<Map<String, Any?>> ?: return emptyList()
         val occurrences = mutableMapOf<String, Int>()
-        return raw.mapNotNull { item ->
+        val targets = raw.mapNotNull { item ->
             val id = item["id"]?.toString() ?: return@mapNotNull null
             val tag = item["tag"]?.toString().orEmpty().lowercase()
             val role = item["role"]?.toString().orEmpty().lowercase()
@@ -731,6 +869,10 @@ internal class WorkspaceAutoCrawler(
                 insideOverlay = insideOverlay,
             )
         }
+        workspaceAppRailTargetsDiscovered += targets
+            .map { it.dataQa }
+            .filter { it.startsWith("tab_rail_") }
+        return targets
     }
 
     private fun execute(target: Target, replay: Boolean, replayValue: String? = null) {
@@ -898,7 +1040,9 @@ internal class WorkspaceAutoCrawler(
         // entry for these transitions, so returning to the original URL cannot
         // reliably restore the previous parent view.
         if (target.dataQa.startsWith("tab_rail_")) {
-            return "workspace-app-rail-navigation"
+            if (!options.allowWorkspaceAppRailNavigation) return "workspace-app-rail-navigation"
+            if (target.dataQa in workspaceAppRailTargetsVisited) return "workspace-app-rail-already-visited"
+            if (target.dataQa in workspaceAppRailTargetsAttempted) return "workspace-app-rail-already-attempted"
         }
 
         // Filtering the virtualized sidebar removes sibling channel/DM rows from
@@ -922,9 +1066,41 @@ internal class WorkspaceAutoCrawler(
         val currentRouteItemKey = runCatching {
             java.net.URI(page.url()).path.substringAfterLast('/')
         }.getOrDefault("")
-        if ((target.dataItemKey.startsWith("C") || target.dataItemKey.startsWith("D")) &&
+        if ((target.dataItemKey.startsWith("C") || target.dataItemKey.startsWith("D") || target.dataItemKey.startsWith("G")) &&
             target.dataItemKey == currentRouteItemKey
         ) return "already-active-sidebar-item"
+
+        // Provider adapters own the authoritative classification of known actions.
+        // Apply it before the generic label heuristics so custom/translated Slack UI
+        // controls cannot bypass provider-specific forbidden/state-changing rules.
+        val providerClassifications = sequenceOf(target.dataQa, target.dataItemKey, target.label)
+            .filter(String::isNotBlank)
+            .mapNotNull { actionId -> runCatching { adapter.classifyAction(actionId) }.getOrNull() }
+            .toList()
+        if (providerClassifications.any { it == WorkspaceActionClassification.FORBIDDEN }) {
+            return "provider-forbidden-action"
+        }
+        if (!options.allowStateChangingActions &&
+            providerClassifications.any { it == WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE }
+        ) {
+            return "provider-state-changing-action"
+        }
+        if (!options.allowStateChangingActions && !options.allowReadStateChanges &&
+            providerClassifications.any { it == WorkspaceActionClassification.MAY_CHANGE_READ_STATE }
+        ) {
+            return "provider-read-state-change-disabled"
+        }
+        val hasProviderClassification = providerClassifications.any {
+            it != WorkspaceActionClassification.UNKNOWN
+        }
+        val safeGenericNavigation = target.kind == "link" || target.kind == "search" ||
+            target.hasPopup || isSidebarSectionHeading(target)
+        if (options.requireProviderClassification &&
+            !hasProviderClassification &&
+            !safeGenericNavigation
+        ) {
+            return "provider-action-unclassified"
+        }
 
         // Slack section headings are toggles, not navigation destinations.
         // Clicking an already-expanded heading collapses the entire channel/DM list.
@@ -935,6 +1111,16 @@ internal class WorkspaceAutoCrawler(
         if (target.type == "password") return "password-field"
         if (target.kind == "text" && target.tag == "input" && target.type !in TEXT_INPUT_TYPES) {
             return "unsupported-input-type"
+        }
+        if (!options.allowFormInteractions && target.kind in setOf("text", "toggle", "select", "file") &&
+            target.kind != "search"
+        ) {
+            return "form-interaction-disabled"
+        }
+        if (!options.allowOverlayInteractions && target.insideOverlay &&
+            target.kind in setOf("click", "toggle", "select", "file", "text")
+        ) {
+            return "overlay-control-not-activated"
         }
         if (target.kind == "file" && !options.allowStateChangingActions) return "file-upload-disabled"
         val label = target.label.lowercase()
@@ -1019,6 +1205,7 @@ internal class WorkspaceAutoCrawler(
         isSidebarSectionHeading(target) -> 1
         target.dataItemKey.startsWith("C") -> 2
         target.dataItemKey.startsWith("D") -> 3
+        target.dataItemKey.startsWith("G") -> 3
         target.role == "tab" && target.label.trim().equals("Threads", ignoreCase = true) -> 4
         target.kind == "link" && target.href?.contains("/archives/") == true -> 5
         else -> 10
@@ -1055,6 +1242,55 @@ internal class WorkspaceAutoCrawler(
         }
     }
 
+    private data class ScrollSamplingPlan(
+        val fractions: List<Double>,
+        val truncated: Boolean,
+        val requiredSamples: Int,
+    )
+
+    private fun scrollSamplingPlan(): ScrollSamplingPlan {
+        if (!options.adaptiveScrollSampling) {
+            return ScrollSamplingPlan(
+                fractions = options.scrollFractions,
+                truncated = false,
+                requiredSamples = options.scrollFractions.size,
+            )
+        }
+        val requiredSamples = runCatching {
+            (page.evaluate(
+                """
+                (stepFraction) => {
+                  const root = document.scrollingElement;
+                  const nodes = Array.from(new Set([root, ...document.querySelectorAll('*')].filter(Boolean)));
+                  let maxSamples = 1;
+                  for (const el of nodes) {
+                    const isRoot = el === root;
+                    const rect = isRoot ? { width: window.innerWidth, height: window.innerHeight } : el.getBoundingClientRect();
+                    const style = getComputedStyle(el);
+                    if (rect.width <= 0 || rect.height < 80 ||
+                        style.display === 'none' || style.visibility === 'hidden' ||
+                        el.closest('[aria-hidden="true"]')) continue;
+                    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+                    if (maxScroll < 120) continue;
+                    const viewport = Math.max(1, isRoot ? window.innerHeight : el.clientHeight);
+                    const step = Math.max(1, Math.floor(viewport * stepFraction));
+                    maxSamples = Math.max(maxSamples, Math.ceil(maxScroll / step));
+                  }
+                  return maxSamples;
+                }
+                """.trimIndent(),
+                options.scrollViewportStepFraction,
+            ) as Number).toInt().coerceAtLeast(1)
+        }.getOrElse { options.maxScrollSamplesPerView + 1 }
+        val boundedSamples = requiredSamples.coerceAtMost(options.maxScrollSamplesPerView)
+        val fractions = (1..boundedSamples).map { it.toDouble() / boundedSamples }
+        return ScrollSamplingPlan(
+            fractions = fractions,
+            truncated = requiredSamples > options.maxScrollSamplesPerView,
+            requiredSamples = requiredSamples,
+        )
+    }
+
     private fun scrollToFraction(fraction: Double) {
         val passes = if (fraction <= 0.0 || fraction >= 1.0) 3 else 1
         repeat(passes) {
@@ -1076,11 +1312,11 @@ internal class WorkspaceAutoCrawler(
                     fraction,
                 )
             }
-            settle()
+            settle(options.scrollSettleMillis)
         }
     }
 
-    private fun settle() {
+    private fun settle(delayMillis: Double = options.settleMillis) {
         // Clicks use noWaitAfter so a full-page navigation cannot block the
         // crawler's action loop. Explicitly wait for DOMContentLoaded here;
         // already-loaded SPA transitions return immediately and still receive
@@ -1091,7 +1327,7 @@ internal class WorkspaceAutoCrawler(
                 Page.WaitForLoadStateOptions().setTimeout(5_000.0),
             )
         }
-        if (options.settleMillis > 0) runCatching { page.waitForTimeout(options.settleMillis) }
+        if (delayMillis > 0) runCatching { page.waitForTimeout(delayMillis) }
     }
 
     private fun viewVisitKey(viewNodeId: String, scrollFraction: Double): String =
@@ -1163,7 +1399,6 @@ internal class WorkspaceAutoCrawler(
             "create channel", "create group", "edit profile",
         )
         const val MAX_TRANSIENT_FLEXPANES_TO_DISMISS = 3
-        val SCROLL_FRACTIONS = listOf(0.25, 0.5, 0.75, 1.0)
 
         val REPLAYABLE_LABELS = listOf(
             "open", "show", "view", "more", "menu", "thread", "reply", "profile",
@@ -1214,7 +1449,7 @@ internal class WorkspaceAutoCrawler(
                 // supply custom ambient markers via workspaceUiReadyScript().
                 .filter(root => {
                   if (typeof window.sphinxAmbientOverlayMarkers === 'undefined') return true;
-                  return !Array.from(window.sphinxAmbientOverlayMarkers).every(sel => {
+                  return !Array.from(window.sphinxAmbientOverlayMarkers).some(sel => {
                     return root.matches(sel) || root.querySelector(sel) !== null;
                   });
                 })
@@ -1286,8 +1521,7 @@ internal class WorkspaceAutoCrawler(
                 const key = owner?.getAttribute('data-item-key') || '';
                 const normalizedKey = key.toLowerCase();
                 const sidebarItem = normalizedKey.startsWith('sectionheading-') ||
-                  normalizedKey.startsWith('c') ||
-                  normalizedKey.startsWith('d') ||
+                  /^[cdg][a-z0-9-]{4,30}$/.test(normalizedKey) ||
                   key === 'Vall_threads';
                 return sidebarItem ? owner : el;
               }))).filter(visible).slice(0, 3000);
@@ -1315,9 +1549,11 @@ internal class WorkspaceAutoCrawler(
                 })();
                 const visibleSectionChildren = isSectionHeading && followingRows.some(row => {
                   const key = row.getAttribute('data-item-key') || '';
-                  const expectedPrefix = sectionKey.toUpperCase().includes('CHANNEL')
-                    ? 'C' : sectionKey.toUpperCase().includes('DM') ? 'D' : '';
-                  return visible(row) && (expectedPrefix === '' || key.startsWith(expectedPrefix));
+                  const sectionType = sectionKey.toUpperCase();
+                  const expectedPrefixes = sectionType.includes('CHANNEL')
+                    ? ['C'] : sectionType.includes('DM') ? ['D', 'G'] : [];
+                  return visible(row) &&
+                    (expectedPrefixes.length === 0 || expectedPrefixes.some(prefix => key.startsWith(prefix)));
                 });
                 const expanded = el.getAttribute('aria-expanded') === 'true' ||
                   !!el.querySelector('[aria-expanded="true"]') ||
