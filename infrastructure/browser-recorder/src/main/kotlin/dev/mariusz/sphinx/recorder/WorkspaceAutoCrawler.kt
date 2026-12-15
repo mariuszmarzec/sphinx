@@ -450,9 +450,9 @@ internal class WorkspaceAutoCrawler(
                     }
                 }
                 // Workspace-global navigation controls are rendered on multiple
-                // routes but must be considered only once per crawl. This includes
-                // channel/DM sidebar rows and top-level app-rail tabs (which are skipped
-                // below because their parent state may not be restorable).
+                // routes but must be considered only once per crawl. App-rail destinations
+                // are prioritized ahead of channel/DM rows so an unrestorable conversation
+                // cannot starve navigation into the other workspace sections.
                 // Controls inside a dialog/menu are scoped to that overlay node; other
                 // background controls are scoped to their route.
                 val sidebarItem = (
@@ -1295,6 +1295,10 @@ internal class WorkspaceAutoCrawler(
     }.getOrNull()
 
     private fun targetPriority(target: Target): Int = when {
+        // App-rail navigation is workspace-global. Visit it before individual
+        // conversations, whose read-state navigation can make the parent view
+        // impossible to restore and abandon the remaining targets in that view.
+        target.dataQa.startsWith("tab_rail_") -> -1
         target.dataItemKey == "Vall_threads" ||
             (target.role == "treeitem" && target.label.trim().equals("Threads", ignoreCase = true)) -> 0
         // Expand every sidebar group before spending the action budget on unrelated controls.
