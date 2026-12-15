@@ -1510,4 +1510,169 @@ class WorkspaceAutoCrawlerTest {
         }
     }
 
+
+
+    @Test
+    fun configuredCoachmarkCloseControlIsDismissedBeforeRootCaptureAndCrawling() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock blocking Slack coachmark</title></head>
+            <body>
+              <div id="coachmark" role="dialog" aria-modal="false" data-qa="coachmark">
+                <div>View and save draft messages</div>
+                <button data-qa="coachmark-close-button" aria-label="Close"
+                  onclick="document.getElementById('coachmark').hidden = true">Close</button>
+              </div>
+              <button data-qa="safe-control" aria-label="Safe control"
+                onclick="window.safeControlClicks++">Safe control</button>
+              <button disabled>Fixture control one</button>
+              <button disabled>Fixture control two</button>
+              <button disabled>Fixture control three</button>
+              <button disabled>Fixture control four</button>
+              <button disabled>Fixture control five</button>
+              <script>window.safeControlClicks = 0;</script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            page.setDefaultTimeout(2_000.0)
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    if (actionId == "safe-control") WorkspaceActionClassification.READ_ONLY
+                    else WorkspaceActionClassification.UNKNOWN
+            }
+            var capturesWithoutCoachmark = 0
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    assertTrue(page.locator("[data-qa='coachmark']").isHidden())
+                    capturesWithoutCoachmark++
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 1,
+                    maxTargetsPerState = 20,
+                    settleMillis = 0.0,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                    requireProviderClassification = true,
+                    dismissOverlayCloseButtonDataQa = setOf("coachmark-close-button"),
+                    ambientOverlaySelectors = listOf("[data-qa='coachmark']"),
+                    allowOverlayInteractions = false,
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertTrue(capturesWithoutCoachmark >= 1)
+            assertTrue(page.locator("[data-qa='coachmark']").isHidden())
+            assertEquals(1, (page.evaluate("window.safeControlClicks") as Number).toInt())
+            assertTrue(actions.any { it.targetDataQa == "safe-control" && it.completed })
+            assertEquals(0, report.actionFailures)
+            assertTrue(report.coverageComplete)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
+    fun unclassifiedPopupTriggerIsNotAllowedByStrictProviderClassification() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock unclassified popup trigger</title></head>
+            <body>
+              <script>window.popupClicks = 0;</script>
+              <button data-qa="unknown-popup-trigger" aria-haspopup="menu"
+                onclick="window.popupClicks++">Open popup</button>
+              <button disabled>Fixture control one</button>
+              <button disabled>Fixture control two</button>
+              <button disabled>Fixture control three</button>
+              <button disabled>Fixture control four</button>
+              <button disabled>Fixture control five</button>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.UNKNOWN
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 1,
+                    maxTargetsPerState = 20,
+                    settleMillis = 0.0,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                    requireProviderClassification = true,
+                ),
+            ).run()
+
+            assertTrue(actions.isEmpty())
+            assertEquals(0, (page.evaluate("window.popupClicks") as Number).toInt())
+            assertEquals(1, report.skippedByReason["provider-action-unclassified"])
+            assertEquals(0, report.actionFailures)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
 }
