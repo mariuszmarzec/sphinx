@@ -95,3 +95,6 @@ This registry is deliberately conservative. A requirement is not `implemented` m
 - REQ-TEST-001 remains `in_progress`: the historical six offline watcher/cursor/Inbox invariants passed 6/6 on the SHA recorded in #188; the latest main JUnit artifact has 451/451 pass but includes cache reuse. A fresh no-build-cache run on the release candidate is still required.
 - Slack emoji reactions are deferred beyond 1.0. PR #211 was closed without merge because it does not contain the completed Desktop Confirm + Playwright mutation path; issue #193 remains open as post-1.0 backlog.
 - No requirement was promoted to `verified` solely from the current cached #1523 result or from static offline snapshots.
+## Live crawl safety clarification — 2026-12-15
+
+The automated workspace crawl is non-mutating with respect to message content, forms and workspace metadata, but it does open channels/DMs to inspect their rendered views. This can mark conversations read. It must not be described as guaranteed read-state neutral. Final live crawl acceptance is limited to the dedicated synthetic Sphinx Lab after the operator verifies its unread-message preference and accepts this possible read-state side effect. No send/edit/delete/reaction/reply/upload/invite/form submission or deliberate mark-read/mark-unread action is permitted.
