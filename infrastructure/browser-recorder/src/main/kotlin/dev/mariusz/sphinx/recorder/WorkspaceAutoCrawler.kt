@@ -1247,6 +1247,7 @@ internal class WorkspaceAutoCrawler(
         if (isRouteLessNavigationSelection(target) &&
             target.dataItemKey in selectedNavigationItemKeys()
         ) {
+            if (!canReplayNavigationSelection(target)) return "provider-action-unclassified"
             return "already-active-navigation-selection"
         }
 
