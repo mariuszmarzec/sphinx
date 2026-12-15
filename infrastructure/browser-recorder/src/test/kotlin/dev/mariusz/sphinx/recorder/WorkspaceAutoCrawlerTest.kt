@@ -369,16 +369,11 @@ class WorkspaceAutoCrawlerTest {
             }
             val actions = mutableListOf<WorkspaceRecorderAction>()
             val captured = mutableListOf<String>()
-            var modalWasVisibleWhenCaptured = false
             val report = WorkspaceAutoCrawler(
                 page = page,
                 adapter = adapter,
                 captureState = { label ->
                     captured += label
-                    if (label.startsWith("crawl-")) {
-                        modalWasVisibleWhenCaptured =
-                            page.locator("[data-qa='channel_details_modal']").isVisible()
-                    }
                     CapturedWorkspaceState(
                         label = label,
                         safeUrl = page.url(),
@@ -567,11 +562,16 @@ class WorkspaceAutoCrawlerTest {
             }
             val actions = mutableListOf<WorkspaceRecorderAction>()
             val captured = mutableListOf<String>()
+            var modalWasVisibleWhenCaptured = false
             val report = WorkspaceAutoCrawler(
                 page = page,
                 adapter = adapter,
                 captureState = { label ->
                     captured += label
+                    if (label.startsWith("crawl-")) {
+                        modalWasVisibleWhenCaptured =
+                            page.locator("[data-qa='channel_details_modal']").isVisible()
+                    }
                     CapturedWorkspaceState(
                         label = label,
                         safeUrl = page.url(),
