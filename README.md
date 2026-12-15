@@ -55,7 +55,7 @@ Prefer exact recipient/channel rules. An empty or invalid ruleset denies every s
 
 ### Verification boundary
 
-Release acceptance uses the repository CI command `gradle check assemble --rerun --no-build-cache --max-workers=1 --console=plain` so test tasks execute afresh rather than being satisfied from Gradle's build cache. The same workflow builds and process-smoke-tests the native Desktop distribution. Offline fixture and CI results do not prove complete live Slack workspace coverage or authorize outbound actions. Automatic and manual sending remain disabled in the example configuration; the allowlist remains empty.
+Release acceptance uses the repository CI command `gradle check assemble --rerun-tasks --no-build-cache --max-workers=1 --console=plain` so test tasks execute afresh rather than being satisfied from Gradle's build cache. The same workflow builds and process-smoke-tests the native Desktop distribution. Offline fixture and CI results do not prove complete live Slack workspace coverage or authorize outbound actions. Automatic and manual sending remain disabled in the example configuration; the allowlist remains empty.
 
 ## Future Slack observation direction
 
