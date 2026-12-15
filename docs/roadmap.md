@@ -44,4 +44,4 @@ The 1.0 scope is defined in [sphinx-1.0-scope.md](sphinx-1.0-scope.md). The proj
 
 ## Operating rule
 
-After feature freeze, every code change must fix a reproduced defect or satisfy a listed acceptance gate. Prefer deterministic offline fixtures. Live Slack verification is a separate, read-only operator-session activity and must not send, edit, delete, react, upload, invite, open unread conversations or otherwise mutate workspace state.
+After feature freeze, every code change must fix a reproduced defect or satisfy a listed acceptance gate. Prefer deterministic offline fixtures. The live Slack workspace crawl is non-mutating with respect to message content, forms and workspace metadata, but its allowed channel/DM navigation can mark conversations read. Run it only in the dedicated synthetic Sphinx Lab after verifying the workspace read-state preference; do not send, edit, delete, react, upload, invite, submit forms or deliberately invoke mark-read/mark-unread controls.
