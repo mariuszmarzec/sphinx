@@ -1738,7 +1738,7 @@ class WorkspaceAutoCrawlerTest {
                 override fun isWorkspaceUrlAllowed(url: String): Boolean =
                     url.startsWith("https://mock.invalid/client/T-MOCK")
                 override fun workspaceUiReadyScript(): String =
-                    "() => document.querySelector('[data-item-key=\\"BrowseUnifiedFiles\\"]') !== null"
+                    "() => document.querySelector('[role=treeitem]') !== null"
                 override fun classifyAction(actionId: String): WorkspaceActionClassification =
                     WorkspaceActionClassification.READ_ONLY
             }
@@ -1815,7 +1815,7 @@ class WorkspaceAutoCrawlerTest {
                 override fun isWorkspaceUrlAllowed(url: String): Boolean =
                     url.startsWith("https://mock.invalid/client/T-MOCK")
                 override fun workspaceUiReadyScript(): String =
-                    "() => document.querySelector('[data-qa=\\"tab_rail_home_button\\"]') !== null"
+                    "() => document.querySelector('button[data-qa=tab_rail_home_button]') !== null"
                 override fun isAppRailDestinationSatisfiedByCurrentView(
                     dataQa: String,
                     currentUrl: String,
