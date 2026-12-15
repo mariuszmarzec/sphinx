@@ -700,6 +700,9 @@ class BrowserWorkspaceRecorder private constructor(
         put("allowReadStateChanges", options.allowReadStateChanges)
         put("requireProviderClassification", options.requireProviderClassification)
         put("allowWorkspaceAppRailNavigation", options.allowWorkspaceAppRailNavigation)
+        put("workspaceAppRailTargetsSatisfiedByCurrentView", buildJsonArray {
+            options.workspaceAppRailTargetsSatisfiedByCurrentView.sorted().forEach { add(JsonPrimitive(it)) }
+        })
         put("allowFormInteractions", options.allowFormInteractions)
         put("allowOverlayInteractions", options.allowOverlayInteractions)
         put("scrollFractions", buildJsonArray {
@@ -753,6 +756,22 @@ class BrowserWorkspaceRecorder private constructor(
         put("workspaceAppRailTargetsVisited", buildJsonArray {
             report.workspaceAppRailTargetsVisited.sorted().forEach { add(JsonPrimitive(it)) }
         })
+        put("skippedTargetSamples", buildJsonArray {
+            report.skippedTargetSamples.forEach { sample ->
+                add(buildJsonObject {
+                    put("reason", sample.reason)
+                    put("targetKind", sample.targetKind)
+                    put("targetTag", sample.targetTag)
+                    put("targetRole", sample.targetRole?.let(::JsonPrimitive) ?: JsonNull)
+                    put("targetDataQa", sample.targetDataQa?.let(::JsonPrimitive) ?: JsonNull)
+                    put("targetItemKey", sample.targetItemKey?.let(::JsonPrimitive) ?: JsonNull)
+                    put("targetHrefPath", sample.targetHrefPath?.let(::JsonPrimitive) ?: JsonNull)
+                    put("insideOverlay", sample.insideOverlay)
+                    put("occurrences", sample.occurrences)
+                })
+            }
+        })
+        put("skippedTargetSamplesTruncated", report.skippedTargetSamplesTruncated)
         put("skippedByReason", buildJsonObject {
             report.skippedByReason.toSortedMap().forEach { (reason, count) -> put(reason, count) }
         })
