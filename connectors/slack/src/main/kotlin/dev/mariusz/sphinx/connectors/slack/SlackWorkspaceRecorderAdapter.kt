@@ -133,7 +133,10 @@ class SlackWorkspaceRecorderAdapter(
         // Files navigation keys can begin with D (for example DeletedUnifiedFiles),
         // so classify the explicit secondary-navigation allowlist before matching D-prefixed
         // Slack conversation IDs. Otherwise a 19-character Files key looks like a DM ID.
-        if (normalized in FILES_NAVIGATION_ITEMS) {
+        if (normalized in FILES_NAVIGATION_ITEMS ||
+            normalized.matches(Regex("^fs[a-z0-9]{6,20}$")) ||
+            normalized.matches(Regex("^empty-collection-fs[a-z0-9]{6,20}$"))
+        ) {
             return WorkspaceActionClassification.READ_ONLY
         }
 
