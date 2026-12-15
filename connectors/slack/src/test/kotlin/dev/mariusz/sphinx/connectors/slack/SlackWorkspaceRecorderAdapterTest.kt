@@ -31,13 +31,47 @@ class SlackWorkspaceRecorderAdapterTest {
     }
 
     @Test
+    fun homeAppRailNoOpIsSatisfiedOnlyByHomeAndChannelRoutes() {
+        assertTrue(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_home_button",
+                "https://app.slack.com/client/T0CJ373PAR1/C0CJ468BZLM",
+            ),
+        )
+        assertTrue(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_home_button",
+                "https://app.slack.com/client/T0CJ373PAR1",
+            ),
+        )
+        assertFalse(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_home_button",
+                "https://app.slack.com/client/T0CJ373PAR1/activity-inbox",
+            ),
+        )
+        assertFalse(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_home_button",
+                "https://app.slack.com/client/T0CJ373PAR1/dms",
+            ),
+        )
+        assertFalse(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_files_button",
+                "https://app.slack.com/client/T0CJ373PAR1/C0CJ468BZLM",
+            ),
+        )
+    }
+
+    @Test
     fun workspaceReadinessRecognizesSlackPageSpecificContentSurfaces() {
         val script = adapter.workspaceUiReadyScript() ?: error("Slack readiness script must be provided")
         assertTrue(script.contains("data-qa=\"channel-sidebar\""))
         assertTrue(script.contains("data-qa=\"view_header\""))
         assertTrue(script.contains("data-qa=\"dms_tab_page__destination-input\""))
         assertTrue(script.contains("data-qa=\"dms_channel\""))
-        assertTrue(script.contains("data-qa=\"unfied_files_browser_all_results\""))
+        assertTrue(script.contains("data-qa^=\"unfied_files_browser_\""))
         assertTrue(script.contains("data-qa=\"agent_browser_tabbed_view_header_title\""))
         assertTrue(script.contains("route.endsWith(\"/activity-inbox\")"))
         assertTrue(script.contains("route.endsWith(\"/dms\")"))
@@ -116,6 +150,26 @@ class SlackWorkspaceRecorderAdapterTest {
         assertEquals(
             WorkspaceActionClassification.READ_ONLY,
             adapter.classifyAction("Pdrafts"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("BrowseUnifiedFiles"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("BrowseUnifiedFilesMedia"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("DeletedUnifiedFiles"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("Fs0CJCNX7QKD"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("empty-collection-Fs0CJCNX7QKD"),
         )
         assertEquals(
             WorkspaceActionClassification.UNKNOWN,

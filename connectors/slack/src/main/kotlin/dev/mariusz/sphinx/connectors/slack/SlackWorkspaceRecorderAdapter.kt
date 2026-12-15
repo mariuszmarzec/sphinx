@@ -10,7 +10,7 @@ import dev.mariusz.sphinx.recorder.WorkspaceUrlPolicy
  * recorder contract. No Slack selectors or route rules leak into recorder core.
  */
 class SlackWorkspaceRecorderAdapter(
-    workspaceId: String,
+    private val workspaceId: String,
     allowedHosts: Set<String> = setOf("app.slack.com"),
 ) : WorkspaceRecorderAdapter {
     init {
@@ -43,6 +43,18 @@ class SlackWorkspaceRecorderAdapter(
 
     override fun isWorkspaceUrlAllowed(url: String): Boolean =
         urlPolicy.isAllowedWorkspaceUrl(url)
+
+    override fun isAppRailDestinationSatisfiedByCurrentView(dataQa: String, currentUrl: String): Boolean {
+        if (dataQa != "tab_rail_home_button" || !isWorkspaceUrlAllowed(currentUrl)) return false
+        val segments = runCatching {
+            java.net.URI(currentUrl).path.split('/').filter(String::isNotBlank)
+        }.getOrNull() ?: return false
+        if (segments.size == 2 && segments[0] == "client" && segments[1] == workspaceId) return true
+        return segments.size == 3 &&
+            segments[0] == "client" &&
+            segments[1] == workspaceId &&
+            segments[2].matches(Regex("^[CG][A-Z0-9]{6,20}$"))
+    }
 
     /**
      * Slack can render its global chrome and Help flexpane before the selected
@@ -83,8 +95,10 @@ class SlackWorkspaceRecorderAdapter(
               hasVisible('[data-qa="dms_channel"]');
           }
           if (route.endsWith("/unified-files") || route.endsWith("/unified-files/")) {
-            return hasVisible('[data-qa="unfied_files_browser_all_results"]') ||
-              hasVisible('[data-qa="unfied_files_browser_all_title"]');
+            // All Files, Media, Canvases, Lists and Deleted share this route.
+            // Their content roots use the same provider prefix even when the
+            // "All files" title/results selectors are not present.
+            return hasVisible('[data-qa^="unfied_files_browser_"]');
           }
           if (route.endsWith("/platform") || route.endsWith("/platform/")) {
             return hasVisible('[data-qa="agent_browser_tabbed_view_header_title"]') ||
@@ -114,6 +128,16 @@ class SlackWorkspaceRecorderAdapter(
 
         if (normalized in FORBIDDEN_ACTIONS || FORBIDDEN_ACTIONS.any { normalized.startsWith("$it-") }) {
             return WorkspaceActionClassification.FORBIDDEN
+        }
+
+        // Files navigation keys can begin with D (for example DeletedUnifiedFiles),
+        // so classify the explicit secondary-navigation allowlist before matching D-prefixed
+        // Slack conversation IDs. Otherwise a 19-character Files key looks like a DM ID.
+        if (normalized in FILES_NAVIGATION_ITEMS ||
+            normalized.matches(Regex("^fs[a-z0-9]{6,20}$")) ||
+            normalized.matches(Regex("^empty-collection-fs[a-z0-9]{6,20}$"))
+        ) {
+            return WorkspaceActionClassification.READ_ONLY
         }
 
         // Stable Slack DOM identifiers discovered in the Sphinx Lab workspace.
@@ -158,6 +182,11 @@ class SlackWorkspaceRecorderAdapter(
     }
 
     private companion object {
+        val FILES_NAVIGATION_ITEMS = setOf(
+            "browseunifiedfiles", "browseunifiedfilescanvases",
+            "browseunifiedfileslists", "browseunifiedfilesmedia",
+            "deletedunifiedfiles",
+        )
         val FORBIDDEN_ACTIONS = setOf(
             "send", "send-message", "send-thread-reply", "submit-message",
             "edit-message", "delete-message", "add-reaction", "remove-reaction",
