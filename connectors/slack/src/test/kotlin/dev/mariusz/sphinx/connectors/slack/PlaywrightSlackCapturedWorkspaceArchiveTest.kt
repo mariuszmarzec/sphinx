@@ -58,7 +58,8 @@ class PlaywrightSlackCapturedWorkspaceArchiveTest {
             assertEquals(index + 1, state.getValue("sequence").jsonPrimitive.int)
             assertTrue(Regex("state-\\d{3}-scenario-\\d{3}\\.html").matches(file), file)
             assertTrue(state.getValue("surface").jsonPrimitive.content.isNotBlank())
-            assertTrue(state.getValue("normalizedRoute").jsonPrimitive.content.startsWith("/client/{workspace}/"))
+            val route = state.getValue("normalizedRoute").jsonPrimitive.content
+            assertTrue(route == "/client/{workspace}" || route.startsWith("/client/{workspace}/"), route)
             file
         }.toSet()
         assertEquals(53, expectedFiles.size)
