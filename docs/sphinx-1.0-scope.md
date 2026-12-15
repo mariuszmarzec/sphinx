@@ -56,12 +56,12 @@ The following evidence must be reported separately:
 | Native Desktop | Real packaged process starts, becomes ready, exposes authenticated MCP health, shuts down and restarts cleanly |
 | Watcher / Cursor / Inbox | Existing six offline invariants remain green: reads do not dispatch, watcher alone dispatches, durable cursor, deduplication, fallback/retry and partial-init cleanup |
 | Manul / Todo | Operator-confirmed real integration is recorded as such; do not repeat or create disposable Todo tasks |
-| Live Slack crawl | Run the authenticated read-only crawler after PR #247, inspect the manifest and blockers, and report discovered-view coverage separately from whole-workspace coverage |
+| Live Slack crawl | Run the authenticated content/form-non-mutating crawler after PR #247 only in the dedicated synthetic Sphinx Lab. It may open channels/DMs and therefore may mark them read; confirm the workspace read-state preference and accept that side effect first. Inspect the manifest and blockers, and report discovered-view coverage separately from whole-workspace coverage |
 | Live passive Threads | Only when an already-existing dedicated Desktop/MCP session is available: call `sphinx_providers_health` and `sphinx_threads_view`; if unavailable, record BLOCKED without starting or restarting anything |
 | Outbound | No live send or other mutation; all switches remain off and allowlist empty |
 | Documentation | README, roadmap, architecture, runbook, security notes and requirement registry agree on current behavior and limitations |
 
-No live Slack test may send, edit, delete, react, reply, upload, invite, change read/unread state, or open a conversation as part of the final read-only verification. Never use a personal browser profile.
+No live Slack acceptance crawl may send, edit, delete, react, reply, upload, invite, submit forms, deliberately invoke mark-read/mark-unread actions, or modify workspace metadata. The crawler may open channels/DMs and may change message read-state as a side effect; it is therefore not guaranteed read-state neutral. Use only the dedicated synthetic Sphinx Lab, confirm its read-state preference and accept that side effect before running. Never use a personal browser profile.
 
 ## Freeze policy
 
