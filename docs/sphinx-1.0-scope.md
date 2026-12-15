@@ -43,7 +43,7 @@ Deferred work is not a 1.0 defect unless it blocks a capability explicitly liste
 All automated acceptance evidence must be tied to one exact candidate `main` SHA. The full CI `check assemble` step is configured to run with:
 
 ```bash
-gradle check assemble --rerun --no-build-cache --max-workers=1 --console=plain
+gradle check assemble --rerun-tasks --no-build-cache --max-workers=1 --console=plain
 ```
 
 The release candidate must also pass the native Desktop package process smoke using an isolated temporary app-data/config directory. Inspect JUnit XML counts and methods, the exact commit SHA, CI logs/artifacts, process readiness, MCP authentication/health, shutdown/restart markers and secret redaction. Do not count cached test tasks as fresh execution.
