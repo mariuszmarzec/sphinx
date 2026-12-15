@@ -1046,6 +1046,85 @@ class WorkspaceAutoCrawlerTest {
     }
 
     @Test
+    fun appRailNavigationIsPrioritizedBeforeConversationRows() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <button data-qa="tab_rail_activity_button"
+                onclick="history.pushState({}, '', '/client/T-MOCK/activity-inbox');
+                         document.body.dataset.activeView = 'activity'">Activity</button>
+              <div role="treeitem" tabindex="0" data-qa="virtual-list-item"
+                data-item-key="D12345678"
+                onclick="window.dmClicks++; history.pushState({}, '', '/client/T-MOCK/dms/D12345678')">
+                Test DM
+              </div>
+              <script>window.dmClicks = 0;</script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun workspaceUiReadyScript(): String =
+                    "() => document.querySelector('[data-qa=\\"tab_rail_activity_button\\"]') !== null"
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    if (actionId == "tab_rail_activity_button" || actionId == "D12345678") {
+                        WorkspaceActionClassification.MAY_CHANGE_READ_STATE
+                    } else {
+                        WorkspaceActionClassification.UNKNOWN
+                    }
+            }
+
+            WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 1,
+                    maxDepth = 2,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    allowReadStateChanges = true,
+                    allowWorkspaceAppRailNavigation = true,
+                    scrollSettleMillis = 0.0,
+                ),
+            ).run()
+
+            assertEquals(1, actions.size)
+            assertEquals("tab_rail_activity_button", actions.single().targetDataQa)
+            assertEquals(0, (page.evaluate("window.dmClicks") as Number).toInt())
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
     fun adaptiveScrollSamplingUsesViewportOverlapAndReportsTruncatedViews() {
         fun crawl(maxSamples: Int): WorkspaceAutoCrawlerReport {
             val fixture = """
