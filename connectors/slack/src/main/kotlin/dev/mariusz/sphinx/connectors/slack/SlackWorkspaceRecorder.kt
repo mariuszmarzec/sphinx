@@ -92,7 +92,10 @@ object SlackWorkspaceRecorder {
                     // Attempt visible app-rail sections. Home can be an idempotent no-op
                     // while the current channel route already belongs to the Home section.
                     allowWorkspaceAppRailNavigation = true,
-                    workspaceAppRailTargetsSatisfiedByCurrentView = setOf("tab_rail_home_button"),
+                    workspaceAppRailTargetsSatisfiedByCurrentView = setOf(
+                        "tab_rail_home_button",
+                        "tab_rail_dms_button",
+                    ),
                     allowFormInteractions = false,
                     // Open menus/popovers to capture their DOM, but never activate
                     // items inside them (reaction choices, message actions, etc.).
