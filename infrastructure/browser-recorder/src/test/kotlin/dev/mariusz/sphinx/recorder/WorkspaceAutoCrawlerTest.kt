@@ -369,11 +369,16 @@ class WorkspaceAutoCrawlerTest {
             }
             val actions = mutableListOf<WorkspaceRecorderAction>()
             val captured = mutableListOf<String>()
+            var modalWasVisibleWhenCaptured = false
             val report = WorkspaceAutoCrawler(
                 page = page,
                 adapter = adapter,
                 captureState = { label ->
                     captured += label
+                    if (label.startsWith("crawl-")) {
+                        modalWasVisibleWhenCaptured =
+                            page.locator("[data-qa='channel_details_modal']").isVisible()
+                    }
                     CapturedWorkspaceState(
                         label = label,
                         safeUrl = page.url(),
@@ -595,6 +600,8 @@ class WorkspaceAutoCrawlerTest {
 
             assertTrue(actions.any { it.targetDataQa == "channel_name" && it.completed })
             assertTrue(captured.any { it.startsWith("crawl-") }, "The opened modal must be captured before it is closed.")
+            assertTrue(modalWasVisibleWhenCaptured, "The post-click capture must include the visible channel-details modal.")
+            assertTrue(actions.none { it.targetDataQa == "channel-details-about-tab" })
             assertEquals(1, report.visitedViewNodes)
             assertEquals(0, report.unvisitedViewNodes)
             assertEquals(0, report.unvisitedViewVisits)
