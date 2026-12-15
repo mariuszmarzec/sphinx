@@ -94,10 +94,12 @@ class SlackWorkspaceRecorderAdapter(
           // Conversation routes and Home's route-less subviews intentionally
           // share the workspace URL. The stable view identity check that follows
           // this readiness gate distinguishes Threads, Directories and channels.
-          if (/\\/client\\/[^/]+\\/[CDG][A-Z0-9]{6,20}$/i.test(route)) {
+          const routeSegments = route.split("/").filter(Boolean);
+          const lastRouteSegment = routeSegments[routeSegments.length - 1] || "";
+          if (routeSegments.length === 3 && /^[CDG][A-Z0-9]{6,20}$/i.test(lastRouteSegment)) {
             return hasVisible('[data-qa="view_header"]');
           }
-          if (/\\/client\\/[^/]+\\/?$/.test(route)) {
+          if (routeSegments.length === 2 && routeSegments[0] === "client") {
             return hasVisible('[data-qa="channel-sidebar"]');
           }
 
