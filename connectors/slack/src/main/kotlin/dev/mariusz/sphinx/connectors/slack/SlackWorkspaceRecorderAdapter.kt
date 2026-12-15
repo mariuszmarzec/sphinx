@@ -83,8 +83,10 @@ class SlackWorkspaceRecorderAdapter(
               hasVisible('[data-qa="dms_channel"]');
           }
           if (route.endsWith("/unified-files") || route.endsWith("/unified-files/")) {
-            return hasVisible('[data-qa="unfied_files_browser_all_results"]') ||
-              hasVisible('[data-qa="unfied_files_browser_all_title"]');
+            // All Files, Media, Canvases, Lists and Deleted share this route.
+            // Their content roots use the same provider prefix even when the
+            // "All files" title/results selectors are not present.
+            return hasVisible('[data-qa^="unfied_files_browser_"]');
           }
           if (route.endsWith("/platform") || route.endsWith("/platform/")) {
             return hasVisible('[data-qa="agent_browser_tabbed_view_header_title"]') ||
@@ -136,7 +138,12 @@ class SlackWorkspaceRecorderAdapter(
             normalized in setOf(
                 "unified-directory", "channel-sidebar-directories-link",
                 "pbrowse-huddles", "pdrafts",
-            )
+                "browseunifiedfiles", "browseunifiedfilescanvases",
+                "browseunifiedfileslists", "browseunifiedfilesmedia",
+                "deletedunifiedfiles",
+            ) ||
+            normalized.matches(Regex("^fs[a-z0-9]{6,20}$")) ||
+            normalized.matches(Regex("^empty-collection-fs[a-z0-9]{6,20}$"))
         ) {
             return WorkspaceActionClassification.READ_ONLY
         }
