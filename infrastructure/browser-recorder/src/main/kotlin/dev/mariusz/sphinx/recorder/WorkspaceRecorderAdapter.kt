@@ -49,6 +49,13 @@ interface WorkspaceRecorderAdapter {
      */
     fun isAppRailDestinationSatisfiedByCurrentView(dataQa: String, currentUrl: String): Boolean = false
 
+    /**
+     * Optional provider-specific JavaScript that returns the data-item-key values
+     * for currently selected navigation destinations that may not be represented
+     * in the URL (for example Slack's route-less sidebar views).
+     */
+    fun selectedNavigationItemKeysScript(): String? = null
+
     /** Unknown action identifiers must return [WorkspaceActionClassification.UNKNOWN]. */
     fun classifyAction(actionId: String): WorkspaceActionClassification
 }
