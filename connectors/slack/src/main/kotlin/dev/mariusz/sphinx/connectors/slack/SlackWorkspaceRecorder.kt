@@ -139,8 +139,13 @@ object SlackWorkspaceRecorder {
                         // workspace content view. It can disappear during restore.
                         "[role='dialog'][aria-label='Help']",
                         // Channel details is a transient metadata dialog opened from a
-                        // channel header, not a separate message/history route.
+                        // channel header, not a separate message/history route. Capture
+                        // its post-click DOM/screenshot, then use its explicit Close button
+                        // to return to the underlying channel before continuing.
                         "[data-qa='channel_details_modal']",
+                    ),
+                    dismissAmbientOverlayCloseButtonSelectors = listOf(
+                        "[data-qa='channel_details_modal'] [data-qa='sk_close_modal_button']",
                     ),
                 ),
                 onProgress = { progress ->
