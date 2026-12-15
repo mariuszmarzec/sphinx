@@ -1,47 +1,47 @@
 # Roadmap
 
-## Milestone 0 — Foundation
+## Sphinx 1.0 — frozen release scope
 
-- [x] Modular Kotlin/JVM project.
-- [x] Normalized messages, conversations and Inbox lifecycle.
-- [x] SQLite persistence and source-message deduplication.
-- [x] Compose Desktop Inbox shell.
-- [x] Separate Manul adapter boundary.
+The 1.0 scope is defined in [sphinx-1.0-scope.md](sphinx-1.0-scope.md). The project is in release-hardening and acceptance mode: do not add new product features unless a reproducible acceptance failure makes them necessary.
 
-## Milestone 1 — Browser intake and task fallback
+## Delivered product foundations
 
-- [x] Playwright-only Slack browser source (no Slack API usage).
-- [x] Configurable DOM selector profile; no guessed default selectors.
-- [x] Dedicated persistent Chromium profile and manual login.
-- [x] Per-conversation baseline and persistent message cursors.
-- [x] Incoming DM/group DM, configured-user mention and @here candidate policy.
-- [x] Full available message/thread/author/channel/link/attachment context passed to Manul.
-- [x] Restricted Manul slack_intake action mode, separate from read-only manul --prompt.
-- [x] Root Todo Local review task and child proposed-reply task contract.
-- [x] JSONL event/result log and SQLite fallback when Todo Local is unavailable.
-- [ ] Validate actual Slack DOM selectors and navigation behavior in Sphinx Lab.
-- [ ] Verify complete thread-pane capture against real Slack UI.
-- [ ] Verify Todo Local tool names and task creation end-to-end in the test workspace.
-- [ ] Verify cursor recovery, browser reconnect and high-volume navigation in E2E.
+- [x] Modular Kotlin/JVM + Compose Desktop application.
+- [x] Provider-neutral message, conversation, identity and connector-capability contracts.
+- [x] SQLite Inbox persistence, source-message deduplication and persistent per-conversation cursors.
+- [x] Playwright-only Slack browser integration with a dedicated persistent Chromium profile and manual sign-in.
+- [x] DM/group-DM, configured-user mention and @here candidate intake policy.
+- [x] Restricted Manul Slack-intake handoff and Todo Local root-task / proposed-reply contract.
+- [x] Durable intake/fallback logging and recoverability when Manul/Todo is unavailable.
+- [x] Local loopback-only authenticated MCP host and Slack provider tools.
+- [x] Manual send proposal with desktop-only one-shot confirmation and shared outbound policy/audit.
+- [x] Separate automatic-reply and proactive-message capabilities, both disabled by default.
+- [x] Desktop lifecycle diagnostics, shutdown handling, log rotation, support export and native packaging smoke test.
 
-## Sphinx Lab DOM reconnaissance — 2026-11-17
+## Offline verification already delivered
 
-- [x] Human-run sanitized inventory completed: 32 manifest-listed snapshots across 8 channels and 3 DM routes; stale files outside the manifest were excluded.
-- [x] Observed structural tokens recorded in [docs/slack-lab-dom-evidence.md](slack-lab-dom-evidence.md): sidebar rows, conversation header, message pane, message containers/content, composer, thread replies and hover actions.
-- [x] Extend the capture schema to v3 with safe sender IDs, allowlisted conversation/stringify enums, structural author/file/reaction tokens and redacted reaction labels (PR #35 merged).
-- [ ] Rerun the schema-v3 inventory against Sphinx Lab. Production selectors are not complete yet: actual sender IDs and conversation-kind values, navigation side effects/read-state behavior, group DM, complete thread mapping, history pagination, edit/delete and reconnect still require confirmation and isolated tests.
-- [ ] Keep live Slack E2E separate from mock fixture tests and never run it on the Manul host.
+- [x] Interactive mock Slack fixtures for navigation, messages, threads, read-state safety, paging and guarded actions.
+- [x] Sanitized static archive with 53 mapped DOM states across 14 UI surface families.
+- [x] Playwright archive test loads all 53 states offline and checks that no network requests occur.
+- [x] Watcher/cursor/Inbox isolation and restart invariants: 6/6 PASS, 376/376 tests on the historical acceptance SHA recorded in issue #188.
+- [x] Native packaged Desktop process smoke, authenticated MCP and restart/shutdown evidence on the historical acceptance SHA in issue #189 and on current main CI run #1523.
 
-## Milestone 2 — Inbox workflow
+## Release 1.0 acceptance gates
 
-- [ ] Show Manul result and task IDs in the desktop UI.
-- [ ] Add Inbox filters by trigger, status, author, conversation and priority.
-- [ ] Add unread/seen status and explicit retry of TODO_UNAVAILABLE items.
-- [ ] Add collection health, last scan, cursor age and last error status.
-- [ ] Add log viewer/export with sensitive-content warning.
+- [ ] Run the complete Gradle `check assemble` test matrix afresh on the exact candidate SHA with `--rerun --no-build-cache`; inspect JUnit XML and task cache status.
+- [ ] Build and launch the native Desktop distribution on that same candidate SHA; verify isolated app-data, MCP auth/health, shutdown, restart, heartbeat and redaction.
+- [ ] Re-run the authenticated, read-only Sphinx Lab crawler after PR #247. Inspect `manifest.json`, `workspaceCoverageBlockers`, failed actions and skipped-control samples. Report discovered-visit and whole-workspace coverage separately; do not attempt message/workspace mutations.
+- [ ] When an existing dedicated Sphinx Lab Desktop/MCP session is available, repeat only passive `sphinx_providers_health` and `sphinx_threads_view` checks. If it is unavailable, record BLOCKED rather than starting a session or pretending the live check passed.
+- [ ] Reconcile the requirement registry with exact candidate-SHA evidence and confirm all remaining open release blockers.
+- [ ] Publish a versioned 1.0.0 release only after the required gates pass or are explicitly waived by the operator.
 
-## Future milestone — Controlled replies
+## Deferred beyond 1.0
 
-- [ ] Add a separate reply approval workflow.
-- [ ] Introduce a separate outbound MessageSender port only after the browser UI contract is validated.
-- [ ] Begin with explicit user-approved sends; any automatic reply policy must be opt-in, narrowly scoped and audited.
+- Microsoft Teams connector.
+- Slack emoji reaction operations (issue #193 / PR #211); the current PR contains a prepare-only proposal path and does not complete the desktop confirmation + Playwright mutation flow.
+- Full older virtualized history, full Slack directory search and binary attachment downloads.
+- Additional LLM-driven or generic browser crawling beyond the deterministic, policy-gated Playwright workflow.
+
+## Operating rule
+
+After feature freeze, every code change must fix a reproduced defect or satisfy a listed acceptance gate. Prefer deterministic offline fixtures. Live Slack verification is a separate, read-only operator-session activity and must not send, edit, delete, react, upload, invite, open unread conversations or otherwise mutate workspace state.
