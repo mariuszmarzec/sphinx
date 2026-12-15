@@ -184,7 +184,7 @@ class WorkspaceAutoCrawlerTest {
                         screenshotFile = label + ".png",
                     )
                 },
-                recordAction = { action -> actions.add(action); Unit },
+                recordAction = { action -> actions.add(action) },
                 options = WorkspaceAutoCrawlerOptions(
                     maxStates = 500, // Match the crawler default; maxActions below still bounds fixture work.
                     maxActions = 60,
@@ -1346,7 +1346,7 @@ class WorkspaceAutoCrawlerTest {
                     maxTargetsPerState = 10,
                     settleMillis = 0.0,
                     restoreUiTimeoutMillis = 5_000L,
-                    restoreIdentityStabilityMillis = 100L,
+                    restoreIdentityStabilityMillis = 500L,
                     requireProviderClassification = true,
                     scrollSettleMillis = 0.0,
                     scrollFractions = listOf(1.0),
@@ -1464,7 +1464,7 @@ class WorkspaceAutoCrawlerTest {
                     maxTargetsPerState = 10,
                     settleMillis = 0.0,
                     restoreUiTimeoutMillis = 5_000L,
-                    restoreIdentityStabilityMillis = 100L,
+                    restoreIdentityStabilityMillis = 500L,
                     allowReadStateChanges = true,
                     requireProviderClassification = true,
                     scrollSettleMillis = 0.0,
