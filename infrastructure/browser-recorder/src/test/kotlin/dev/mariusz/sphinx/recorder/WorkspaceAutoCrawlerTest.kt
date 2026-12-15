@@ -1408,4 +1408,106 @@ class WorkspaceAutoCrawlerTest {
     }
 
 
+ 
+    @Test
+    fun routeLessSidebarSelectionIsCapturedAndReplayedAsPartOfTheViewPath() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock Slack route-less sidebar</title></head>
+            <body>
+              <div data-qa="channel-sidebar"
+                data-qa-channel-sidebar-selected-item-id="Vall_threads">
+                <div role="treeitem" tabindex="0" data-qa="virtual-list-item"
+                  data-item-key="Vall_threads"
+                  onclick="selectSidebarItem('Vall_threads')">Threads</div>
+                <div role="treeitem" tabindex="0" data-qa="virtual-list-item"
+                  data-item-key="unified_directory"
+                  onclick="selectSidebarItem('unified_directory')">Directories</div>
+              </div>
+              <main id="content">Threads conversation list loaded.</main>
+              <button disabled>Fixture control one</button>
+              <button disabled>Fixture control two</button>
+              <button disabled>Fixture control three</button>
+              <button disabled>Fixture control four</button>
+              <button disabled>Fixture control five</button>
+              <script>
+                const sidebar = document.querySelector('[data-qa="channel-sidebar"]');
+                const content = document.getElementById('content');
+                function selectSidebarItem(itemKey) {
+                  localStorage.setItem('selected-sidebar-item', itemKey);
+                  sidebar.setAttribute('data-qa-channel-sidebar-selected-item-id', itemKey);
+                  content.textContent = itemKey + ' content loaded.';
+                }
+                selectSidebarItem(localStorage.getItem('selected-sidebar-item') || 'Vall_threads');
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(
+            BrowserType.LaunchOptions().setHeadless(true),
+        )
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            page.setDefaultTimeout(2_000.0)
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val captured = mutableListOf<String>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    captured += label
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 3,
+                    maxTargetsPerState = 20,
+                    settleMillis = 0.0,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                    restoreUiTimeoutMillis = 5_000L,
+                    restoreIdentityStabilityMillis = 500L,
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertTrue(actions.any { it.targetItemKey == "Vall_threads" && it.completed })
+            assertTrue(actions.any { it.targetItemKey == "unified_directory" && it.completed })
+            assertEquals(2, report.visitedViewNodes)
+            assertEquals(0, report.unvisitedViewVisits)
+            assertEquals(0, report.skippedByReason["visit-state-restore-failed"] ?: 0)
+            assertTrue(report.coverageComplete)
+            assertTrue(captured.size >= 2)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
 }

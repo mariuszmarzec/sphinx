@@ -31,15 +31,26 @@ class SlackWorkspaceRecorderAdapterTest {
     }
 
     @Test
-    fun workspaceReadinessRequiresTheRenderedSlackContentSurface() {
+    fun workspaceReadinessRecognizesSlackPageSpecificContentSurfaces() {
         val script = adapter.workspaceUiReadyScript() ?: error("Slack readiness script must be provided")
         assertTrue(script.contains("data-qa=\"channel-sidebar\""))
         assertTrue(script.contains("data-qa=\"view_header\""))
+        assertTrue(script.contains("data-qa=\"dms_tab_page__destination-input\""))
+        assertTrue(script.contains("data-qa=\"dms_channel\""))
+        assertTrue(script.contains("data-qa=\"unfied_files_browser_all_results\""))
+        assertTrue(script.contains("data-qa=\"agent_browser_tabbed_view_header_title\""))
+        assertTrue(script.contains("route.endsWith(\"/activity-inbox\")"))
+        assertTrue(script.contains("route.endsWith(\"/dms\")"))
+        assertTrue(script.contains("route.endsWith(\"/unified-files\")"))
+        assertTrue(script.contains("route.endsWith(\"/platform\")"))
         assertTrue(script.contains("[role=\"tablist\"]"))
         assertTrue(script.contains("[role=\"tab\"]"))
         assertTrue(script.contains("data-qa^=\"activity-saved-view-tab-\""))
         assertTrue(script.contains("visibleActivityTabs.length >= 1"))
+        assertTrue(script.contains("routeSegments.length === 2"))
         assertFalse(script.contains("activity-inbox-sidebar-header-title"))
+        // Home's route-less Directories view has a sidebar but no view_header.
+        assertFalse(script.contains("hasVisible('[data-qa=\"channel-sidebar\"]') &&"))
     }
 
     @Test
