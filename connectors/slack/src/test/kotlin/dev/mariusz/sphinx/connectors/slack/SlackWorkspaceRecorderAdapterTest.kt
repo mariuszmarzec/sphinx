@@ -1,5 +1,7 @@
 package dev.mariusz.sphinx.connectors.slack
 
+import com.microsoft.playwright.BrowserType
+import com.microsoft.playwright.Playwright
 import dev.mariusz.sphinx.recorder.WorkspaceActionClassification
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -119,6 +121,44 @@ class SlackWorkspaceRecorderAdapterTest {
         assertFalse(script.contains("activity-inbox-sidebar-header-title"))
         // Home's route-less Directories view has a sidebar but no view_header.
         assertFalse(script.contains("hasVisible('[data-qa=\"channel-sidebar\"]') &&"))
+    }
+
+    @Test
+    fun workspaceReadinessAcceptsDeletedFilesEmptyStateWithoutBrowserResultsRoot() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Deleted files</title></head>
+            <body>
+              <div class="p-view_contents p-view_contents--primary" role="group">
+                <div>
+                  <h3>Nothing to see here</h3>
+                  <p>You haven't deleted any canvases or lists recently.</p>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T0CJ373PAR1/unified-files")
+            val script = adapter.workspaceUiReadyScript() ?: error("Slack readiness script must be provided")
+            val ready = page.evaluate("($script)()") as Boolean
+
+            assertEquals(0, page.locator("[data-qa^='unfied_files_browser_']").count())
+            assertTrue(ready, "The Deleted empty state is a ready Files view even without the browser results root.")
+        } finally {
+            browser.close()
+            playwright.close()
+        }
     }
 
     @Test

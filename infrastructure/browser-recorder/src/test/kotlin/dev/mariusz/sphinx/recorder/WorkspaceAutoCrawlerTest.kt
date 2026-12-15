@@ -507,6 +507,117 @@ class WorkspaceAutoCrawlerTest {
 
 
     @Test
+    fun configuredAmbientModalIsCapturedThenDismissedWithoutBecomingAViewNode() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock channel details</title></head>
+            <body>
+              <button type="button" data-qa="channel_name" id="open-details">Channel details</button>
+              <main id="channel-content">Channel history</main>
+              <div data-qa="channel_details_modal" role="dialog" aria-modal="false" hidden>
+                <div data-qa="sk-modal-content">
+                  <div data-qa="modal-content-inner">
+                    <button type="button" role="tab" data-qa="channel-details-about-tab"
+                      aria-selected="true">About</button>
+                    <p>Channel metadata</p>
+                    <button type="button" data-qa="sk_close_modal_button" id="close-details">Close</button>
+                  </div>
+                </div>
+              </div>
+              <script>
+                const dialog = document.querySelector('[data-qa="channel_details_modal"]');
+                document.getElementById('open-details').addEventListener('click', () => {
+                  dialog.hidden = false;
+                });
+                document.getElementById('close-details').addEventListener('click', () => {
+                  dialog.hidden = true;
+                });
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(
+            BrowserType.LaunchOptions().setHeadless(true),
+        )
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK/C-MOCK")
+            page.setDefaultTimeout(2_000.0)
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val captured = mutableListOf<String>()
+            var modalWasVisibleWhenCaptured = false
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    captured += label
+                    if (label.startsWith("crawl-")) {
+                        modalWasVisibleWhenCaptured =
+                            page.locator("[data-qa='channel_details_modal']").isVisible()
+                    }
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 2,
+                    maxTargetsPerState = 20,
+                    settleMillis = 0.0,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                    allowOverlayInteractions = false,
+                    ambientOverlaySelectors = listOf("[data-qa='channel_details_modal']"),
+                    dismissAmbientOverlayCloseButtonSelectors = listOf(
+                        "[data-qa='channel_details_modal'] [data-qa='sk_close_modal_button']",
+                    ),
+                    progressIntervalMillis = 1_000L,
+                ),
+            ).run()
+
+            assertTrue(actions.any { it.targetDataQa == "channel_name" && it.completed })
+            assertTrue(captured.any { it.startsWith("crawl-") }, "The opened modal must be captured before it is closed.")
+            assertTrue(modalWasVisibleWhenCaptured, "The post-click capture must include the visible channel-details modal.")
+            assertTrue(actions.none { it.targetDataQa == "channel-details-about-tab" })
+            assertEquals(1, report.visitedViewNodes)
+            assertEquals(0, report.unvisitedViewNodes)
+            assertEquals(0, report.unvisitedViewVisits)
+            assertEquals(0, report.skippedByReason["visit-state-restore-failed"] ?: 0)
+            assertEquals(0, report.skippedByReason["parent-view-restore-failed"] ?: 0)
+            assertTrue(report.coverageComplete)
+            assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
+            assertFalse(page.locator("[data-qa='channel_details_modal']").isVisible())
+            assertEquals(report.statesCaptured, captured.size)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
     fun transientMemberProfilePopoverCanCloseWithoutBreakingParentRestore() {
         val fixture = """
             <!doctype html>
