@@ -162,8 +162,8 @@ class SlackWorkspaceRecorderAdapterTest {
     }
 
     @Test
-    fun selectedNavigationScriptFindsHomeFilesAndActiveDmDestinations() {
-        val fixture = """
+    fun selectedNavigationScriptFindsActiveItemsOnHomeFilesAndDmsRoutes() {
+        val homeFixture = """
             <!doctype html>
             <html><body>
               <div class="sidebar" data-qa="channel-sidebar"
@@ -173,6 +173,11 @@ class SlackWorkspaceRecorderAdapterTest {
                     aria-current="true">Directories</div>
                 </div>
               </div>
+            </body></html>
+        """.trimIndent()
+        val filesFixture = """
+            <!doctype html>
+            <html><body>
               <div class="p-browse_sidebar">
                 <div role="tree">
                   <div id="BrowseUnifiedFiles" role="treeitem" data-item-key="BrowseUnifiedFiles">
@@ -180,6 +185,11 @@ class SlackWorkspaceRecorderAdapterTest {
                   </div>
                 </div>
               </div>
+            </body></html>
+        """.trimIndent()
+        val dmsFixture = """
+            <!doctype html>
+            <html><body>
               <div role="list" aria-label="Recent conversations">
                 <div role="listitem" tabindex="0" data-item-key="D0CJBB1SMAM">Active DM</div>
                 <div role="listitem" tabindex="-1" data-item-key="D0CJD7Y6YKW">Other DM</div>
@@ -191,6 +201,12 @@ class SlackWorkspaceRecorderAdapterTest {
         try {
             val page = browser.newPage()
             page.route("https://mock.invalid/**") { route ->
+                val path = route.request().url().substringAfter("https://mock.invalid")
+                val fixture = when {
+                    path.endsWith("/unified-files") -> filesFixture
+                    path.endsWith("/dms") -> dmsFixture
+                    else -> homeFixture
+                }
                 route.fulfill(
                     com.microsoft.playwright.Route.FulfillOptions()
                         .setStatus(200)
@@ -198,16 +214,20 @@ class SlackWorkspaceRecorderAdapterTest {
                         .setBody(fixture),
                 )
             }
-            page.navigate("https://mock.invalid/client/T0CJ373PAR1")
             val script = adapter.selectedNavigationItemKeysScript()
-            val selected = (page.evaluate("($script)()") as List<*>)
-                .mapNotNull { it?.toString() }
-                .toSet()
+            fun selectedKeys(): Set<String> =
+                (page.evaluate("($script)()") as List<*>)
+                    .mapNotNull { it?.toString() }
+                    .toSet()
 
-            assertEquals(
-                setOf("unified_directory", "BrowseUnifiedFiles", "D0CJBB1SMAM"),
-                selected,
-            )
+            page.navigate("https://mock.invalid/client/T0CJ373PAR1")
+            assertEquals(setOf("unified_directory"), selectedKeys())
+
+            page.navigate("https://mock.invalid/client/T0CJ373PAR1/unified-files")
+            assertEquals(setOf("BrowseUnifiedFiles"), selectedKeys())
+
+            page.navigate("https://mock.invalid/client/T0CJ373PAR1/dms")
+            assertEquals(setOf("D0CJBB1SMAM"), selectedKeys())
         } finally {
             browser.close()
             playwright.close()
