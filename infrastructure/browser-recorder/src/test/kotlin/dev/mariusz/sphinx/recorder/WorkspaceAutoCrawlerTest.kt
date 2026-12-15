@@ -1657,7 +1657,7 @@ class WorkspaceAutoCrawlerTest {
                     maxStates = 10,
                     maxActions = 10,
                     maxDepth = 1,
-                    maxTargetsPerState = 20,
+                    maxTargetsPerState = 1,
                     settleMillis = 0.0,
                     scrollSettleMillis = 0.0,
                     scrollFractions = listOf(1.0),
