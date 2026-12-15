@@ -102,8 +102,22 @@ class SlackWorkspaceRecorderAdapterTest {
             adapter.classifyAction("sectionHeading-LCHANNELS"),
         )
         assertEquals(
-            WorkspaceActionClassification.READ_ONLY,
+            WorkspaceActionClassification.UNKNOWN,
             adapter.classifyAction("more-actions"),
+        )
+        assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction("emoji"))
+        assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction("user-button"))
+        assertEquals(
+            WorkspaceActionClassification.UNKNOWN,
+            adapter.classifyAction("shortcuts-menu-trigger-channel"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.UNKNOWN,
+            adapter.classifyAction("entity-header-star-button"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.UNKNOWN,
+            adapter.classifyAction("huddle-channel-header-button"),
         )
         assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction("future-action"))
         assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction(" "))
