@@ -35,6 +35,11 @@ data class WorkspaceAutoCrawlerOptions(
     val dismissDialogAriaLabels: Set<String> = emptySet(),
     /** Provider-owned close buttons for transient blocking coachmarks/popovers inside dialogs. */
     val dismissOverlayCloseButtonDataQa: Set<String> = emptySet(),
+    /**
+     * Explicit close selectors for ambient overlays that must be captured as an action result,
+     * then closed before the crawler resumes exploring the underlying parent view.
+     */
+    val dismissAmbientOverlayCloseButtonSelectors: List<String> = emptyList(),
     /** Maximum wall-clock time for one crawl. The crawler stops at a safe checkpoint. */
     val maxRuntimeMillis: Long = 30 * 60 * 1_000L,
     /** How often progress is reported to the caller. */
@@ -80,6 +85,10 @@ data class WorkspaceAutoCrawlerOptions(
             dismissDialogAriaLabels.all { it.isNotBlank() && it.length <= 160 && '"' !in it && '\\' !in it })
         require(dismissOverlayCloseButtonDataQa.size <= 20 &&
             dismissOverlayCloseButtonDataQa.all { it.matches(Regex("^[A-Za-z0-9_-]{1,100}$")) })
+        require(dismissAmbientOverlayCloseButtonSelectors.size <= 20 &&
+            dismissAmbientOverlayCloseButtonSelectors.all { it.isNotBlank() && it.length <= 500 }) {
+            "Ambient overlay close selectors must be 1-20 non-empty strings up to 500 chars each."
+        }
         require(restoreUiTimeoutMillis in 5_000L..120_000L) { "Restore UI timeout must be between 5 and 120 seconds." }
         require(restoreIdentityStabilityMillis in 500L..30_000L) { "Stability period must be between 500ms and 30 seconds." }
         require(ambientOverlaySelectors.size <= 50 &&
@@ -1026,8 +1035,10 @@ internal class WorkspaceAutoCrawler(
             // that the original parent view has been restored.
             dismissConfiguredOverlays()
         }
+        val ambientOverlayCloseButtonsDismissed = dismissAmbientOverlayCloseButtons()
         if (adapter.isWorkspaceUrlAllowed(page.url()) &&
-            currentViewNodeIdentity().id == parentViewNodeId
+            currentViewNodeIdentity().id == parentViewNodeId &&
+            ambientOverlayCloseButtonsDismissed
         ) {
             // Only a history navigation can reload/reset the sidebar. Ordinary
             // in-place actions keep their live expanded state and need no repair.
@@ -1036,7 +1047,8 @@ internal class WorkspaceAutoCrawler(
         runCatching { page.keyboard().press("Escape") }
         settle()
         if (adapter.isWorkspaceUrlAllowed(page.url()) &&
-            currentViewNodeIdentity().id == parentViewNodeId
+            currentViewNodeIdentity().id == parentViewNodeId &&
+            !hasVisibleAmbientOverlayCloseButton()
         ) {
             return true
         }
@@ -1047,12 +1059,46 @@ internal class WorkspaceAutoCrawler(
         dismissTransientFlexpanes(parentViewNodeId)
         settle()
         if (adapter.isWorkspaceUrlAllowed(page.url()) &&
-            currentViewNodeIdentity().id == parentViewNodeId
+            currentViewNodeIdentity().id == parentViewNodeId &&
+            !hasVisibleAmbientOverlayCloseButton()
         ) {
             return true
         }
         return restore(visit, verifyFingerprint = false)
     }
+
+    /**
+     * Close explicitly configured ambient dialogs only after their post-action
+     * state has been captured. This preserves the dialog's DOM/screenshot evidence
+     * while removing it before the crawler resumes exploring the parent view.
+     */
+    private fun dismissAmbientOverlayCloseButtons(): Boolean {
+        if (page.isClosed()) return false
+        var allDismissed = true
+        for (selector in options.dismissAmbientOverlayCloseButtonSelectors) {
+            val closeButton = page.locator(selector).last()
+            val visible = runCatching { closeButton.count() > 0 && closeButton.isVisible() }
+                .getOrDefault(false)
+            if (!visible) continue
+            val dismissed = runCatching {
+                closeButton.click(
+                    Locator.ClickOptions().setTimeout(4_000.0).setNoWaitAfter(true),
+                )
+                settle()
+                true
+            }.getOrDefault(false)
+            if (!dismissed) allDismissed = false
+        }
+        return allDismissed
+    }
+
+    private fun hasVisibleAmbientOverlayCloseButton(): Boolean =
+        options.dismissAmbientOverlayCloseButtonSelectors.any { selector ->
+            runCatching {
+                val closeButton = page.locator(selector).last()
+                closeButton.count() > 0 && closeButton.isVisible()
+            }.getOrDefault(false)
+        }
 
     private fun dismissTransientFlexpanes(parentViewNodeId: String): Boolean {
         val parentOverlayKey = viewNodes[parentViewNodeId]?.overlayKey.orEmpty()
@@ -1556,6 +1602,16 @@ internal class WorkspaceAutoCrawler(
                 '[data-qa*="thread_view"]', '[data-qa*="right_pane"]',
                 '[data-qa*="modal"]', '[data-qa*="popover"]'
               ].join(',');
+              // A configured ambient overlay and every nested overlay/control inside it
+              // are excluded from view identity. Some Slack dialogs expose nested modal
+              // content roots and selected tabs that would otherwise make the transient
+              // dialog look like a separately replayable workspace route.
+              const isAmbientOverlayElement = (el) => {
+                if (typeof window.sphinxAmbientOverlayMarkers === 'undefined') return false;
+                return Array.from(window.sphinxAmbientOverlayMarkers).some(sel => {
+                  return el.matches(sel) || el.closest(sel) !== null || el.querySelector(sel) !== null;
+                });
+              };
               const overlays = Array.from(document.querySelectorAll(overlaySelector))
                 .filter(visible)
                 // Slack's floating member profile flexpane is an ephemeral popover,
@@ -1568,12 +1624,7 @@ internal class WorkspaceAutoCrawler(
                 // transitions or notifications. They should not participate in view
                 // identity since navigation can succeed without them. Adapter can
                 // supply custom ambient markers via workspaceUiReadyScript().
-                .filter(root => {
-                  if (typeof window.sphinxAmbientOverlayMarkers === 'undefined') return true;
-                  return !Array.from(window.sphinxAmbientOverlayMarkers).some(sel => {
-                    return root.matches(sel) || root.querySelector(sel) !== null;
-                  });
-                })
+                .filter(root => !isAmbientOverlayElement(root))
                 .map(root => {
                   const controls = Array.from(root.querySelectorAll(interactive))
                     .filter(visible)
@@ -1589,12 +1640,13 @@ internal class WorkspaceAutoCrawler(
               const selectedItems = Array.from(document.querySelectorAll(
                 '[role="tab"][aria-selected="true"],' +
                 '[aria-current="page"]'
-              )).filter(visible).map(describe).sort();
+              )).filter(visible).filter(el => !isAmbientOverlayElement(el)).map(describe).sort();
               // Selected items in secondary navigation trees (for example Files'
               // Browse / Deleted sidebar) are route state too, even though their URL
               // may remain /unified-files and they are not in the channel sidebar.
               const selectedTreeItems = Array.from(document.querySelectorAll('[role="treeitem"]'))
                 .filter(visible)
+                .filter(el => !isAmbientOverlayElement(el))
                 .filter(el => el.getAttribute('aria-selected') === 'true' ||
                   el.getAttribute('aria-current') === 'page' ||
                   el.querySelector('[aria-selected="true"],[aria-current="page"],[class*="--selected"]') !== null)
