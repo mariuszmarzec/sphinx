@@ -10,7 +10,7 @@ import dev.mariusz.sphinx.recorder.WorkspaceUrlPolicy
  * recorder contract. No Slack selectors or route rules leak into recorder core.
  */
 class SlackWorkspaceRecorderAdapter(
-    workspaceId: String,
+    private val workspaceId: String,
     allowedHosts: Set<String> = setOf("app.slack.com"),
 ) : WorkspaceRecorderAdapter {
     init {
@@ -43,6 +43,18 @@ class SlackWorkspaceRecorderAdapter(
 
     override fun isWorkspaceUrlAllowed(url: String): Boolean =
         urlPolicy.isAllowedWorkspaceUrl(url)
+
+    override fun isAppRailDestinationSatisfiedByCurrentView(dataQa: String, currentUrl: String): Boolean {
+        if (dataQa != "tab_rail_home_button" || !isWorkspaceUrlAllowed(currentUrl)) return false
+        val segments = runCatching {
+            java.net.URI(currentUrl).path.split('/').filter(String::isNotBlank)
+        }.getOrNull() ?: return false
+        if (segments.size == 2 && segments[0] == "client" && segments[1] == workspaceId) return true
+        return segments.size == 3 &&
+            segments[0] == "client" &&
+            segments[1] == workspaceId &&
+            segments[2].matches(Regex("^[CG][A-Z0-9]{6,20}$"))
+    }
 
     /**
      * Slack can render its global chrome and Help flexpane before the selected
