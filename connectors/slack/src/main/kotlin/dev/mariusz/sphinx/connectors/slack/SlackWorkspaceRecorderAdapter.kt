@@ -192,9 +192,11 @@ class SlackWorkspaceRecorderAdapter(
 
           // DMs use a recent-conversation list rather than a tree. The active
           // row is the only visible listitem with tabindex=0 and a stable D/G key.
-          const recentConversations = document.querySelector(
-            '[role="list"][aria-label="Recent conversations"]'
-          );
+          const isDmsRoute = lastRouteSegment === "dms" ||
+            (routeSegments.length === 4 && routeSegments[2] === "dms");
+          const recentConversations = isDmsRoute
+            ? document.querySelector('[role="list"][aria-label="Recent conversations"]')
+            : null;
           const activeDm = recentConversations?.querySelector(
             '[role="listitem"][tabindex="0"][data-item-key]'
           );
