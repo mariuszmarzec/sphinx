@@ -129,6 +129,69 @@ class SlackWorkspaceRecorderAdapter(
         }
     """.trimIndent()
 
+    override fun selectedNavigationItemKeysScript(): String = """
+        () => {
+          const keys = new Set();
+          const visible = (el) => {
+            if (!el) return false;
+            const rect = el.getBoundingClientRect();
+            const style = getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 &&
+              style.display !== "none" && style.visibility !== "hidden" &&
+              style.pointerEvents !== "none" && !el.closest('[aria-hidden="true"]');
+          };
+          const normalize = (value) => String(value || "")
+            .toLowerCase().replace(/[^a-z0-9]/g, "");
+
+          // Home's selected destination is exposed by an ID on the channel
+          // sidebar, while the actual treeitem uses a data-item-key and a
+          // normalized DOM id (for example UnifiedDirectory -> unified_directory).
+          const sidebar = document.querySelector('[data-qa="channel-sidebar"]');
+          const selectedSidebarId = sidebar?.getAttribute(
+            "data-qa-channel-sidebar-selected-item-id"
+          ) || "";
+          if (selectedSidebarId) {
+            const selectedSidebarItem = Array.from(
+              sidebar.querySelectorAll('[role="treeitem"][data-item-key]')
+            ).find((item) => normalize(item.id) === normalize(selectedSidebarId));
+            const key = selectedSidebarItem?.getAttribute("data-item-key") || "";
+            if (key) keys.add(key);
+          }
+
+          // Secondary navigation (notably Files) marks the selected tree row
+          // or one of its child buttons with a selected class.
+          const selectedTreeItems = Array.from(
+            document.querySelectorAll('[role="treeitem"][data-item-key]')
+          ).filter(visible).filter((item) => {
+            const current = item.getAttribute("aria-current") || "";
+            return item.getAttribute("aria-selected") === "true" ||
+              current === "true" || current === "page" ||
+              Array.from(item.classList).some((name) => name.includes("--selected")) ||
+              !!item.querySelector(
+                '[aria-selected="true"],[aria-current="true"],[aria-current="page"],[class*="--selected"]'
+              );
+          });
+          selectedTreeItems.forEach((item) => {
+            const key = item.getAttribute("data-item-key") || "";
+            if (key) keys.add(key);
+          });
+
+          // DMs use a recent-conversation list rather than a tree. The active
+          // row is the only visible listitem with tabindex=0 and a stable D/G key.
+          const recentConversations = document.querySelector(
+            '[role="list"][aria-label="Recent conversations"]'
+          );
+          const activeDm = recentConversations?.querySelector(
+            '[role="listitem"][tabindex="0"][data-item-key]'
+          );
+          const dmKey = activeDm?.getAttribute("data-item-key") || "";
+          if (/^[DG][A-Z0-9]{6,20}$/i.test(dmKey) && visible(activeDm)) {
+            keys.add(dmKey);
+          }
+          return Array.from(keys);
+        }
+    """.trimIndent()
+
     override fun classifyAction(actionId: String): WorkspaceActionClassification {
         val normalized = actionId.trim().lowercase().replace(Regex("[_\\s]+"), "-")
         if (normalized.isBlank()) return WorkspaceActionClassification.UNKNOWN
