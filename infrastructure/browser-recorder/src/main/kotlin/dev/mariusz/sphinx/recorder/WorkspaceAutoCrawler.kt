@@ -1231,12 +1231,6 @@ internal class WorkspaceAutoCrawler(
         ) {
             return "provider-read-state-change-disabled"
         }
-        if (isRouteLessNavigationSelection(target) &&
-            target.dataItemKey in selectedNavigationItemKeys()
-        ) {
-            return "already-active-navigation-selection"
-        }
-
         val hasProviderClassification = providerClassifications.any {
             it != WorkspaceActionClassification.UNKNOWN
         }
@@ -1249,6 +1243,11 @@ internal class WorkspaceAutoCrawler(
             !safeGenericNavigation
         ) {
             return "provider-action-unclassified"
+        }
+        if (isRouteLessNavigationSelection(target) &&
+            target.dataItemKey in selectedNavigationItemKeys()
+        ) {
+            return "already-active-navigation-selection"
         }
 
         // Slack section headings are toggles, not navigation destinations.
@@ -1344,6 +1343,22 @@ internal class WorkspaceAutoCrawler(
                 (target.role == "treeitem" &&
                     !target.dataItemKey.matches(Regex("^[CDG][A-Z0-9]{6,20}$"))))
 
+    private fun canReplayNavigationSelection(target: Target): Boolean {
+        val classifications = sequenceOf(target.dataQa, target.dataItemKey, target.label)
+            .filter(String::isNotBlank)
+            .mapNotNull { actionId -> runCatching { adapter.classifyAction(actionId) }.getOrNull() }
+            .toList()
+        if (classifications.any { it == WorkspaceActionClassification.FORBIDDEN }) return false
+        if (!options.allowStateChangingActions &&
+            classifications.any { it == WorkspaceActionClassification.MAY_CHANGE_WORKSPACE_STATE }
+        ) return false
+        if (!options.allowStateChangingActions && !options.allowReadStateChanges &&
+            classifications.any { it == WorkspaceActionClassification.MAY_CHANGE_READ_STATE }
+        ) return false
+        return !options.requireProviderClassification ||
+            classifications.any { it != WorkspaceActionClassification.UNKNOWN }
+    }
+
     private fun pathWithCurrentNavigationSelections(path: List<ReplayStep>): List<ReplayStep> {
         val selectedKeys = selectedNavigationItemKeys()
         if (selectedKeys.isEmpty()) return path
@@ -1354,7 +1369,9 @@ internal class WorkspaceAutoCrawler(
         val targets = discoverTargets()
         val additions = missingKeys.mapNotNull { key ->
             targets.firstOrNull {
-                it.dataItemKey == key && isRouteLessNavigationSelection(it)
+                it.dataItemKey == key &&
+                    isRouteLessNavigationSelection(it) &&
+                    canReplayNavigationSelection(it)
             }?.let(::replayStep)
         }
         return path + additions
