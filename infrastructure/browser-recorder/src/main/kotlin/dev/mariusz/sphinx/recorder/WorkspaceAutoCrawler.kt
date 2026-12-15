@@ -341,6 +341,10 @@ internal class WorkspaceAutoCrawler(
                 continue@crawlLoop
             }
             markViewNodeVisited(parentViewNode.id)
+            // Some Slack sidebar destinations (Threads, Directories, Drafts) keep the
+            // same URL. Preserve their replay step even when the item was already
+            // selected and therefore did not create a distinct view node.
+            var parentPath = visit.path
             // The sidebar is virtualized and section headers reveal channel/DM rows
             // only after they are expanded. Keep discovering controls as the current
             // route changes structurally; a one-time snapshot misses those descendants.
@@ -456,7 +460,7 @@ internal class WorkspaceAutoCrawler(
                             visit.depth < options.maxDepth &&
                             isReplayable(currentTarget)
                         ) {
-                            val nextPath = visit.path + replayStep(currentTarget)
+                            val nextPath = parentPath + replayStep(currentTarget)
                             // A newly opened route/overlay has its own independent scroll regions.
                             // Never inherit the parent's scroll fraction or the child's first viewport
                             // positions can be skipped entirely.
@@ -475,6 +479,10 @@ internal class WorkspaceAutoCrawler(
                                 duplicateViewVisitsSkipped++
                                 emitGraph()
                             }
+                        } else if (beforeUrl == page.url() &&
+                            isRouteLessSidebarNavigationTarget(currentTarget)
+                        ) {
+                            parentPath = parentPath + replayStep(currentTarget)
                         }
                     } else {
                         failureType = "NavigationOutsideWorkspace"
@@ -504,7 +512,7 @@ internal class WorkspaceAutoCrawler(
                 // Prefer browser history / Escape to return to the parent state. Reload
                 // and replay the path only when the UI cannot be restored in-place.
                 reportProgressIfDue(startedAt)
-                if (!restoreAfterAction(visit, parentViewNode.id, beforeUrl)) {
+                if (!restoreAfterAction(visit.copy(path = parentPath), parentViewNode.id, beforeUrl)) {
                     val workspaceStillUsable = runCatching {
                         !page.isClosed() && adapter.isWorkspaceUrlAllowed(page.url())
                     }.getOrDefault(false)
@@ -819,6 +827,7 @@ internal class WorkspaceAutoCrawler(
             val hasPopup = item["hasPopup"] == true
             val expanded = item["expanded"] == true
             val insideOverlay = item["insideOverlay"] == true
+            val insideWorkspaceSidebar = item["insideWorkspaceSidebar"] == true
             val disabled = item["disabled"] == true
             val contentEditable = item["contentEditable"] == true
             val optionValues = (item["optionValues"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
@@ -867,6 +876,7 @@ internal class WorkspaceAutoCrawler(
                 hasPopup = hasPopup,
                 expanded = expanded,
                 insideOverlay = insideOverlay,
+                insideWorkspaceSidebar = insideWorkspaceSidebar,
             )
         }
         workspaceAppRailTargetsDiscovered += targets
@@ -1137,6 +1147,17 @@ internal class WorkspaceAutoCrawler(
         return null
     }
 
+    private fun isRouteLessSidebarNavigationTarget(target: Target): Boolean {
+        if (!target.insideWorkspaceSidebar || target.role != "treeitem") return false
+        val itemKey = target.dataItemKey
+        if (itemKey.isBlank() || isSidebarSectionHeading(target) ||
+            itemKey.endsWith("divider", ignoreCase = true)
+        ) return false
+        // Channel and DM rows have their own route and are already represented by
+        // the normal parentPath + conversation replay step.
+        return !itemKey.matches(Regex("^[CDG][A-Z0-9]{6,20}$"))
+    }
+
     private fun isSidebarSectionHeading(target: Target): Boolean =
         target.dataItemKey.startsWith("sectionHeading-", ignoreCase = true)
 
@@ -1361,6 +1382,7 @@ internal class WorkspaceAutoCrawler(
         val hasPopup: Boolean,
         val expanded: Boolean,
         val insideOverlay: Boolean,
+        val insideWorkspaceSidebar: Boolean,
     )
 
     private companion object {
@@ -1462,20 +1484,23 @@ internal class WorkspaceAutoCrawler(
                       (el.getAttribute('aria-selected') || ''));
                   return describe(root) + '{' + controls.join(',') + '}';
                 }).sort();
-              // Sidebar expansion and selected treeitems are navigation state,
-              // not a distinct content view: Slack may preserve them across reloads
-              // and browser history. The pathname already identifies channel/DM
-              // navigation. Active tabs and visible overlays remain view-defining.
+              // The selected channel-sidebar destination is essential route state:
+              // Threads, Directories and Drafts can share /client/{workspace} while
+              // rendering different content and different sets of conversation rows.
               const selectedItems = Array.from(document.querySelectorAll(
                 '[role="tab"][aria-selected="true"],' +
                 '[aria-current="page"]'
               )).filter(visible).map(describe).sort();
+              const selectedSidebarItemId =
+                document.querySelector('[data-qa="channel-sidebar"]')
+                  ?.getAttribute('data-qa-channel-sidebar-selected-item-id') || '';
               const queryKeys = Array.from(new URLSearchParams(location.search).keys()).sort();
               return {
                 route: location.pathname + (queryKeys.length ? '?' + queryKeys.join('&') : ''),
                 overlayKey: JSON.stringify({
                   overlays,
-                  selectedItems
+                  selectedItems,
+                  selectedSidebarItemId
                 })
               };
             }
@@ -1575,6 +1600,7 @@ internal class WorkspaceAutoCrawler(
                     '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],' +
                     '[data-qa*="thread_panel"],[data-qa*="thread-view"],[data-qa*="thread_view"]'
                   ),
+                  insideWorkspaceSidebar: !!el.closest('[data-qa="channel-sidebar"]'),
                   disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
                   contentEditable: !!el.isContentEditable,
                   optionValues: options
@@ -1599,7 +1625,10 @@ internal class WorkspaceAutoCrawler(
                 el.getAttribute('aria-expanded') || '', el.getAttribute('aria-selected') || '',
                 el.getAttribute('aria-current') || '', el.value || '', el.innerText || ''
               ].join(':'));
-              return location.pathname + '|' + document.title + '|' +
+              const selectedSidebarItemId =
+                document.querySelector('[data-qa="channel-sidebar"]')
+                  ?.getAttribute('data-qa-channel-sidebar-selected-item-id') || '';
+              return location.pathname + '|' + document.title + '|sidebar=' + selectedSidebarItemId + '|' +
                 (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 9000) +
                 '|' + controls.join('|');
             }
