@@ -51,8 +51,9 @@ interface WorkspaceRecorderAdapter {
 
     /**
      * Optional provider-specific JavaScript that returns the data-item-key values
-     * for currently selected navigation destinations that may not be represented
-     * in the URL (for example Slack's route-less sidebar views).
+     * for currently selected, replayable navigation destinations not represented
+     * in the URL (for example Slack's route-less sidebar views). Returned keys must
+     * identify visible tree/list items that the adapter classifies as allowed actions.
      */
     fun selectedNavigationItemKeysScript(): String? = null
 
