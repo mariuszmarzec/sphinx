@@ -4,7 +4,7 @@ This runbook describes the merged implementation and separates offline-verified 
 
 ## 1. Prerequisites
 
-- Temurin JDK 21 and Gradle 8.10 (the distribution used for the exact-head local verification).
+- Temurin JDK 21 and Gradle 9.7.0 (the version pinned by repository CI).
 - Playwright Chromium installed with `gradle :connectors:slack:installSlackBrowser`.
 - A local Manul installation available from a login Zsh session.
 - Manul configured to use OpenCode; Todo Desktop Local MCP must be available to Manul for task creation.
