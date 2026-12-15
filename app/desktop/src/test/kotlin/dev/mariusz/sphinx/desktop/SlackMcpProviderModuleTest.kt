@@ -183,7 +183,7 @@ class SlackMcpProviderModuleTest {
                 val recentTool = tools.single { it.name == "sphinx_recent_messages" }
                 assertTrue(recentTool.description.orEmpty().contains("bounded watcher read"))
                 val permalinkTool = tools.single { it.name == "sphinx_message_by_permalink" }
-                assertTrue(permalinkTool.description.orEmpty().contains("does not scroll older history"))
+                assertTrue(permalinkTool.description.orEmpty().contains("does not jump to the permalink, scroll older history"))
                 val threadsDescription = tools.single { it.name == "sphinx_threads_view" }.description.orEmpty()
                 assertTrue(threadsDescription.contains("currently visible window"))
                 assertTrue(threadsDescription.contains("hasMore remains null"))
