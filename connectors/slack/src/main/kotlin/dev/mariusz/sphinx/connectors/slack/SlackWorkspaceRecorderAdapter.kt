@@ -173,7 +173,8 @@ class SlackWorkspaceRecorderAdapter(
           // Secondary navigation (notably Files) marks the selected tree row
           // or one of its child buttons with a selected class. Ignore the Home
           // channel sidebar here; it is handled through its explicit selected ID.
-          const selectedTreeItems = Array.from(
+          const isFilesRoute = lastRouteSegment === "unified-files";
+          const selectedTreeItems = isFilesRoute ? Array.from(
             document.querySelectorAll('[role="treeitem"][data-item-key]')
           ).filter(visible).filter((item) => {
             if (item.closest('[data-qa="channel-sidebar"]')) return false;
@@ -184,7 +185,7 @@ class SlackWorkspaceRecorderAdapter(
               !!item.querySelector(
                 '[aria-selected="true"],[aria-current="true"],[aria-current="page"],[class*="--selected"]'
               );
-          });
+          }) : [];
           selectedTreeItems.forEach((item) => {
             const key = item.getAttribute("data-item-key") || "";
             if (key) keys.add(key);
