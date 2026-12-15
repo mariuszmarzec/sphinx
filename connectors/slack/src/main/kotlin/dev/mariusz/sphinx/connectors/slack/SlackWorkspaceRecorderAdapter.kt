@@ -146,23 +146,37 @@ class SlackWorkspaceRecorderAdapter(
           // Home's selected destination is exposed by an ID on the channel
           // sidebar, while the actual treeitem uses a data-item-key and a
           // normalized DOM id (for example UnifiedDirectory -> unified_directory).
-          const sidebar = document.querySelector('[data-qa="channel-sidebar"]');
+          const routeSegments = location.pathname.split("/").filter(Boolean);
+          const lastRouteSegment = routeSegments[routeSegments.length - 1] || "";
+          const isHomeOrConversationRoute = routeSegments.length === 2 ||
+            (routeSegments.length === 3 && /^[CDG][A-Z0-9]{6,20}$/i.test(lastRouteSegment));
+
+          // The channel sidebar selection is meaningful only on Home and
+          // conversation routes. Slack may keep the sidebar mounted with a stale
+          // selection while Files, DMs or other app-rail sections are active.
+          const sidebar = isHomeOrConversationRoute
+            ? document.querySelector('[data-qa="channel-sidebar"]')
+            : null;
           const selectedSidebarId = sidebar?.getAttribute(
             "data-qa-channel-sidebar-selected-item-id"
           ) || "";
-          if (selectedSidebarId) {
+          if (selectedSidebarId && visible(sidebar)) {
             const selectedSidebarItem = Array.from(
               sidebar.querySelectorAll('[role="treeitem"][data-item-key]')
-            ).find((item) => normalize(item.id) === normalize(selectedSidebarId));
+            ).find((item) =>
+              normalize(item.id) === normalize(selectedSidebarId) && visible(item)
+            );
             const key = selectedSidebarItem?.getAttribute("data-item-key") || "";
             if (key) keys.add(key);
           }
 
           // Secondary navigation (notably Files) marks the selected tree row
-          // or one of its child buttons with a selected class.
+          // or one of its child buttons with a selected class. Ignore the Home
+          // channel sidebar here; it is handled through its explicit selected ID.
           const selectedTreeItems = Array.from(
             document.querySelectorAll('[role="treeitem"][data-item-key]')
           ).filter(visible).filter((item) => {
+            if (item.closest('[data-qa="channel-sidebar"]')) return false;
             const current = item.getAttribute("aria-current") || "";
             return item.getAttribute("aria-selected") === "true" ||
               current === "true" || current === "page" ||
