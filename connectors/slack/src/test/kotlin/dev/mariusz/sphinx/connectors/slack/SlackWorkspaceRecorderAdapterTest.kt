@@ -65,6 +65,40 @@ class SlackWorkspaceRecorderAdapterTest {
     }
 
     @Test
+    fun dmsAppRailNoOpIsSatisfiedOnlyByDmsRoutes() {
+        assertTrue(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_dms_button",
+                "https://app.slack.com/client/T0CJ373PAR1/dms",
+            ),
+        )
+        assertTrue(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_dms_button",
+                "https://app.slack.com/client/T0CJ373PAR1/dms/D12345678",
+            ),
+        )
+        assertFalse(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_dms_button",
+                "https://app.slack.com/client/T0CJ373PAR1/activity-inbox",
+            ),
+        )
+        assertFalse(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_dms_button",
+                "https://app.slack.com/client/T0CJ373PAR1/C12345678",
+            ),
+        )
+        assertFalse(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_files_button",
+                "https://app.slack.com/client/T0CJ373PAR1/dms",
+            ),
+        )
+    }
+
+    @Test
     fun workspaceReadinessRecognizesSlackPageSpecificContentSurfaces() {
         val script = adapter.workspaceUiReadyScript() ?: error("Slack readiness script must be provided")
         assertTrue(script.contains("data-qa=\"channel-sidebar\""))
