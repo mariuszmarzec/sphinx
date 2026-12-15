@@ -1081,7 +1081,7 @@ class WorkspaceAutoCrawlerTest {
                 override fun isWorkspaceUrlAllowed(url: String): Boolean =
                     url.startsWith("https://mock.invalid/client/T-MOCK")
                 override fun workspaceUiReadyScript(): String =
-                    "() => document.querySelector('[data-qa=\\"tab_rail_activity_button\\"]') !== null"
+                    "() => document.querySelector('[data-qa=\"tab_rail_activity_button\"]') !== null"
                 override fun classifyAction(actionId: String): WorkspaceActionClassification =
                     if (actionId == "tab_rail_activity_button" || actionId == "D12345678") {
                         WorkspaceActionClassification.MAY_CHANGE_READ_STATE
