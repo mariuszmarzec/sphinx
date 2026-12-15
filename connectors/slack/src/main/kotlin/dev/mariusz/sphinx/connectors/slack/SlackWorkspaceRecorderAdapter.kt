@@ -68,16 +68,40 @@ class SlackWorkspaceRecorderAdapter(
           const hasVisible = (selector) =>
             Array.from(document.querySelectorAll(selector)).some(visible);
           const route = location.pathname;
+
+          // Slack's app-rail destinations have different page shells. A global
+          // channel-sidebar + view_header requirement rejects valid DMs, Files,
+          // Agents and route-less Home subviews such as Directories.
           if (route.endsWith("/activity-inbox") || route.endsWith("/activity-inbox/")) {
             const visibleActivityTabs = Array.from(document.querySelectorAll(
               '[role="tablist"] [role="tab"][data-qa^="activity-saved-view-tab-"]'
             )).filter(visible);
-            // Require at least 1 visible tab; the selected tab is part of view identity.
-            // Slack may hydrate tabs gradually after navigation, so we don't require 2+.
-            // The stability check in waitForStableViewNodeIdentity will ensure proper identity.
             return visibleActivityTabs.length >= 1;
           }
-          return hasVisible('[data-qa="channel-sidebar"]') &&
+          if (route.endsWith("/dms") || route.endsWith("/dms/")) {
+            return hasVisible('[data-qa="dms_tab_page__destination-input"]') ||
+              hasVisible('[data-qa="dms_channel"]');
+          }
+          if (route.endsWith("/unified-files") || route.endsWith("/unified-files/")) {
+            return hasVisible('[data-qa="unfied_files_browser_all_results"]') ||
+              hasVisible('[data-qa="unfied_files_browser_all_title"]');
+          }
+          if (route.endsWith("/platform") || route.endsWith("/platform/")) {
+            return hasVisible('[data-qa="agent_browser_tabbed_view_header_title"]') ||
+              hasVisible('[data-qa="agent-sessions-filter-input_input"]');
+          }
+
+          // Conversation routes and Home's route-less subviews intentionally
+          // share the workspace URL. The stable view identity check that follows
+          // this readiness gate distinguishes Threads, Directories and channels.
+          if (/\\/client\\/[^/]+\\/[CDG][A-Z0-9]{6,20}$/i.test(route)) {
+            return hasVisible('[data-qa="view_header"]');
+          }
+          if (/\\/client\\/[^/]+\\/?$/.test(route)) {
+            return hasVisible('[data-qa="channel-sidebar"]');
+          }
+
+          return hasVisible('[data-qa="channel-sidebar"]') ||
             hasVisible('[data-qa="view_header"]');
         }
     """.trimIndent()
