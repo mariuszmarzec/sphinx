@@ -101,10 +101,11 @@ class SlackWorkspaceRecorderAdapter(
               hasVisible('[data-qa="dms_channel"]');
           }
           if (route.endsWith("/unified-files") || route.endsWith("/unified-files/")) {
-            // All Files, Media, Canvases, Lists and Deleted share this route.
-            // Their content roots use the same provider prefix even when the
-            // "All files" title/results selectors are not present.
-            return hasVisible('[data-qa^="unfied_files_browser_"]');
+            // Browse/Media/Canvases/Lists expose the shared browser prefix. The
+            // Deleted destination is different: its empty state is rendered in
+            // the primary view without any unfied_files_browser_* elements.
+            return hasVisible('[data-qa^="unfied_files_browser_"]') ||
+              hasVisible('.p-view_contents--primary h3');
           }
           if (route.endsWith("/platform") || route.endsWith("/platform/")) {
             return hasVisible('[data-qa="agent_browser_tabbed_view_header_title"]') ||
