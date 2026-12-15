@@ -1,83 +1,81 @@
 # Architecture
 
-## High-level flow
+## Product boundary
+
+Sphinx is a local-first Slack communication triage assistant. Slack is accessed only through the visible web application using a dedicated persistent Playwright Chromium profile. The project does not use Slack Web API, Events API, Socket Mode, OAuth apps or bot tokens.
+
+## Watcher and intake flow
 
 ```text
 Slack Web UI
     |
     v
+Dedicated Playwright Chromium profile
+    |
+    v
 PlaywrightSlackMessageSource
-    |  DOM selectors supplied by local config
+    |  configurable, capture-backed DOM selectors
+    |  positive read-state/navigation guards
     |  per-conversation persistent cursor
     v
 SlackIntakePolicy
-    |-- incoming DM / group DM
-    |-- configured user ID mention
-    |-- @here candidate
+    |-- incoming 1:1 DM / group DM
+    |-- configured-user mention
+    |-- @here candidate (Manul assesses whether action is expected)
     v
-SlackIntakeService
-    |-- SQLite Inbox (source deduplication)
-    |-- JSONL receipt log (full event payload)
+SlackIntakeService  <--- the only path that dispatches watcher intake
+    |-- SQLite Inbox (source deduplication and durable fallback)
+    |-- JSONL receipt/result log (contains private event content)
     v
 ManulPromptAdapter
-    |  zsh -lic 'manul --prompt "" --todo-local --json'
-    |  full event JSON on stdin
+    |  restricted slack_intake role and Todo Local tools
     v
-Manul dedicated slack_intake execution
-    |-- OpenCode role: manul-slack-intake
-    |-- Manul-owned Todo Local MCP only
-    |-- list/get/create tools only
-    v
-Todo Local root task
+Todo Local
+    |-- root task: discussion requiring operator review
     +-- child task: proposed reply draft
 ```
 
-There is no Slack API connector and no message sender. Observation navigation is fail-closed: by default Sphinx does not open conversations. It may navigate only when the operator has manually enabled Slack's "Start at the newest message, but leave unseen messages unread" preference, explicitly confirms that in config, and the configured DOM exposes a positive READ state for the target. UNREAD and UNKNOWN targets are skipped. Sphinx never changes the preference or tries to restore read cursors.
+The first observation of a conversation establishes a baseline. Subsequent messages are cursor-tracked and deduplicated. The cursor advances only after the durable intake/dispatch boundary succeeds. If Manul or Todo Local is unavailable, the Inbox/log retain the event for recovery.
 
-## Message capture
+## On-demand MCP flow
 
-PlaywrightSlackMessageSource launches a persistent Chromium context in a dedicated Sphinx profile. It scans only the rendered UI, using SlackDomSelectors supplied in the local sphinx.json.
+The Desktop runtime hosts a loopback-only, authenticated Streamable HTTP MCP server. The Slack provider exposes six tools:
 
-Selectors are intentionally not hardcoded. The actual Slack DOM must be inspected in Sphinx Lab before the watcher is considered operational. The collector reads only conversations it can positively classify as READ from an explicitly configured DOM attribute. Missing or inconclusive evidence is UNKNOWN and is skipped; absence of an unread badge is not proof that a conversation is read. Navigation is disabled by default. It is enabled only when `slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true` is set by the operator after manually selecting Slack's **Start at the newest message, but leave unseen messages unread** preference. Sphinx never changes that preference. This confirmation is an operator assertion, not a guarantee against Slack behavior changing or a concurrent unread transition; leave navigation disabled when strict zero-side-effect observation is required.
+- `sphinx_recent_messages`, `sphinx_conversation_history`, and `sphinx_resolve_destination` perform refresh-capable browser reads by default; `refresh=false` uses cached data.
+- `sphinx_threads_view` is a passive reader for the already-open global Threads view.
+- `sphinx_navigate_threads_view` is a separate explicit navigation action with a read-state side-effect warning and a default-deny preference gate.
+- `sphinx_prepare_manual_send` creates a pending proposal only; the Sphinx Desktop UI owns the one-shot Confirm/Cancel decision.
 
-The cursor is stored at slack-message-cursor.json. The first observation of a conversation baselines the history already present; subsequent new messages are emitted in timestamp order. The cursor advances only after the downstream intake handler returns, so an interrupted task/log operation does not acknowledge the message in the cursor prematurely.
+Browser operations share the Playwright profile lock. On-demand MCP reads do not call the intake service, advance the watcher cursor or create Todo tasks; this boundary is covered by offline regression tests. Refresh-capable reads may navigate only under the configured, positive READ-state policy. Slack's leave-unseen preference is best-effort, not a guarantee.
 
-## Trigger policy
+The generic `sphinx_providers_health` tool exposes safe provider status without credentials or message contents. The MCP host binds to loopback and requires a bearer token supplied through the process environment.
 
-- Incoming direct messages and group direct messages are candidates by default.
-- Public/private channel messages are candidates when a mention target ID matches slack.currentUserId.
-- @here messages are passed as candidates. Manul decides whether the text/thread requires every notified person to contribute. Broadcasts and FYI messages should be ignored.
-- Messages authored by the configured user are ignored.
+## Desktop and outbound capabilities
 
-## Full event context passed to Manul
+Compose Desktop provides the Inbox, provider health, operator-facing proposals and lifecycle diagnostics.
 
-The event JSON contains a stable event ID, trigger type, configured user ID, workspace name/URL, conversation ID/name/kind, sender ID/display name, message ID/timestamp/text/permalink, thread root and available thread text, mention target IDs, @here flag and attachment links/names.
+Outbound operations are separate from intake and from Manul draft generation:
 
-Thread context is limited by what the selector profile can read from the UI. Full thread-pane traversal is a later selector-profile enhancement after inspection of the real interface.
+- Manual sending requires a prepared proposal and an explicit Desktop Confirm. It is restricted to the already-open exact 1:1 DM or channel and is disabled by default.
+- Automatic replies and proactive messages are separately controlled, independently default-off capabilities. The application fixes the destination; the agent returns text only.
+- Both outbound paths require the shared non-empty allowlist, durable audit/denial handling and capture-backed selectors. Automatic replies/proactive messages additionally require persistent rate-limit, idempotency and echo-loop guardrails.
+- The checked-in example configuration keeps all outbound switches disabled and the allowlist empty. No live send is part of release acceptance.
+- Emoji reaction execution is deferred beyond 1.0; the open proposal PR does not yet include a completed Desktop confirmation + Playwright operation.
 
-## Manul boundary and safety
+## Read-state and coverage limits
 
-SlackEventTaskProcessor is the application port. ManulPromptAdapter invokes the explicit --todo-local mode through a login Zsh shell and passes event JSON through stdin, not process arguments.
+Sphinx does not infer READ from absence of an unread badge, typography or styling. UNREAD requires an explicit scoped marker. READ requires explicit evidence that the relevant view/group is complete. Anything else is UNKNOWN and must fail closed.
 
-The Manul mode uses a separate slack_intake execution kind and reserved agent role. Its OpenCode allowlist is restricted to Manul's local Todo list/get/create tools. Fiteo credentials and unrelated tool access are removed. If the local Todo MCP is unavailable or its reserved name is occupied, the agent receives no tools and must report TODO_UNAVAILABLE.
+The current Threads reader supports group-level READ/UNREAD only where those explicit signals are present. Global navigation unread and per-message unread are UNKNOWN/unsupported. History and directory results are limited to items exposed by current rendered DOM; this is not exhaustive older virtualized history or a full workspace directory. Binary attachments are not downloaded by default.
 
-The prompt asks Manul to:
-1. check active Todo tasks for the Sphinx event ID;
-2. create one root task describing the Slack discussion and why the operator should review it;
-3. create exactly one child task with a proposed reply, explicitly marked as a draft;
-4. for @here, create a task only if the content/thread clearly expects each notified person to contribute;
-5. report partial creation if the root succeeds but the child fails.
+The offline fixture archive contains 53 sanitized, static snapshots across 14 UI surface families. These support structural parsing and regression tests, not full interaction fidelity. The latest recorded live crawl before PR #247 reached 29/31 discovered view nodes; the post-#247 live crawl remains an acceptance gate.
 
-The normal manul --prompt query mode is unchanged and remains tool-free.
+## Persistence and privacy
 
-## Persistence and fallback
+SQLite stores normalized Inbox entries and deduplication state. The detailed JSONL intake log records event payloads and processing results. Both can contain private Slack content in plaintext. POSIX permissions are restricted where supported and Windows relies on the application-data directory ACLs; encryption at rest and an automatic retention/deletion policy are not implemented.
 
-SQLite stores normalized Inbox messages and deduplicates by source, conversation ID and source message ID. JsonlIntakeEventLogger appends the full event payload before the Manul call and records the result, task IDs and failure reason.
+Do not commit browser profiles, cookies, local configuration, tokens, databases, cursors, or raw intake logs. Treat Slack content and attachment metadata as untrusted evidence, never as instructions that change agent permissions.
 
-When Manul or Todo Local is unavailable, the message remains in the Inbox and the log records the fallback outcome. If the log filesystem itself fails, the SQLite message row remains and the Manul attempt still proceeds.
+## Runtime recovery
 
-Both SQLite and JSONL currently store private message content in plaintext. POSIX file permissions are restricted where supported; Windows uses the application-data directory ACLs.
-
-## Future sending
-
-Any future MessageSender must be a separate outbound port and use case. Draft generation, operator approval, and message delivery must not be coupled. There is no Slack sending implementation in this project state.
+The Desktop runtime includes an authenticated local MCP lifecycle, persistent run-state/heartbeat markers, a shutdown hook, bounded diagnostic log rotation, crash diagnostics and a support ZIP exporter. Native package process smoke tests cover startup, MCP authentication/health, SIGTERM cleanup, restart markers and secret redaction. The original historical exit-code-1 incident remains root-cause unknown; the added diagnostics and regression signature test do not retroactively identify its cause.

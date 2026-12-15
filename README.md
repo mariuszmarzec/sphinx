@@ -4,6 +4,10 @@ Sphinx is a local-first Slack communication triage assistant built with Kotlin/J
 
 **Slack collection is Playwright-only.** Sphinx reads the visible Slack web application in a dedicated persistent browser profile. It does not use Slack Web API, Events API, Socket Mode, OAuth tokens, or bot tokens.
 
+## Release 1.0 scope
+
+The planned 1.0 release boundary is frozen: local-first Slack triage through the visible Slack web UI, the durable Inbox/watcher, Manul/Todo handoff, the local MCP server, and guarded outbound capabilities that remain disabled by default. Teams, reactions, exhaustive historical crawling, and unbounded browser automation are outside 1.0. See [the release scope and acceptance gates](docs/sphinx-1.0-scope.md).
+
 ## What the first intake path does
 
 1. Playwright opens Slack in a separate Chromium profile. You sign in manually in that browser.
@@ -51,7 +55,7 @@ Prefer exact recipient/channel rules. An empty or invalid ruleset denies every s
 
 ### Verification boundary
 
-The merged implementation has offline regression evidence (196/196 focused tests passed, and `check assemble` / `build` succeeded on the exact tested PR head). That evidence is not a live Slack send test. No live automatic or manual message send has been performed as part of this delivery. Keep all sending switches off and the allowlist empty until the isolated Sphinx Lab validation in #10/#12/#13 has been separately approved and completed.
+Release acceptance uses the repository CI command `gradle check assemble --rerun-tasks --no-build-cache --max-workers=1 --console=plain` so test tasks execute afresh rather than being satisfied from Gradle's build cache. The same workflow builds and process-smoke-tests the native Desktop distribution. Offline fixture and CI results do not prove complete live Slack workspace coverage or authorize outbound actions. Automatic and manual sending remain disabled in the example configuration; the allowlist remains empty.
 
 ## Future Slack observation direction
 
@@ -135,7 +139,7 @@ Manual Slack sending is an optional, operator-confirmed UI capability and remain
 ## Requirements and setup
 
 - JDK 21
-- Gradle 8.10 (the distribution used for the exact-head local verification)
+- Gradle 9.7.0 (the version pinned by repository CI)
 - Playwright Chromium browser
 - Manul installed and available through a login Zsh session
 - Manul configured with automation.agentRuntime=opencode
@@ -166,13 +170,15 @@ The desktop app refreshes the Inbox periodically. The detailed recovery log is s
 - Windows: %LOCALAPPDATA%\Sphinx\logs\slack-intake.jsonl
 - Linux/WSL: ~/.local/share/sphinx/logs/slack-intake.jsonl
 
-## Important limitations before the Slack Lab validation
+## Known limitations and live-validation boundary
 
-- Sanitized Sphinx Lab UI captures and offline Playwright fixtures exist. The 2026-11-30 operator-labelled READ/UNREAD pair validates the global Threads divider mapping; broader live DOM, navigation, history, mention and thread scenarios remain pending under #12/#13/#59/#60. Keep global navigation and message-level read-state UNKNOWN until separately validated.
-- Only conversations exposed by the configured conversation-list selector and messages rendered in the DOM are scanned. Slack virtualisation, collapsed navigation groups and scroll/pagination behavior need validation in Sphinx Lab.
-- Thread context is captured only when the configured thread-context selector exposes it inside the message row. Full thread-pane navigation needs UI-specific selectors and validation.
-- On first observation of each conversation, existing history is baselined rather than sent to Manul. Later new messages are cursor-tracked. Messages that disappear from Slack's loaded DOM before a scan cannot be recovered by this UI-only collector.
-- Automatic replies and proactive messages are implemented behind separate default-off switches and require the shared allowlist, durable audit/guardrails and a complete Playwright selector profile. The 196 passing offline tests do not verify live Slack sending; no live automatic send is claimed or authorized by repository tests.
+- The offline archive contains 53 sanitized, static DOM snapshots across 14 Slack surface families. It preserves structural hooks for offline parsing and regression tests; it is not a visually faithful or interactive Slack clone and contains no live session, message content, styles, or dynamic IDs.
+- The latest recorded authenticated workspace crawl before the final app-rail fix reached 29/31 discovered view nodes (PR #246, 2026-12-15). PR #247 then changed app-rail scheduling and DMs route handling. A new authenticated crawl after #247 is still required; do not treat the earlier 93.5% graph coverage as final or as proof of message-history completeness.
+- The live passive Threads re-check was BLOCKED because no already-running Sphinx MCP listener/session was available. No session was started and no Slack state was changed. Global navigation unread and per-message unread remain UNKNOWN; only group-level READ/UNREAD is returned where explicit in-list markers and completeness boundaries prove it.
+- Reads and history are bounded to the messages currently exposed by the configured Slack DOM. This is not exhaustive older virtualized history or a complete workspace directory. Binary attachments are not downloaded by default.
+- On first observation of each conversation, existing history is baselined rather than sent to Manul. Later messages are cursor-tracked. Messages that disappear from Slack's loaded DOM before a scan cannot be recovered by this UI-only collector.
+- Automatic replies, proactive messages and manual sending are separate guarded capabilities and remain off in the checked-in example configuration. They require a non-empty shared allowlist, durable audit/denial handling and a complete capture-backed selector profile. No live Slack send is part of 1.0 acceptance.
+- SQLite and the detailed JSONL intake log store message content in plaintext. Local permissions are restricted where supported, but encryption at rest and an automatic retention/deletion policy are not implemented. Review this limitation before using Sphinx with sensitive workplace content.
 
 ## Local data and privacy
 
