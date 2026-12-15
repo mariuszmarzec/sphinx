@@ -103,7 +103,41 @@ class SlackWorkspaceRecorderAdapterTest {
         )
         assertEquals(
             WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("unified_directory"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("channel_sidebar_directories_link"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("Pbrowse-huddles"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("Pdrafts"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.UNKNOWN,
+            adapter.classifyAction("addMoreChannels"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.UNKNOWN,
             adapter.classifyAction("more-actions"),
+        )
+        assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction("emoji"))
+        assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction("user-button"))
+        assertEquals(
+            WorkspaceActionClassification.UNKNOWN,
+            adapter.classifyAction("shortcuts-menu-trigger-channel"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.UNKNOWN,
+            adapter.classifyAction("entity-header-star-button"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.UNKNOWN,
+            adapter.classifyAction("huddle-channel-header-button"),
         )
         assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction("future-action"))
         assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction(" "))

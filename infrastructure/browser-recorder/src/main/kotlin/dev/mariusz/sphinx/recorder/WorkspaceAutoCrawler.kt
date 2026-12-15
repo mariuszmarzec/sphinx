@@ -27,6 +27,8 @@ data class WorkspaceAutoCrawlerOptions(
     val excludedTargetDataQa: Set<String> = emptySet(),
     /** Exact accessible names of benign assistant dialogs whose own Close button should be used. */
     val dismissDialogAriaLabels: Set<String> = emptySet(),
+    /** Provider-owned close buttons for transient blocking coachmarks/popovers inside dialogs. */
+    val dismissOverlayCloseButtonDataQa: Set<String> = emptySet(),
     /** Maximum wall-clock time for one crawl. The crawler stops at a safe checkpoint. */
     val maxRuntimeMillis: Long = 30 * 60 * 1_000L,
     /** How often progress is reported to the caller. */
@@ -68,6 +70,8 @@ data class WorkspaceAutoCrawlerOptions(
         require(excludedTargetDataQa.size <= 50 && excludedTargetDataQa.all { it.isNotBlank() && it.length <= 120 })
         require(dismissDialogAriaLabels.size <= 20 &&
             dismissDialogAriaLabels.all { it.isNotBlank() && it.length <= 160 && '"' !in it && '\\' !in it })
+        require(dismissOverlayCloseButtonDataQa.size <= 20 &&
+            dismissOverlayCloseButtonDataQa.all { it.matches(Regex("^[A-Za-z0-9_-]{1,100}$")) })
         require(restoreUiTimeoutMillis in 5_000L..120_000L) { "Restore UI timeout must be between 5 and 120 seconds." }
         require(restoreIdentityStabilityMillis in 500L..30_000L) { "Stability period must be between 500ms and 30 seconds." }
         require(ambientOverlaySelectors.size <= 50 &&
@@ -241,6 +245,10 @@ internal class WorkspaceAutoCrawler(
         require(adapter.isWorkspaceUrlAllowed(rootUrl)) {
             "The browser is not inside the configured workspace. Sign in and return to the workspace first."
         }
+        // Dismiss only provider-configured transient overlays through their own
+        // close controls before identifying the root view. Coachmarks can sit in
+        // ReactModal portals and intercept every background click.
+        dismissConfiguredOverlays()
 
         val startedAt = System.nanoTime()
         nextProgressAtMillis = options.progressIntervalMillis
@@ -1103,8 +1111,11 @@ internal class WorkspaceAutoCrawler(
         val hasProviderClassification = providerClassifications.any {
             it != WorkspaceActionClassification.UNKNOWN
         }
+        // aria-haspopup only says that a control opens some popup; it does not
+        // establish that the action is useful or safe to activate. Under strict
+        // provider classification, unknown popup openers must fail closed too.
         val safeGenericNavigation = target.kind == "link" || target.kind == "search" ||
-            target.hasPopup || isSidebarSectionHeading(target)
+            isSidebarSectionHeading(target)
         if (options.requireProviderClassification &&
             !hasProviderClassification &&
             !safeGenericNavigation
@@ -1238,7 +1249,26 @@ internal class WorkspaceAutoCrawler(
      * can navigate into the assistant conversation instead of dismissing it.
      */
     private fun dismissConfiguredOverlays() {
-        if (options.dismissDialogAriaLabels.isEmpty() || page.isClosed()) return
+        if ((options.dismissDialogAriaLabels.isEmpty() &&
+                options.dismissOverlayCloseButtonDataQa.isEmpty()) || page.isClosed()
+        ) return
+
+        // Some Slack coachmarks are rendered in a ReactModal portal with a
+        // transparent full-screen overlay. They intercept clicks outside the
+        // coachmark even though aria-modal is false. Use only its explicit close
+        // button; never click the backdrop or a promotional action.
+        options.dismissOverlayCloseButtonDataQa.forEach { dataQa ->
+            runCatching {
+                val closeButton = page.locator(
+                    "[role='dialog'] button[data-qa='" + dataQa + "']",
+                ).last()
+                if (closeButton.count() > 0 && closeButton.isVisible()) {
+                    closeButton.click(Locator.ClickOptions().setTimeout(4_000.0).setNoWaitAfter(true))
+                    settle()
+                }
+            }
+        }
+
         options.dismissDialogAriaLabels.forEach { dialogLabel ->
             val selector = "[role='dialog'][aria-label=\"" + dialogLabel + "\"]"
             runCatching {

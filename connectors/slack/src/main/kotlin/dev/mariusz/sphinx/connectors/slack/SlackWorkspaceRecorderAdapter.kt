@@ -129,13 +129,14 @@ class SlackWorkspaceRecorderAdapter(
         ) {
             return WorkspaceActionClassification.MAY_CHANGE_READ_STATE
         }
-        // Expanding a collapsed sidebar group and opening a menu/search surface do not
-        // mutate messages. Menu *items* are separately blocked by the evidence profile.
+        // Home sidebar destinations are explicit navigation surfaces. They do
+        // not submit messages or change membership; keep them allowlisted while
+        // generic menu, profile, emoji and more-actions triggers remain UNKNOWN.
         if (normalized.startsWith("sectionheading-") ||
-            normalized in SAFE_NAVIGATION_OPENERS ||
-            normalized.startsWith("menu-") ||
-            normalized.endsWith("-menu-trigger") ||
-            normalized.endsWith("-more-actions")
+            normalized in setOf(
+                "unified-directory", "channel-sidebar-directories-link",
+                "pbrowse-huddles", "pdrafts",
+            )
         ) {
             return WorkspaceActionClassification.READ_ONLY
         }
@@ -157,10 +158,6 @@ class SlackWorkspaceRecorderAdapter(
     }
 
     private companion object {
-        val SAFE_NAVIGATION_OPENERS = setOf(
-            "more", "more-actions", "open", "open-menu", "show", "show-menu",
-            "view", "profile", "search", "emoji", "reaction-picker",
-        )
         val FORBIDDEN_ACTIONS = setOf(
             "send", "send-message", "send-thread-reply", "submit-message",
             "edit-message", "delete-message", "add-reaction", "remove-reaction",
