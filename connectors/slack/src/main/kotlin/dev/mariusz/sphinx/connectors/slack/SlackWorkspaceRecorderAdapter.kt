@@ -167,7 +167,9 @@ class SlackWorkspaceRecorderAdapter(
               normalize(item.id) === normalize(selectedSidebarId) && visible(item)
             );
             const key = selectedSidebarItem?.getAttribute("data-item-key") || "";
-            if (key) keys.add(key);
+            // Channel/DM IDs have route-backed destinations and stay in the URL
+            // replay path. Only route-less Home navigation keys belong here.
+            if (key && !/^[CDG][A-Z0-9]{6,20}$/.test(key)) keys.add(key);
           }
 
           // Secondary navigation (notably Files) marks the selected tree row
