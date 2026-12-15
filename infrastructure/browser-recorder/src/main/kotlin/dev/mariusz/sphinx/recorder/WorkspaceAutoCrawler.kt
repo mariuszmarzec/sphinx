@@ -1386,7 +1386,7 @@ internal class WorkspaceAutoCrawler(
             "text" -> "Sphinx crawler test " + runId
             else -> null
         },
-        navigationSelectionKey = target.dataItemKey.takeIf(::isRouteLessNavigationSelection),
+        navigationSelectionKey = target.dataItemKey.takeIf { isRouteLessNavigationSelection(target) },
     )
 
     private fun captureUniqueState(prefix: String): String {
