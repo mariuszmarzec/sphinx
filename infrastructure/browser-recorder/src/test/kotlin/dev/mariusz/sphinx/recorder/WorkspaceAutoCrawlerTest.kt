@@ -1258,12 +1258,20 @@ class WorkspaceAutoCrawlerTest {
               </div>
               <output id="active-view">unified_directory</output>
               <script>
-                window.redundantSelectedClicks = 0;
-                function selectNavigationItem(key) {
+                window.redundantSelectedClicks = Number(
+                  sessionStorage.getItem('mock-redundant-selected-clicks') || '0'
+                );
+                function selectNavigationItem(key, countRedundant = true) {
                   const current = document.querySelector(
                     '[role="treeitem"][aria-current="true"]'
                   )?.getAttribute('data-item-key') || '';
-                  if (current === key) window.redundantSelectedClicks++;
+                  if (current === key && countRedundant) {
+                    window.redundantSelectedClicks++;
+                    sessionStorage.setItem(
+                      'mock-redundant-selected-clicks',
+                      String(window.redundantSelectedClicks)
+                    );
+                  }
                   sessionStorage.setItem('mock-selected-navigation', key);
                   const sidebar = document.querySelector('[data-qa="channel-sidebar"]');
                   sidebar.setAttribute(
@@ -1280,8 +1288,7 @@ class WorkspaceAutoCrawlerTest {
                 }
                 const initial = sessionStorage.getItem('mock-selected-navigation') ||
                   'unified_directory';
-                selectNavigationItem(initial);
-                window.redundantSelectedClicks = 0;
+                selectNavigationItem(initial, false);
               </script>
             </body></html>
         """.trimIndent()
