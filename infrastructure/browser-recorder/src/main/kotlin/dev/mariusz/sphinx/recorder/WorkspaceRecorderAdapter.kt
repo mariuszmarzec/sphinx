@@ -42,6 +42,13 @@ interface WorkspaceRecorderAdapter {
      */
     fun workspaceUiReadyScript(): String? = null
 
+    /**
+     * Provider-specific confirmation that an app-rail no-op is expected because the
+     * current route already belongs to that destination (for example a channel route
+     * nested under Slack Home). This defaults to false so no-op clicks remain blockers.
+     */
+    fun isAppRailDestinationSatisfiedByCurrentView(dataQa: String, currentUrl: String): Boolean = false
+
     /** Unknown action identifiers must return [WorkspaceActionClassification.UNKNOWN]. */
     fun classifyAction(actionId: String): WorkspaceActionClassification
 }
