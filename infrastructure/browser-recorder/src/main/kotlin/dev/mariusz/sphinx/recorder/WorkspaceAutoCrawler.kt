@@ -511,9 +511,10 @@ internal class WorkspaceAutoCrawler(
                         if (currentTarget.dataQa.startsWith("tab_rail_")) {
                             workspaceAppRailTargetsAttempted += currentTarget.dataQa
                             if (afterViewNode.id == parentViewNode.id) {
-                                if (currentTarget.dataQa in options.workspaceAppRailTargetsSatisfiedByCurrentView) {
+                                if (currentTarget.dataQa in options.workspaceAppRailTargetsSatisfiedByCurrentView &&
+                                    adapter.isAppRailDestinationSatisfiedByCurrentView(currentTarget.dataQa, page.url())
+                                ) {
                                     workspaceAppRailTargetsVisited += currentTarget.dataQa
-                                    recordSkipped("workspace-app-rail-already-in-current-area", currentTarget)
                                 } else {
                                     recordSkipped("workspace-app-rail-no-view-transition", currentTarget)
                                 }
