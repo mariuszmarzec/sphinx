@@ -1223,8 +1223,7 @@ internal class WorkspaceAutoCrawler(
         // aria-haspopup only says that a control opens some popup; it does not
         // establish that the action is useful or safe to activate. Under strict
         // provider classification, unknown popup openers must fail closed too.
-        val safeGenericNavigation = target.kind == "link" || target.kind == "search" ||
-            isSidebarSectionHeading(target)
+        val safeGenericNavigation = target.kind == "link" || isSidebarSectionHeading(target)
         if (options.requireProviderClassification &&
             !hasProviderClassification &&
             !safeGenericNavigation

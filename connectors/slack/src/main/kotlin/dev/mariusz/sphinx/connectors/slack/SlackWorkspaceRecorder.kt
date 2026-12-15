@@ -118,6 +118,9 @@ object SlackWorkspaceRecorder {
                         // These global menus/search surfaces do not contribute conversation
                         // history and can replace the active view or hide the workspace sidebar.
                         "top-nav-history-menu", "top_nav_search",
+                        // This global Help Center input submits to slack.com/help/search,
+                        // outside the Sphinx workspace and unrelated to workspace capture.
+                        "search-help-center-input_input",
                         "activity-more-actions-button", "page_controls_toggle_button_grid",
                         "workspace_actions_button", "sweeper_button", "composer_button",
                         // This is a recipient picker, not a search field. Filling and Enter

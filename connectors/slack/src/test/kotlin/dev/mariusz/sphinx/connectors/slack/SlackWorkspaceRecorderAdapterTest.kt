@@ -267,6 +267,7 @@ class SlackWorkspaceRecorderAdapterTest {
             WorkspaceActionClassification.UNKNOWN,
             adapter.classifyAction("huddle-channel-header-button"),
         )
+        assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction("search-help-center-input_input"))
         assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction("future-action"))
         assertEquals(WorkspaceActionClassification.UNKNOWN, adapter.classifyAction(" "))
     }

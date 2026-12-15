@@ -1402,6 +1402,9 @@ class WorkspaceAutoCrawlerTest {
               <script>window.sideEffectCount = 0;</script>
               <button data-qa="future-huddle-control"
                 onclick="window.sideEffectCount++">Start huddle</button>
+              <input data-qa="search-help-center-input_input" type="search"
+                aria-label="Search help center"
+                onkeydown="if(event.key === 'Enter') window.sideEffectCount++">
             </body></html>
         """.trimIndent()
         val playwright = Playwright.create()
@@ -1450,9 +1453,15 @@ class WorkspaceAutoCrawlerTest {
                 ),
             ).run()
 
-            assertTrue(actions.none { it.targetDataQa == "future-huddle-control" })
+            assertTrue(actions.none { it.targetDataQa == "future-huddle-control" ||
+                it.targetDataQa == "search-help-center-input_input" })
             assertEquals(0, (page.evaluate("window.sideEffectCount") as Number).toInt())
-            assertEquals(1, report.skippedByReason["provider-action-unclassified"])
+            assertEquals("", page.locator("[data-qa='search-help-center-input_input']").inputValue())
+            assertEquals(2, report.skippedByReason["provider-action-unclassified"])
+            assertTrue(report.skippedTargetSamples.any {
+                it.targetDataQa == "search-help-center-input_input" &&
+                    it.reason == "provider-action-unclassified"
+            })
         } finally {
             browser.close()
             playwright.close()
