@@ -23,6 +23,12 @@ data class WorkspaceAutoCrawlerOptions(
     val requireProviderClassification: Boolean = false,
     /** Allow app-rail destinations only when their resulting views can be discovered and replayed. */
     val allowWorkspaceAppRailNavigation: Boolean = false,
+    /**
+     * App-rail destinations that are already represented by the current route may be
+     * considered satisfied when clicking them produces no new view (for example Slack
+     * Home while a channel route is open under Home).
+     */
+    val workspaceAppRailTargetsSatisfiedByCurrentView: Set<String> = emptySet(),
     /** Stable provider control IDs to ignore, such as a persistent assistant launcher. */
     val excludedTargetDataQa: Set<String> = emptySet(),
     /** Exact accessible names of benign assistant dialogs whose own Close button should be used. */
@@ -68,6 +74,8 @@ data class WorkspaceAutoCrawlerOptions(
         require(maxRuntimeMillis in 1_000L..3 * 60 * 60 * 1_000L)
         require(progressIntervalMillis in 1_000L..5 * 60 * 1_000L)
         require(excludedTargetDataQa.size <= 50 && excludedTargetDataQa.all { it.isNotBlank() && it.length <= 120 })
+        require(workspaceAppRailTargetsSatisfiedByCurrentView.size <= 20 &&
+            workspaceAppRailTargetsSatisfiedByCurrentView.all { it.matches(Regex("^tab_rail_[A-Za-z0-9_-]{1,80}$")) })
         require(dismissDialogAriaLabels.size <= 20 &&
             dismissDialogAriaLabels.all { it.isNotBlank() && it.length <= 160 && '"' !in it && '\\' !in it })
         require(dismissOverlayCloseButtonDataQa.size <= 20 &&
@@ -139,6 +147,22 @@ data class WorkspaceAutoCrawlerGraph(
     val duplicateViewVisitsSkipped: Int = 0,
 )
 
+/**
+ * Bounded, text-free sample of a skipped control. Labels, placeholders and rendered
+ * text are deliberately omitted because they can contain message or user content.
+ */
+data class WorkspaceAutoCrawlerSkippedTargetSample(
+    val reason: String,
+    val targetKind: String,
+    val targetTag: String,
+    val targetRole: String?,
+    val targetDataQa: String?,
+    val targetItemKey: String?,
+    val targetHrefPath: String?,
+    val insideOverlay: Boolean,
+    val occurrences: Int = 1,
+)
+
 data class WorkspaceAutoCrawlerReport(
     val statesCaptured: Int,
     val actionsAttempted: Int,
@@ -163,6 +187,8 @@ data class WorkspaceAutoCrawlerReport(
     val maxRequiredScrollSamples: Int = 0,
     val workspaceAppRailTargetsDiscovered: Set<String> = emptySet(),
     val workspaceAppRailTargetsVisited: Set<String> = emptySet(),
+    val skippedTargetSamples: List<WorkspaceAutoCrawlerSkippedTargetSample> = emptyList(),
+    val skippedTargetSamplesTruncated: Int = 0,
 )
 
 /** Breadth-first Playwright crawler for rendered controls in an authenticated workspace. */
@@ -195,12 +221,40 @@ internal class WorkspaceAutoCrawler(
     private val workspaceAppRailTargetsDiscovered = mutableSetOf<String>()
     private val workspaceAppRailTargetsAttempted = mutableSetOf<String>()
     private val workspaceAppRailTargetsVisited = mutableSetOf<String>()
+    private val skippedTargetSamples = linkedMapOf<String, WorkspaceAutoCrawlerSkippedTargetSample>()
+    private var skippedTargetSamplesTruncated = 0
     private var nextProgressAtMillis = 0L
     private lateinit var rootUrl: String
 
-    private fun recordSkipped(reason: String) {
+    private fun recordSkipped(reason: String, target: Target? = null) {
         actionsSkipped++
         skippedByReason[reason] = (skippedByReason[reason] ?: 0) + 1
+        if (target == null) return
+
+        val hrefPath = target.href?.let { href ->
+            runCatching { java.net.URI(href).path }.getOrNull()
+        }
+        val key = listOf(
+            reason, target.kind, target.tag, target.role, target.dataQa,
+            target.dataItemKey, hrefPath.orEmpty(), target.insideOverlay.toString(),
+        ).joinToString("|")
+        val existing = skippedTargetSamples[key]
+        if (existing != null) {
+            skippedTargetSamples[key] = existing.copy(occurrences = existing.occurrences + 1)
+        } else if (skippedTargetSamples.size < MAX_SKIPPED_TARGET_SAMPLES) {
+            skippedTargetSamples[key] = WorkspaceAutoCrawlerSkippedTargetSample(
+                reason = reason,
+                targetKind = target.kind,
+                targetTag = target.tag,
+                targetRole = target.role.ifBlank { null },
+                targetDataQa = target.dataQa.ifBlank { null },
+                targetItemKey = target.dataItemKey.ifBlank { null },
+                targetHrefPath = hrefPath,
+                insideOverlay = target.insideOverlay,
+            )
+        } else {
+            skippedTargetSamplesTruncated++
+        }
     }
 
     private fun elapsedMillis(startedAtNanos: Long): Long =
@@ -419,7 +473,7 @@ internal class WorkspaceAutoCrawler(
 
                 val reason = skipReason(initialTarget)
                 if (reason != null) {
-                    recordSkipped(reason)
+                    recordSkipped(reason, initialTarget)
                     reportProgressIfDue(startedAt)
                     continue
                 }
@@ -432,7 +486,7 @@ internal class WorkspaceAutoCrawler(
                         it.occurrence == initialTarget.occurrence
                 }
                 if (currentTarget == null) {
-                    recordSkipped("target-not-present-after-parent-restore")
+                    recordSkipped("target-not-present-after-parent-restore", initialTarget)
                     reportProgressIfDue(startedAt)
                     continue
                 }
@@ -457,9 +511,14 @@ internal class WorkspaceAutoCrawler(
                         if (currentTarget.dataQa.startsWith("tab_rail_")) {
                             workspaceAppRailTargetsAttempted += currentTarget.dataQa
                             if (afterViewNode.id == parentViewNode.id) {
-                                recordSkipped("workspace-app-rail-no-view-transition")
+                                if (currentTarget.dataQa in options.workspaceAppRailTargetsSatisfiedByCurrentView) {
+                                    workspaceAppRailTargetsVisited += currentTarget.dataQa
+                                    recordSkipped("workspace-app-rail-already-in-current-area", currentTarget)
+                                } else {
+                                    recordSkipped("workspace-app-rail-no-view-transition", currentTarget)
+                                }
                             } else if (visit.depth >= options.maxDepth || !isReplayable(currentTarget)) {
-                                recordSkipped("workspace-app-rail-not-replayable")
+                                recordSkipped("workspace-app-rail-not-replayable", currentTarget)
                             } else {
                                 workspaceAppRailTargetsVisited += currentTarget.dataQa
                             }
@@ -488,7 +547,7 @@ internal class WorkspaceAutoCrawler(
                                 emitGraph()
                             }
                         } else if (beforeUrl == page.url() &&
-                            isRouteLessSidebarNavigationTarget(currentTarget)
+                            isRouteLessNavigationTreeTarget(currentTarget)
                         ) {
                             parentPath = parentPath + replayStep(currentTarget)
                         }
@@ -624,6 +683,8 @@ internal class WorkspaceAutoCrawler(
             maxRequiredScrollSamples = maxRequiredScrollSamples,
             workspaceAppRailTargetsDiscovered = workspaceAppRailTargetsDiscovered.toSet(),
             workspaceAppRailTargetsVisited = workspaceAppRailTargetsVisited.toSet(),
+            skippedTargetSamples = skippedTargetSamples.values.toList(),
+            skippedTargetSamplesTruncated = skippedTargetSamplesTruncated,
         )
     }
 
@@ -835,7 +896,7 @@ internal class WorkspaceAutoCrawler(
             val hasPopup = item["hasPopup"] == true
             val expanded = item["expanded"] == true
             val insideOverlay = item["insideOverlay"] == true
-            val insideWorkspaceSidebar = item["insideWorkspaceSidebar"] == true
+            val insideNavigationSidebar = item["insideNavigationSidebar"] == true
             val disabled = item["disabled"] == true
             val contentEditable = item["contentEditable"] == true
             val optionValues = (item["optionValues"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
@@ -884,7 +945,7 @@ internal class WorkspaceAutoCrawler(
                 hasPopup = hasPopup,
                 expanded = expanded,
                 insideOverlay = insideOverlay,
-                insideWorkspaceSidebar = insideWorkspaceSidebar,
+                insideNavigationSidebar = insideNavigationSidebar,
             )
         }
         workspaceAppRailTargetsDiscovered += targets
@@ -1158,14 +1219,15 @@ internal class WorkspaceAutoCrawler(
         return null
     }
 
-    private fun isRouteLessSidebarNavigationTarget(target: Target): Boolean {
-        if (!target.insideWorkspaceSidebar || target.role != "treeitem") return false
+    private fun isRouteLessNavigationTreeTarget(target: Target): Boolean {
+        if (!target.insideNavigationSidebar || target.insideOverlay || target.role != "treeitem") return false
         val itemKey = target.dataItemKey
         if (itemKey.isBlank() || isSidebarSectionHeading(target) ||
             itemKey.endsWith("divider", ignoreCase = true)
         ) return false
         // Channel and DM rows have their own route and are already represented by
-        // the normal parentPath + conversation replay step.
+        // the normal parentPath + conversation replay step. Other navigation trees,
+        // including Slack Files, can change the selected view without changing URL.
         return !itemKey.matches(Regex("^[CDG][A-Z0-9]{6,20}$"))
     }
 
@@ -1412,7 +1474,7 @@ internal class WorkspaceAutoCrawler(
         val hasPopup: Boolean,
         val expanded: Boolean,
         val insideOverlay: Boolean,
-        val insideWorkspaceSidebar: Boolean,
+        val insideNavigationSidebar: Boolean,
     )
 
     private companion object {
@@ -1451,6 +1513,7 @@ internal class WorkspaceAutoCrawler(
             "create channel", "create group", "edit profile",
         )
         const val MAX_TRANSIENT_FLEXPANES_TO_DISMISS = 3
+        const val MAX_SKIPPED_TARGET_SAMPLES = 200
 
         val REPLAYABLE_LABELS = listOf(
             "open", "show", "view", "more", "menu", "thread", "reply", "profile",
@@ -1521,6 +1584,15 @@ internal class WorkspaceAutoCrawler(
                 '[role="tab"][aria-selected="true"],' +
                 '[aria-current="page"]'
               )).filter(visible).map(describe).sort();
+              // Selected items in secondary navigation trees (for example Files'
+              // Browse / Deleted sidebar) are route state too, even though their URL
+              // may remain /unified-files and they are not in the channel sidebar.
+              const selectedTreeItems = Array.from(document.querySelectorAll('[role="treeitem"]'))
+                .filter(visible)
+                .filter(el => el.getAttribute('aria-selected') === 'true' ||
+                  el.getAttribute('aria-current') === 'page' ||
+                  el.querySelector('[aria-selected="true"],[aria-current="page"],[class*="--selected"]') !== null)
+                .map(describe).sort();
               const selectedSidebarItemId =
                 document.querySelector('[data-qa="channel-sidebar"]')
                   ?.getAttribute('data-qa-channel-sidebar-selected-item-id') || '';
@@ -1530,6 +1602,7 @@ internal class WorkspaceAutoCrawler(
                 overlayKey: JSON.stringify({
                   overlays,
                   selectedItems,
+                  selectedTreeItems,
                   selectedSidebarItemId
                 })
               };
@@ -1630,7 +1703,9 @@ internal class WorkspaceAutoCrawler(
                     '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],' +
                     '[data-qa*="thread_panel"],[data-qa*="thread-view"],[data-qa*="thread_view"]'
                   ),
-                  insideWorkspaceSidebar: !!el.closest('[data-qa="channel-sidebar"]'),
+                  insideNavigationSidebar: !!el.closest(
+                    '[data-qa="channel-sidebar"],[class*="sidebar"],[role="tree"]'
+                  ),
                   disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
                   contentEditable: !!el.isContentEditable,
                   optionValues: options
