@@ -1669,6 +1669,190 @@ class WorkspaceAutoCrawlerTest {
             assertEquals(0, (page.evaluate("window.popupClicks") as Number).toInt())
             assertEquals(1, report.skippedByReason["provider-action-unclassified"])
             assertEquals(0, report.actionFailures)
+            assertEquals(1, report.skippedTargetSamples.size)
+            assertEquals("unknown-popup-trigger", report.skippedTargetSamples.single().targetDataQa)
+            assertEquals("provider-action-unclassified", report.skippedTargetSamples.single().reason)
+            assertEquals(1, report.skippedTargetSamples.single().occurrences)
+            assertEquals(0, report.skippedTargetSamplesTruncated)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+
+
+    @Test
+    fun routeLessFilesSidebarSelectionIsCapturedAndReplayedWithHelpFlexpaneOpen() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock Slack Files sidebar</title></head>
+            <body>
+              <nav class="p-browse_sidebar__list">
+                <div role="treeitem" tabindex="0" data-qa="virtual-list-item"
+                  data-item-key="BrowseUnifiedFiles">
+                  <span class="p-browse_sidebar__item--selected">All files</span>
+                </div>
+                <div role="treeitem" tabindex="0" data-qa="virtual-list-item"
+                  data-item-key="DeletedUnifiedFiles">
+                  <span>Deleted</span>
+                </div>
+              </nav>
+              <main id="content">BrowseUnifiedFiles content</main>
+              <div role="dialog" aria-label="Help" class="p-help_flexpane">
+                <p>Global Slack help content</p>
+              </div>
+              <script>
+                const items = Array.from(document.querySelectorAll('[role="treeitem"]'));
+                function selectItem(key) {
+                  items.forEach(item => {
+                    const selected = item.getAttribute('data-item-key') === key;
+                    item.querySelector('span').classList.toggle('p-browse_sidebar__item--selected', selected);
+                  });
+                  document.getElementById('content').textContent = key + ' content loaded';
+                }
+                items.forEach(item => item.addEventListener('click', () =>
+                  selectItem(item.getAttribute('data-item-key'))));
+                selectItem('BrowseUnifiedFiles');
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK/unified-files")
+            page.setDefaultTimeout(2_000.0)
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun workspaceUiReadyScript(): String =
+                    "() => document.querySelector('[data-item-key=\\"BrowseUnifiedFiles\\"]') !== null"
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 3,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                    restoreUiTimeoutMillis = 5_000L,
+                    restoreIdentityStabilityMillis = 500L,
+                    progressIntervalMillis = 1_000L,
+                    ambientOverlaySelectors = listOf("[role='dialog'][aria-label='Help']"),
+                    allowOverlayInteractions = false,
+                ),
+            ).run()
+
+            assertTrue(actions.any { it.targetItemKey == "DeletedUnifiedFiles" && it.completed })
+            assertEquals(2, report.visitedViewNodes)
+            assertEquals(0, report.unvisitedViewNodes)
+            assertEquals(0, report.unvisitedViewVisits)
+            assertEquals(0, report.skippedByReason["visit-state-restore-failed"] ?: 0)
+            assertTrue(report.coverageComplete, report.workspaceCoverageBlockers.toString())
+            assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
+    fun configuredAppRailHomeNoOpIsSatisfiedByCurrentHomeRoute() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Mock Slack Home route</title></head>
+            <body>
+              <button data-qa="tab_rail_home_button"
+                onclick="window.homeClicks++">Home</button>
+              <script>window.homeClicks = 0;</script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK/C12345678")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun workspaceUiReadyScript(): String =
+                    "() => document.querySelector('[data-qa=\\"tab_rail_home_button\\"]') !== null"
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.MAY_CHANGE_READ_STATE
+            }
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = {},
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 2,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    allowReadStateChanges = true,
+                    requireProviderClassification = true,
+                    allowWorkspaceAppRailNavigation = true,
+                    workspaceAppRailTargetsSatisfiedByCurrentView = setOf("tab_rail_home_button"),
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                ),
+            ).run()
+
+            assertEquals(setOf("tab_rail_home_button"), report.workspaceAppRailTargetsDiscovered)
+            assertEquals(setOf("tab_rail_home_button"), report.workspaceAppRailTargetsVisited)
+            assertEquals(1, report.skippedByReason["workspace-app-rail-already-in-current-area"])
+            assertEquals(0, report.skippedByReason["workspace-app-rail-no-view-transition"] ?: 0)
+            assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
+            assertEquals(1, (page.evaluate("window.homeClicks") as Number).toInt())
         } finally {
             browser.close()
             playwright.close()
