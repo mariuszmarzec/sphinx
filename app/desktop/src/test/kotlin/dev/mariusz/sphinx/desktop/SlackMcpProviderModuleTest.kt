@@ -177,6 +177,9 @@ class SlackMcpProviderModuleTest {
                 assertTrue(historyTool.description.orEmpty().contains("currently captured DOM snapshot"))
                 assertTrue(historyTool.description.orEmpty().contains("not that Slack's full conversation history is exhausted"))
                 assertTrue(historyTool.description.orEmpty().contains("additional replies that are not loaded"))
+                val prepareDescription = tools.single { it.name == "sphinx_prepare_manual_send" }.description.orEmpty()
+                assertTrue(prepareDescription.contains("thread replies are not supported"))
+                assertTrue(prepareDescription.contains("THREAD_SEND_NOT_SUPPORTED"))
                 val recentTool = tools.single { it.name == "sphinx_recent_messages" }
                 assertTrue(recentTool.description.orEmpty().contains("bounded watcher read"))
                 val permalinkTool = tools.single { it.name == "sphinx_message_by_permalink" }
