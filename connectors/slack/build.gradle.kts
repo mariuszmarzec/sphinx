@@ -13,6 +13,7 @@ dependencies {
     implementation(libs.serialization.json)
     implementation("org.jsoup:jsoup:1.19.1")
     testImplementation(kotlin("test-junit5"))
+    testImplementation("org.tukaani:xz:1.10")
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
 
