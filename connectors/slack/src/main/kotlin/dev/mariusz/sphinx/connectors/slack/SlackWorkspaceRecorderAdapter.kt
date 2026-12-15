@@ -129,14 +129,10 @@ class SlackWorkspaceRecorderAdapter(
         ) {
             return WorkspaceActionClassification.MAY_CHANGE_READ_STATE
         }
-        // Expanding a collapsed sidebar group and opening a menu/search surface do not
-        // mutate messages. Menu *items* are separately blocked by the evidence profile.
-        if (normalized.startsWith("sectionheading-") ||
-            normalized in SAFE_NAVIGATION_OPENERS ||
-            normalized.startsWith("menu-") ||
-            normalized.endsWith("-menu-trigger") ||
-            normalized.endsWith("-more-actions")
-        ) {
+        // Expanding a collapsed channel/DM sidebar group is a bounded navigation
+        // action. Generic menu, profile, emoji and more-actions triggers are not
+        // automatically safe: they can open blocking overlays or expose mutations.
+        if (normalized.startsWith("sectionheading-")) {
             return WorkspaceActionClassification.READ_ONLY
         }
 
@@ -157,10 +153,6 @@ class SlackWorkspaceRecorderAdapter(
     }
 
     private companion object {
-        val SAFE_NAVIGATION_OPENERS = setOf(
-            "more", "more-actions", "open", "open-menu", "show", "show-menu",
-            "view", "profile", "search", "emoji", "reaction-picker",
-        )
         val FORBIDDEN_ACTIONS = setOf(
             "send", "send-message", "send-thread-reply", "submit-message",
             "edit-message", "delete-message", "add-reaction", "remove-reaction",
