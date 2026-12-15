@@ -79,7 +79,7 @@ class WorkspaceAutoCrawlerTest {
                 onclick="window.groupDmSectionClicks++;
                          document.getElementById('sample-group-dm').hidden = true">Group DMs</div>
               <div id="sample-group-dm" role="treeitem" tabindex="0"
-                data-qa="virtual-list-item" data-item-key="G-MOCK"
+                data-qa="virtual-list-item" data-item-key="G12345678"
                 onclick="window.groupDmRowClicks++">
                 <button data-qa="group-dm-open-button">Group conversation</button>
               </div>
@@ -236,7 +236,7 @@ class WorkspaceAutoCrawlerTest {
                 "A section with a visible G-prefixed child must not be mistaken for collapsed.")
             assertEquals(1, (page.evaluate("window.groupDmRowClicks") as Number).toInt(),
                 "The group-DM row must be activated exactly once.")
-            assertEquals(1, actions.count { it.targetItemKey == "G-MOCK" },
+            assertEquals(1, actions.count { it.targetItemKey == "G12345678" },
                 "The group-DM row and its nested control must normalize to one target.")
             assertTrue(actions.none { it.targetDataQa == "group-dm-open-button" },
                 "A nested control must not become a duplicate click target for the group-DM row.")
