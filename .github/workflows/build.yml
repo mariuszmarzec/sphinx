@@ -31,7 +31,7 @@ jobs:
       - name: Install Playwright Chromium
         run: gradle :connectors:slack:installSlackBrowser
       - name: Build and test
-        run: gradle check assemble --rerun --no-build-cache --max-workers=1 --console=plain
+        run: gradle check assemble --rerun-tasks --no-build-cache --max-workers=1 --console=plain
 
       - name: Package and smoke-test native Desktop launcher
         run: |
