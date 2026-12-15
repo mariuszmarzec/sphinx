@@ -1816,6 +1816,10 @@ class WorkspaceAutoCrawlerTest {
                     url.startsWith("https://mock.invalid/client/T-MOCK")
                 override fun workspaceUiReadyScript(): String =
                     "() => document.querySelector('[data-qa=\\"tab_rail_home_button\\"]') !== null"
+                override fun isAppRailDestinationSatisfiedByCurrentView(
+                    dataQa: String,
+                    currentUrl: String,
+                ): Boolean = dataQa == "tab_rail_home_button" && currentUrl.endsWith("/C12345678")
                 override fun classifyAction(actionId: String): WorkspaceActionClassification =
                     WorkspaceActionClassification.MAY_CHANGE_READ_STATE
             }
@@ -1849,7 +1853,7 @@ class WorkspaceAutoCrawlerTest {
 
             assertEquals(setOf("tab_rail_home_button"), report.workspaceAppRailTargetsDiscovered)
             assertEquals(setOf("tab_rail_home_button"), report.workspaceAppRailTargetsVisited)
-            assertEquals(1, report.skippedByReason["workspace-app-rail-already-in-current-area"])
+            assertEquals(0, report.skippedByReason["workspace-app-rail-already-in-current-area"] ?: 0)
             assertEquals(0, report.skippedByReason["workspace-app-rail-no-view-transition"] ?: 0)
             assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
             assertEquals(1, (page.evaluate("window.homeClicks") as Number).toInt())
