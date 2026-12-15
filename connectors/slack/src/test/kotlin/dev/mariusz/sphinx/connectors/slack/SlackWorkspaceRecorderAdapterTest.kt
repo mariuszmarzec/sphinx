@@ -102,6 +102,26 @@ class SlackWorkspaceRecorderAdapterTest {
             adapter.classifyAction("sectionHeading-LCHANNELS"),
         )
         assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("unified_directory"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("channel_sidebar_directories_link"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("Pbrowse-huddles"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("Pdrafts"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.UNKNOWN,
+            adapter.classifyAction("addMoreChannels"),
+        )
+        assertEquals(
             WorkspaceActionClassification.UNKNOWN,
             adapter.classifyAction("more-actions"),
         )
