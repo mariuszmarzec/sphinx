@@ -117,13 +117,17 @@ object SlackWorkspaceRecorder {
                         "activity-more-actions-button", "page_controls_toggle_button_grid",
                         "workspace_actions_button", "sweeper_button", "composer_button",
                     ),
-                    // Close the assistant pane itself; do not select "No thanks", which opens basic Slackbot.
+                    // Close only explicit, benign provider overlays through their own Close controls.
+                    // Slack coachmarks are ReactModal portals whose transparent backdrop intercepts
+                    // clicks across the entire page; the close button is safe and does not mutate data.
                     dismissDialogAriaLabels = setOf("Slackbot AI"),
-                    // Slack's "What's New" help flexpane appears on first load and gets baked into
-                    // the initial view's overlay key, preventing restore on replay. Exclude it from
-                    // view identity so losing it cannot abort the whole crawl.
+                    dismissOverlayCloseButtonDataQa = setOf("coachmark-close-button"),
+                    // Help and coachmark surfaces are transient onboarding chrome, not workspace views.
+                    // Exclude them from view identity as a second line of defense if a close attempt
+                    // races with Slack hydration.
                     ambientOverlaySelectors = listOf(
                         "[data-qa='whats-new-help-flexpane']",
+                        "[data-qa='coachmark']",
                     ),
                 ),
                 onProgress = { progress ->
