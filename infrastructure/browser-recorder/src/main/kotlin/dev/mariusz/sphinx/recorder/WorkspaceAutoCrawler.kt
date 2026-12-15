@@ -814,7 +814,13 @@ internal class WorkspaceAutoCrawler(
         val descriptor = page.evaluate(VIEW_NODE_SCRIPT) as? Map<*, *>
         val route = descriptor?.get("route")?.toString()
             ?: runCatching { java.net.URI(page.url()).path }.getOrNull().orEmpty()
-        val overlayKey = descriptor?.get("overlayKey")?.toString().orEmpty()
+        val baseOverlayKey = descriptor?.get("overlayKey")?.toString().orEmpty()
+        val selectedNavigationKey = selectedNavigationItemKeys().sorted().joinToString(",")
+        val overlayKey = if (selectedNavigationKey.isBlank()) {
+            baseOverlayKey
+        } else {
+            baseOverlayKey + "|provider-navigation=" + selectedNavigationKey
+        }
         val idSource = route + "|" + overlayKey
         val id = MessageDigest.getInstance("SHA-256")
             .digest(idSource.toByteArray(Charsets.UTF_8))
@@ -1225,8 +1231,7 @@ internal class WorkspaceAutoCrawler(
         ) {
             return "provider-read-state-change-disabled"
         }
-        if (target.insideNavigationSidebar &&
-            target.dataItemKey.isNotBlank() &&
+        if (isRouteLessNavigationSelection(target) &&
             target.dataItemKey in selectedNavigationItemKeys()
         ) {
             return "already-active-navigation-selection"
@@ -1332,6 +1337,13 @@ internal class WorkspaceAutoCrawler(
      * Carry the provider-reported active item into the replay path so a fresh page
      * can reconstruct the exact parent before the next sibling is explored.
      */
+    private fun isRouteLessNavigationSelection(target: Target): Boolean =
+        target.insideNavigationSidebar &&
+            target.dataItemKey.isNotBlank() &&
+            (target.role == "listitem" ||
+                (target.role == "treeitem" &&
+                    !target.dataItemKey.matches(Regex("^[CDG][A-Z0-9]{6,20}$"))))
+
     private fun pathWithCurrentNavigationSelections(path: List<ReplayStep>): List<ReplayStep> {
         val selectedKeys = selectedNavigationItemKeys()
         if (selectedKeys.isEmpty()) return path
@@ -1342,9 +1354,7 @@ internal class WorkspaceAutoCrawler(
         val targets = discoverTargets()
         val additions = missingKeys.mapNotNull { key ->
             targets.firstOrNull {
-                it.dataItemKey == key &&
-                    it.insideNavigationSidebar &&
-                    it.role in setOf("treeitem", "listitem")
+                it.dataItemKey == key && isRouteLessNavigationSelection(it)
             }?.let(::replayStep)
         }
         return path + additions
@@ -1359,9 +1369,7 @@ internal class WorkspaceAutoCrawler(
             "text" -> "Sphinx crawler test " + runId
             else -> null
         },
-        navigationSelectionKey = target.dataItemKey.takeIf {
-            target.insideNavigationSidebar && target.role in setOf("treeitem", "listitem")
-        },
+        navigationSelectionKey = target.dataItemKey.takeIf(::isRouteLessNavigationSelection),
     )
 
     private fun captureUniqueState(prefix: String): String {
