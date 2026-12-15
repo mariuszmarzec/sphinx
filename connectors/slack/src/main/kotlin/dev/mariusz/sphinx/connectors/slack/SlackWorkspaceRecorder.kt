@@ -89,9 +89,10 @@ object SlackWorkspaceRecorder {
                     allowReadStateChanges = true,
                     // Unknown controls must be classified by the Slack adapter or be skipped.
                     requireProviderClassification = true,
-                    // Attempt visible app-rail sections; the crawler records each tab as
-                    // visited only when it creates a distinct replayable view.
+                    // Attempt visible app-rail sections. Home can be an idempotent no-op
+                    // while the current channel route already belongs to the Home section.
                     allowWorkspaceAppRailNavigation = true,
+                    workspaceAppRailTargetsSatisfiedByCurrentView = setOf("tab_rail_home_button"),
                     allowFormInteractions = false,
                     // Open menus/popovers to capture their DOM, but never activate
                     // items inside them (reaction choices, message actions, etc.).
@@ -116,6 +117,9 @@ object SlackWorkspaceRecorder {
                         "top-nav-history-menu", "top_nav_search",
                         "activity-more-actions-button", "page_controls_toggle_button_grid",
                         "workspace_actions_button", "sweeper_button", "composer_button",
+                        // This is a recipient picker, not a search field. Filling and Enter
+                        // could start a new DM flow rather than capture existing conversations.
+                        "dms_tab_page__destination-input",
                     ),
                     // Close only explicit, benign provider overlays through their own Close controls.
                     // Slack coachmarks are ReactModal portals whose transparent backdrop intercepts
@@ -128,6 +132,12 @@ object SlackWorkspaceRecorder {
                     ambientOverlaySelectors = listOf(
                         "[data-qa='whats-new-help-flexpane']",
                         "[data-qa='coachmark']",
+                        // Slack's Help flexpane is global chrome, not part of the current
+                        // workspace content view. It can disappear during restore.
+                        "[role='dialog'][aria-label='Help']",
+                        // Channel details is a transient metadata dialog opened from a
+                        // channel header, not a separate message/history route.
+                        "[data-qa='channel_details_modal']",
                     ),
                 ),
                 onProgress = { progress ->
