@@ -320,7 +320,7 @@ internal class WorkspaceAutoCrawler(
         val rootFingerprint = stateFingerprint()
         val rootViewNode = registerViewNode(rootState)
         queue += Visit(
-            path = emptyList(),
+            path = pathWithCurrentNavigationSelections(emptyList()),
             depth = 0,
             expectedFingerprint = rootFingerprint,
             expectedViewNodeId = rootViewNode.id,
@@ -416,7 +416,7 @@ internal class WorkspaceAutoCrawler(
             // Some Slack sidebar destinations (Threads, Directories, Drafts) keep the
             // same URL. Preserve their replay step even when the item was already
             // selected and therefore did not create a distinct view node.
-            var parentPath = visit.path
+            var parentPath = pathWithCurrentNavigationSelections(visit.path)
             // The sidebar is virtualized and section headers reveal channel/DM rows
             // only after they are expanded. Keep discovering controls as the current
             // route changes structurally; a one-time snapshot misses those descendants.
@@ -726,6 +726,14 @@ internal class WorkspaceAutoCrawler(
         if (!ensureSidebarSectionsExpanded()) return false
 
         for (step in visit.path) {
+            if (step.navigationSelectionKey != null &&
+                step.navigationSelectionKey in selectedNavigationItemKeys()
+            ) {
+                // A route-less navigation selection can survive a reload in
+                // Slack's client state. Do not click an already-active row:
+                // some destinations turn a repeat click into a popover.
+                continue
+            }
             val target = discoverTargets().firstOrNull {
                 stableTargetKey(it) == step.key && it.occurrence == step.occurrence
             } ?: return false
@@ -1217,6 +1225,13 @@ internal class WorkspaceAutoCrawler(
         ) {
             return "provider-read-state-change-disabled"
         }
+        if (target.insideNavigationSidebar &&
+            target.dataItemKey.isNotBlank() &&
+            target.dataItemKey in selectedNavigationItemKeys()
+        ) {
+            return "already-active-navigation-selection"
+        }
+
         val hasProviderClassification = providerClassifications.any {
             it != WorkspaceActionClassification.UNKNOWN
         }
@@ -1302,6 +1317,39 @@ internal class WorkspaceAutoCrawler(
         else -> target.key
     }
 
+    private fun selectedNavigationItemKeys(): Set<String> {
+        val script = adapter.selectedNavigationItemKeysScript() ?: return emptySet()
+        return runCatching {
+            (page.evaluate(script) as? List<*>)
+                ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+                ?.toSet()
+                .orEmpty()
+        }.getOrDefault(emptySet())
+    }
+
+    /**
+     * The browser URL is not sufficient for Slack's route-less sidebar destinations.
+     * Carry the provider-reported active item into the replay path so a fresh page
+     * can reconstruct the exact parent before the next sibling is explored.
+     */
+    private fun pathWithCurrentNavigationSelections(path: List<ReplayStep>): List<ReplayStep> {
+        val selectedKeys = selectedNavigationItemKeys()
+        if (selectedKeys.isEmpty()) return path
+        val alreadyRepresented = path.mapNotNull { it.navigationSelectionKey }.toMutableSet()
+        val missingKeys = selectedKeys.filterNot(alreadyRepresented::contains)
+        if (missingKeys.isEmpty()) return path
+
+        val targets = discoverTargets()
+        val additions = missingKeys.mapNotNull { key ->
+            targets.firstOrNull {
+                it.dataItemKey == key &&
+                    it.insideNavigationSidebar &&
+                    it.role in setOf("treeitem", "listitem")
+            }?.let(::replayStep)
+        }
+        return path + additions
+    }
+
     private fun replayStep(target: Target): ReplayStep = ReplayStep(
         key = stableTargetKey(target),
         occurrence = target.occurrence,
@@ -1310,6 +1358,9 @@ internal class WorkspaceAutoCrawler(
             "select" -> target.optionValues.firstOrNull { it.isNotBlank() }
             "text" -> "Sphinx crawler test " + runId
             else -> null
+        },
+        navigationSelectionKey = target.dataItemKey.takeIf {
+            target.insideNavigationSidebar && target.role in setOf("treeitem", "listitem")
         },
     )
 
@@ -1505,7 +1556,12 @@ internal class WorkspaceAutoCrawler(
         val sweepScrollPositions: Boolean,
         val expectedViewNodeId: String? = null,
     )
-    private data class ReplayStep(val key: String, val occurrence: Int, val value: String?)
+    private data class ReplayStep(
+        val key: String,
+        val occurrence: Int,
+        val value: String?,
+        val navigationSelectionKey: String? = null,
+    )
     private data class Target(
         val id: String,
         val key: String,
