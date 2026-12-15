@@ -37,7 +37,7 @@ class SlackWorkspaceRecorderAdapterTest {
         assertTrue(script.contains("data-qa=\"view_header\""))
         assertTrue(script.contains("data-qa=\"dms_tab_page__destination-input\""))
         assertTrue(script.contains("data-qa=\"dms_channel\""))
-        assertTrue(script.contains("data-qa=\"unfied_files_browser_all_results\""))
+        assertTrue(script.contains("data-qa^=\"unfied_files_browser_\""))
         assertTrue(script.contains("data-qa=\"agent_browser_tabbed_view_header_title\""))
         assertTrue(script.contains("route.endsWith(\"/activity-inbox\")"))
         assertTrue(script.contains("route.endsWith(\"/dms\")"))
@@ -116,6 +116,26 @@ class SlackWorkspaceRecorderAdapterTest {
         assertEquals(
             WorkspaceActionClassification.READ_ONLY,
             adapter.classifyAction("Pdrafts"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("BrowseUnifiedFiles"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("BrowseUnifiedFilesMedia"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("DeletedUnifiedFiles"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("Fs0CJCNX7QKD"),
+        )
+        assertEquals(
+            WorkspaceActionClassification.READ_ONLY,
+            adapter.classifyAction("empty-collection-Fs0CJCNX7QKD"),
         )
         assertEquals(
             WorkspaceActionClassification.UNKNOWN,
