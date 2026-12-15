@@ -1236,6 +1236,254 @@ class WorkspaceAutoCrawlerTest {
     }
 
     @Test
+    fun routeLessSelectedNavigationIsReplayedAndAlreadyActiveRowsAreNotClickedAgain() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Route-less navigation fixture</title></head>
+            <body>
+              <div class="sidebar" data-qa="channel-sidebar"
+                data-qa-channel-sidebar-selected-item-id="UnifiedDirectory">
+                <div role="tree">
+                  <div id="unified_directory" role="treeitem" tabindex="0"
+                    data-qa="virtual-list-item" data-item-key="unified_directory"
+                    aria-current="true" onclick="selectNavigationItem('unified_directory')">
+                    Directories
+                  </div>
+                  <div id="Vall_threads" role="treeitem" tabindex="-1"
+                    data-qa="virtual-list-item" data-item-key="Vall_threads"
+                    onclick="selectNavigationItem('Vall_threads')">
+                    Threads
+                  </div>
+                </div>
+              </div>
+              <output id="active-view">unified_directory</output>
+              <script>
+                window.redundantSelectedClicks = Number(
+                  sessionStorage.getItem('mock-redundant-selected-clicks') || '0'
+                );
+                function selectNavigationItem(key, countRedundant = true) {
+                  const current = document.querySelector(
+                    '[role="treeitem"][aria-current="true"]'
+                  )?.getAttribute('data-item-key') || '';
+                  if (current === key && countRedundant) {
+                    window.redundantSelectedClicks++;
+                    sessionStorage.setItem(
+                      'mock-redundant-selected-clicks',
+                      String(window.redundantSelectedClicks)
+                    );
+                  }
+                  sessionStorage.setItem('mock-selected-navigation', key);
+                  const sidebar = document.querySelector('[data-qa="channel-sidebar"]');
+                  sidebar.setAttribute(
+                    'data-qa-channel-sidebar-selected-item-id',
+                    key === 'unified_directory' ? 'UnifiedDirectory' : key
+                  );
+                  document.querySelectorAll('[role="treeitem"]').forEach((item) => {
+                    const selected = item.getAttribute('data-item-key') === key;
+                    item.setAttribute('aria-current', selected ? 'true' : 'false');
+                    item.setAttribute('aria-selected', selected ? 'true' : 'false');
+                    item.setAttribute('tabindex', selected ? '0' : '-1');
+                  });
+                  document.getElementById('active-view').textContent = key;
+                }
+                const initial = sessionStorage.getItem('mock-selected-navigation') ||
+                  'unified_directory';
+                selectNavigationItem(initial, false);
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun workspaceUiReadyScript(): String = "() => true"
+                override fun selectedNavigationItemKeysScript(): String = """
+                    () => {
+                      const selected = document.querySelector(
+                        '[role="treeitem"][aria-current="true"][data-item-key]'
+                      )?.getAttribute('data-item-key');
+                      return selected ? [selected] : [];
+                    }
+                """.trimIndent()
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    if (actionId == "unified_directory" || actionId == "Vall_threads") {
+                        WorkspaceActionClassification.READ_ONLY
+                    } else {
+                        WorkspaceActionClassification.UNKNOWN
+                    }
+            }
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = {},
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 20,
+                    maxDepth = 3,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    restoreUiTimeoutMillis = 5_000L,
+                    restoreIdentityStabilityMillis = 100L,
+                    requireProviderClassification = true,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                ),
+            ).run()
+
+            assertEquals(0, (page.evaluate("window.redundantSelectedClicks") as Number).toInt())
+            assertEquals(0, report.skippedByReason["parent-view-restore-failed"] ?: 0)
+            assertEquals(0, report.skippedByReason["visit-state-restore-failed"] ?: 0)
+            assertEquals(0, report.unvisitedViewVisits)
+            assertTrue((report.skippedByReason["already-active-navigation-selection"] ?: 0) > 0)
+            assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
+    fun activeDmSelectionIsPartOfViewIdentityAndIsReplayedAfterReload() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>DM navigation fixture</title></head>
+            <body>
+              <div class="sidebar" data-qa="dms-sidebar">
+                <div role="list" aria-label="Recent conversations">
+                  <div role="listitem" tabindex="0" data-item-key="D0CJBB1SMAM"
+                    onclick="selectDm('D0CJBB1SMAM')">Active DM A</div>
+                  <div role="listitem" tabindex="-1" data-item-key="D0CJD7Y6YKW"
+                    onclick="selectDm('D0CJD7Y6YKW')">DM B</div>
+                </div>
+              </div>
+              <output id="active-dm">D0CJBB1SMAM</output>
+              <script>
+                window.redundantSelectedClicks = Number(
+                  sessionStorage.getItem('mock-dm-redundant-clicks') || '0'
+                );
+                function selectDm(key, countRedundant = true) {
+                  const current = document.querySelector(
+                    '[role="listitem"][tabindex="0"][data-item-key]'
+                  )?.getAttribute('data-item-key') || '';
+                  if (current === key && countRedundant) {
+                    window.redundantSelectedClicks++;
+                    sessionStorage.setItem(
+                      'mock-dm-redundant-clicks',
+                      String(window.redundantSelectedClicks)
+                    );
+                  }
+                  sessionStorage.setItem('mock-selected-dm', key);
+                  document.querySelectorAll('[role="listitem"][data-item-key]').forEach((row) => {
+                    row.setAttribute('tabindex', row.getAttribute('data-item-key') === key ? '0' : '-1');
+                  });
+                  document.getElementById('active-dm').textContent = key;
+                }
+                selectDm(
+                  sessionStorage.getItem('mock-selected-dm') || 'D0CJBB1SMAM',
+                  false
+                );
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK/dms")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun workspaceUiReadyScript(): String = "() => true"
+                override fun selectedNavigationItemKeysScript(): String = """
+                    () => {
+                      const row = document.querySelector(
+                        '[role="list"][aria-label="Recent conversations"] ' +
+                        '[role="listitem"][tabindex="0"][data-item-key]'
+                      );
+                      const key = row?.getAttribute('data-item-key');
+                      return key ? [key] : [];
+                    }
+                """.trimIndent()
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    if (actionId == "D0CJBB1SMAM" || actionId == "D0CJD7Y6YKW") {
+                        WorkspaceActionClassification.MAY_CHANGE_READ_STATE
+                    } else {
+                        WorkspaceActionClassification.UNKNOWN
+                    }
+            }
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = {},
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 20,
+                    maxDepth = 3,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    restoreUiTimeoutMillis = 5_000L,
+                    restoreIdentityStabilityMillis = 100L,
+                    allowReadStateChanges = true,
+                    requireProviderClassification = true,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                ),
+            ).run()
+
+            assertEquals(0, (page.evaluate("window.redundantSelectedClicks") as Number).toInt())
+            assertEquals(0, report.skippedByReason["parent-view-restore-failed"] ?: 0)
+            assertEquals(0, report.skippedByReason["visit-state-restore-failed"] ?: 0)
+            assertEquals(0, report.unvisitedViewVisits)
+            assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
     fun adaptiveScrollSamplingUsesViewportOverlapAndReportsTruncatedViews() {
         fun crawl(maxSamples: Int): WorkspaceAutoCrawlerReport {
             val fixture = """

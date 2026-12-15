@@ -129,6 +129,88 @@ class SlackWorkspaceRecorderAdapter(
         }
     """.trimIndent()
 
+    override fun selectedNavigationItemKeysScript(): String = """
+        () => {
+          const keys = new Set();
+          const visible = (el) => {
+            if (!el) return false;
+            const rect = el.getBoundingClientRect();
+            const style = getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 &&
+              style.display !== "none" && style.visibility !== "hidden" &&
+              style.pointerEvents !== "none" && !el.closest('[aria-hidden="true"]');
+          };
+          const normalize = (value) => String(value || "")
+            .toLowerCase().replace(/[^a-z0-9]/g, "");
+
+          // Home's selected destination is exposed by an ID on the channel
+          // sidebar, while the actual treeitem uses a data-item-key and a
+          // normalized DOM id (for example UnifiedDirectory -> unified_directory).
+          const routeSegments = location.pathname.split("/").filter(Boolean);
+          const lastRouteSegment = routeSegments[routeSegments.length - 1] || "";
+          const isHomeOrConversationRoute = routeSegments.length === 2 ||
+            (routeSegments.length === 3 && /^[CDG][A-Z0-9]{6,20}$/i.test(lastRouteSegment));
+
+          // The channel sidebar selection is meaningful only on Home and
+          // conversation routes. Slack may keep the sidebar mounted with a stale
+          // selection while Files, DMs or other app-rail sections are active.
+          const sidebar = isHomeOrConversationRoute
+            ? document.querySelector('[data-qa="channel-sidebar"]')
+            : null;
+          const selectedSidebarId = sidebar?.getAttribute(
+            "data-qa-channel-sidebar-selected-item-id"
+          ) || "";
+          if (selectedSidebarId && visible(sidebar)) {
+            const selectedSidebarItem = Array.from(
+              sidebar.querySelectorAll('[role="treeitem"][data-item-key]')
+            ).find((item) =>
+              normalize(item.id) === normalize(selectedSidebarId) && visible(item)
+            );
+            const key = selectedSidebarItem?.getAttribute("data-item-key") || "";
+            // Channel/DM IDs have route-backed destinations and stay in the URL
+            // replay path. Only route-less Home navigation keys belong here.
+            if (key && !/^[CDG][A-Z0-9]{6,20}$/.test(key)) keys.add(key);
+          }
+
+          // Secondary navigation (notably Files) marks the selected tree row
+          // or one of its child buttons with a selected class. Ignore the Home
+          // channel sidebar here; it is handled through its explicit selected ID.
+          const isFilesRoute = lastRouteSegment === "unified-files";
+          const selectedTreeItems = isFilesRoute ? Array.from(
+            document.querySelectorAll('[role="treeitem"][data-item-key]')
+          ).filter(visible).filter((item) => {
+            if (item.closest('[data-qa="channel-sidebar"]')) return false;
+            const current = item.getAttribute("aria-current") || "";
+            return item.getAttribute("aria-selected") === "true" ||
+              current === "true" || current === "page" ||
+              Array.from(item.classList).some((name) => name.includes("--selected")) ||
+              !!item.querySelector(
+                '[aria-selected="true"],[aria-current="true"],[aria-current="page"],[class*="--selected"]'
+              );
+          }) : [];
+          selectedTreeItems.forEach((item) => {
+            const key = item.getAttribute("data-item-key") || "";
+            if (key) keys.add(key);
+          });
+
+          // DMs use a recent-conversation list rather than a tree. The active
+          // row is the only visible listitem with tabindex=0 and a stable D/G key.
+          const isDmsRoute = lastRouteSegment === "dms" ||
+            (routeSegments.length === 4 && routeSegments[2] === "dms");
+          const recentConversations = isDmsRoute
+            ? document.querySelector('[role="list"][aria-label="Recent conversations"]')
+            : null;
+          const activeDm = recentConversations?.querySelector(
+            '[role="listitem"][tabindex="0"][data-item-key]'
+          );
+          const dmKey = activeDm?.getAttribute("data-item-key") || "";
+          if (/^[DG][A-Z0-9]{6,20}$/i.test(dmKey) && visible(activeDm)) {
+            keys.add(dmKey);
+          }
+          return Array.from(keys);
+        }
+    """.trimIndent()
+
     override fun classifyAction(actionId: String): WorkspaceActionClassification {
         val normalized = actionId.trim().lowercase().replace(Regex("[_\\s]+"), "-")
         if (normalized.isBlank()) return WorkspaceActionClassification.UNKNOWN
