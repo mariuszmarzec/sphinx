@@ -129,10 +129,15 @@ class SlackWorkspaceRecorderAdapter(
         ) {
             return WorkspaceActionClassification.MAY_CHANGE_READ_STATE
         }
-        // Expanding a collapsed channel/DM sidebar group is a bounded navigation
-        // action. Generic menu, profile, emoji and more-actions triggers are not
-        // automatically safe: they can open blocking overlays or expose mutations.
-        if (normalized.startsWith("sectionheading-")) {
+        // Home sidebar destinations are explicit navigation surfaces. They do
+        // not submit messages or change membership; keep them allowlisted while
+        // generic menu, profile, emoji and more-actions triggers remain UNKNOWN.
+        if (normalized.startsWith("sectionheading-") ||
+            normalized in setOf(
+                "unified-directory", "channel-sidebar-directories-link",
+                "pbrowse-huddles", "pdrafts",
+            )
+        ) {
             return WorkspaceActionClassification.READ_ONLY
         }
 
