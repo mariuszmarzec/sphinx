@@ -247,9 +247,9 @@ internal class WorkspaceAutoCrawler(
                 reason = reason,
                 targetKind = target.kind,
                 targetTag = target.tag,
-                targetRole = target.role.ifBlank { null },
-                targetDataQa = target.dataQa.ifBlank { null },
-                targetItemKey = target.dataItemKey.ifBlank { null },
+                targetRole = target.role.takeIf { it.isNotBlank() },
+                targetDataQa = target.dataQa.takeIf { it.isNotBlank() },
+                targetItemKey = target.dataItemKey.takeIf { it.isNotBlank() },
                 targetHrefPath = hrefPath,
                 insideOverlay = target.insideOverlay,
             )
