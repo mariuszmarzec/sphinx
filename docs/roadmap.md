@@ -28,7 +28,7 @@ The 1.0 scope is defined in [sphinx-1.0-scope.md](sphinx-1.0-scope.md). The proj
 
 ## Release 1.0 acceptance gates
 
-- [ ] Run the complete Gradle `check assemble` test matrix afresh on the exact candidate SHA with `--rerun --no-build-cache`; inspect JUnit XML and task cache status.
+- [ ] Run the complete Gradle `check assemble` test matrix afresh on the exact candidate SHA with `--rerun-tasks --no-build-cache`; inspect JUnit XML and task cache status.
 - [ ] Build and launch the native Desktop distribution on that same candidate SHA; verify isolated app-data, MCP auth/health, shutdown, restart, heartbeat and redaction.
 - [ ] Re-run the authenticated, read-only Sphinx Lab crawler after PR #247. Inspect `manifest.json`, `workspaceCoverageBlockers`, failed actions and skipped-control samples. Report discovered-visit and whole-workspace coverage separately; do not attempt message/workspace mutations.
 - [ ] When an existing dedicated Sphinx Lab Desktop/MCP session is available, repeat only passive `sphinx_providers_health` and `sphinx_threads_view` checks. If it is unavailable, record BLOCKED rather than starting a session or pretending the live check passed.
