@@ -1355,8 +1355,7 @@ internal class WorkspaceAutoCrawler(
         if (!options.allowStateChangingActions && !options.allowReadStateChanges &&
             classifications.any { it == WorkspaceActionClassification.MAY_CHANGE_READ_STATE }
         ) return false
-        return !options.requireProviderClassification ||
-            classifications.any { it != WorkspaceActionClassification.UNKNOWN }
+        return classifications.any { it != WorkspaceActionClassification.UNKNOWN }
     }
 
     private fun pathWithCurrentNavigationSelections(path: List<ReplayStep>): List<ReplayStep> {
