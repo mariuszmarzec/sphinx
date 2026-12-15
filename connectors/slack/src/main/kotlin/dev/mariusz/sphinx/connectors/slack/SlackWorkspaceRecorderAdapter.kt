@@ -130,6 +130,13 @@ class SlackWorkspaceRecorderAdapter(
             return WorkspaceActionClassification.FORBIDDEN
         }
 
+        // Files navigation keys can begin with D (for example DeletedUnifiedFiles),
+        // so classify the explicit secondary-navigation allowlist before matching D-prefixed
+        // Slack conversation IDs. Otherwise a 19-character Files key looks like a DM ID.
+        if (normalized in FILES_NAVIGATION_ITEMS) {
+            return WorkspaceActionClassification.READ_ONLY
+        }
+
         // Stable Slack DOM identifiers discovered in the Sphinx Lab workspace.
         // Opening these destinations is navigation, but it can mark unread content as read.
         if (normalized == "channel-sidebar-channel" ||
@@ -150,12 +157,7 @@ class SlackWorkspaceRecorderAdapter(
             normalized in setOf(
                 "unified-directory", "channel-sidebar-directories-link",
                 "pbrowse-huddles", "pdrafts",
-                "browseunifiedfiles", "browseunifiedfilescanvases",
-                "browseunifiedfileslists", "browseunifiedfilesmedia",
-                "deletedunifiedfiles",
-            ) ||
-            normalized.matches(Regex("^fs[a-z0-9]{6,20}$")) ||
-            normalized.matches(Regex("^empty-collection-fs[a-z0-9]{6,20}$"))
+            )
         ) {
             return WorkspaceActionClassification.READ_ONLY
         }
@@ -177,6 +179,11 @@ class SlackWorkspaceRecorderAdapter(
     }
 
     private companion object {
+        val FILES_NAVIGATION_ITEMS = setOf(
+            "browseunifiedfiles", "browseunifiedfilescanvases",
+            "browseunifiedfileslists", "browseunifiedfilesmedia",
+            "deletedunifiedfiles",
+        )
         val FORBIDDEN_ACTIONS = setOf(
             "send", "send-message", "send-thread-reply", "submit-message",
             "edit-message", "delete-message", "add-reaction", "remove-reaction",
