@@ -162,6 +162,55 @@ class SlackWorkspaceRecorderAdapterTest {
     }
 
     @Test
+    fun selectedNavigationScriptFindsHomeFilesAndActiveDmDestinations() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <div class="sidebar" data-qa="channel-sidebar"
+                data-qa-channel-sidebar-selected-item-id="UnifiedDirectory">
+                <div role="tree">
+                  <div id="unified_directory" role="treeitem" data-item-key="unified_directory"
+                    aria-current="true">Directories</div>
+                  <div id="BrowseUnifiedFiles" role="treeitem" data-item-key="BrowseUnifiedFiles">
+                    <button class="p-browse_sidebar__item--selected">Browse</button>
+                  </div>
+                </div>
+              </div>
+              <div role="list" aria-label="Recent conversations">
+                <div role="listitem" tabindex="0" data-item-key="D0CJBB1SMAM">Active DM</div>
+                <div role="listitem" tabindex="-1" data-item-key="D0CJD7Y6YKW">Other DM</div>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T0CJ373PAR1")
+            val script = adapter.selectedNavigationItemKeysScript()
+            val selected = (page.evaluate("($script)()") as List<*>)
+                .mapNotNull { it?.toString() }
+                .toSet()
+
+            assertEquals(
+                setOf("unified_directory", "BrowseUnifiedFiles", "D0CJBB1SMAM"),
+                selected,
+            )
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
     fun classifiesMutatingAndReadStateSensitiveActionsFailClosed() {
         assertEquals(WorkspaceActionClassification.FORBIDDEN, adapter.classifyAction("send-message"))
         assertEquals(WorkspaceActionClassification.FORBIDDEN, adapter.classifyAction("delete_message"))
