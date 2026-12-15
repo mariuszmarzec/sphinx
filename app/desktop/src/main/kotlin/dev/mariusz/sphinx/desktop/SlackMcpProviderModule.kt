@@ -124,7 +124,7 @@ class SlackMcpProviderModule(
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
                 title = "Prepare a Slack message for operator review",
-                description = "Create a short-lived proposal showing the exact recipient, canonical destination and exact message body in the Sphinx desktop review panel. This does not send, schedule or confirm a message. Only the desktop operator UI can confirm or cancel the proposal; no MCP confirmation action exists. Destination resolution refreshes Slack through the browser and may navigate between conversations, which can affect read state; the same explicit READ-state and leave-unseen preference gate applies, and Slack's preference is best-effort.",
+                description = "Create a short-lived proposal showing the exact recipient, canonical destination and exact message body in the Sphinx desktop review panel. This does not send, schedule or confirm a message. Only the desktop operator UI can confirm or cancel the proposal; no MCP confirmation action exists. The current UI sender supports only a verified active conversation; thread replies are not supported and fail closed with THREAD_SEND_NOT_SUPPORTED. Destination resolution refreshes Slack through the browser and may navigate between conversations, which can affect read state; the same explicit READ-state and leave-unseen preference gate applies, and Slack's preference is best-effort.",
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(connector, confirmationService, request) }
