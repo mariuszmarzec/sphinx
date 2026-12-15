@@ -171,6 +171,10 @@ class SlackWorkspaceRecorderAdapterTest {
                 <div role="tree">
                   <div id="unified_directory" role="treeitem" data-item-key="unified_directory"
                     aria-current="true">Directories</div>
+                </div>
+              </div>
+              <div class="p-browse_sidebar">
+                <div role="tree">
                   <div id="BrowseUnifiedFiles" role="treeitem" data-item-key="BrowseUnifiedFiles">
                     <button class="p-browse_sidebar__item--selected">Browse</button>
                   </div>
