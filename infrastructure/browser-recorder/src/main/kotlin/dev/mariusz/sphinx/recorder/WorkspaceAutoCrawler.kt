@@ -222,6 +222,7 @@ internal class WorkspaceAutoCrawler(
     private val workspaceAppRailTargetsAttempted = mutableSetOf<String>()
     private val workspaceAppRailTargetsVisited = mutableSetOf<String>()
     private val skippedTargetSamples = linkedMapOf<String, WorkspaceAutoCrawlerSkippedTargetSample>()
+    private val truncatedSkippedTargetSampleKeys = mutableSetOf<String>()
     private var skippedTargetSamplesTruncated = 0
     private var nextProgressAtMillis = 0L
     private lateinit var rootUrl: String
@@ -252,7 +253,7 @@ internal class WorkspaceAutoCrawler(
                 targetHrefPath = hrefPath,
                 insideOverlay = target.insideOverlay,
             )
-        } else {
+        } else if (truncatedSkippedTargetSampleKeys.add(key)) {
             skippedTargetSamplesTruncated++
         }
     }
