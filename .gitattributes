@@ -1,0 +1,5 @@
+# Shell scripts must keep Unix line endings in Linux, WSL and CI checkouts.
+# .editorconfig handles editor saves; these rules also override core.autocrlf.
+*.sh text eol=lf
+*.bash text eol=lf
+gradlew text eol=lf
