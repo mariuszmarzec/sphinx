@@ -1231,6 +1231,20 @@ internal class WorkspaceAutoCrawler(
         ) {
             return "provider-read-state-change-disabled"
         }
+        // Explicitly disabled interactions are safe exclusions, not unknown navigation.
+        // Apply these before strict provider classification so forms/composers and
+        // controls inside menus/dialogs do not become false workspace-coverage blockers.
+        if (!options.allowFormInteractions && target.kind in setOf("text", "toggle", "select", "file") &&
+            target.kind != "search"
+        ) {
+            return "form-interaction-disabled"
+        }
+        if (!options.allowOverlayInteractions && target.insideOverlay &&
+            target.kind in setOf("click", "toggle", "select", "file", "text")
+        ) {
+            return "overlay-control-not-activated"
+        }
+
         val hasProviderClassification = providerClassifications.any {
             it != WorkspaceActionClassification.UNKNOWN
         }
@@ -1260,16 +1274,6 @@ internal class WorkspaceAutoCrawler(
         if (target.type == "password") return "password-field"
         if (target.kind == "text" && target.tag == "input" && target.type !in TEXT_INPUT_TYPES) {
             return "unsupported-input-type"
-        }
-        if (!options.allowFormInteractions && target.kind in setOf("text", "toggle", "select", "file") &&
-            target.kind != "search"
-        ) {
-            return "form-interaction-disabled"
-        }
-        if (!options.allowOverlayInteractions && target.insideOverlay &&
-            target.kind in setOf("click", "toggle", "select", "file", "text")
-        ) {
-            return "overlay-control-not-activated"
         }
         if (target.kind == "file" && !options.allowStateChangingActions) return "file-upload-disabled"
         val label = target.label.lowercase()
@@ -1660,7 +1664,7 @@ internal class WorkspaceAutoCrawler(
                 const s = getComputedStyle(el);
                 return r.width > 0 && r.height > 0 &&
                   s.display !== 'none' && s.visibility !== 'hidden' &&
-                  s.pointerEvents !== 'none' && !el.closest('[aria-hidden="true"]');
+                  !el.closest('[aria-hidden="true"]');
               };
               const describe = (el) => [
                 el.tagName.toLowerCase(),
@@ -1677,7 +1681,7 @@ internal class WorkspaceAutoCrawler(
               ].join(',');
               const overlaySelector = [
                 '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]',
-                '[role="listbox"]', '[role="grid"]', '[role="tooltip"]',
+                '[role="listbox"]', '[role="tooltip"]',
                 '[data-qa*="thread_panel"]', '[data-qa*="thread-view"]',
                 '[data-qa*="thread_view"]', '[data-qa*="right_pane"]',
                 '[data-qa*="modal"]', '[data-qa*="popover"]'
@@ -1700,6 +1704,18 @@ internal class WorkspaceAutoCrawler(
                 // discovered/captured normally; exclude only its presence from the
                 // navigation identity so losing the popover cannot abort the whole crawl.
                 .filter(root => root.querySelector('[data-qa^="member_profile_"]') === null)
+                // Slack's DMs page renders the selected conversation as a role=dialog
+                // containing its own view header and composer. That is the page content,
+                // not a transient overlay; the active recent-conversation key already
+                // supplies its stable navigation identity.
+                .filter(root => !(
+                  location.pathname.split('/').filter(Boolean).some((part, index) =>
+                    part === 'dms' && index === 2
+                  ) &&
+                  root.matches('[role="dialog"]') &&
+                  root.querySelector('[data-qa="view_header"]') !== null &&
+                  root.querySelector('[data-qa="texty_input"]') !== null
+                ))
                 // Provider-specific ambient overlays may appear briefly during SPA
                 // transitions or notifications. They should not participate in view
                 // identity since navigation can succeed without them. Adapter can
