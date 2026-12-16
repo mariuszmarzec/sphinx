@@ -13,6 +13,7 @@ Usage:
   sphinx             Start Sphinx Desktop (and MCP when enabled in config).
   sphinx run         Same as above.
   sphinx doctor      Check local prerequisites and configuration.
+  sphinx update      Fast-forward this clean checkout to the latest origin/main.
   sphinx install     Re-run the installer from this checkout.
   sphinx --help      Show this help.
 
@@ -74,6 +75,35 @@ check_runtime() {
   (( major >= 21 )) || fail "Java $major detected. Sphinx requires JDK 21 or newer."
 }
 
+
+update_checkout() {
+  command -v git >/dev/null 2>&1 || fail "git is required to update Sphinx."
+  git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "This Sphinx installation is not a Git checkout."
+  local current_branch
+  current_branch="$(git -C "$REPO_ROOT" branch --show-current)"
+  [[ "$current_branch" == "main" ]] || fail "Run 'sphinx update' from the main branch (current branch: ${current_branch:-detached HEAD})."
+  if [[ -n "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=normal)" ]]; then
+    fail "Sphinx checkout has local changes. Commit or stash them before updating; nothing was overwritten."
+  fi
+  git -C "$REPO_ROOT" remote get-url origin >/dev/null 2>&1 || fail "Git remote 'origin' is not configured."
+  say "Checking origin/main..."
+  git -C "$REPO_ROOT" fetch --prune origin main
+  if git -C "$REPO_ROOT" merge-base --is-ancestor HEAD origin/main; then
+    if [[ "$(git -C "$REPO_ROOT" rev-parse HEAD)" == "$(git -C "$REPO_ROOT" rev-parse origin/main)" ]]; then
+      say "Already up to date ($(git -C "$REPO_ROOT" rev-parse --short HEAD))."
+      return 0
+    fi
+    git -C "$REPO_ROOT" merge --ff-only origin/main
+    say "Updated to $(git -C "$REPO_ROOT" rev-parse --short HEAD)."
+    say "Restart Sphinx to run the updated version."
+    return 0
+  fi
+  if git -C "$REPO_ROOT" merge-base --is-ancestor origin/main HEAD; then
+    fail "Local main is ahead of origin/main. Push or back up your local commits before updating."
+  fi
+  fail "Local main has diverged from origin/main. Resolve the Git history manually; no reset was performed."
+}
+
 load_mcp_token() {
   if [[ -z "${SPHINX_MCP_AUTH_TOKEN:-}" && -s "$TOKEN_FILE" ]]; then
     IFS= read -r SPHINX_MCP_AUTH_TOKEN < "$TOKEN_FILE" || true
@@ -94,6 +124,11 @@ case "$ACTION" in
   install)
     shift || true
     exec bash "$REPO_ROOT/install.sh" "$@"
+    ;;
+  update)
+    shift || true
+    (($# == 0)) || fail "The update command takes no options."
+    update_checkout
     ;;
   doctor)
     check_config
