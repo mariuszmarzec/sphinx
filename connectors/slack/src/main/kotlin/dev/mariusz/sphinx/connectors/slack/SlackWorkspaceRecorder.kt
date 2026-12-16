@@ -149,6 +149,9 @@ object SlackWorkspaceRecorder {
                         "[data-qa='channel_details_modal']",
                     ),
                     dismissAmbientOverlayCloseButtonSelectors = listOf(
+                        // A Help flexpane may already be open when the capture starts.
+                        // It is ambient workspace chrome and should not obscure the root view.
+                        "[role='dialog'][aria-label='Help'] button[data-qa='close_flexpane']",
                         "[data-qa='channel_details_modal'] [data-qa='sk_close_modal_button']",
                     ),
                 ),
