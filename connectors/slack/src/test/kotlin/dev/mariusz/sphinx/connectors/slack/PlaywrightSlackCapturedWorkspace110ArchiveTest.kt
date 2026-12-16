@@ -11,6 +11,8 @@ import org.tukaani.xz.XZInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -174,6 +176,158 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
                 browser.close()
             }
         }
+    }
+
+
+    @Test
+    fun productionMessageSourceParsesSyntheticMessageFromCapturedDomSnapshotOffline() = runBlocking {
+        val archiveBytes = ByteArrayOutputStream().use { output ->
+            (0..4).forEach { part ->
+                val resource = "/slack/captured-workspace-fixtures-110.tar.xz.part-%02d".format(part)
+                requireNotNull(javaClass.getResourceAsStream(resource)) {
+                    "110-state captured Slack fixture archive segment is missing: " + resource
+                }.use { it.copyTo(output) }
+            }
+            output.toByteArray()
+        }
+        val tarBytes = XZInputStream(ByteArrayInputStream(archiveBytes)).use { it.readBytes() }
+        val files = readTarFiles(tarBytes, "slack-workspace-fixtures-110")
+        val captureMap = Json.parseToJsonElement(
+            String(assertNotNull(files["capture-map.json"]), StandardCharsets.UTF_8),
+        ).jsonObject
+        val candidateFiles = captureMap.getValue("states").jsonArray
+            .map { it.jsonObject }
+            .filter { it.getValue("surface").jsonPrimitive.content == "conversation-or-entity" }
+            .map { it.getValue("file").jsonPrimitive.content }
+        assertTrue(candidateFiles.isNotEmpty(), "Capture map must contain conversation/entity states")
+
+        var capturedHtml: String? = null
+        var selectedFile: String? = null
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                for (file in candidateFiles) {
+                    val html = String(
+                        assertNotNull(files[file], "Capture map references missing fixture " + file),
+                        StandardCharsets.UTF_8,
+                    )
+                    page.setContent(html)
+                    val seeded = page.evaluate(
+                        """
+                        () => {
+                          const message = Array.from(
+                            document.querySelectorAll("[data-qa='message_container']")
+                          ).find(node =>
+                            node.querySelector("[data-qa='message-text']") &&
+                            node.querySelector("[data-qa='message_sender_name']")
+                          );
+                          if (!message) return false;
+
+                          const conversationId = "C-MOCK-CHANNEL";
+                          const messageId = "1794852000.000100";
+                          const senderId = "U-MOCK-SENDER";
+                          const messageText = "Synthetic message from captured Slack DOM";
+
+                          message.setAttribute("data-msg-ts", messageId);
+                          message.setAttribute("data-msg-channel-id", conversationId);
+
+                          const body = message.querySelector("[data-qa='message-text']");
+                          body.textContent = messageText;
+
+                          const sender = message.querySelector("[data-qa='message_sender_name']");
+                          sender.setAttribute("data-message-sender", senderId);
+                          sender.textContent = "Synthetic captured sender";
+
+                          let timestamp = message.querySelector("[data-ts]");
+                          if (!timestamp) {
+                            timestamp = document.createElement("time");
+                            message.appendChild(timestamp);
+                          }
+                          timestamp.setAttribute("data-ts", messageId);
+
+                          const navigation = document.createElement("a");
+                          navigation.setAttribute("data-sphinx-test-conversation", "true");
+                          navigation.setAttribute("data-sphinx-test-channel-id", conversationId);
+                          navigation.setAttribute("data-sphinx-test-channel-kind", "channel");
+                          navigation.setAttribute("data-sphinx-test-title", "true");
+                          navigation.setAttribute("href", "/client/T-MOCK/" + conversationId);
+                          navigation.textContent = "Synthetic captured conversation";
+                          document.body.appendChild(navigation);
+                          return true;
+                        }
+                        """.trimIndent(),
+                    ) as? Boolean ?: false
+                    if (seeded) {
+                        capturedHtml = page.content()
+                        selectedFile = file
+                        break
+                    }
+                }
+            } finally {
+                browser.close()
+            }
+        }
+
+        val fixtureHtml = assertNotNull(
+            capturedHtml,
+            "No conversation/entity snapshot retained the message DOM hooks required by the production parser",
+        )
+        assertNotNull(selectedFile, "The selected fixture filename should be recorded")
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-captured-parser-test")
+        val fixture = temporaryDirectory.resolve("captured-message.html")
+        Files.writeString(fixture, fixtureHtml, StandardCharsets.UTF_8)
+
+        val conversationId = "C-MOCK-CHANNEL"
+        val messageId = "1794852000.000100"
+        val senderId = "U-MOCK-SENDER"
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Captured Mock",
+                workspaceUrl = "https://mock.invalid/client/T-MOCK",
+                currentUserId = "U-MOCK-CURRENT",
+                profileDirectory = temporaryDirectory.resolve("browser-profile"),
+                cursorFile = temporaryDirectory.resolve("cursor.json"),
+                selectors = SlackDomSelectors(
+                    conversationItems = "[data-sphinx-test-conversation='true']",
+                    conversationIdAttribute = "data-sphinx-test-channel-id",
+                    conversationKindAttribute = "data-sphinx-test-channel-kind",
+                    conversationTitle = "[data-sphinx-test-title]",
+                    messageContainers = "[data-qa='message_container']",
+                    messageIdAttribute = "data-msg-ts",
+                    messageConversationIdAttribute = "data-msg-channel-id",
+                    messageText = "[data-qa='message-text']",
+                    senderName = "[data-qa='message_sender_name']",
+                    senderIdSelector = "[data-qa='message_sender_name']",
+                    senderIdAttribute = "data-message-sender",
+                    timestampSelector = "[data-ts]",
+                    timestampAttribute = "data-ts",
+                    mentionTargetSelector = "[data-sphinx-synthetic-mention]",
+                    mentionTargetAttribute = "data-user-id",
+                    threads = null,
+                ),
+                mockFixturePath = fixture,
+                emitExistingMessagesOnFirstScan = true,
+                headless = true,
+                maxConversationsPerCycle = 1,
+                maxMessagesPerConversation = 1,
+            ),
+        )
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+        }
+
+        assertEquals(1, snapshots.size, "Only the synthetically seeded captured message should be parsed")
+        val snapshot = snapshots.single()
+        assertEquals(conversationId, snapshot.conversationId)
+        assertEquals(messageId, snapshot.messageTs)
+        assertEquals(senderId, snapshot.senderId)
+        assertEquals("Synthetic captured sender", snapshot.senderDisplayName)
+        assertEquals("Synthetic message from captured Slack DOM", snapshot.text)
+        assertEquals("MOCK", snapshot.sourceMode)
     }
 
     private fun readTarFiles(bytes: ByteArray, archiveRoot: String): Map<String, ByteArray> {
