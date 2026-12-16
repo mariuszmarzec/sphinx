@@ -2707,4 +2707,97 @@ class WorkspaceAutoCrawlerTest {
     }
 
 
+
+    @Test
+    fun genericWorkspaceSidebarShellDoesNotClassifyTopControlsAsNavigationAndNormalizesTreeRows() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Navigation scope fixture</title></head>
+            <body>
+              <div class="p-ia4_client--sidebar-wide">
+                <button data-qa="unknown-top-control"
+                  onclick="window.topControlClicks++">Top navigation control</button>
+                <div data-qa="channel-sidebar">
+                  <div role="tree" aria-label="Channels and direct messages">
+                    <div role="treeitem" tabindex="0" data-qa="virtual-list-item"
+                      data-item-key="Pbrowse-huddles"
+                      onclick="window.sidebarRowClicks++">
+                      Huddles
+                      <span role="button" tabindex="0" data-qa="nested-sidebar-icon"
+                        onclick="window.nestedIconClicks++">Icon</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <script>
+                window.topControlClicks = 0;
+                window.sidebarRowClicks = 0;
+                window.nestedIconClicks = 0;
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    if (actionId == "Pbrowse-huddles") WorkspaceActionClassification.READ_ONLY
+                    else WorkspaceActionClassification.UNKNOWN
+            }
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 0,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    requireProviderClassification = true,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                ),
+            ).run()
+
+            assertEquals(1, actions.count { it.targetItemKey == "Pbrowse-huddles" })
+            assertEquals("virtual-list-item", actions.single().targetDataQa)
+            assertEquals(1, (page.evaluate("window.sidebarRowClicks") as Number).toInt())
+            assertEquals(1, (page.evaluate("window.nestedIconClicks") as Number).toInt())
+            assertEquals(0, (page.evaluate("window.topControlClicks") as Number).toInt())
+            assertEquals(1, report.skippedByReason["provider-action-unclassified-non-navigation"])
+            assertEquals(0, report.skippedByReason["provider-action-unclassified"] ?: 0)
+            assertEquals(0, report.actionFailures)
+            assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+
 }
