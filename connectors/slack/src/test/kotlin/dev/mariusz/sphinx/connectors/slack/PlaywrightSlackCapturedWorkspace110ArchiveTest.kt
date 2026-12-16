@@ -22,7 +22,7 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
             javaClass.getResourceAsStream("/slack/captured-workspace-fixtures-110.tar.xz"),
         ) { "110-state captured Slack fixture archive is missing" }
         val tarBytes = XZInputStream(archive).use { it.readBytes() }
-        val files = readTarFiles(tarBytes)
+        val files = readTarFiles(tarBytes, "slack-workspace-fixtures-110")
 
         assertEquals(114, files.size, "Expected 110 HTML states, manifest, capture map, index and provenance")
         val manifest = Json.parseToJsonElement(
@@ -39,7 +39,7 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
             "tracesIncluded",
             "networkEventsIncluded",
             "browserProfileIncluded",
-        ).forEach { key -> assertFalse(manifest.getValue(key).jsonPrimitive.boolean, "$key must be false") }
+        ).forEach { key -> assertFalse(manifest.getValue(key).jsonPrimitive.boolean, key + " must be false") }
 
         val captureMap = Json.parseToJsonElement(
             String(assertNotNull(files["capture-map.json"]), StandardCharsets.UTF_8),
@@ -95,14 +95,14 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
         val nodeIds = nodes.map { it.jsonObject.getValue("id").jsonPrimitive.content }
         assertEquals(nodeIds.size, nodeIds.toSet().size)
         val stateIds = mappedStates.map { it.jsonObject.getValue("id").jsonPrimitive.content }.toSet()
-        nodes.forEach { element ->
-            assertTrue(element.jsonObject.getValue("stateId").jsonPrimitive.content in stateIds)
+        nodes.forEach { node ->
+            assertTrue(node.jsonObject.getValue("stateId").jsonPrimitive.content in stateIds)
         }
         val nodeIdSet = nodeIds.toSet()
-        edges.forEach { element ->
-            val edge = element.jsonObject
-            assertTrue(edge.getValue("from").jsonPrimitive.content in nodeIdSet)
-            assertTrue(edge.getValue("to").jsonPrimitive.content in nodeIdSet)
+        edges.forEach { edge ->
+            val value = edge.jsonObject
+            assertTrue(value.getValue("from").jsonPrimitive.content in nodeIdSet)
+            assertTrue(value.getValue("to").jsonPrimitive.content in nodeIdSet)
         }
         assertEquals(34, nodes.count { it.jsonObject.getValue("visited").jsonPrimitive.boolean })
         assertEquals(2, nodes.count { !it.jsonObject.getValue("visited").jsonPrimitive.boolean })
@@ -139,32 +139,31 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
 
                 expectedFiles.forEach { file ->
                     val html = String(
-                        assertNotNull(files[file], "Manifest references missing fixture $file"),
+                        assertNotNull(files[file], "Manifest references missing fixture " + file),
                         StandardCharsets.UTF_8,
                     )
                     forbidden.forEachIndexed { index, pattern ->
-                        assertFalse(pattern.containsMatchIn(html), "Privacy/safety rule $index failed for $file")
+                        assertFalse(pattern.containsMatchIn(html), "Privacy/safety rule " + index + " failed for " + file)
                     }
 
                     page.setContent(html)
-                    assertEquals("Sphinx fixture", page.title(), "Unexpected title in $file")
-                    assertEquals(1, page.locator("body").count(), "Fixture body did not load for $file")
+                    assertEquals("Sphinx fixture", page.title(), "Unexpected title in " + file)
+                    assertEquals(1, page.locator("body").count(), "Fixture body did not load for " + file)
                     assertTrue(
                         page.locator("[data-qa], [data-testid], [role]").count() > 0,
-                        "No structural DOM hooks survived in $file",
+                        "No structural DOM hooks survived in " + file,
                     )
                 }
-                assertTrue(requests.isEmpty(), "Static snapshots must not issue network requests: $requests")
+                assertTrue(requests.isEmpty(), "Static snapshots must not issue network requests: " + requests)
             } finally {
                 browser.close()
             }
         }
     }
 
-    private fun readTarFiles(bytes: ByteArray): Map<String, ByteArray> {
+    private fun readTarFiles(bytes: ByteArray, archiveRoot: String): Map<String, ByteArray> {
         val files = linkedMapOf<String, ByteArray>()
         var offset = 0
-        val archiveRoot = "slack-workspace-fixtures-110"
 
         while (offset + TAR_BLOCK_SIZE <= bytes.size) {
             val header = bytes.copyOfRange(offset, offset + TAR_BLOCK_SIZE)
@@ -172,32 +171,31 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
 
             val name = header.tarString(0, 100)
             val prefix = header.tarString(345, 155)
-            val path = if (prefix.isBlank()) name else "$prefix/$name"
+            val path = if (prefix.isBlank()) name else prefix + "/" + name
             val size = header.tarOctal(124, 12)
             val dataStart = offset + TAR_BLOCK_SIZE
             val dataEnd = dataStart + size
             require(
                 path.isNotBlank() && !path.startsWith('/') &&
                     path.split('/').none { it == ".." } && size >= 0,
-            ) { "Unsafe tar entry: $path" }
-            require(path == archiveRoot || path.startsWith("$archiveRoot/")) {
-                "Unexpected top-level tar entry: $path"
+            ) { "Unsafe tar entry: " + path }
+            require(path == archiveRoot || path.startsWith(archiveRoot + "/")) {
+                "Unexpected top-level tar entry: " + path
             }
-            require(dataEnd <= bytes.size) { "Truncated tar entry: $path" }
+            require(dataEnd <= bytes.size) { "Truncated tar entry: " + path }
 
-            val relativePath = if (path == archiveRoot) "" else path.removePrefix("$archiveRoot/").trimEnd('/')
-            val type = header[156].toInt().toChar()
-            when (type) {
+            val relativePath = if (path == archiveRoot) "" else path.removePrefix(archiveRoot + "/").trimEnd('/')
+            when (val type = header[156].toInt().toChar()) {
                 '5' -> require(relativePath.isEmpty() && size == 0) {
-                    "Unexpected directory entry: $path"
+                    "Unexpected directory entry: " + path
                 }
                 '\u0000', '0' -> {
-                    require(relativePath.isNotBlank()) { "Empty tar file path: $path" }
+                    require(relativePath.isNotBlank()) { "Empty tar file path: " + path }
                     require(files.put(relativePath, bytes.copyOfRange(dataStart, dataEnd)) == null) {
-                        "Duplicate tar path: $relativePath"
+                        "Duplicate tar path: " + relativePath
                     }
                 }
-                else -> error("Unsupported tar entry type '$type': $path")
+                else -> error("Unsupported tar entry type '" + type + "': " + path)
             }
             offset = dataStart + ((size + TAR_BLOCK_SIZE - 1) / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE
         }
