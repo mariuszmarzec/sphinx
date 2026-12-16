@@ -95,6 +95,7 @@ object SlackWorkspaceRecorder {
                     workspaceAppRailTargetsSatisfiedByCurrentView = setOf(
                         "tab_rail_home_button",
                         "tab_rail_dms_button",
+                        "tab_rail_files_button",
                     ),
                     allowFormInteractions = false,
                     // Open menus/popovers to capture their DOM, but never activate
