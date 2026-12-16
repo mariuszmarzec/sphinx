@@ -313,6 +313,10 @@ internal class WorkspaceAutoCrawler(
         // close controls before identifying the root view. Coachmarks can sit in
         // ReactModal portals and intercept every background click.
         dismissConfiguredOverlays()
+        // Ambient flexpanes such as Slack Help are not part of the workspace view.
+        // Close a pre-existing pane before capturing the root so it cannot obstruct
+        // controls throughout the crawl.
+        dismissAmbientOverlayCloseButtons()
 
         val startedAt = System.nanoTime()
         nextProgressAtMillis = options.progressIntervalMillis
@@ -538,7 +542,12 @@ internal class WorkspaceAutoCrawler(
                             visit.depth < options.maxDepth &&
                             isReplayable(currentTarget)
                         ) {
-                            val nextPath = parentPath + replayStep(currentTarget)
+                            // Capture route-less selection state from the child view as well as the
+                            // interaction that opened it. DMs and Files keep part of their
+                            // navigation in selected rows without changing the URL.
+                            val nextPath = pathWithCurrentNavigationSelections(
+                                parentPath + replayStep(currentTarget),
+                            )
                             // A newly opened route/overlay has its own independent scroll regions.
                             // Never inherit the parent's scroll fraction or the child's first viewport
                             // positions can be skipped entirely.
@@ -1815,7 +1824,12 @@ internal class WorkspaceAutoCrawler(
                 const owner = el.closest('[data-item-key]');
                 const key = owner?.getAttribute('data-item-key') || '';
                 const normalizedKey = key.toLowerCase();
-                const sidebarItem = normalizedKey.startsWith('sectionheading-') ||
+                const navigationTreeRow = owner?.getAttribute('role') === 'treeitem' &&
+                  owner.closest(
+                    '[data-qa="channel-sidebar"],[class*="p-channel_sidebar"],[class*="p-browse_sidebar"]'
+                  ) !== null;
+                const sidebarItem = navigationTreeRow ||
+                  normalizedKey.startsWith('sectionheading-') ||
                   /^[cdg][a-z0-9-]{4,30}$/.test(normalizedKey) ||
                   key === 'Vall_threads';
                 return sidebarItem ? owner : el;
@@ -1870,8 +1884,14 @@ internal class WorkspaceAutoCrawler(
                     '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],' +
                     '[data-qa*="thread_panel"],[data-qa*="thread-view"],[data-qa*="thread_view"]'
                   ),
+                  // Do not match generic app-shell classes such as
+                  // p-ia4_client--sidebar-wide: that wrapper also contains the
+                  // top nav, Files grids and other non-navigation content.
                   insideNavigationSidebar: !!el.closest(
-                    '[data-qa="channel-sidebar"],[class*="sidebar"],[role="tree"]'
+                    '[data-qa="channel-sidebar"],[class*="p-channel_sidebar"],' +
+                    '[class*="p-browse_sidebar"],' +
+                    '[role="tree"][aria-label="Channels and direct messages"],' +
+                    '[role="list"][aria-label="Recent conversations"]'
                   ),
                   disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
                   contentEditable: !!el.isContentEditable,
