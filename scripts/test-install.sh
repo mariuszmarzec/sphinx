@@ -84,8 +84,9 @@ echo 'openjdk version "21.0.1" 2023-10-17' >&2
 FAKE_JAVA
 cat > "$FAKE_BIN/gradle" <<'FAKE_GRADLE_RUN'
 #!/usr/bin/env bash
-[[ -n "${SPHINX_MCP_AUTH_TOKEN:-}" ]] || exit 91
-[[ "${SPHINX_MCP_AUTH_TOKEN}" == "$SPHINX_EXPECT_TOKEN" ]] || exit 92
+if [[ -n "${SPHINX_EXPECT_TOKEN:-}" ]]; then
+  [[ "${SPHINX_MCP_AUTH_TOKEN:-}" == "$SPHINX_EXPECT_TOKEN" ]] || exit 92
+fi
 printf '%s\n' "$*" >> "$SPHINX_GRADLE_LOG"
 FAKE_GRADLE_RUN
 chmod +x "$FAKE_BIN/java" "$FAKE_BIN/gradle"
@@ -93,5 +94,9 @@ EXPECTED_TOKEN="$(cat "$BROWSER_HOME/.config/sphinx/mcp-token")"
 PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_EXPECT_TOKEN="$EXPECTED_TOKEN" SPHINX_GRADLE_LOG="$RUN_LOG" "$BROWSER_HOME/.local/bin/sphinx"
 grep -Fq ':app:desktop:run' "$RUN_LOG" || fail "The sphinx command did not start the Desktop Gradle task."
 grep -Fq -- '--no-daemon' "$RUN_LOG" || fail "The sphinx command did not use --no-daemon."
+
+NO_MCP_RUN_LOG="$TEST_ROOT/no-mcp-launcher-gradle.log"
+env -u SPHINX_MCP_AUTH_TOKEN PATH="$FAKE_BIN:$PATH" HOME="$NO_MCP_HOME" SPHINX_GRADLE_LOG="$NO_MCP_RUN_LOG" "$NO_MCP_HOME/.local/bin/sphinx"
+grep -Fq ':app:desktop:run' "$NO_MCP_RUN_LOG" || fail "The sphinx command did not start Desktop when MCP was explicitly disabled."
 
 printf '[sphinx-install-test] Installer and sphinx command tests passed.\n'
