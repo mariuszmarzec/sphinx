@@ -313,6 +313,10 @@ internal class WorkspaceAutoCrawler(
         // close controls before identifying the root view. Coachmarks can sit in
         // ReactModal portals and intercept every background click.
         dismissConfiguredOverlays()
+        // Ambient flexpanes such as Slack Help are not part of the workspace view.
+        // Close a pre-existing pane before capturing the root so it cannot obstruct
+        // controls throughout the crawl.
+        dismissAmbientOverlayCloseButtons()
 
         val startedAt = System.nanoTime()
         nextProgressAtMillis = options.progressIntervalMillis
@@ -538,7 +542,12 @@ internal class WorkspaceAutoCrawler(
                             visit.depth < options.maxDepth &&
                             isReplayable(currentTarget)
                         ) {
-                            val nextPath = parentPath + replayStep(currentTarget)
+                            // Capture route-less selection state from the child view as well as the
+                            // interaction that opened it. DMs and Files keep part of their
+                            // navigation in selected rows without changing the URL.
+                            val nextPath = pathWithCurrentNavigationSelections(
+                                parentPath + replayStep(currentTarget),
+                            )
                             // A newly opened route/overlay has its own independent scroll regions.
                             // Never inherit the parent's scroll fraction or the child's first viewport
                             // positions can be skipped entirely.
