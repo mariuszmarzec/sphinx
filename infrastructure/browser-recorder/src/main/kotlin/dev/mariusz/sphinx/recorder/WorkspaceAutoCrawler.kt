@@ -1252,11 +1252,24 @@ internal class WorkspaceAutoCrawler(
         // establish that the action is useful or safe to activate. Under strict
         // provider classification, unknown popup openers must fail closed too.
         val safeGenericNavigation = target.kind == "link" || isSidebarSectionHeading(target)
+        val isWorkspaceNavigationCandidate =
+            target.insideNavigationSidebar ||
+                target.role in setOf("tab", "treeitem", "link") ||
+                target.dataQa.startsWith("tab_rail_") ||
+                isSidebarSectionHeading(target)
         if (options.requireProviderClassification &&
             !hasProviderClassification &&
             !safeGenericNavigation
         ) {
-            return "provider-action-unclassified"
+            // Unknown semantic navigation controls can hide an undiscovered workspace
+            // destination, so they remain a coverage blocker. Generic unknown buttons,
+            // message controls, presence markers and other non-navigation affordances
+            // are still skipped fail-closed, but should not make route coverage incomplete.
+            return if (isWorkspaceNavigationCandidate) {
+                "provider-action-unclassified"
+            } else {
+                "provider-action-unclassified-non-navigation"
+            }
         }
         if (isRouteLessNavigationSelection(target) &&
             target.dataItemKey in selectedNavigationItemKeys()
