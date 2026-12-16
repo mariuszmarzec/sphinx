@@ -25,7 +25,7 @@ The installer creates the user config and persistent MCP token, enables the loca
 sphinx
 ```
 
-This starts Compose Desktop and its authenticated MCP Streamable HTTP host in the same process. Use `sphinx doctor` to check Java, Gradle, config and token setup. From an existing checkout, rerun `./install.sh`; it preserves all non-MCP workspace settings and the existing token while enabling MCP. `./install.sh --no-mcp` is the explicit opt-out. `./install.sh --skip-browser` skips Chromium installation; `./install.sh --mock` selects the synthetic no-Slack config on a fresh install.
+This starts Compose Desktop and its authenticated MCP Streamable HTTP host in the same process. Use `sphinx update` to fast-forward a clean checkout from `origin/main`; it refuses to overwrite local changes or rewrite divergent history. Use `sphinx doctor` to check Java, Gradle, config and token setup. From an existing checkout, rerun `./install.sh`; it preserves all non-MCP workspace settings and the existing token while enabling MCP. `./install.sh --no-mcp` is the explicit opt-out. `./install.sh --skip-browser` skips Chromium installation; `./install.sh --mock` selects the synthetic no-Slack config on a fresh install.
 
 On Linux/WSL, config and token live under `~/.config/sphinx`; Inbox DB, logs, browser profile and cursor live under `~/.local/share/sphinx`. On Windows, run the installer from Git Bash; it uses `%LOCALAPPDATA%\\Sphinx`.
 
