@@ -104,6 +104,7 @@ UPDATE_PUBLISHER="$UPDATE_ROOT/publisher"
 mkdir -p "$UPDATE_ROOT"
 git init --bare --initial-branch=main "$UPDATE_REMOTE" >/dev/null
 git clone "$UPDATE_REMOTE" "$UPDATE_CHECKOUT" >/dev/null 2>&1
+git -C "$UPDATE_CHECKOUT" symbolic-ref HEAD refs/heads/main
 mkdir -p "$UPDATE_CHECKOUT/scripts"
 cp "$REPO_ROOT/scripts/sphinx.sh" "$UPDATE_CHECKOUT/scripts/sphinx.sh"
 git -C "$UPDATE_CHECKOUT" config user.name "Sphinx Installer Test"
