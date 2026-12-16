@@ -512,8 +512,11 @@ class WorkspaceAutoCrawlerTest {
             <!doctype html>
             <html><head><title>Mock channel details</title></head>
             <body>
-              <button type="button" data-qa="channel_name" id="open-details">Channel details</button>
-              <main id="channel-content">Channel history</main>
+              <main id="channel-content">
+                <button role="tab" type="button" data-qa="channel-tab" aria-selected="true">Channel</button>
+                <span>Channel history</span>
+                <button type="button" data-qa="channel_name" id="open-details">Channel details</button>
+              </main>
               <div data-qa="channel_details_modal" role="dialog" aria-modal="false" hidden>
                 <div data-qa="sk-modal-content">
                   <div data-qa="modal-content-inner">
@@ -528,9 +531,11 @@ class WorkspaceAutoCrawlerTest {
                 const dialog = document.querySelector('[data-qa="channel_details_modal"]');
                 document.getElementById('open-details').addEventListener('click', () => {
                   dialog.hidden = false;
+                  document.getElementById('channel-content').style.pointerEvents = 'none';
                 });
                 document.getElementById('close-details').addEventListener('click', () => {
                   dialog.hidden = true;
+                  document.getElementById('channel-content').style.pointerEvents = '';
                 });
               </script>
             </body></html>
@@ -1030,7 +1035,11 @@ class WorkspaceAutoCrawlerTest {
                 override fun workspaceUiReadyScript(): String =
                     "() => !location.pathname.endsWith('/broken')"
                 override fun classifyAction(actionId: String): WorkspaceActionClassification =
-                    WorkspaceActionClassification.READ_ONLY
+                    if (actionId in setOf("menu-trigger", "search")) {
+                        WorkspaceActionClassification.READ_ONLY
+                    } else {
+                        WorkspaceActionClassification.UNKNOWN
+                    }
             }
             val actions = mutableListOf<WorkspaceRecorderAction>()
             val report = WorkspaceAutoCrawler(
@@ -1053,6 +1062,7 @@ class WorkspaceAutoCrawlerTest {
                     maxTargetsPerState = 30,
                     settleMillis = 0.0,
                     allowStateChangingActions = false,
+                    requireProviderClassification = true,
                     allowFormInteractions = false,
                     allowOverlayInteractions = false,
                     scrollFractions = listOf(1.0),
@@ -1072,6 +1082,11 @@ class WorkspaceAutoCrawlerTest {
             assertTrue(actions.any { it.targetKind == "search" && it.completed })
             assertTrue((report.skippedByReason["form-interaction-disabled"] ?: 0) >= 4)
             assertTrue((report.skippedByReason["overlay-control-not-activated"] ?: 0) >= 1)
+            assertEquals(
+                0,
+                report.skippedByReason["provider-action-unclassified"] ?: 0,
+                "Controls intentionally excluded by the capture profile are not missing provider navigation classifications.",
+            )
         } finally {
             browser.close()
             playwright.close()
@@ -1477,6 +1492,97 @@ class WorkspaceAutoCrawlerTest {
             assertEquals(0, report.skippedByReason["visit-state-restore-failed"] ?: 0)
             assertEquals(0, report.unvisitedViewVisits)
             assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
+    fun primaryDmConversationDialogIsNotHashedAsTransientOverlay() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <div role="list" aria-label="Recent conversations">
+                <div role="listitem" tabindex="0" data-item-key="D12345678">Active DM</div>
+              </div>
+              <div role="dialog" aria-label="Conversation">
+                <div data-qa="view_header">Conversation header</div>
+                <div data-qa="message_pane">Message history</div>
+                <div data-qa="message_input_container">
+                  <div data-qa="texty_input" contenteditable="true" role="textbox"></div>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK/dms")
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun selectedNavigationItemKeysScript(): String = """
+                    () => {
+                      const row = document.querySelector(
+                        '[role="list"][aria-label="Recent conversations"] ' +
+                        '[role="listitem"][tabindex="0"][data-item-key]'
+                      );
+                      const key = row?.getAttribute("data-item-key");
+                      return key ? [key] : [];
+                    }
+                """.trimIndent()
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.UNKNOWN
+            }
+            val graphSnapshots = mutableListOf<WorkspaceAutoCrawlerGraph>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = {},
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 5,
+                    maxActions = 5,
+                    maxDepth = 0,
+                    maxTargetsPerState = 5,
+                    settleMillis = 0.0,
+                    requireProviderClassification = true,
+                    allowReadStateChanges = true,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                ),
+                onGraph = { graphSnapshots += it },
+            ).run()
+
+            val rootNode = graphSnapshots.first().nodes.single()
+            assertTrue(rootNode.overlayKey.contains("provider-navigation=D12345678"))
+            assertFalse(
+                rootNode.overlayKey.contains("div:dialog"),
+                "The active DMs conversation shell is identified by its selected row, not volatile dialog controls.",
+            )
+            assertEquals(1, report.visitedViewNodes)
+            assertEquals(0, report.unvisitedViewVisits)
         } finally {
             browser.close()
             playwright.close()
