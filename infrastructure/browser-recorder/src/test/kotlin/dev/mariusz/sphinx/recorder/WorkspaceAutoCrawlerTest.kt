@@ -2499,4 +2499,212 @@ class WorkspaceAutoCrawlerTest {
         }
     }
 
+
+    @Test
+    fun childDmSelectionIsAddedToReplayPathWhenReachedThroughAppRail() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Cross-route DMs replay fixture</title></head>
+            <body>
+              <button data-qa="tab_rail_dms_button" onclick="openDms()">Direct Messages</button>
+              <main id="home-view">Home workspace view</main>
+              <aside class="dms-sidebar" hidden>
+                <div role="list" aria-label="Recent conversations">
+                  <div role="listitem" tabindex="0" data-item-key="D0CJAAAAAAA"
+                    onclick="selectDm('D0CJAAAAAAA')">Conversation A</div>
+                  <div role="listitem" tabindex="-1" data-item-key="D0CJBBBBBBB"
+                    onclick="selectDm('D0CJBBBBBBB')">Conversation B</div>
+                </div>
+              </aside>
+              <main id="dms-view" hidden>
+                <output id="active-dm"></output>
+              </main>
+              <script>
+                function selectDm(key) {
+                  sessionStorage.setItem('mock-selected-dm', key);
+                  document.querySelectorAll('[role="listitem"][data-item-key]').forEach((row) => {
+                    row.setAttribute('tabindex', row.getAttribute('data-item-key') === key ? '0' : '-1');
+                  });
+                  document.getElementById('active-dm').textContent = key;
+                }
+                function renderRoute() {
+                  const isDms = location.pathname.endsWith('/dms');
+                  document.getElementById('home-view').hidden = isDms;
+                  document.querySelector('.dms-sidebar').hidden = !isDms;
+                  document.getElementById('dms-view').hidden = !isDms;
+                  if (isDms) {
+                    const selected = sessionStorage.getItem('mock-selected-dm') || 'D0CJAAAAAAA';
+                    selectDm(selected);
+                  }
+                }
+                function openDms() {
+                  history.pushState({}, '', '/client/T-MOCK/dms');
+                  renderRoute();
+                }
+                window.addEventListener('popstate', renderRoute);
+                renderRoute();
+              </script>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            page.setDefaultTimeout(2_000.0)
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun workspaceUiReadyScript(): String = "() => true"
+                override fun selectedNavigationItemKeysScript(): String = """
+                    () => {
+                      if (!location.pathname.endsWith('/dms')) return [];
+                      const active = document.querySelector(
+                        '[role="list"][aria-label="Recent conversations"] ' +
+                        '[role="listitem"][tabindex="0"][data-item-key]'
+                      );
+                      const key = active?.getAttribute('data-item-key');
+                      return key ? [key] : [];
+                    }
+                """.trimIndent()
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    if (actionId == "tab_rail_dms_button" ||
+                        actionId == "D0CJAAAAAAA" ||
+                        actionId == "D0CJBBBBBBB"
+                    ) {
+                        WorkspaceActionClassification.MAY_CHANGE_READ_STATE
+                    } else {
+                        WorkspaceActionClassification.UNKNOWN
+                    }
+            }
+
+            val actions = mutableListOf<WorkspaceRecorderAction>()
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = { actions += it },
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 20,
+                    maxActions = 20,
+                    maxDepth = 3,
+                    maxTargetsPerState = 20,
+                    settleMillis = 0.0,
+                    allowReadStateChanges = true,
+                    requireProviderClassification = true,
+                    allowWorkspaceAppRailNavigation = true,
+                    restoreUiTimeoutMillis = 5_000L,
+                    restoreIdentityStabilityMillis = 500L,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                ),
+            ).run()
+
+            assertTrue(actions.any {
+                it.targetItemKey == "D0CJBBBBBBB" && it.completed
+            }, "The sibling DM must be explored after reaching DMs through the app rail.")
+            assertEquals(0, report.skippedByReason["parent-view-restore-failed"] ?: 0)
+            assertEquals(0, report.skippedByReason["visit-state-restore-failed"] ?: 0)
+            assertEquals(0, report.unvisitedViewVisits)
+            assertTrue(report.coverageComplete, report.workspaceCoverageBlockers.toString())
+            assertTrue(report.workspaceCoverageComplete, report.workspaceCoverageBlockers.toString())
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
+    fun ambientHelpFlexpaneIsClosedBeforeRootCapture() {
+        val fixture = """
+            <!doctype html>
+            <html><head><title>Ambient Help flexpane fixture</title></head>
+            <body>
+              <div role="dialog" aria-label="Help">
+                <button data-qa="close_flexpane" aria-label="Close"
+                  onclick="this.closest('[role=dialog]').hidden = true">Close Help</button>
+                <p>Global Help content</p>
+              </div>
+              <button data-qa="safe-control">Safe workspace control</button>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.READ_ONLY
+            }
+            val report = WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    assertTrue(page.locator("[role='dialog'][aria-label='Help']").isHidden(),
+                        "The ambient Help panel must be closed before root evidence is captured.")
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = {},
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 10,
+                    maxActions = 10,
+                    maxDepth = 1,
+                    maxTargetsPerState = 10,
+                    settleMillis = 0.0,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                    dismissAmbientOverlayCloseButtonSelectors = listOf(
+                        "[role='dialog'][aria-label='Help'] button[data-qa='close_flexpane']",
+                    ),
+                ),
+            ).run()
+
+            assertTrue(report.statesCaptured >= 1)
+            assertTrue(page.locator("[role='dialog'][aria-label='Help']").isHidden())
+            assertEquals(0, report.actionFailures)
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+
 }
