@@ -58,6 +58,7 @@ class SlackWorkspaceRecorderAdapter(
             // The workspace DMs tab is already satisfied when Slack is on /dms
             // or a conversation nested under that section.
             "tab_rail_dms_button" -> segments.size >= 3 && segments[2] == "dms"
+            "tab_rail_files_button" -> segments.size == 3 && segments[2] == "unified-files"
             else -> false
         }
     }
@@ -245,6 +246,9 @@ class SlackWorkspaceRecorderAdapter(
         // Home sidebar destinations are explicit navigation surfaces. They do
         // not submit messages or change membership; keep them allowlisted while
         // generic menu, profile, emoji and more-actions triggers remain UNKNOWN.
+        if (normalized.matches(Regex("^activity-saved-view-tab-(threads|all|dms|mentions)$"))) {
+            return WorkspaceActionClassification.READ_ONLY
+        }
         if (normalized.startsWith("sectionheading-") ||
             normalized in setOf(
                 "unified-directory", "channel-sidebar-directories-link",
