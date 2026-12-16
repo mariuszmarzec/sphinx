@@ -1824,7 +1824,12 @@ internal class WorkspaceAutoCrawler(
                 const owner = el.closest('[data-item-key]');
                 const key = owner?.getAttribute('data-item-key') || '';
                 const normalizedKey = key.toLowerCase();
-                const sidebarItem = normalizedKey.startsWith('sectionheading-') ||
+                const navigationTreeRow = owner?.getAttribute('role') === 'treeitem' &&
+                  owner.closest(
+                    '[data-qa="channel-sidebar"],[class*="p-channel_sidebar"],[class*="p-browse_sidebar"]'
+                  ) !== null;
+                const sidebarItem = navigationTreeRow ||
+                  normalizedKey.startsWith('sectionheading-') ||
                   /^[cdg][a-z0-9-]{4,30}$/.test(normalizedKey) ||
                   key === 'Vall_threads';
                 return sidebarItem ? owner : el;
@@ -1879,8 +1884,14 @@ internal class WorkspaceAutoCrawler(
                     '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],' +
                     '[data-qa*="thread_panel"],[data-qa*="thread-view"],[data-qa*="thread_view"]'
                   ),
+                  // Do not match generic app-shell classes such as
+                  // p-ia4_client--sidebar-wide: that wrapper also contains the
+                  // top nav, Files grids and other non-navigation content.
                   insideNavigationSidebar: !!el.closest(
-                    '[data-qa="channel-sidebar"],[class*="sidebar"],[role="tree"]'
+                    '[data-qa="channel-sidebar"],[class*="p-channel_sidebar"],' +
+                    '[class*="p-browse_sidebar"],' +
+                    '[role="tree"][aria-label="Channels and direct messages"],' +
+                    '[role="list"][aria-label="Recent conversations"]'
                   ),
                   disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
                   contentEditable: !!el.isContentEditable,
