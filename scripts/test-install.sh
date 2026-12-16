@@ -95,6 +95,38 @@ PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_EXPECT_TOKEN="$EXPECTED_TOKEN
 grep -Fq ':app:desktop:run' "$RUN_LOG" || fail "The sphinx command did not start the Desktop Gradle task."
 grep -Fq -- '--no-daemon' "$RUN_LOG" || fail "The sphinx command did not use --no-daemon."
 
+# Exercise sphinx update against an isolated local bare remote.
+command -v git >/dev/null 2>&1 || fail "git is required for update command tests."
+UPDATE_ROOT="$TEST_ROOT/update-test"
+UPDATE_REMOTE="$UPDATE_ROOT/remote.git"
+UPDATE_CHECKOUT="$UPDATE_ROOT/checkout"
+UPDATE_PUBLISHER="$UPDATE_ROOT/publisher"
+mkdir -p "$UPDATE_ROOT"
+git init --bare --initial-branch=main "$UPDATE_REMOTE" >/dev/null
+git clone "$UPDATE_REMOTE" "$UPDATE_CHECKOUT" >/dev/null 2>&1
+mkdir -p "$UPDATE_CHECKOUT/scripts"
+cp "$REPO_ROOT/scripts/sphinx.sh" "$UPDATE_CHECKOUT/scripts/sphinx.sh"
+git -C "$UPDATE_CHECKOUT" config user.name "Sphinx Installer Test"
+git -C "$UPDATE_CHECKOUT" config user.email "sphinx-installer-test@example.invalid"
+git -C "$UPDATE_CHECKOUT" add scripts/sphinx.sh
+git -C "$UPDATE_CHECKOUT" commit -m "initial Sphinx checkout" >/dev/null
+git -C "$UPDATE_CHECKOUT" push -u origin main >/dev/null 2>&1
+git clone "$UPDATE_REMOTE" "$UPDATE_PUBLISHER" >/dev/null 2>&1
+git -C "$UPDATE_PUBLISHER" config user.name "Sphinx Installer Test"
+git -C "$UPDATE_PUBLISHER" config user.email "sphinx-installer-test@example.invalid"
+printf 'updated\n' > "$UPDATE_PUBLISHER/update-marker.txt"
+git -C "$UPDATE_PUBLISHER" add update-marker.txt
+git -C "$UPDATE_PUBLISHER" commit -m "publish update" >/dev/null
+git -C "$UPDATE_PUBLISHER" push origin main >/dev/null 2>&1
+"$UPDATE_CHECKOUT/scripts/sphinx.sh" update >/dev/null
+[[ "$(git -C "$UPDATE_CHECKOUT" rev-parse HEAD)" == "$(git -C "$UPDATE_REMOTE" rev-parse refs/heads/main)" ]] || fail "sphinx update did not fast-forward to origin/main."
+printf 'local change\n' > "$UPDATE_CHECKOUT/local-change.txt"
+UPDATED_SHA="$(git -C "$UPDATE_CHECKOUT" rev-parse HEAD)"
+if "$UPDATE_CHECKOUT/scripts/sphinx.sh" update >/dev/null 2>&1; then
+  fail "sphinx update did not refuse a dirty working tree."
+fi
+[[ "$(git -C "$UPDATE_CHECKOUT" rev-parse HEAD)" == "$UPDATED_SHA" ]] || fail "sphinx update changed HEAD despite local uncommitted changes."
+
 NO_MCP_RUN_LOG="$TEST_ROOT/no-mcp-launcher-gradle.log"
 env -u SPHINX_MCP_AUTH_TOKEN PATH="$FAKE_BIN:$PATH" HOME="$NO_MCP_HOME" SPHINX_GRADLE_LOG="$NO_MCP_RUN_LOG" "$NO_MCP_HOME/.local/bin/sphinx"
 grep -Fq ':app:desktop:run' "$NO_MCP_RUN_LOG" || fail "The sphinx command did not start Desktop when MCP was explicitly disabled."
