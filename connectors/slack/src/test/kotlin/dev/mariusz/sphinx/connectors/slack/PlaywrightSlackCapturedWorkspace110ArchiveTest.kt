@@ -8,6 +8,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.tukaani.xz.XZInputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,10 +20,16 @@ import kotlin.test.assertTrue
 class PlaywrightSlackCapturedWorkspace110ArchiveTest {
     @Test
     fun validatesAll110CapturedStatesAndTheirRedactedViewGraphOffline() {
-        val archive = requireNotNull(
-            javaClass.getResourceAsStream("/slack/captured-workspace-fixtures-110.tar.xz"),
-        ) { "110-state captured Slack fixture archive is missing" }
-        val tarBytes = XZInputStream(archive).use { it.readBytes() }
+        val archiveBytes = ByteArrayOutputStream().use { output ->
+            (0..9).forEach { part ->
+                val resource = "/slack/captured-workspace-fixtures-110.tar.xz.part-%02d".format(part)
+                requireNotNull(javaClass.getResourceAsStream(resource)) {
+                    "110-state captured Slack fixture archive segment is missing: " + resource
+                }.use { it.copyTo(output) }
+            }
+            output.toByteArray()
+        }
+        val tarBytes = XZInputStream(ByteArrayInputStream(archiveBytes)).use { it.readBytes() }
         val files = readTarFiles(tarBytes, "slack-workspace-fixtures-110")
 
         assertEquals(114, files.size, "Expected 110 HTML states, manifest, capture map, index and provenance")
