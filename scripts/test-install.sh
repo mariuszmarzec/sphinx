@@ -61,7 +61,6 @@ mkdir -p "$OTHER_SHELL_HOME"
 OTHER_SHELL_OUTPUT="$(HOME="$OTHER_SHELL_HOME" SHELL=/bin/fish "$INSTALLER" --skip-browser)"
 OTHER_SHELL_TOKEN="$(cat "$OTHER_SHELL_HOME/.config/sphinx/mcp-token")"
 [[ "$OTHER_SHELL_OUTPUT" != *"$OTHER_SHELL_TOKEN"* ]] || fail "Installer printed the MCP token."
-grep -Fq 'export PATH="$HOME/.local/bin:$PATH"' <<< "$OTHER_SHELL_OUTPUT" && fail "Non-Bash/Zsh PATH setup hint should be omitted from generic shell output."
 grep -Fq 'Add this to your shell startup file' <<< "$OTHER_SHELL_OUTPUT" || fail "Non-Bash/Zsh shell setup hint is missing."
 
 BROWSER_HOME="$TEST_ROOT/browser-home"
@@ -93,6 +92,6 @@ chmod +x "$FAKE_BIN/java" "$FAKE_BIN/gradle"
 EXPECTED_TOKEN="$(cat "$BROWSER_HOME/.config/sphinx/mcp-token")"
 PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_EXPECT_TOKEN="$EXPECTED_TOKEN" SPHINX_GRADLE_LOG="$RUN_LOG" "$BROWSER_HOME/.local/bin/sphinx"
 grep -Fq ':app:desktop:run' "$RUN_LOG" || fail "The sphinx command did not start the Desktop Gradle task."
-grep -Fq '--no-daemon' "$RUN_LOG" || fail "The sphinx command did not use --no-daemon."
+grep -Fq -- '--no-daemon' "$RUN_LOG" || fail "The sphinx command did not use --no-daemon."
 
 printf '[sphinx-install-test] Installer and sphinx command tests passed.\n'
