@@ -11,6 +11,7 @@ import org.tukaani.xz.XZInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -21,7 +22,7 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
     @Test
     fun validatesAll110CapturedStatesAndTheirRedactedViewGraphOffline() {
         val archiveBytes = ByteArrayOutputStream().use { output ->
-            (0..9).forEach { part ->
+            (0..4).forEach { part ->
                 val resource = "/slack/captured-workspace-fixtures-110.tar.xz.part-%02d".format(part)
                 requireNotNull(javaClass.getResourceAsStream(resource)) {
                     "110-state captured Slack fixture archive segment is missing: " + resource
@@ -29,6 +30,12 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
             }
             output.toByteArray()
         }
+        assertEquals(
+            "955a2b3d62b949023ee7ab56a4b4cd92d15c3b8826d0de29d6a11b88fcde4112",
+            MessageDigest.getInstance("SHA-256").digest(archiveBytes)
+                .joinToString("") { "%02x".format(it) },
+            "The segmented fixture archive was truncated or corrupted",
+        )
         val tarBytes = XZInputStream(ByteArrayInputStream(archiveBytes)).use { it.readBytes() }
         val files = readTarFiles(tarBytes, "slack-workspace-fixtures-110")
 
