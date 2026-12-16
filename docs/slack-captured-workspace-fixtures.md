@@ -12,6 +12,8 @@ The 110-state archive contains 110 HTML snapshots, `manifest.json`, `capture-map
 
 The corpus preserves structural DOM hooks for selector and parser regression tests. It does not preserve message text, names, dynamic IDs, visual styling, scripts, screenshots, traces, network events, or the authenticated browser profile. It is not a visually faithful or interactive Slack clone; use the existing synthetic mock for interaction tests.
 
+The archive test also selects a conversation/entity snapshot that retains the real `data-qa` message structure, adds a synthetic conversation row plus synthetic message ID, channel ID, sender ID, timestamp, and text, then loads that file through the production `PlaywrightSlackMessageSource` in `MOCK` mode. This exercises the real message-reading and snapshot-normalization path against captured DOM structure without claiming that the synthetic values came from Slack. It intentionally tests one representative message node; it does not reconstruct the original message content or prove every captured state is parseable.
+
 The source crawl captured 110 states and attempted 142 interactions without interaction failures. It visited 34 of 36 discovered view nodes; 2 remained unvisited. The archive deliberately records `coverageComplete=false` and `workspaceCoverageComplete=false`. Do not describe this capture as a complete workspace crawl.
 
 ## Verification
@@ -24,7 +26,7 @@ gradle :connectors:slack:test \
   --no-daemon --stacktrace
 ```
 
-The test reassembles the five archive segments and checks the archive SHA-256, then validates archive entries and paths, manifest-to-map state correspondence, view-graph references, explicit incomplete coverage, privacy redaction, and offline Playwright loading of all 110 HTML snapshots without network requests.
+The test reassembles the five archive segments and checks the archive SHA-256, then validates archive entries and paths, manifest-to-map state correspondence, view-graph references, explicit incomplete coverage, privacy redaction, and offline Playwright loading of all 110 HTML snapshots without network requests. A second test in the same class passes a synthetically completed captured DOM snapshot through the production `PlaywrightSlackMessageSource` and asserts the resulting message fields.
 
 Run the full Slack connector test suite:
 
