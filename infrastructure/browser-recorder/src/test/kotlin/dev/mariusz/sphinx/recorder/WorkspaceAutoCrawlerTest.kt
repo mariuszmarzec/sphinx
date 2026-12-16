@@ -2303,11 +2303,15 @@ class WorkspaceAutoCrawlerTest {
 
             assertTrue(actions.isEmpty())
             assertEquals(0, (page.evaluate("window.popupClicks") as Number).toInt())
-            assertEquals(1, report.skippedByReason["provider-action-unclassified"])
+            assertEquals(1, report.skippedByReason["provider-action-unclassified-non-navigation"])
             assertEquals(0, report.actionFailures)
             assertEquals(1, report.skippedTargetSamples.size)
             assertEquals("unknown-popup-trigger", report.skippedTargetSamples.single().targetDataQa)
-            assertEquals("provider-action-unclassified", report.skippedTargetSamples.single().reason)
+            assertEquals(
+                "provider-action-unclassified-non-navigation",
+                report.skippedTargetSamples.single().reason,
+            )
+            assertFalse(report.workspaceCoverageBlockers.contains("provider-action-unclassified"))
             assertEquals(1, report.skippedTargetSamples.single().occurrences)
             assertEquals(0, report.skippedTargetSamplesTruncated)
         } finally {
