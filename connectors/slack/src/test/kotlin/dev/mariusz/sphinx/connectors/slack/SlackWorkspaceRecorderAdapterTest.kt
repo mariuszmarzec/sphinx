@@ -67,6 +67,34 @@ class SlackWorkspaceRecorderAdapterTest {
     }
 
     @Test
+    fun filesAppRailNoOpIsSatisfiedOnlyByFilesRoutes() {
+        assertTrue(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_files_button",
+                "https://app.slack.com/client/T0CJ373PAR1/unified-files",
+            ),
+        )
+        assertFalse(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_files_button",
+                "https://app.slack.com/client/T0CJ373PAR1/C0CJ468BZLM",
+            ),
+        )
+        assertFalse(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_files_button",
+                "https://app.slack.com/client/T0CJ373PAR1/dms",
+            ),
+        )
+        assertFalse(
+            adapter.isAppRailDestinationSatisfiedByCurrentView(
+                "tab_rail_files_button",
+                "https://app.slack.com/client/T0CJ373PAR1/activity-inbox",
+            ),
+        )
+    }
+
+    @Test
     fun dmsAppRailNoOpIsSatisfiedOnlyByDmsRoutes() {
         assertTrue(
             adapter.isAppRailDestinationSatisfiedByCurrentView(
@@ -258,6 +286,12 @@ class SlackWorkspaceRecorderAdapterTest {
             WorkspaceActionClassification.READ_ONLY,
             adapter.classifyAction("message-hover-actions"),
         )
+        listOf("threads", "all", "dms", "mentions").forEach { tab ->
+            assertEquals(
+                WorkspaceActionClassification.READ_ONLY,
+                adapter.classifyAction("activity-saved-view-tab-" + tab),
+            )
+        }
         assertEquals(
             WorkspaceActionClassification.MAY_CHANGE_READ_STATE,
             adapter.classifyAction("channel-sidebar-channel"),
