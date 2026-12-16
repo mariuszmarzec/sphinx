@@ -10,7 +10,7 @@ fail() { printf '[sphinx] ERROR: %s\n' "$1" >&2; exit 1; }
 usage() {
   cat <<'USAGE'
 Usage:
-  sphinx             Start Sphinx Desktop and its local MCP host.
+  sphinx             Start Sphinx Desktop (and MCP when enabled in config).
   sphinx run         Same as above.
   sphinx doctor      Check local prerequisites and configuration.
   sphinx install     Re-run the installer from this checkout.
@@ -34,11 +34,14 @@ esac
 
 CONFIG_FILE="$CONFIG_DIR/sphinx.json"
 TOKEN_FILE="$CONFIG_DIR/mcp-token"
+MCP_ENABLED=false
+MCP_URL="http://127.0.0.1:38700/mcp"
 
 check_config() {
   [[ -f "$CONFIG_FILE" ]] || fail "Missing $CONFIG_FILE. Run '$REPO_ROOT/install.sh' first."
   command -v python3 >/dev/null 2>&1 || fail "python3 is required."
-  python3 - "$CONFIG_FILE" <<'PY'
+  local state
+  state="$(python3 - "$CONFIG_FILE" <<'PY'
 import json
 import sys
 try:
@@ -46,9 +49,19 @@ try:
         config = json.load(source)
 except Exception as error:
     raise SystemExit(f"Invalid Sphinx config: {error}")
-if config.get("mcp", {}).get("enabled") is not True:
-    raise SystemExit("MCP is disabled. Run './install.sh' in the Sphinx checkout to enable Desktop + MCP together.")
+mcp = config.get("mcp") or {}
+if not isinstance(mcp, dict):
+    raise SystemExit("Invalid Sphinx config: 'mcp' must be a JSON object.")
+port = int(mcp.get("port", 38700))
+endpoint = str(mcp.get("endpointPath", "/mcp"))
+if not (1 <= port <= 65535) or not endpoint.startswith("/"):
+    raise SystemExit("Invalid Sphinx MCP port or endpointPath.")
+print("true" if mcp.get("enabled") is True else "false")
+print(f"http://127.0.0.1:{port}{endpoint}")
 PY
+)" || fail "Could not read the MCP settings from $CONFIG_FILE."
+  MCP_ENABLED="$(sed -n '1p' <<<"$state")"
+  MCP_URL="$(sed -n '2p' <<<"$state")"
 }
 
 check_runtime() {
@@ -84,11 +97,15 @@ case "$ACTION" in
     ;;
   doctor)
     check_config
-    [[ -s "$TOKEN_FILE" ]] || fail "Missing persistent MCP token: $TOKEN_FILE"
     check_runtime
+    if [[ "$MCP_ENABLED" == true ]]; then
+      [[ -s "$TOKEN_FILE" ]] || fail "Missing persistent MCP token: $TOKEN_FILE"
+      say "MCP: enabled at $MCP_URL"
+      say "Token: present (value hidden)"
+    else
+      say "MCP: disabled in $CONFIG_FILE"
+    fi
     say "Config: OK"
-    say "MCP: enabled on http://127.0.0.1:38700/mcp"
-    say "Token: present (value hidden)"
     say "Java: $(java -version 2>&1 | head -n 1)"
     say "Gradle: $(gradle --version | sed -n 's/^Gradle \([0-9.]*\)$/\1/p' | head -n 1)"
     say "Runtime checks passed."
@@ -97,9 +114,13 @@ case "$ACTION" in
     shift || true
     check_config
     check_runtime
-    load_mcp_token
-    say "Starting Sphinx Desktop + MCP..."
-    say "MCP endpoint: http://127.0.0.1:38700/mcp"
+    if [[ "$MCP_ENABLED" == true ]]; then
+      load_mcp_token
+      say "Starting Sphinx Desktop + MCP..."
+      say "MCP endpoint: $MCP_URL"
+    else
+      say "Starting Sphinx Desktop (MCP disabled in config)..."
+    fi
     cd "$REPO_ROOT"
     exec gradle :app:desktop:run --no-daemon --console=plain "$@"
     ;;
