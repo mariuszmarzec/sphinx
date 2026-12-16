@@ -179,7 +179,15 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
     }
 
     @Test
-    fun productionMessageSourceParsesSyntheticMessageFromCapturedDomSnapshotOffline() = runBlocking {
+    fun productionMessageSourceParsesSyntheticMessagesAcrossAllCapturedDomSurfacesOffline() = runBlocking {
+        data class ExpectedMessage(
+            val conversationId: String,
+            val messageId: String,
+            val senderId: String,
+            val senderDisplayName: String,
+            val text: String,
+        )
+
         val archiveBytes = ByteArrayOutputStream().use { output ->
             (0..4).forEach { part ->
                 val resource = "/slack/captured-workspace-fixtures-110.tar.xz.part-%02d".format(part)
@@ -194,73 +202,96 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
         val captureMap = Json.parseToJsonElement(
             String(assertNotNull(files["capture-map.json"]), StandardCharsets.UTF_8),
         ).jsonObject
-        val candidateFiles = captureMap.getValue("states").jsonArray
-            .map { it.jsonObject }
-            .filter { it.getValue("surface").jsonPrimitive.content == "conversation-or-entity" }
-            .map { it.getValue("file").jsonPrimitive.content }
-        assertTrue(candidateFiles.isNotEmpty(), "Capture map must contain conversation/entity states")
+        val states = captureMap.getValue("states").jsonArray.map { it.jsonObject }
+        assertEquals(110, states.size, "The parser corpus must inspect every captured state")
 
-        var capturedHtml: String? = null
-        var selectedFile: String? = null
+        val seededConversationIds = mutableListOf<String>()
+        val seededSurfaceCounts = linkedMapOf<String, Int>()
+        val capturedMessageHtml = mutableListOf<String>()
+        val expectedMessages = mutableListOf<ExpectedMessage>()
+        var nextMessageSequence = 0
+
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
             try {
                 val page = browser.newPage()
-                for (file in candidateFiles) {
+                states.forEachIndexed { stateIndex, state ->
+                    val file = state.getValue("file").jsonPrimitive.content
+                    val surface = state.getValue("surface").jsonPrimitive.content
                     val html = String(
                         assertNotNull(files[file], "Capture map references missing fixture " + file),
                         StandardCharsets.UTF_8,
                     )
                     page.setContent(html)
-                    val seeded = page.evaluate(
-                        """
+
+                    val conversationId = "C-MOCK-" + (stateIndex + 1).toString().padStart(4, '0')
+                    val script = """
                         () => {
-                          const message = Array.from(
+                          const conversationId = "CONVERSATION_ID";
+                          const sequenceStart = SEQUENCE_START;
+                          const messages = Array.from(
                             document.querySelectorAll("[data-qa='message_container']")
-                          ).find(node =>
-                            node.querySelector("[data-qa='message-text']") &&
-                            node.querySelector("[data-qa='message_sender_name']")
+                          ).filter(message =>
+                            message.querySelector("[data-qa='message-text']") &&
+                            message.querySelector("[data-qa='message_sender_name']")
                           );
-                          if (!message) return false;
 
-                          const conversationId = "C-MOCK-CHANNEL";
-                          const messageId = "1794852000.000100";
-                          const senderId = "U-MOCK-SENDER";
-                          const messageText = "Synthetic message from captured Slack DOM";
+                          const seeded = messages.map((message, index) => {
+                            const sequence = sequenceStart + index;
+                            const messageId =
+                              String(1794852000 + sequence) + "." +
+                              String(100 + sequence).padStart(6, "0");
+                            const senderId =
+                              "U-MOCK-SENDER-" + String(sequence).padStart(4, "0");
+                            const messageText = "Synthetic captured message " + sequence;
+                            const senderName = "Synthetic captured sender " + sequence;
 
-                          message.setAttribute("data-msg-ts", messageId);
-                          message.setAttribute("data-msg-channel-id", conversationId);
+                            message.setAttribute("data-msg-ts", messageId);
+                            message.setAttribute("data-msg-channel-id", conversationId);
 
-                          const body = message.querySelector("[data-qa='message-text']");
-                          body.textContent = messageText;
+                            const body = message.querySelector("[data-qa='message-text']");
+                            body.textContent = messageText;
 
-                          const sender = message.querySelector("[data-qa='message_sender_name']");
-                          sender.setAttribute("data-message-sender", senderId);
-                          sender.textContent = "Synthetic captured sender";
+                            const sender = message.querySelector("[data-qa='message_sender_name']");
+                            sender.setAttribute("data-message-sender", senderId);
+                            sender.textContent = senderName;
 
-                          let timestamp = message.querySelector("[data-ts]");
-                          if (!timestamp) {
-                            timestamp = document.createElement("time");
-                            message.appendChild(timestamp);
-                          }
-                          timestamp.setAttribute("data-ts", messageId);
-
-                          const navigation = document.createElement("a");
-                          navigation.setAttribute("data-sphinx-test-conversation", "true");
-                          navigation.setAttribute("data-sphinx-test-channel-id", conversationId);
-                          navigation.setAttribute("data-sphinx-test-channel-kind", "channel");
-                          navigation.setAttribute("data-sphinx-test-title", "true");
-                          navigation.setAttribute("href", "/client/T-MOCK/" + conversationId);
-                          navigation.textContent = "Synthetic captured conversation";
-                          document.body.appendChild(navigation);
-                          return true;
+                            let timestamp = message.querySelector("[data-ts]");
+                            if (!timestamp) {
+                              timestamp = document.createElement("time");
+                              message.appendChild(timestamp);
+                            }
+                            timestamp.setAttribute("data-ts", messageId);
+                            return message.outerHTML;
+                          });
+                          return JSON.stringify(seeded);
                         }
-                        """.trimIndent(),
-                    ) as? Boolean ?: false
-                    if (seeded) {
-                        capturedHtml = page.content()
-                        selectedFile = file
-                        break
+                    """.trimIndent()
+                        .replace("CONVERSATION_ID", conversationId)
+                        .replace("SEQUENCE_START", nextMessageSequence.toString())
+
+                    val serialized = page.evaluate(script) as? String
+                        ?: error("Playwright did not return serialized message nodes for " + file)
+                    val messageHtml = Json.parseToJsonElement(serialized).jsonArray
+                        .map { it.jsonPrimitive.content }
+
+                    if (messageHtml.isNotEmpty()) {
+                        seededConversationIds += conversationId
+                        seededSurfaceCounts[surface] = (seededSurfaceCounts[surface] ?: 0) + 1
+                        messageHtml.forEachIndexed { index, _ ->
+                            val sequence = nextMessageSequence + index
+                            val messageId = (1_794_852_000L + sequence).toString() + "." +
+                                (100 + sequence).toString().padStart(6, '0')
+                            expectedMessages += ExpectedMessage(
+                                conversationId = conversationId,
+                                messageId = messageId,
+                                senderId = "U-MOCK-SENDER-" + sequence.toString().padStart(4, '0'),
+                                senderDisplayName = "Synthetic captured sender " + sequence,
+                                text = "Synthetic captured message " + sequence,
+                            )
+                        }
+                        capturedMessageHtml += messageHtml
+                        nextMessageSequence += messageHtml.size
                     }
                 }
             } finally {
@@ -268,18 +299,36 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
             }
         }
 
-        val fixtureHtml = assertNotNull(
-            capturedHtml,
-            "No conversation/entity snapshot retained the message DOM hooks required by the production parser",
+        assertEquals(
+            mapOf(
+                "conversation-or-entity" to 21,
+                "direct-messages" to 5,
+                "workspace-shell" to 4,
+            ),
+            seededSurfaceCounts,
+            "Every message-bearing captured surface should be represented",
         )
-        assertNotNull(selectedFile, "The selected fixture filename should be recorded")
-        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-captured-parser-test")
-        val fixture = temporaryDirectory.resolve("captured-message.html")
+        assertEquals(30, seededConversationIds.size, "Expected 30 message-bearing captured states")
+        assertEquals(85, capturedMessageHtml.size, "Expected 85 complete captured message DOM nodes")
+        assertEquals(85, expectedMessages.size)
+
+        val navigationHtml = seededConversationIds.mapIndexed { index, conversationId ->
+            "<a data-sphinx-test-conversation=\"true\" " +
+                "data-sphinx-test-channel-id=\"" + conversationId + "\" " +
+                "data-sphinx-test-channel-kind=\"channel\" " +
+                "data-sphinx-test-title=\"true\" " +
+                "href=\"/client/T-MOCK/" + conversationId + "\">" +
+                "Synthetic captured conversation " + (index + 1) + "</a>"
+        }.joinToString("\n")
+        val fixtureHtml = "<!doctype html><html><head><title>Sphinx fixture</title></head><body>" +
+            navigationHtml +
+            "<main id=\"captured-messages\">" + capturedMessageHtml.joinToString("\n") + "</main>" +
+            "</body></html>"
+
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-captured-parser-coverage-test")
+        val fixture = temporaryDirectory.resolve("captured-messages.html")
         Files.writeString(fixture, fixtureHtml, StandardCharsets.UTF_8)
 
-        val conversationId = "C-MOCK-CHANNEL"
-        val messageId = "1794852000.000100"
-        val senderId = "U-MOCK-SENDER"
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
                 workspaceName = "Sphinx Captured Mock",
@@ -308,8 +357,8 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
                 mockFixturePath = fixture,
                 emitExistingMessagesOnFirstScan = true,
                 headless = true,
-                maxConversationsPerCycle = 1,
-                maxMessagesPerConversation = 1,
+                maxConversationsPerCycle = seededConversationIds.size,
+                maxMessagesPerConversation = 200,
             ),
         )
 
@@ -319,14 +368,25 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
             source.close()
         }
 
-        assertEquals(1, snapshots.size, "Only the synthetically seeded captured message should be parsed")
-        val snapshot = snapshots.single()
-        assertEquals(conversationId, snapshot.conversationId)
-        assertEquals(messageId, snapshot.messageTs)
-        assertEquals(senderId, snapshot.senderId)
-        assertEquals("Synthetic captured sender", snapshot.senderDisplayName)
-        assertEquals("Synthetic message from captured Slack DOM", snapshot.text)
-        assertEquals("MOCK", snapshot.sourceMode)
+        assertEquals(expectedMessages.size, snapshots.size, "Every seeded captured message should be parsed")
+        assertEquals(
+            seededConversationIds.toSet(),
+            snapshots.map { it.conversationId }.toSet(),
+            "The production parser should read messages from all 30 captured states",
+        )
+        val snapshotsById = snapshots.associateBy { it.messageTs }
+        assertEquals(expectedMessages.size, snapshotsById.size, "Synthetic message IDs must remain unique")
+        expectedMessages.forEach { expected ->
+            val snapshot = assertNotNull(
+                snapshotsById[expected.messageId],
+                "Production parser did not emit " + expected.messageId,
+            )
+            assertEquals(expected.conversationId, snapshot.conversationId)
+            assertEquals(expected.senderId, snapshot.senderId)
+            assertEquals(expected.senderDisplayName, snapshot.senderDisplayName)
+            assertEquals(expected.text, snapshot.text)
+            assertEquals("MOCK", snapshot.sourceMode)
+        }
     }
 
     private fun readTarFiles(bytes: ByteArray, archiveRoot: String): Map<String, ByteArray> {
