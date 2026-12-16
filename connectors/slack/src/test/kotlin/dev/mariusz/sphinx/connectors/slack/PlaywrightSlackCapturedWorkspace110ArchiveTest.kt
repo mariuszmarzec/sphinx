@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
@@ -12,7 +13,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import kotlinx.coroutines.runBlocking
 import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -177,7 +177,6 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
             }
         }
     }
-
 
     @Test
     fun productionMessageSourceParsesSyntheticMessageFromCapturedDomSnapshotOffline() = runBlocking {
