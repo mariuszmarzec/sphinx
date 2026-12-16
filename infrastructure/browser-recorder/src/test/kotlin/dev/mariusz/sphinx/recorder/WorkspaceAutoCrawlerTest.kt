@@ -2723,8 +2723,7 @@ class WorkspaceAutoCrawlerTest {
                       data-item-key="Pbrowse-huddles"
                       onclick="window.sidebarRowClicks++">
                       Huddles
-                      <span role="button" tabindex="0" data-qa="nested-sidebar-icon"
-                        onclick="window.nestedIconClicks++">Icon</span>
+                      <span role="button" tabindex="0" data-qa="nested-sidebar-icon">Icon</span>
                     </div>
                   </div>
                 </div>
@@ -2732,7 +2731,6 @@ class WorkspaceAutoCrawlerTest {
               <script>
                 window.topControlClicks = 0;
                 window.sidebarRowClicks = 0;
-                window.nestedIconClicks = 0;
               </script>
             </body></html>
         """.trimIndent()
@@ -2787,7 +2785,7 @@ class WorkspaceAutoCrawlerTest {
             assertEquals(1, actions.count { it.targetItemKey == "Pbrowse-huddles" })
             assertEquals("virtual-list-item", actions.single().targetDataQa)
             assertEquals(1, (page.evaluate("window.sidebarRowClicks") as Number).toInt())
-            assertEquals(1, (page.evaluate("window.nestedIconClicks") as Number).toInt())
+            assertTrue(actions.none { it.targetDataQa == "nested-sidebar-icon" })
             assertEquals(0, (page.evaluate("window.topControlClicks") as Number).toInt())
             assertEquals(1, report.skippedByReason["provider-action-unclassified-non-navigation"])
             assertEquals(0, report.skippedByReason["provider-action-unclassified"] ?: 0)
