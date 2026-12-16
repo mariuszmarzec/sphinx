@@ -45,6 +45,15 @@
       "attachmentNameSelector": "[data-sphinx='attachment-name']"
     }
   },
+  "mcp": {
+    "enabled": true,
+    "port": 38700,
+    "endpointPath": "/mcp",
+    "maxSessions": 128,
+    "sessionIdleTimeoutMillis": 1800000,
+    "maxRequestBodySize": 1048576,
+    "providers": ["slack"]
+  },
   "manul": {
     "shellExecutable": "zsh",
     "shellCommand": "manul --prompt '' --todo-local --json"

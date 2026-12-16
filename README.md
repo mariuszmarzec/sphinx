@@ -4,6 +4,29 @@ Sphinx is a local-first Slack communication triage assistant built with Kotlin/J
 
 **Slack collection is Playwright-only.** Sphinx reads the visible Slack web application in a dedicated persistent browser profile. It does not use Slack Web API, Events API, Socket Mode, OAuth tokens, or bot tokens.
 
+## Quick install and run (Linux / WSL)
+
+Requirements: Git access to this private repository, JDK 21+, Gradle 9.7+, Python 3 and OpenSSL. The installer installs the dedicated Playwright Chromium profile, creates the user config and MCP token, enables the local MCP host, and registers the `sphinx` command.
+
+Fresh install — paste this as one command:
+
+```bash
+git clone git@github.com:mariuszmarzec/sphinx.git "$HOME/.local/opt/sphinx" && "$HOME/.local/opt/sphinx/install.sh"
+```
+
+Open a new terminal (or run `source ~/.zshrc` once). Start Desktop and MCP together with:
+
+```bash
+sphinx
+```
+
+The same command can be run as `sphinx run`. Use `sphinx update` to fast-forward a clean checkout from `origin/main` (it refuses local modifications or diverged history), and `sphinx doctor` to check Java, Gradle, config and the local token. From an existing checkout, rerun setup with `./install.sh`; the installer preserves workspace settings and tokens while enabling MCP. Pass `--no-mcp` only when the local MCP host should remain disabled.
+
+The MCP host is part of the Desktop process, not a separate service. Its default endpoint is `http://127.0.0.1:38700/mcp`; configure an MCP client with Streamable HTTP and the `Authorization: Bearer` header using the token stored in `~/.config/sphinx/mcp-token`. The token value is never printed by the installer.
+
+Before live collection, edit `~/.config/sphinx/sphinx.json`: set the actual Slack workspace name, URL, workspace ID and member ID, and verify DOM selectors against that workspace. The sample selector values are not guaranteed to match a live Slack UI. On first browser launch, sign in manually in Sphinx's dedicated Chromium window. The first observation establishes a baseline and does not forward old messages to Manul.
+
+
 ## Release 1.0 scope
 
 The planned 1.0 release boundary is frozen: local-first Slack triage through the visible Slack web UI, the durable Inbox/watcher, Manul/Todo handoff, the local MCP server, and guarded outbound capabilities that remain disabled by default. Teams, reactions, exhaustive historical crawling, and unbounded browser automation are outside 1.0. See [the release scope and acceptance gates](docs/sphinx-1.0-scope.md).

@@ -4,41 +4,32 @@ This runbook describes the merged implementation and separates offline-verified 
 
 ## 1. Prerequisites
 
-- Temurin JDK 21 and Gradle 9.7.0 (the version pinned by repository CI).
-- Playwright Chromium installed with `gradle :connectors:slack:installSlackBrowser`.
-- A local Manul installation available from a login Zsh session.
-- Manul configured to use OpenCode; Todo Desktop Local MCP must be available to Manul for task creation.
+- Git access to the private repository (SSH key registered with GitHub for the one-line clone command).
+- Temurin JDK 21+, Gradle 9.7+, Python 3 and OpenSSL.
 - Permission from the Slack workspace owner/company to use browser automation.
+- A local Manul installation available from a login Zsh session; Manul must use OpenCode and have Todo Desktop Local MCP available for task creation.
 
 Do not copy browser cookies, credentials, local database files, logs or `sphinx.json` into the repository.
 
 ## 2. First-time setup
 
-1. Clone the private repository and run the installer from a Bash shell:
+On Linux/WSL, fresh install is one command:
 
-   ```bash
-   git clone git@github.com:mariuszmarzec/sphinx.git
-   cd sphinx
-   ./install.sh
-   ```
+```bash
+git clone git@github.com:mariuszmarzec/sphinx.git "$HOME/.local/opt/sphinx" && "$HOME/.local/opt/sphinx/install.sh"
+```
 
-   The installer creates the user configuration, a persistent MCP token, and the runtime data directory, then installs Playwright Chromium. On Linux/WSL, configuration lives at `~/.config/sphinx/sphinx.json`; Inbox DB, logs, browser profile and cursor remain under `~/.local/share/sphinx`. On Windows, run the Bash installer from Git Bash; it uses `%LOCALAPPDATA%\Sphinx`.
+The installer creates the user config and persistent MCP token, enables the local MCP host, installs Playwright Chromium and registers the `sphinx` command in `~/.local/bin`. It also adds `~/.local/bin` to the active Bash/Zsh startup file. Open a new terminal (or run `source ~/.zshrc`) and start the application with one command:
 
-   The installer is safe to re-run. It preserves an existing config and token, migrates `~/.local/share/sphinx/sphinx.json` only when the new Linux/WSL config does not exist, and configures token loading in `~/.zshrc` or `~/.bashrc` for those shells. Use `./install.sh --skip-browser` when Chromium is already installed or only configuration setup is needed. Use `./install.sh --mock` for the synthetic no-Slack configuration.
+```bash
+sphinx
+```
 
-2. Fill in `slack.workspaceName`, `slack.workspaceUrl`, and `slack.currentUserId`. Inspect the real Slack UI in the dedicated Sphinx Lab workspace and replace every selector placeholder with values verified against that DOM. Do not copy selectors from the mock fixture and assume they match Slack.
+This starts Compose Desktop and its authenticated MCP Streamable HTTP host in the same process. Use `sphinx update` to fast-forward a clean checkout from `origin/main`; it refuses to overwrite local changes or rewrite divergent history. Use `sphinx doctor` to check Java, Gradle, config and token setup. From an existing checkout, rerun `./install.sh`; it preserves all non-MCP workspace settings and the existing token while enabling MCP. `./install.sh --no-mcp` is the explicit opt-out. `./install.sh --skip-browser` skips Chromium installation; `./install.sh --mock` selects the synthetic no-Slack config on a fresh install.
 
-3. Keep `slack.profileDirectory` empty to use the dedicated default profile under the Sphinx application data directory, or set a private absolute path. Sphinx must not reuse the user's everyday Chrome profile.
+On Linux/WSL, config and token live under `~/.config/sphinx`; Inbox DB, logs, browser profile and cursor live under `~/.local/share/sphinx`. On Windows, run the installer from Git Bash; it uses `%LOCALAPPDATA%\\Sphinx`.
 
-4. Start Sphinx:
-
-   ```bash
-   gradle :app:desktop:run
-   ```
-
-5. On first launch, sign in manually in the Chromium window opened by Sphinx. No existing browser cookies are imported.
-
-The first observation of each conversation establishes a baseline; it does not forward old history to Manul. Subsequent newly observed messages are collected according to the configured trigger policy.
+Before the first live run, set `slack.workspaceName`, `slack.workspaceUrl`, `slack.workspaceId` and `slack.currentUserId` in the user config. Inspect the actual Slack DOM and replace selector placeholders with verified values. Do not assume the checked-in sample selectors match live Slack. Sphinx opens its own persistent Chromium profile; sign in manually there. Do not reuse the everyday Chrome profile. The first observation of each conversation establishes a baseline; it does not forward old history to Manul. Subsequent newly observed messages are collected according to the configured trigger policy.
 
 ## Automated Slack UI inventory
 
