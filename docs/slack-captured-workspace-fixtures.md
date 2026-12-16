@@ -6,7 +6,7 @@ The Slack connector has two complementary offline fixture layers:
 - `captured-workspace-fixtures.tar.xz` is the original 53-state sanitized structural baseline.
 - `captured-workspace-fixtures-110.tar.xz` adds 110 sanitized DOM snapshots captured from the real Sphinx Lab workspace, with a redacted capture map and view graph.
 
-The 110-state archive contains 110 HTML snapshots, `manifest.json`, `capture-map.json`, `index.html`, and `CAPTURE-PROVENANCE.txt`. The map connects each sanitized scenario to a coarse surface and normalized route and records the redacted navigation graph (36 nodes, 142 edges).
+The 110-state archive contains 110 HTML snapshots, `manifest.json`, `capture-map.json`, `index.html`, and `CAPTURE-PROVENANCE.txt`. The map connects each sanitized scenario to a coarse surface and normalized route and records the redacted navigation graph (36 nodes, 142 edges). The XZ archive is stored as ten ordered binary resource segments (`captured-workspace-fixtures-110.tar.xz.part-00` through `part-09`) and is reassembled in memory by the test. This keeps the compressed corpus in Git while using the available repository upload interface.
 
 ## Privacy and scope
 
@@ -24,7 +24,7 @@ gradle :connectors:slack:test \
   --no-daemon --stacktrace
 ```
 
-The test validates archive entries and paths, manifest-to-map state correspondence, view-graph references, explicit incomplete coverage, privacy redaction, and offline Playwright loading of all 110 HTML snapshots without network requests.
+The test reassembles the ten archive segments, then validates archive entries and paths, manifest-to-map state correspondence, view-graph references, explicit incomplete coverage, privacy redaction, and offline Playwright loading of all 110 HTML snapshots without network requests.
 
 Run the full Slack connector test suite:
 
