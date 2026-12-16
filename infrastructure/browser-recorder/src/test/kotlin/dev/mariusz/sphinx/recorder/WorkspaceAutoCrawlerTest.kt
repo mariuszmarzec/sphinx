@@ -1499,6 +1499,82 @@ class WorkspaceAutoCrawlerTest {
     }
 
     @Test
+    fun mainContentGridIsNotHashedAsTransientOverlay() {
+        val fixture = """
+            <!doctype html>
+            <html><body>
+              <main>
+                <div role="grid" data-qa="grid-container">
+                  <div role="row">
+                    <div role="gridcell">
+                      <button data-qa="browse_page_member_card_entity_edit_btn">Edit card</button>
+                    </div>
+                  </div>
+                </div>
+              </main>
+            </body></html>
+        """.trimIndent()
+        val playwright = Playwright.create()
+        val browser = playwright.chromium().launch(BrowserType.LaunchOptions().setHeadless(true))
+        try {
+            val page = browser.newPage()
+            page.route("https://mock.invalid/**") { route ->
+                route.fulfill(
+                    com.microsoft.playwright.Route.FulfillOptions()
+                        .setStatus(200)
+                        .setContentType("text/html; charset=utf-8")
+                        .setBody(fixture),
+                )
+            }
+            page.navigate("https://mock.invalid/client/T-MOCK")
+
+            val adapter = object : WorkspaceRecorderAdapter {
+                override val providerId: String = "test"
+                override fun discoverScenarios(): List<WorkspaceRecorderScenario> = emptyList()
+                override fun isWorkspaceUrlAllowed(url: String): Boolean =
+                    url.startsWith("https://mock.invalid/client/T-MOCK")
+                override fun classifyAction(actionId: String): WorkspaceActionClassification =
+                    WorkspaceActionClassification.UNKNOWN
+            }
+            val graphSnapshots = mutableListOf<WorkspaceAutoCrawlerGraph>()
+            WorkspaceAutoCrawler(
+                page = page,
+                adapter = adapter,
+                captureState = { label ->
+                    CapturedWorkspaceState(
+                        label = label,
+                        safeUrl = page.url(),
+                        capturedAt = "test",
+                        htmlFile = label + ".html",
+                        screenshotFile = label + ".png",
+                    )
+                },
+                recordAction = {},
+                options = WorkspaceAutoCrawlerOptions(
+                    maxStates = 5,
+                    maxActions = 5,
+                    maxDepth = 0,
+                    maxTargetsPerState = 5,
+                    settleMillis = 0.0,
+                    requireProviderClassification = true,
+                    scrollSettleMillis = 0.0,
+                    scrollFractions = listOf(1.0),
+                ),
+                onGraph = { graphSnapshots += it },
+            ).run()
+
+            val rootNode = graphSnapshots.first().nodes.single()
+            assertFalse(
+                rootNode.overlayKey.contains("grid-container"),
+                "A Slack directory/content grid is a page surface, not a transient overlay.",
+            )
+        } finally {
+            browser.close()
+            playwright.close()
+        }
+    }
+
+    @Test
     fun primaryDmConversationDialogIsNotHashedAsTransientOverlay() {
         val fixture = """
             <!doctype html>
