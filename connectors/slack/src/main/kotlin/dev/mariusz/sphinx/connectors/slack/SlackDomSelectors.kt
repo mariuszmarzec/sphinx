@@ -164,7 +164,7 @@ data class SlackReactionsDomSelectors(
             listOfNotNull(
                 reactionButtonSelector, reactionEmojiAttribute, reactionCountAttribute,
                 operatorReactedIndicatorSelector, addReactionButtonSelector, pickerRootSelector,
-                pickerEmojiSelector, pickerEmojiAttribute, pickerCloseSelector,
+                pickerEmojiSelector, pickerEmojiAttribute,
             ).isEmpty()
         ) {
             "Emoji reaction selectors require the reaction container selector"
@@ -173,7 +173,7 @@ data class SlackReactionsDomSelectors(
         require(chipFields.all { it == null } || chipFields.all { !it.isNullOrBlank() }) {
             "Reaction chip selectors must be configured as a complete set"
         }
-        val pickerFields = listOf(addReactionButtonSelector, pickerRootSelector, pickerEmojiSelector, pickerEmojiAttribute, pickerCloseSelector)
+        val pickerFields = listOf(addReactionButtonSelector, pickerRootSelector, pickerEmojiSelector, pickerEmojiAttribute)
         require(pickerFields.all { it == null } || pickerFields.all { !it.isNullOrBlank() }) {
             "Reaction picker selectors must be configured as a complete set"
         }

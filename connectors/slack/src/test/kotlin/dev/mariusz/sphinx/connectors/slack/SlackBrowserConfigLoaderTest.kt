@@ -77,9 +77,48 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("data-file-id", settings.browser.selectors.attachmentIdAttribute)
     }
 
+    @Test
+    fun `reaction selector profile is absent and disabled by default`() {
+        assertEquals(null, loadSettings(null).browser.selectors.reactions)
+    }
+
+    @Test
+    fun `complete reaction selector profile is loaded without guessed defaults`() {
+        val settings = loadSettings(
+            null,
+            reactionProperties = """{
+                "containerSelector": "[data-reactions]",
+                "reactionButtonSelector": "button[data-emoji]",
+                "reactionEmojiAttribute": "data-emoji",
+                "operatorReactedIndicatorSelector": "[data-own-reaction]",
+                "addReactionButtonSelector": "button[data-add-reaction]",
+                "pickerRootSelector": "[data-emoji-picker]",
+                "pickerEmojiSelector": "button[data-picker-emoji]",
+                "pickerEmojiAttribute": "data-picker-emoji"
+            }""".trimIndent(),
+        )
+        val selectors = requireNotNull(settings.browser.selectors.reactions)
+        assertEquals("[data-reactions]", selectors.containerSelector)
+        assertEquals("button[data-emoji]", selectors.reactionButtonSelector)
+        assertEquals("data-emoji", selectors.reactionEmojiAttribute)
+        assertEquals("button[data-add-reaction]", selectors.addReactionButtonSelector)
+        assertEquals("button[data-picker-emoji]", selectors.pickerEmojiSelector)
+        settings.browser.selectors.validate()
+    }
+
+    @Test
+    fun `partial reaction selector profile is rejected instead of guessed`() {
+        val selectors = loadSettings(
+            null,
+            reactionProperties = """{"containerSelector":"[data-reactions]"}""",
+        ).browser.selectors
+        assertFailsWith<IllegalArgumentException> { selectors.validate() }
+    }
+
     private fun loadSettings(
         pollInterval: String?,
         includeSendSelectors: Boolean = false,
+        reactionProperties: String? = null,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
@@ -97,6 +136,9 @@ class SlackBrowserConfigLoaderTest {
                   "directMessagePeerMemberIdAttribute": "data-member-id"
             """.trimIndent()
         } else ""
+        val reactionSelectorProperties = reactionProperties?.let { """,
+                  "reactions": $it
+            """ } ?: ""
         val config = """
             {
               "slack": {
@@ -123,7 +165,7 @@ class SlackBrowserConfigLoaderTest {
                   "mentionTargetSelector": "[data-mention]",
                   "mentionTargetAttribute": "data-user-id",
                   "attachmentSelector": "[data-file-id]",
-                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties
+                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties$reactionSelectorProperties
                 }
               }
             }
