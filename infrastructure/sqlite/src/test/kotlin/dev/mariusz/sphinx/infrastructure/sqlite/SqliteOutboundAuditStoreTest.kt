@@ -119,29 +119,59 @@ class SqliteOutboundAuditStoreTest {
         val decision = OutboundAuthorizationPolicy(
             OutboundAllowlistConfig(listOf("slack://T-TEST/channel/C-TEST")),
         ).evaluate(command)
-        val record = OutboundAuditRecord.build(
+        val allowedRecord = OutboundAuditRecord.build(
             command = command,
             decision = decision,
             operationType = OutboundOperationType.EMOJI_REACTION_ADD,
         )
+        val deniedCommand = command.copy(
+            message = MessageReference(conversation, MessageId("1794935736.924990")),
+            action = dev.mariusz.sphinx.domain.EmojiReactionAction.REMOVE,
+            requestId = "reaction-audit-denied-target-request",
+        )
+        val deniedDecision = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing()).evaluate(deniedCommand)
+        val deniedRecord = OutboundAuditRecord.build(
+            command = deniedCommand,
+            decision = deniedDecision,
+            operationType = OutboundOperationType.EMOJI_REACTION_REMOVE,
+            error = "OUTBOUND_DENIED",
+        )
 
         val firstStore = SqliteOutboundAuditStore(database)
         try {
-            firstStore.record(record)
+            firstStore.record(allowedRecord)
+            firstStore.notify(deniedRecord)
         } finally {
             firstStore.close()
         }
 
         val reopened = SqliteOutboundAuditStore(database)
         try {
-            val persisted = reopened.listAuditRecords().single()
-            assertEquals("slack", persisted.provider)
-            assertEquals("T-TEST", persisted.workspaceId)
-            assertEquals("channel", persisted.destinationKind)
-            assertEquals("C-TEST", persisted.destinationId)
-            assertEquals("1794935736.924989", persisted.providerMessageId)
-            assertEquals(OutboundOperationType.EMOJI_REACTION_ADD, persisted.operationType)
-            assertFalse(persisted.correlationId.contains(command.requestId))
+            val persisted = reopened.listAuditRecords(limit = 10)
+            val allowed = persisted.single { it.providerMessageId == "1794935736.924989" }
+            assertEquals("slack", allowed.provider)
+            assertEquals("T-TEST", allowed.workspaceId)
+            assertEquals("channel", allowed.destinationKind)
+            assertEquals("C-TEST", allowed.destinationId)
+            assertEquals(OutboundOutcome.ALLOWED, allowed.outcome)
+            assertEquals("1794935736.924989", allowed.providerMessageId)
+            assertEquals(OutboundOperationType.EMOJI_REACTION_ADD, allowed.operationType)
+            assertEquals(REDACTED_BODY_DIGEST, allowed.bodyDigest)
+            assertEquals(0, allowed.bodyLength)
+            assertFalse(allowed.correlationId.contains(command.requestId))
+
+            val denied = persisted.single { it.providerMessageId == "1794935736.924990" }
+            assertEquals(OutboundOutcome.DENIED, denied.outcome)
+            assertEquals(OutboundOperationType.EMOJI_REACTION_REMOVE, denied.operationType)
+            assertEquals("OUTBOUND_DENIED", denied.error)
+            assertEquals(REDACTED_BODY_DIGEST, denied.bodyDigest)
+            assertEquals(0, denied.bodyLength)
+            assertFalse(denied.correlationId.contains(deniedCommand.requestId))
+
+            val notifications = reopened.listNotifications(unreadOnly = true)
+            assertEquals(1, notifications.size)
+            assertEquals("1794935736.924990", notifications.single().record.providerMessageId)
+            assertEquals(OutboundOperationType.EMOJI_REACTION_REMOVE, notifications.single().record.operationType)
         } finally {
             reopened.close()
         }
