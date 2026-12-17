@@ -2,8 +2,6 @@ package dev.mariusz.sphinx.desktop
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertDoesNotExist
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -91,7 +89,6 @@ class EmojiReactionProposalPanelTest {
             }
         }
         onNodeWithText("Prepared Slack reactions — operator review").assertDoesNotExist()
-        assertTrue(true)
     }
 
     private fun proposal(status: EmojiReactionProposalStatus = EmojiReactionProposalStatus.PENDING_REVIEW): EmojiReactionProposal {
