@@ -23,9 +23,9 @@ import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import async
-import coroutineScope
-import runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 
 class EmojiReactionProposalServiceTest {
     private val now = Instant.parse("2026-12-17T10:00:00Z")
