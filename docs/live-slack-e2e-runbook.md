@@ -37,6 +37,26 @@ Review the final `manifest.json` before calling the crawl complete. Record:
 
 `coverageComplete=true` means the discovered visit queue drained; it does not prove complete historical message export. `workspaceCoverageComplete=true` is the stronger discovered-workspace coverage signal, but virtualized older history can still be incomplete.
 
+## 1.1 Capture current live UI selectors before write tests
+
+The existing `captureSlackUiInventory` task is the correct read-only preflight for inspecting current Slack composer, message toolbar, reaction chips and picker controls. It exports bounded structural/accessibility metadata only: no message text, form values, cookies/browser storage, network requests or workspace mutations. The operator manually opens the desired visible state; the capture task itself never clicks, hovers, opens conversations or scrolls.
+
+Run it from the repository root in WSL:
+
+```bash
+./gradlew :connectors:slack:captureSlackUiInventory \
+  -PslackWorkspaceUrl=https://sphinx-lab.slack.com \
+  -PslackWorkspaceId=T0CJ373PAR1 \
+  -PslackInventoryProfile="$HOME/.local/share/sphinx/slack-ui-inventory-profile" \
+  -PslackInventoryOutput="$HOME/.local/share/sphinx/slack-ui-inventory-live"
+```
+
+At `READY`, sign in to Sphinx Lab in the visible dedicated Chromium window. When the task asks for `CAPTURE`, manually navigate to a synthetic test conversation and open a test message's hover toolbar, then click its **Add reaction** control to leave the reaction picker open. Do not select an emoji; opening the picker is only selector reconnaissance. Type `CAPTURE` to snapshot that view. If the toolbar/More actions state also needs inspection, run the task a second time with a different output directory and capture that state separately.
+
+The output directory contains `manifest.json` and one or more JSON snapshots. Confirm the manifest reports `messageTextExported=false`, `formValuesExported=false`, `cookiesOrBrowserStorageExported=false`, `networkRequestsUsed=false` and `mutatingMessageActionsUsed=false`. Share only this structural JSON output (or a tar.gz containing only these JSON files), never the browser profile. These snapshots are evidence for selector mapping; they do not prove that the configured selectors work until the live provider operation is executed.
+
+Inspect the snapshot for the message container identity attributes, reaction-chip `ariaPressed`/safe attributes, add-reaction category, picker container identity attributes, composer/send-control categories and exact route. Use observed selectors only. The inventory intentionally redacts arbitrary labels and non-identity attribute values, so it may reveal that a selector family exists without revealing a configurable value; in that case, keep that capability unavailable and collect a narrower, privacy-safe follow-up capture rather than guessing.
+
 ## 2. Live read-path tests through Sphinx
 
 Run Sphinx Desktop with a dedicated Sphinx Lab configuration and its own persistent browser profile. Do not reuse the personal Slack browser profile. Keep automatic replies and proactive/automatic messages disabled.
