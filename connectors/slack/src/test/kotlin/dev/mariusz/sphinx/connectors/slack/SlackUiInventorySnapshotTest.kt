@@ -323,7 +323,8 @@ class SlackUiInventorySnapshotTest {
                 <div data-qa="message_content">
                   <img data-qa="emoji"
                        data-stringify-type="emoji"
-                       data-stringify-emoji="$privateMessageEmoji" />
+                       data-stringify-emoji="$privateMessageEmoji"
+                       width="16" height="16" />
                 </div>
               </article>
               <div role="dialog">
