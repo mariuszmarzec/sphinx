@@ -146,7 +146,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = MODIFY_EMOJI_REACTION_TOOL,
                     title = "Prepare an emoji reaction modification for operator review",
-                    description = "Prepare an emoji reaction to be confirmed via the desktop panel. This is a prepare-only operation; the reaction is never sent, scheduled or confirmed by MCP. Destination resolution refreshes Slack through the browser and may navigate between conversations, which can affect read state; the same explicit READ-state and leave-unseen preference gate applies. Use REQUEST_ID_CONFLICT to detect duplicate submissions with different content. The desktop operator UI will confirm or cancel the proposal. The tool is registered only when the complete evidence-backed reaction selectors and read-state gate are configured.",
+                    description = "Prepare an exact Slack emoji reaction proposal for explicit confirmation in the Sphinx Desktop panel. This MCP tool is prepare-only: it does not navigate Slack, click a reaction, or mutate the workspace. The Desktop operator must review the exact workspace, conversation, message, emoji and action. Confirmation is single-use, checks the current outbound allowlist and only acts on the already-open READ conversation. Use a unique requestId; reusing it for different target data is rejected. The tool is registered only when all reaction DOM selectors and the positive read-state gate are configured.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callPrepareEmojiReactionProposal(connector, service, request) }
@@ -548,8 +548,13 @@ class SlackMcpProviderModule(
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
-        val workspaceError = checkWorkspace(connector, args)
-        if (workspaceError != null) return workspaceError
+        val providerId = args.string("providerId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_PROVIDER_ID")
+        if (providerId != "slack") return toolError("UNSUPPORTED_PROVIDER")
+        val workspaceId = args.string("workspaceId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_WORKSPACE_ID")
+        if (workspaceId != connector.workspaceReference.id.value) return toolError("WRONG_WORKSPACE")
+
         val conversationId = args.string("conversationId")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_CONVERSATION_ID")
         val kind = args.string("conversationKind")?.let {
@@ -580,30 +585,37 @@ class SlackMcpProviderModule(
             requestId = requestId,
         )
 
-        val canonicalDestination = "slack://${connector.workspaceReference.id.value}/${kind.name}/$conversationId"
-
         val proposal = try {
             service.prepare(command)
-        } catch (e: IllegalStateException) {
-            // IllegalStateException: REQUEST_ID_CONFLICT (payload mismatch)
-            return toolError("REQUEST_ID_CONFLICT")
+        } catch (error: IllegalStateException) {
+            return if (error.message.orEmpty().contains("Request ID")) {
+                toolError("REQUEST_ID_CONFLICT")
+            } else {
+                toolError("REACTION_PROPOSAL_PREPARE_FAILED")
+            }
         }
 
         return when (proposal.status) {
             EmojiReactionProposalStatus.PENDING_REVIEW -> success(
                 buildJsonObject {
-                    put("status", "PENDING_REVIEW")
+                    put("status", proposal.status.name)
                     put("requestId", proposal.requestId)
-                    put("canonicalDestination", canonicalDestination)
+                    put("workspaceId", workspaceId)
+                    put("conversationId", conversationId)
+                    put("conversationKind", kind.name)
+                    put("messageId", messageId)
+                    put("canonicalDestination", proposal.canonicalDestination)
                     put("emoji", emoji)
                     put("action", action.name)
                     put("preparedAt", proposal.preparedAt.toString())
                     put("expiresAt", proposal.expiresAt.toString())
+                    put("requiresDesktopConfirmation", true)
+                    put("providerMutationPerformed", false)
                 },
             )
             EmojiReactionProposalStatus.DENIED -> connectorError(
                 ConnectorError.OutboundDenied(
-                    canonicalAddress = canonicalDestination,
+                    canonicalAddress = proposal.canonicalDestination,
                     reason = proposal.denialReason ?: "OUTBOUND_DENIED",
                     policyVersion = 0,
                 ),
@@ -612,9 +624,13 @@ class SlackMcpProviderModule(
                 buildJsonObject {
                     put("status", proposal.status.name)
                     put("requestId", proposal.requestId)
+                    put("workspaceId", workspaceId)
+                    put("conversationId", conversationId)
+                    put("messageId", messageId)
                     put("emoji", emoji)
                     put("action", action.name)
-                    put("canonicalDestination", canonicalDestination)
+                    put("canonicalDestination", proposal.canonicalDestination)
+                    put("providerMutationPerformed", false)
                 },
             )
         }
@@ -898,16 +914,16 @@ class SlackMcpProviderModule(
 
     private fun modifyEmojiReactionSchema() = ToolSchema(
         properties = buildJsonObject {
-            put("providerId", stringSchema("Provider ID; currently slack"))
-            put("workspaceId", stringSchema("Configured workspace ID"))
-            put("conversationId", stringSchema("Exact provider conversation ID of the currently open Slack conversation"))
-            put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Conversation kind"))
-            put("messageId", stringSchema("Exact provider message ID of the visible target message"))
-            put("emoji", stringSchema("Exact emoji name or Unicode codepoint as it appears in the configured picker entries"))
-            put("action", enumSchema(dev.mariusz.sphinx.domain.EmojiReactionAction.entries.map { it.name }, "ADD the operator's reaction or REMOVE it"))
-            put("requestId", stringSchema("Caller-generated idempotency key for this reaction modification"))
+            put("providerId", stringSchema("Provider ID; must be slack"))
+            put("workspaceId", stringSchema("Exact configured Slack workspace ID"))
+            put("conversationId", stringSchema("Exact provider conversation ID; must already be open in Slack"))
+            put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Exact provider conversation kind"))
+            put("messageId", stringSchema("Exact provider message ID visible in the currently open conversation"))
+            put("emoji", stringSchema("Exact emoji name/codepoint as represented by the configured reaction picker"))
+            put("action", enumSchema(dev.mariusz.sphinx.domain.EmojiReactionAction.entries.map { it.name }, "ADD or REMOVE the operator's own reaction"))
+            put("requestId", stringSchema("Caller-generated idempotency key scoped to the workspace"))
         },
-        required = listOf("conversationId", "conversationKind", "messageId", "emoji", "action", "requestId"),
+        required = listOf("providerId", "workspaceId", "conversationId", "conversationKind", "messageId", "emoji", "action", "requestId"),
     )
 
     private fun stringSchema(description: String, format: String? = null) = buildJsonObject {

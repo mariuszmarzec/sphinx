@@ -127,6 +127,7 @@ class SphinxDesktopRuntime private constructor(
         attempt { healthTracker.markStopped() }
         attempt { repository.close() }
         attempt { outboundAuditStore.close() }
+        attempt { emojiReactionProposalService?.close() }
         attempt { automationOrchestrator?.shutdown() }
         attempt { guardrailStore?.close() }
 
