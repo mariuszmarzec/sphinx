@@ -551,19 +551,20 @@ class SlackMcpProviderModule(
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
-        val providerId = args.string("providerId")?.takeIf(String::isNotBlank)
-            ?: return toolError("MISSING_PROVIDER_ID")
-        if (providerId != "slack") return toolError("UNSUPPORTED_PROVIDER")
         val workspaceId = args.string("workspaceId")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_WORKSPACE_ID")
         if (workspaceId != connector.workspaceReference.id.value) return toolError("WRONG_WORKSPACE")
 
-        val conversationId = args.string("conversationId")?.takeIf(String::isNotBlank)
+        val message = args["message"]?.let { runCatching { it.jsonObject }.getOrNull() }
+            ?: return toolError("MISSING_MESSAGE")
+        val conversation = message["conversation"]?.let { runCatching { it.jsonObject }.getOrNull() }
+            ?: return toolError("MISSING_CONVERSATION")
+        val conversationId = conversation.string("id")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_CONVERSATION_ID")
-        val kind = args.string("conversationKind")?.let {
+        val kind = conversation.string("kind")?.let {
             enumValueOrNull<ConversationKind>(it) ?: return toolError("INVALID_CONVERSATION_KIND")
         } ?: return toolError("MISSING_CONVERSATION_KIND")
-        val messageId = args.string("messageId")?.takeIf(String::isNotBlank)
+        val messageId = message.string("id")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_MESSAGE_ID")
         val emoji = args.string("emoji")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_EMOJI")
@@ -938,16 +939,40 @@ class SlackMcpProviderModule(
 
     private fun modifyEmojiReactionSchema() = ToolSchema(
         properties = buildJsonObject {
-            put("providerId", stringSchema("Provider ID; must be slack"))
             put("workspaceId", stringSchema("Exact configured Slack workspace ID"))
-            put("conversationId", stringSchema("Exact provider conversation ID; must already be open in Slack"))
-            put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Exact provider conversation kind"))
-            put("messageId", stringSchema("Exact provider message ID visible in the currently open conversation"))
+            put(
+                "message",
+                buildJsonObject {
+                    put("type", "object")
+                    put("description", "Provider-neutral MessageReference for the exact target, scoped by workspaceId above")
+                    put(
+                        "properties",
+                        buildJsonObject {
+                            put(
+                                "conversation",
+                                buildJsonObject {
+                                    put("type", "object")
+                                    put(
+                                        "properties",
+                                        buildJsonObject {
+                                            put("id", stringSchema("Exact provider conversation ID; must already be open in Slack"))
+                                            put("kind", enumSchema(ConversationKind.entries.map { it.name }, "Exact provider conversation kind"))
+                                        },
+                                    )
+                                    put("required", JsonArray(listOf(JsonPrimitive("id"), JsonPrimitive("kind"))))
+                                },
+                            )
+                            put("id", stringSchema("Exact provider message ID/timestamp visible in the currently open conversation"))
+                        },
+                    )
+                    put("required", JsonArray(listOf(JsonPrimitive("conversation"), JsonPrimitive("id"))))
+                },
+            )
             put("emoji", stringSchema("Exact emoji name/codepoint as represented by the configured reaction picker"))
             put("action", enumSchema(dev.mariusz.sphinx.domain.EmojiReactionAction.entries.map { it.name }, "ADD or REMOVE the operator's own reaction"))
             put("requestId", stringSchema("Caller-generated idempotency key scoped to the workspace"))
         },
-        required = listOf("providerId", "workspaceId", "conversationId", "conversationKind", "messageId", "emoji", "action", "requestId"),
+        required = listOf("workspaceId", "message", "emoji", "action", "requestId"),
     )
 
     private fun stringSchema(description: String, format: String? = null) = buildJsonObject {
@@ -1010,9 +1035,9 @@ class SlackMcpProviderModule(
         // Slack mutation is separately gated by the Desktop Confirm action.
         val MODIFY_REACTION_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = false,
-            destructiveHint = false,
+            destructiveHint = true,
             idempotentHint = true,
-            openWorldHint = false,
+            openWorldHint = true,
         )
 
         // These tools may navigate the active Slack browser during a refresh. Even though
