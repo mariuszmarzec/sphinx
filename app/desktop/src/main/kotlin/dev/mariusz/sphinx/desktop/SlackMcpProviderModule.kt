@@ -648,8 +648,6 @@ class SlackMcpProviderModule(
                     put("requiresDesktopConfirmation", false)
                     proposal.outcome?.let { outcome ->
                         val resultConversation = outcome.message.conversation
-                        // Provider outcomes may omit workspace metadata; the connector owns
-                        // the canonical workspace identity and configured display name.
                         val resultWorkspace = connector.workspaceReference
                         put(
                             "result",
