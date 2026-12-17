@@ -1,6 +1,6 @@
 # Sphinx
 
-**Version:** 1.0.0 release candidate (not yet published). See [CHANGELOG.md](CHANGELOG.md) for the release baseline and limitations.
+**Version:** 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for release contents, verification policy and limitations.
 
 Sphinx is a local-first Slack communication triage assistant built with Kotlin/JVM and Compose Desktop.
 
@@ -8,7 +8,7 @@ Sphinx is a local-first Slack communication triage assistant built with Kotlin/J
 
 ## Version and release status
 
-The Gradle project version is `1.0.0`. The release is being prepared; no `v1.0.0` tag or GitHub Release has been published yet. Track acceptance decisions and publication in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
+The Gradle project version is `1.0.0`. Release acceptance, publication and asset verification are tracked in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
 
 ## Quick install and run (Linux / WSL)
 
@@ -32,6 +32,10 @@ The MCP host is part of the Desktop process, not a separate service. Its default
 
 Before live collection, edit `~/.config/sphinx/sphinx.json`: set the actual Slack workspace name, URL, workspace ID and member ID, and verify DOM selectors against that workspace. The sample selector values are not guaranteed to match a live Slack UI. On first browser launch, sign in manually in Sphinx's dedicated Chromium window. The first observation establishes a baseline and does not forward old messages to Manul.
 
+
+## Prebuilt Desktop release package
+
+The Sphinx 1.0.0 release workflow publishes a portable **Linux x86_64** Desktop app-image archive with a SHA-256 checksum. After release, download `Sphinx-v1.0.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/mariuszmarzec/sphinx/releases/tag/v1.0.0), verify it with `sha256sum -c SHA256SUMS`, extract it, and run `./bin/desktop`. The archive bundles its runtime and does not require the source-install JDK/Gradle toolchain. The 1.0.0 workflow does not publish prebuilt Windows or macOS binaries; source-install instructions above remain separate.
 
 ## Release 1.0 scope
 

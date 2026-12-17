@@ -1,0 +1,7 @@
+Sphinx 1.0.0 release approval marker.
+
+The operator explicitly approved:
+- Publishing 1.0.0 without a full authenticated live Slack crawl or live Threads confirmation. Those remain NOT VERIFIED / WAIVED.
+- Plaintext SQLite and JSONL storage only for non-sensitive data. Confidential, regulated, personal, customer or otherwise sensitive workplace content must not be collected or entered.
+
+Merging this marker to main intentionally triggers the one-time release workflow. The workflow reruns the full test suite, packages and process-smoke-tests the exact Linux x86_64 Desktop app-image, creates an annotated v1.0.0 tag on the triggering main commit, and publishes checksum-verified assets only after all prior steps pass.

@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".release/approve-v1.0.0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sphinx-release-v1.0.0
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify, tag and publish Sphinx 1.0.0
+    runs-on: self-hosted
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.7.0"
+
+      - name: Verify approved main commit and project version
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          VERSION="$(sed -nE 's/^[[:space:]]*version = "([^"]+)"$/\1/p' build.gradle.kts | head -n 1)"
+          test "$VERSION" = "1.0.0"
+          test "$GITHUB_REF" = "refs/heads/main"
+          echo "Release source: $GITHUB_SHA (Sphinx $VERSION)"
+
+          if git show-ref --verify --quiet refs/tags/v1.0.0; then
+            TAG_SHA="$(git rev-list -n 1 v1.0.0)"
+            test "$TAG_SHA" = "$GITHUB_SHA"
+            test "$(git cat-file -t refs/tags/v1.0.0)" = "tag"
+          fi
+
+      - name: Test installer
+        run: |
+          bash -n install.sh scripts/sphinx.sh scripts/test-install.sh
+          bash scripts/test-install.sh
+
+      - name: Install Playwright Chromium
+        run: gradle :connectors:slack:installSlackBrowser
+
+      - name: Build and test
+        run: gradle check assemble --rerun-tasks --no-build-cache --max-workers=1 --console=plain
+
+      - name: Package and smoke-test Linux x86_64 Desktop
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(uname -m)" = "x86_64"
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          gradle :app:desktop:createDistributable --no-build-cache --max-workers=1 --console=plain
+
+          BIN_DIR="$(find app/desktop/build/compose/binaries -type f -path '*/bin/desktop' -printf '%h\n' -quit)"
+          test -n "$BIN_DIR"
+          APP_IMAGE_DIR="$(dirname "$BIN_DIR")"
+          test -x "$APP_IMAGE_DIR/bin/desktop"
+
+          # Smoke the exact app image that will be shipped, in isolated test data.
+          bash scripts/test-desktop-distribution.sh "$APP_IMAGE_DIR"
+
+          mkdir -p release-dist
+          ASSET="release-dist/Sphinx-v1.0.0-linux-x86_64.tar.gz"
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            -C "$APP_IMAGE_DIR" -cf - . | gzip -n > "$ASSET"
+          (cd release-dist && sha256sum "$(basename "$ASSET")" > SHA256SUMS)
+          test -s "$ASSET"
+          test -s release-dist/SHA256SUMS
+          cat release-dist/SHA256SUMS
+
+      - name: Create annotated v1.0.0 tag
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if git show-ref --verify --quiet refs/tags/v1.0.0; then
+            TAG_SHA="$(git rev-list -n 1 v1.0.0)"
+            test "$TAG_SHA" = "$GITHUB_SHA"
+            test "$(git cat-file -t refs/tags/v1.0.0)" = "tag"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a v1.0.0 "$GITHUB_SHA" -m "Sphinx v1.0.0"
+            git push origin refs/tags/v1.0.0
+          fi
+
+          git fetch origin tag v1.0.0
+          TAG_SHA="$(git rev-list -n 1 v1.0.0)"
+          test "$TAG_SHA" = "$GITHUB_SHA"
+          test "$(git cat-file -t refs/tags/v1.0.0)" = "tag"
+          echo "Verified annotated tag v1.0.0 -> $TAG_SHA"
+
+      - name: Publish GitHub Release and upload verified assets
+        id: publish
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: v1.0.0
+          target_commitish: ${{ github.sha }}
+          name: Sphinx 1.0.0
+          body_path: CHANGELOG.md
+          files: |
+            release-dist/Sphinx-v1.0.0-linux-x86_64.tar.gz
+            release-dist/SHA256SUMS
+          fail_on_unmatched_files: true
+          make_latest: true
+
+      - name: Verify release result
+        env:
+          RELEASE_URL: ${{ steps.publish.outputs.url }}
+        run: |
+          test -n "$RELEASE_URL"
+          echo "Published Sphinx 1.0.0: $RELEASE_URL"
+
+      - name: Upload JUnit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-junit-${{ github.run_id }}
+          path: |
+            **/build/test-results/**/*.xml
+            **/build/reports/tests/**
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload release diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/sphinx-packaged-smoke
+          if-no-files-found: ignore
+          retention-days: 14
