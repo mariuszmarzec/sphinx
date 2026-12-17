@@ -550,7 +550,7 @@ class SlackMcpProviderModule(
         service: EmojiReactionProposalService,
         request: CallToolRequest,
     ): CallToolResult {
-        val args = request.arguments
+        val args = request.arguments ?: return toolError("MISSING_ARGUMENTS")
         val workspaceId = args.string("workspaceId")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_WORKSPACE_ID")
         if (workspaceId != connector.workspaceReference.id.value) return toolError("WRONG_WORKSPACE")
