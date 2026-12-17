@@ -1,6 +1,6 @@
 # Sphinx
 
-**Version:** 1.0.0 release candidate (not yet published). See [CHANGELOG.md](CHANGELOG.md) for the release baseline and limitations.
+**Version:** 1.0.0. See [CHANGELOG.md](CHANGELOG.md) for release contents, verification policy and limitations.
 
 Sphinx is a local-first Slack communication triage assistant built with Kotlin/JVM and Compose Desktop.
 
@@ -8,7 +8,7 @@ Sphinx is a local-first Slack communication triage assistant built with Kotlin/J
 
 ## Version and release status
 
-The Gradle project version is `1.0.0`. The release is being prepared; no `v1.0.0` tag or GitHub Release has been published yet. Track acceptance decisions and publication in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
+The Gradle project version is `1.0.0`. Release acceptance, publication and asset verification are tracked in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
 
 ## Quick install and run (Linux / WSL)
 
