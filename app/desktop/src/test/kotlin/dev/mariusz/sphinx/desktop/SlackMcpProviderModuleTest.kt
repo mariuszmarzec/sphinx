@@ -709,6 +709,10 @@ class SlackMcpProviderModuleTest {
                     "workspaceId" to "T-TEST",
                     "message" to mapOf(
                         "conversation" to mapOf(
+                            "workspace" to mapOf(
+                                "provider" to mapOf("id" to "slack"),
+                                "id" to "T-TEST",
+                            ),
                             "id" to "C-TEST",
                             "kind" to "PUBLIC_CHANNEL",
                         ),
@@ -751,7 +755,11 @@ class SlackMcpProviderModuleTest {
                     name = "sphinx_modify_emoji_reaction",
                     arguments = arguments + (
                         "message" to mapOf(
-                            "conversation" to mapOf("id" to "C-TEST", "kind" to "PUBLIC_CHANNEL"),
+                            "conversation" to mapOf(
+                                "workspace" to mapOf("provider" to mapOf("id" to "slack"), "id" to "T-TEST"),
+                                "id" to "C-TEST",
+                                "kind" to "PUBLIC_CHANNEL",
+                            ),
                             "id" to "1794935736.924990",
                         ),
                     ),
@@ -804,7 +812,11 @@ class SlackMcpProviderModuleTest {
                 val deniedArguments = arguments + mapOf(
                     "requestId" to "reaction-mcp-denied-request",
                     "message" to mapOf(
-                        "conversation" to mapOf("id" to "C-TEST", "kind" to "PUBLIC_CHANNEL"),
+                        "conversation" to mapOf(
+                            "workspace" to mapOf("provider" to mapOf("id" to "slack"), "id" to "T-TEST"),
+                            "id" to "C-TEST",
+                            "kind" to "PUBLIC_CHANNEL",
+                        ),
                         "id" to "1794935736.924991",
                     ),
                     "action" to "REMOVE",
