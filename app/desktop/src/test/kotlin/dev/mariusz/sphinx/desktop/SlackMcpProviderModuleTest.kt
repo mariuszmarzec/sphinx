@@ -699,17 +699,21 @@ class SlackMcpProviderModuleTest {
                 val tools = client.listTools().tools
                 val reactionTool = tools.single { it.name == "sphinx_modify_emoji_reaction" }
                 assertEquals(false, reactionTool.annotations?.readOnlyHint)
-                assertEquals(false, reactionTool.annotations?.destructiveHint)
+                assertEquals(true, reactionTool.annotations?.destructiveHint)
                 assertEquals(true, reactionTool.annotations?.idempotentHint)
+                assertEquals(true, reactionTool.annotations?.openWorldHint)
                 assertTrue(reactionTool.description.orEmpty().contains("prepare-only"))
                 assertFalse(tools.any { it.name == "sphinx_confirm_emoji_reaction" })
 
                 val arguments = mapOf(
-                    "providerId" to "slack",
                     "workspaceId" to "T-TEST",
-                    "conversationId" to "C-TEST",
-                    "conversationKind" to "PUBLIC_CHANNEL",
-                    "messageId" to "1794935736.924989",
+                    "message" to mapOf(
+                        "conversation" to mapOf(
+                            "id" to "C-TEST",
+                            "kind" to "PUBLIC_CHANNEL",
+                        ),
+                        "id" to "1794935736.924989",
+                    ),
                     "emoji" to "thumbsup",
                     "action" to "ADD",
                     "requestId" to "reaction-mcp-request-1",
@@ -745,7 +749,12 @@ class SlackMcpProviderModuleTest {
 
                 val conflict = client.callTool(
                     name = "sphinx_modify_emoji_reaction",
-                    arguments = arguments + ("messageId" to "1794935736.924990"),
+                    arguments = arguments + (
+                        "message" to mapOf(
+                            "conversation" to mapOf("id" to "C-TEST", "kind" to "PUBLIC_CHANNEL"),
+                            "id" to "1794935736.924990",
+                        ),
+                    ),
                 )
                 assertTrue(conflict.isError == true)
                 val conflictJson = Json.parseToJsonElement(
@@ -781,7 +790,10 @@ class SlackMcpProviderModuleTest {
                 // Reloading to deny-all before Desktop Confirm must block the provider call.
                 val deniedArguments = arguments + mapOf(
                     "requestId" to "reaction-mcp-denied-request",
-                    "messageId" to "1794935736.924991",
+                    "message" to mapOf(
+                        "conversation" to mapOf("id" to "C-TEST", "kind" to "PUBLIC_CHANNEL"),
+                        "id" to "1794935736.924991",
+                    ),
                     "action" to "REMOVE",
                 )
                 val deniedPrepared = client.callTool(
