@@ -637,6 +637,39 @@ class SlackMcpProviderModule(
                     put("canonicalDestination", proposal.canonicalDestination)
                     put("requiresDesktopConfirmation", false)
                     proposal.outcome?.let { outcome ->
+                        val resultConversation = outcome.message.conversation
+                        val resultWorkspace = resultConversation.workspace
+                        put(
+                            "result",
+                            buildJsonObject {
+                                put(
+                                    "message",
+                                    buildJsonObject {
+                                        put(
+                                            "conversation",
+                                            buildJsonObject {
+                                                put(
+                                                    "workspace",
+                                                    buildJsonObject {
+                                                        put("provider", buildJsonObject { put("id", resultWorkspace.provider.id.value) })
+                                                        put("id", resultWorkspace.id.value)
+                                                    },
+                                                )
+                                                put("id", resultConversation.id.value)
+                                                put("kind", resultConversation.kind.name)
+                                            },
+                                        )
+                                        put("id", outcome.message.id.value)
+                                    },
+                                )
+                                put("emoji", outcome.emoji)
+                                put("action", outcome.action.name)
+                                put("changed", outcome.changed)
+                                put("postActionState", outcome.postActionState)
+                            },
+                        )
+                        // Keep the commonly consumed scalar fields at the top level
+                        // for simple clients; the nested result is the full domain result.
                         put("changed", outcome.changed)
                         put("postActionState", outcome.postActionState)
                     }
