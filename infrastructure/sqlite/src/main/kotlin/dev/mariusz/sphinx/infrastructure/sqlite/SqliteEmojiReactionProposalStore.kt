@@ -27,6 +27,7 @@ import java.security.MessageDigest
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
+import java.time.Clock
 import java.time.Instant
 
 /**
@@ -35,6 +36,7 @@ import java.time.Instant
  */
 class SqliteEmojiReactionProposalStore(
     databasePath: Path,
+    private val clock: Clock = Clock.systemUTC(),
 ) : EmojiReactionProposalStore, AutoCloseable {
     private val connection: Connection
     private val mutex = Mutex()
@@ -55,7 +57,7 @@ class SqliteEmojiReactionProposalStore(
     override suspend fun find(workspaceId: String, requestId: String): EmojiReactionProposal? =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                expireIfNeeded(workspaceId, requestId, Instant.now().toEpochMilli())
+                expireIfNeeded(workspaceId, requestId, clock.instant().toEpochMilli())
                 findRow(workspaceId, requestId)
             }
         }
@@ -76,7 +78,7 @@ class SqliteEmojiReactionProposalStore(
                 return@withLock existing
             }
 
-            val now = Instant.now()
+            val now = clock.instant()
             val denied = denialReason != null
             connection.prepareStatement(INSERT_SQL).use { statement ->
                 statement.setString(1, workspace)
@@ -124,9 +126,9 @@ class SqliteEmojiReactionProposalStore(
             // SQLite UPDATE is atomic across connections/processes; only one caller observes 1 row.
             val claimed = connection.prepareStatement(CLAIM_SQL).use { statement ->
                 statement.setLong(1, now.toEpochMilli())
-                statement.setLong(2, now.toEpochMilli())
-                statement.setString(3, workspaceId)
-                statement.setString(4, requestId)
+                statement.setString(2, workspaceId)
+                statement.setString(3, requestId)
+                statement.setLong(4, now.toEpochMilli())
                 statement.executeUpdate() == 1
             }
             EmojiReactionProposalClaim(
@@ -206,6 +208,7 @@ class SqliteEmojiReactionProposalStore(
                 connection.prepareStatement(EXPIRE_ALL_SQL).use { statement ->
                     statement.setLong(1, now.toEpochMilli())
                     statement.setLong(2, now.toEpochMilli())
+                    statement.setLong(3, now.toEpochMilli())
                     statement.executeUpdate()
                 }
                 connection.prepareStatement(PENDING_SQL).use { statement ->
@@ -228,6 +231,7 @@ class SqliteEmojiReactionProposalStore(
             statement.setLong(2, nowMillis)
             statement.setString(3, workspaceId)
             statement.setString(4, requestId)
+            statement.setLong(5, nowMillis)
             statement.executeUpdate()
         }
     }
