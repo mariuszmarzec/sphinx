@@ -350,6 +350,23 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
     @Test
+    fun `hidden own-reaction indicator is treated as unknown, not absent`() = runBlocking {
+        val session = session(
+            initialReactionsJson = """[{"emoji":"thumbsup","count":2,"operatorReacted":true,"indicatorVisible":false}]""",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val failure = assertIs<ConnectorResult.Failure>(
+                session.source.modifyReactionFromActiveConversation(command()) { null },
+            )
+            val error = assertIs<ConnectorError.SlackReactionOutcomeUnknown>(failure.error)
+            assertEquals("SLACK_REACTION_STATE_UNCONFIRMED", error.reason)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `refuses an emoji picker bound to a different message`() = runBlocking {
         val session = session(pickerMessageId = "1795560000.999999")
         try {
@@ -590,6 +607,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                       const indicator = document.createElement('span');
                       indicator.setAttribute('data-qa', 'operator_reacted');
                       indicator.setAttribute('data-sphinx-you', 'true');
+                      if (reaction.indicatorVisible === false) { indicator.hidden = true; }
                       indicator.textContent = 'You';
                       chip.appendChild(indicator);
                     }

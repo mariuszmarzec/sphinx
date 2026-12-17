@@ -84,6 +84,14 @@ abstract class CapabilityAwareMessagingConnector(
                 "SEND_MESSAGES connectors must inject an explicit outbound denial notifier"
             }
         }
+        if (descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
+            require(outboundAuditRecorder !== OutboundAuditRecorder.NoOp) {
+                "MODIFY_EMOJI_REACTIONS connectors must inject an explicit outbound audit recorder"
+            }
+            require(outboundDenialNotifier !== OutboundDenialNotifier.NoOp) {
+                "MODIFY_EMOJI_REACTIONS connectors must inject an explicit outbound denial notifier"
+            }
+        }
     }
 
     final override suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =

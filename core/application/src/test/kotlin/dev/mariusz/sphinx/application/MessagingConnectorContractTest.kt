@@ -99,6 +99,29 @@ class MessagingConnectorContractTest {
         assertEquals(0, providerInvocations)
     }
 
+    @Test
+    fun reactionCapableConnectorCannotUseImplicitNoOpAuditOrDenialSinks() {
+        val descriptor = ConnectorDescriptor(
+            provider = ProviderReference(ProviderId("fake-provider"), "Fake provider"),
+            capabilities = ConnectorCapabilities(setOf(ConnectorCapability.MODIFY_EMOJI_REACTIONS)),
+        )
+
+        assertFailsWith<IllegalArgumentException> {
+            object : CapabilityAwareMessagingConnector(
+                descriptor = descriptor,
+                outboundAuditRecorder = OutboundAuditRecorder.NoOp,
+                outboundDenialNotifier = OutboundDenialNotifier { },
+            ) {}
+        }
+        assertFailsWith<IllegalArgumentException> {
+            object : CapabilityAwareMessagingConnector(
+                descriptor = descriptor,
+                outboundAuditRecorder = OutboundAuditRecorder { },
+                outboundDenialNotifier = OutboundDenialNotifier.NoOp,
+            ) {}
+        }
+    }
+
     private class FakeSendCapableConnector(
         auditRecorder: OutboundAuditRecorder,
         private val providerInvocations: () -> Unit,

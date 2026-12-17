@@ -1164,7 +1164,7 @@ class PlaywrightSlackMessageSource(
         val indicators = matched!!.locator(indicatorSelector)
         if (indicators.count() > 1) return null
         return when (indicators.count()) {
-            1 -> runCatching { indicators.first().isVisible }.getOrDefault(false)
+            1 -> if (runCatching { indicators.first().isVisible }.getOrNull() == true) true else null
             else -> false
         }
     }
