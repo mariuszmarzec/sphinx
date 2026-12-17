@@ -1056,6 +1056,24 @@ class PlaywrightSlackMessageSource(
         val conversationId = currentConversationIdForSend(page, expectedWorkspaceId, currentPageUrl)
             ?: return null
         if (conversationId != conversation.id.value) return null
+
+        // Conversation kind is part of the target identity too. Do not let a caller
+        // classify a visible DM as a channel (or vice versa) merely because the opaque
+        // conversation ID and route happen to match.
+        val navigationRows = page.locator(config.selectors.conversationItems)
+        val matchingRows = buildList {
+            for (index in 0 until navigationRows.count()) {
+                val row = navigationRows.nth(index)
+                if (row.getAttribute(config.selectors.conversationIdAttribute) != conversationId) continue
+                if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                add(row)
+            }
+        }
+        val navigationRow = matchingRows.singleOrNull() ?: return null
+        val kindValue = navigationRow.getAttribute(config.selectors.conversationKindAttribute) ?: return null
+        val visibleKind = runCatching { parseConversationKind(kindValue) }.getOrNull() ?: return null
+        if (visibleKind != conversation.kind) return null
+
         return ReactionTarget(expectedWorkspaceId, conversationId, command.message.id.value)
     }
 
