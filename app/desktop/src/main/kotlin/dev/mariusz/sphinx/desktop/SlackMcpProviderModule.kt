@@ -555,13 +555,13 @@ class SlackMcpProviderModule(
             ?: return toolError("MISSING_WORKSPACE_ID")
         if (workspaceId != connector.workspaceReference.id.value) return toolError("WRONG_WORKSPACE")
 
-        val message = args["message"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val message = args["message"]?.let { it as? JsonObject }
             ?: return toolError("MISSING_MESSAGE")
-        val conversation = message["conversation"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val conversation = message["conversation"] as? JsonObject
             ?: return toolError("MISSING_CONVERSATION")
-        val messageWorkspace = conversation["workspace"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val messageWorkspace = conversation["workspace"] as? JsonObject
             ?: return toolError("MISSING_MESSAGE_WORKSPACE")
-        val messageProvider = messageWorkspace["provider"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val messageProvider = messageWorkspace["provider"] as? JsonObject
             ?: return toolError("MISSING_MESSAGE_PROVIDER")
         val messageProviderId = messageProvider.string("id")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_MESSAGE_PROVIDER_ID")
