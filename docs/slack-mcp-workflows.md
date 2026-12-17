@@ -1,6 +1,6 @@
 # Slack MCP workflows
 
-This document describes the Slack-only message and conversation workflows exposed by Sphinx. Microsoft Teams is outside the current delivery scope.
+This document describes the Slack-only message, conversation and guarded action workflows exposed by Sphinx. The provider has seven baseline MCP tools and up to two conditional proposal tools: manual-send preparation and emoji-reaction preparation. Microsoft Teams is outside the current delivery scope.
 
 ## Reading messages and threads
 
@@ -10,6 +10,9 @@ This document describes the Slack-only message and conversation workflows expose
 - **sphinx_threads_view** reads the already-open global Threads view. The operator must select it manually.
 - **sphinx_navigate_threads_view** is a separate navigation action. It is subject to the same fail-closed read-state safety gate as other browser navigation.
 - **sphinx_unread_conversations** inspects the already-visible sidebar and returns conversations with explicit UNREAD state plus an UNKNOWN count. It never opens a conversation, scrolls, marks messages read or advances the watcher cursor.
+- **sphinx_resolve_destination** resolves a workspace-scoped name or exact provider ID to zero, one or multiple candidates. Ambiguous names are never auto-selected; a refresh may navigate only under the read-state safety gate.
+- **sphinx_prepare_manual_send** is conditionally registered when the confirmation service is available. It prepares an exact message proposal for Desktop review; it does not send, schedule or confirm a message.
+- **sphinx_modify_emoji_reaction** is conditionally registered only when reaction support is configured. It prepares an exact-message ADD/REMOVE proposal for Desktop confirmation; the MCP call itself never clicks Slack or navigates.
 
 All history and recent-message reads are bounded by the provider's configured capture/paging limits. A permalink lookup searches the bounded provider snapshots after a read-safe refresh; it does not jump directly to a message URL or open an unread conversation. A link outside the captured history range returns MESSAGE_NOT_FOUND. It never guesses a nearby message.
 
@@ -49,6 +52,16 @@ The outbound allowlist uses full-match canonical addresses:
 Both destinations must have a matching explicit allowlist rule. Missing, empty or malformed allowlists deny all sends. The common policy is checked before preparation reaches the sender and rechecked immediately before the single UI click. An existing draft is never overwritten; the confirmed body is preserved exactly; ambiguous send outcomes are never retried. Durable audit is required before and after the provider result.
 
 Production defaults remain slack.sendMessagesEnabled=false and outbound.allowlistRegex=[]. Do not enable sending or populate the production allowlist merely to run offline E2E tests. Mock tests prove the workflow contract only; they are not evidence of a live Slack send.
+
+## Emoji reaction ADD / REMOVE (post-1.0)
+
+`sphinx_modify_emoji_reaction` is a prepare-only MCP operation. It accepts an exact workspace identity, nested message/conversation identity (including conversation kind), emoji, ADD/REMOVE action and a unique request ID. It creates a durable proposal for the Desktop panel; the MCP call does not open a browser, navigate Slack or mutate the workspace.
+
+The operator reviews the exact workspace, conversation, message, emoji and action in Sphinx Desktop. Only the single-use Desktop Confirm path can invoke the provider operation. The provider requires the exact target to remain in the already-open conversation, positive READ evidence, an unambiguous complete selector profile and a fresh outbound allowlist authorization immediately before the UI click. Audit evidence is recorded before and after the provider result. Unread, UNKNOWN, missing or ambiguous target state fails closed; an ambiguous provider outcome is never retried.
+
+ADD opens the picker and selects one emoji (two UI clicks); REMOVE clicks the operator-owned reaction chip once; an already-satisfied target state is a no-op with zero clicks. The capability is unavailable unless all captured reaction selectors and the positive read-state gate are configured. An empty or missing outbound allowlist denies execution.
+
+Offline regression coverage passes as documented in [the acceptance-to-test mapping](slack-emoji-reactions-acceptance.md). **No real Slack reaction has been added or removed during validation.** Live validation requires a dedicated test profile and an operator-designated harmless message; it remains NOT RUN / NOT VERIFIED.
 
 ## Offline E2E and live-evidence boundary
 

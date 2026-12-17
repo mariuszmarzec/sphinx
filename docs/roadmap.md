@@ -1,8 +1,20 @@
 # Roadmap
 
-## Sphinx 1.0 — frozen release scope
+## Published release baseline
 
-The 1.0 scope is defined in [sphinx-1.0-scope.md](sphinx-1.0-scope.md). The project is in release-hardening and acceptance mode: do not add new product features unless a reproducible acceptance failure makes them necessary.
+Sphinx **v1.0.0 was published on 2026-12-17**. The annotated tag targets
+`b6468e6a516030ff18c03a87fb9a77179a7ceea0`. The release Build #1735 and Release #1 both
+completed successfully on that exact SHA. The Linux x86_64 app-image and its SHA-256
+checksum are attached to the [GitHub Release](https://github.com/mariuszmarzec/sphinx/releases/tag/v1.0.0).
+The release checklist and operator decisions are recorded in
+[issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
+
+After publication, Slack emoji reaction ADD/REMOVE support was delivered in
+[PR #269](https://github.com/mariuszmarzec/sphinx/pull/269), merged to `main` as
+`a3dfa99a0716ad843d11dd86e4632e1a1186bf28`. Exact PR-head Build #1792 and post-merge
+main Build #1793 both passed, including the full Gradle check/assemble and native Desktop
+package smoke step. The feature's offline evidence is mapped in
+[slack-emoji-reactions-acceptance.md](slack-emoji-reactions-acceptance.md).
 
 ## Delivered product foundations
 
@@ -17,31 +29,35 @@ The 1.0 scope is defined in [sphinx-1.0-scope.md](sphinx-1.0-scope.md). The proj
 - [x] Manual send proposal with desktop-only one-shot confirmation and shared outbound policy/audit.
 - [x] Separate automatic-reply and proactive-message capabilities, both disabled by default.
 - [x] Desktop lifecycle diagnostics, shutdown handling, log rotation, support export and native packaging smoke test.
+- [x] Post-1.0 exact-message Slack emoji reaction ADD/REMOVE proposal with Desktop-owned one-shot confirmation and fail-closed UI execution.
 
 ## Offline verification already delivered
 
-- [x] Interactive mock Slack fixtures for navigation, messages, threads, read-state safety, paging and guarded actions.
-- [x] Sanitized static archive with 53 mapped DOM states across 14 UI surface families.
-- [x] Playwright archive test loads all 53 states offline and checks that no network requests occur.
-- [x] Watcher/cursor/Inbox isolation and restart invariants: 6/6 PASS, 376/376 tests on the historical acceptance SHA recorded in issue #188.
-- [x] Native packaged Desktop process smoke, authenticated MCP and restart/shutdown evidence on the historical acceptance SHA in issue #189 and on current main CI run #1523.
+- [x] Sanitized captured Slack DOM corpus with 110 states, including 85 synthetic parser messages from 30 message-bearing states.
+- [x] Redacted navigation graph with 36 nodes and 142 edges; the source capture visited 34/36 discovered nodes. This is partial navigation evidence, not whole-workspace coverage.
+- [x] Watcher/cursor/Inbox isolation and restart invariants: 6/6 PASS; see the exact evidence recorded in issue #188.
+- [x] Native packaged Desktop process smoke and authenticated MCP evidence on the release candidate; post-merge Build #1793 also passed the packaged Desktop smoke test on current main.
+- [x] Emoji reaction proposal, exact target identity, read-state gating, allowlist/audit checks, durable single-use confirmation, replay and failure-path tests; see the acceptance-to-test mapping.
 
-## Release 1.0 acceptance gates
+## 1.0 release acceptance outcome
 
-- [ ] Run the complete Gradle `check assemble` test matrix afresh on the exact candidate SHA with `--rerun-tasks --no-build-cache`; inspect JUnit XML and task cache status.
-- [ ] Build and launch the native Desktop distribution on that same candidate SHA; verify isolated app-data, MCP auth/health, shutdown, restart, heartbeat and redaction.
-- [ ] Re-run the authenticated, read-only Sphinx Lab crawler after PR #247. Inspect `manifest.json`, `workspaceCoverageBlockers`, failed actions and skipped-control samples. Report discovered-visit and whole-workspace coverage separately; do not attempt message/workspace mutations.
-- [ ] When an existing dedicated Sphinx Lab Desktop/MCP session is available, repeat only passive `sphinx_providers_health` and `sphinx_threads_view` checks. If it is unavailable, record BLOCKED rather than starting a session or pretending the live check passed.
-- [ ] Reconcile the requirement registry with exact candidate-SHA evidence and confirm all remaining open release blockers.
-- [ ] Publish a versioned 1.0.0 release only after the required gates pass or are explicitly waived by the operator.
+- [x] Fresh Gradle test matrix and native Desktop package/process smoke passed on release SHA `b6468e6` in Build #1735.
+- [x] Tag `v1.0.0` and GitHub Release published only after the release workflow succeeded.
+- [x] Full live Slack workspace crawl and live Threads verification explicitly waived by the operator for 1.0.0. Their status remains **NOT VERIFIED / WAIVED**, not PASS.
+- [x] Plaintext SQLite Inbox and JSONL storage accepted for 1.0.0 only under a strict non-sensitive-data restriction.
+- [x] Manul/Todo real integration accepted by the operator; no disposable verification records were created.
 
-## Deferred beyond 1.0
+## Post-1.0 follow-up
 
-- Microsoft Teams connector.
-- Slack emoji reaction operations (issue #193 / PR #211); the current PR contains a prepare-only proposal path and does not complete the desktop confirmation + Playwright mutation flow.
-- Full older virtualized history, full Slack directory search and binary attachment downloads.
-- Additional LLM-driven or generic browser crawling beyond the deterministic, policy-gated Playwright workflow.
+- [ ] **Live Slack crawl and passive Threads verification:** still NOT VERIFIED. Revisit only when the dedicated synthetic Sphinx Lab session is available. The crawler may mark conversations read as a navigation side effect; confirm the workspace preference and accept that risk before running. Do not start/restart a Desktop/MCP session or navigate solely to manufacture a PASS.
+- [ ] **Live emoji reaction verification:** offline behavior is covered, but no real Slack reaction has been added or removed. Requires a dedicated test profile, complete selectors captured from the actual Slack UI, a non-empty narrow allowlist, and an operator-designated harmless message. No target may be guessed.
+- [ ] **Storage security milestone:** encryption at rest and configurable retention/deletion are not implemented. They require a separate scoped design/decision; until then, do not collect confidential, regulated, personal, customer or otherwise sensitive workplace content.
+- [ ] Microsoft Teams connector, exhaustive older virtualized history, full Slack directory search and binary attachment downloads remain outside the current product baseline.
 
-## Operating rule
+## Operating and safety rules
 
-After feature freeze, every code change must fix a reproduced defect or satisfy a listed acceptance gate. Prefer deterministic offline fixtures. The live Slack workspace crawl is non-mutating with respect to message content, forms and workspace metadata, but its allowed channel/DM navigation can mark conversations read. Run it only in the dedicated synthetic Sphinx Lab after verifying the workspace read-state preference; do not send, edit, delete, react, upload, invite, submit forms or deliberately invoke mark-read/mark-unread controls.
+- Keep the `v1.0.0` tag immutable. Post-release changes require a separately scoped task and their own evidence.
+- Prefer deterministic offline fixtures. Report offline behavior separately from live workspace compatibility.
+- Do not use personal browser profiles, export credentials/cookies, bypass security controls, or commit browser/session data.
+- No Slack send, reply, edit, delete, reaction, upload, invite, membership change, form submission or other workspace mutation is part of 1.0.0 release acceptance.
+- Any future live crawl must use only the dedicated synthetic Sphinx Lab. It may open channels/DMs and can mark them read as a side effect; it must not deliberately invoke mark-read/mark-unread controls.
