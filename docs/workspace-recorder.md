@@ -76,6 +76,8 @@ are not recorded.
 
 ## Safety and handling
 
+The recorder commands in this document remain observational capture tools. The operator has separately authorized full product integration testing in the synthetic Sphinx Lab workspace; that authorization does not change this recorder's read-only policy. Use the [live Sphinx E2E runbook](live-slack-e2e-runbook.md) for supported Desktop/MCP write operations.
+
 - Capture is observational. Do not send/edit/delete messages, add/remove
   reactions, change read state, join channels, invite users or submit forms.
 - The recorder does not export cookies or browser storage. The dedicated
