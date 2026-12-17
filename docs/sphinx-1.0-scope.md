@@ -3,6 +3,10 @@
 **Scope status:** frozen by the operator on 2026-12-15.  
 **Release status:** 1.0.0 release candidate in preparation; no `v1.0.0` tag or GitHub Release has been published. The final release tracker is [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
 
+## Release execution tracker
+
+The final delivery checklist, open issues, operator decisions and tag/release steps are tracked in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266). Issue #155 was closed by operator choice on 2026-12-17; its historic root cause remains UNKNOWN and is not claimed to be fixed. Slack reactions (#193) remain deferred beyond 1.0.0.
+
 ## Product goal
 
 Sphinx 1.0 is a local-first Slack communication triage assistant. It observes the visible Slack web application through an isolated Playwright Chromium profile, persists relevant incoming events, hands review work to Manul/Todo Local, and exposes bounded messaging reads through a local authenticated MCP server.
