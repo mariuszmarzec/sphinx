@@ -629,11 +629,28 @@ class SlackMcpProviderModule(
                     put("requestId", proposal.requestId)
                     put("workspaceId", workspaceId)
                     put("conversationId", conversationId)
+                    put("conversationKind", kind.name)
                     put("messageId", messageId)
                     put("emoji", emoji)
                     put("action", action.name)
                     put("canonicalDestination", proposal.canonicalDestination)
-                    put("providerMutationPerformed", false)
+                    put("requiresDesktopConfirmation", false)
+                    proposal.outcome?.let { outcome ->
+                        put("changed", outcome.changed)
+                        put("postActionState", outcome.postActionState)
+                    }
+                    proposal.failureCode?.let { put("failureCode", it) }
+                    // This field describes the original proposal outcome, not a new
+                    // provider call made by this MCP replay. Unknown CONSUMED outcomes
+                    // remain null so clients must not infer that no mutation happened.
+                    put(
+                        "providerMutationPerformed",
+                        if (proposal.status == EmojiReactionProposalStatus.CONSUMED) {
+                            proposal.outcome?.changed?.let(::JsonPrimitive) ?: JsonNull
+                        } else {
+                            JsonPrimitive(false)
+                        },
+                    )
                 },
             )
         }
