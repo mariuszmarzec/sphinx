@@ -160,22 +160,31 @@ data class SlackReactionsDomSelectors(
     val pickerCloseSelector: String? = null,
 ) {
     fun validate() {
-        require(!containerSelector.isNullOrBlank() ||
-            listOfNotNull(
-                reactionButtonSelector, reactionEmojiAttribute, reactionCountAttribute,
-                operatorReactedIndicatorSelector, addReactionButtonSelector, pickerRootSelector,
-                pickerEmojiSelector, pickerEmojiAttribute,
-            ).isEmpty()
-        ) {
-            "Emoji reaction selectors require the reaction container selector"
+        val requiredFields = listOf(
+            containerSelector,
+            reactionButtonSelector,
+            reactionEmojiAttribute,
+            operatorReactedIndicatorSelector,
+            addReactionButtonSelector,
+            pickerRootSelector,
+            pickerEmojiSelector,
+            pickerEmojiAttribute,
+        )
+        // Either reactions are completely absent (safe default) or the complete
+        // evidence-backed read/add/remove selector profile is supplied.
+        require(requiredFields.all { it == null } || requiredFields.all { !it.isNullOrBlank() }) {
+            "Emoji reaction selectors must be absent or configured as a complete set"
         }
-        val chipFields = listOf(reactionButtonSelector, reactionEmojiAttribute, operatorReactedIndicatorSelector)
-        require(chipFields.all { it == null } || chipFields.all { !it.isNullOrBlank() }) {
-            "Reaction chip selectors must be configured as a complete set"
+        require(requiredFields.filterNotNull().none {
+            it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__")
+        }) {
+            "Emoji reaction selectors must be captured from the real Slack DOM; placeholders are not valid"
         }
-        val pickerFields = listOf(addReactionButtonSelector, pickerRootSelector, pickerEmojiSelector, pickerEmojiAttribute)
-        require(pickerFields.all { it == null } || pickerFields.all { !it.isNullOrBlank() }) {
-            "Reaction picker selectors must be configured as a complete set"
+        require(reactionCountAttribute.isNullOrBlank() || !containerSelector.isNullOrBlank()) {
+            "Reaction count attribute requires the reaction container selector"
+        }
+        require(pickerCloseSelector.isNullOrBlank() || !pickerRootSelector.isNullOrBlank()) {
+            "Reaction picker close selector requires the picker root selector"
         }
     }
 }
