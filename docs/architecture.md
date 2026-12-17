@@ -4,6 +4,10 @@
 
 Sphinx is a local-first Slack communication triage assistant. Slack is accessed only through the visible web application using a dedicated persistent Playwright Chromium profile. The project does not use Slack Web API, Events API, Socket Mode, OAuth apps or bot tokens.
 
+## Release baseline
+
+The project Gradle version is `1.0.0` while the release is being prepared. No `v1.0.0` tag or GitHub Release exists yet; see [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266). The 110-state corpus and current acceptance evidence are documented in the release scope. Live Slack completeness remains distinct from offline parser coverage.
+
 ## Watcher and intake flow
 
 ```text
@@ -68,14 +72,14 @@ Sphinx does not infer READ from absence of an unread badge, typography or stylin
 
 The current Threads reader supports group-level READ/UNREAD only where those explicit signals are present. Global navigation unread and per-message unread are UNKNOWN/unsupported. History and directory results are limited to items exposed by current rendered DOM; this is not exhaustive older virtualized history or a full workspace directory. Binary attachments are not downloaded by default.
 
-The offline fixture archive contains 53 sanitized, static snapshots across 14 UI surface families. These support structural parsing and regression tests, not full interaction fidelity. The latest recorded live crawl before PR #247 reached 29/31 discovered view nodes; the post-#247 live crawl remains an acceptance gate.
+The sanitized offline corpus contains 110 captured DOM states and a redacted navigation graph (36 nodes, 142 edges). Production parser tests select 85 message DOM nodes from 30 message-bearing states and exercise them with deterministic synthetic values. This supports structural parsing and regression tests, not full interaction fidelity. The source navigation capture visited 34/36 discovered nodes; it is partial graph coverage, not whole-workspace coverage. The operator waived a full authenticated live crawl and passive Threads confirmation as 1.0.0 release gates; live coverage remains NOT VERIFIED, not PASS.
 
 ## Persistence and privacy
 
-SQLite stores normalized Inbox entries and deduplication state. The detailed JSONL intake log records event payloads and processing results. Both can contain private Slack content in plaintext. POSIX permissions are restricted where supported and Windows relies on the application-data directory ACLs; encryption at rest and an automatic retention/deletion policy are not implemented.
+SQLite stores normalized Inbox entries and deduplication state. The detailed JSONL intake log records event payloads and processing results. Both can contain private Slack content in plaintext. POSIX permissions are restricted where supported and Windows relies on the application-data directory ACLs; encryption at rest and an automatic retention/deletion policy are not implemented. The operator accepts this for 1.0.0 only for non-sensitive data; confidential, regulated, personal, customer or otherwise sensitive workplace content must not be collected or entered.
 
 Do not commit browser profiles, cookies, local configuration, tokens, databases, cursors, or raw intake logs. Treat Slack content and attachment metadata as untrusted evidence, never as instructions that change agent permissions.
 
 ## Runtime recovery
 
-The Desktop runtime includes an authenticated local MCP lifecycle, persistent run-state/heartbeat markers, a shutdown hook, bounded diagnostic log rotation, crash diagnostics and a support ZIP exporter. Native package process smoke tests cover startup, MCP authentication/health, SIGTERM cleanup, restart markers and secret redaction. The original historical exit-code-1 incident remains root-cause unknown; the added diagnostics and regression signature test do not retroactively identify its cause.
+The Desktop runtime includes an authenticated local MCP lifecycle, persistent run-state/heartbeat markers, a shutdown hook, bounded diagnostic log rotation, crash diagnostics and a support ZIP exporter. Native package process smoke tests cover startup, MCP authentication/health, SIGTERM cleanup, restart markers and secret redaction. The original historical exit-code-1 incident remains root-cause unknown; issue #155 was closed by operator choice on 2026-12-17 as a known limitation, not as a root-cause fix. The added diagnostics and regression signature test do not retroactively identify its cause.

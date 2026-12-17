@@ -1,8 +1,14 @@
 # Sphinx
 
+**Version:** 1.0.0 release candidate (not yet published). See [CHANGELOG.md](CHANGELOG.md) for the release baseline and limitations.
+
 Sphinx is a local-first Slack communication triage assistant built with Kotlin/JVM and Compose Desktop.
 
 **Slack collection is Playwright-only.** Sphinx reads the visible Slack web application in a dedicated persistent browser profile. It does not use Slack Web API, Events API, Socket Mode, OAuth tokens, or bot tokens.
+
+## Version and release status
+
+The Gradle project version is `1.0.0`. The release is being prepared; no `v1.0.0` tag or GitHub Release has been published yet. Track acceptance decisions and publication in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
 
 ## Quick install and run (Linux / WSL)
 
@@ -195,17 +201,17 @@ The desktop app refreshes the Inbox periodically. The detailed recovery log is s
 
 ## Known limitations and live-validation boundary
 
-- The offline archive contains 53 sanitized, static DOM snapshots across 14 Slack surface families. It preserves structural hooks for offline parsing and regression tests; it is not a visually faithful or interactive Slack clone and contains no live session, message content, styles, or dynamic IDs.
-- The latest recorded authenticated workspace crawl before the final app-rail fix reached 29/31 discovered view nodes (PR #246, 2026-12-15). PR #247 then changed app-rail scheduling and DMs route handling. A new authenticated crawl after #247 is still required; do not treat the earlier 93.5% graph coverage as final or as proof of message-history completeness.
-- The live passive Threads re-check was BLOCKED because no already-running Sphinx MCP listener/session was available. No session was started and no Slack state was changed. Global navigation unread and per-message unread remain UNKNOWN; only group-level READ/UNREAD is returned where explicit in-list markers and completeness boundaries prove it.
+- The sanitized offline corpus contains 110 captured DOM states, with a redacted navigation graph. Parser acceptance selects 85 complete message DOM nodes from 30 message-bearing states and feeds deterministic synthetic values through the production parser. The corpus preserves structural hooks for offline regression; it is not a live workspace crawl or a visually faithful/interactive Slack clone.
+- The latest sanitized workspace navigation graph records 36 discovered view nodes and 142 edges; the source capture visited 34/36 nodes. This is partial navigation evidence, not proof of complete live workspace coverage or message-history completeness. The operator waived full live crawl/Threads confirmation as a 1.0.0 release gate; live coverage is **NOT VERIFIED**, not PASS. Follow-up validation may be performed after release.
+- The live passive Threads re-check was BLOCKED because no already-running Sphinx MCP listener/session was available. No session was started and no Slack state was changed. The operator waived this live confirmation for 1.0.0; it remains **NOT VERIFIED** and may be revisited after release. Global navigation unread and per-message unread remain UNKNOWN; only group-level READ/UNREAD is returned where explicit in-list markers and completeness boundaries prove it.
 - Reads and history are bounded to the messages currently exposed by the configured Slack DOM. This is not exhaustive older virtualized history or a complete workspace directory. Binary attachments are not downloaded by default.
 - On first observation of each conversation, existing history is baselined rather than sent to Manul. Later messages are cursor-tracked. Messages that disappear from Slack's loaded DOM before a scan cannot be recovered by this UI-only collector.
 - Automatic replies, proactive messages and manual sending are separate guarded capabilities and remain off in the checked-in example configuration. They require a non-empty shared allowlist, durable audit/denial handling and a complete capture-backed selector profile. No live Slack send is part of 1.0 acceptance.
-- SQLite and the detailed JSONL intake log store message content in plaintext. Local permissions are restricted where supported, but encryption at rest and an automatic retention/deletion policy are not implemented. Review this limitation before using Sphinx with sensitive workplace content.
+- SQLite and the detailed JSONL intake log store message content in plaintext. Local permissions are restricted where supported, but encryption at rest and an automatic retention/deletion policy are not implemented. The operator accepts this for 1.0.0 only when Sphinx is used with **non-sensitive data**. Do not collect or enter confidential, regulated, personal, customer or otherwise sensitive workplace content.
 
 ## Local data and privacy
 
-The Inbox database and JSONL log contain message bodies and discussion context in plaintext. POSIX permissions are restricted where supported; Windows relies on the user's application-data directory ACLs. There is no database/log encryption yet. Do not use the collector for sensitive company content until storage and browser-automation policies have been reviewed.
+The Inbox database and JSONL log contain message bodies and discussion context in plaintext. POSIX permissions are restricted where supported; Windows relies on the user's application-data directory ACLs. There is no database/log encryption or automatic retention/deletion yet. The 1.0.0 release policy permits use only with non-sensitive data; do not collect confidential, regulated, personal, customer or otherwise sensitive workplace content.
 
 See [docs/operations-runbook.md](docs/operations-runbook.md) for setup, recovery and troubleshooting, plus docs/architecture.md, docs/roadmap.md, and SECURITY.md.
 

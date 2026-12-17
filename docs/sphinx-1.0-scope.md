@@ -1,7 +1,11 @@
 # Sphinx 1.0 scope and acceptance
 
 **Scope status:** frozen by the operator on 2026-12-15.  
-**Release status:** not yet released. This document defines what 1.0 includes and what evidence is still required before tagging it.
+**Release status:** 1.0.0 release candidate in preparation; no `v1.0.0` tag or GitHub Release has been published. The final release tracker is [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
+
+## Release execution tracker
+
+The final delivery checklist, open issues, operator decisions and tag/release steps are tracked in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266). Issue #155 was closed by operator choice on 2026-12-17; its historic root cause remains UNKNOWN and is not claimed to be fixed. Slack reactions (#193) remain deferred beyond 1.0.0.
 
 ## Product goal
 
@@ -31,11 +35,11 @@ Deferred work is not a 1.0 defect unless it blocks a capability explicitly liste
 
 ## Known limitations to disclose
 
-1. **Live workspace coverage:** the latest recorded authenticated crawl before PR #247 reached 29/31 discovered view nodes (PR #246, 2026-12-15). PR #247 changes app-rail scheduling and DMs route handling; no post-#247 authenticated crawl is recorded yet. The earlier 93.5% figure is not a final coverage claim.
-2. **Offline fixtures:** the repository contains 53 sanitized static DOM snapshots across 14 Slack UI surface families. They are structural fixtures, not a fully interactive or visually faithful Slack clone. The archive test opens each state offline and asserts there are no network requests.
+1. **Live workspace coverage:** the latest sanitized navigation capture records 34 of 36 discovered view nodes visited. That 94.4% figure describes only this captured navigation graph and is not whole-workspace coverage. The operator waived full live workspace crawl and live Threads confirmation as 1.0.0 release gates. Live coverage is NOT VERIFIED, not PASS; a follow-up may be performed after release.
+2. **Offline fixtures:** the repository contains 110 sanitized captured DOM states and a redacted navigation graph (36 nodes, 142 edges). Production parser tests process 85 synthetic messages from 30 message-bearing states. They are structural fixtures, not a fully interactive or visually faithful Slack clone and do not prove live workspace completeness.
 3. **Read state:** Threads read-state is group-level and requires explicit in-list unread markers and a completeness boundary. Global navigation unread and per-message unread are UNKNOWN/unsupported. Missing evidence is UNKNOWN, never inferred as READ.
 4. **History and lookup:** reads cover the content currently rendered by configured DOM selectors. They do not prove exhaustive older virtualized history or a complete Slack directory.
-5. **Storage privacy:** SQLite and the detailed intake JSONL contain private message content in plaintext. Local file permissions are restricted where supported, but encryption at rest and an automatic retention/deletion policy are not implemented. Do not use the collector for sensitive workplace content until this risk is accepted under the applicable policy.
+5. **Storage privacy:** SQLite and the detailed intake JSONL contain message content in plaintext. Encryption at rest and automatic retention/deletion are not implemented. The operator accepts this for 1.0.0 only with a strict non-sensitive-data restriction: do not collect confidential, regulated, personal, customer or otherwise sensitive workplace content.
 6. **Historical Desktop incident:** the original exit-code-1 event remains root-cause unknown because its launcher/child-process evidence was not preserved. Session-correlated lifecycle diagnostics, shutdown handling, crash persistence and an exact exit-code-1 regression signature now exist; these do not identify the historical cause.
 
 ## Release acceptance gates
@@ -56,12 +60,12 @@ The following evidence must be reported separately:
 | Native Desktop | Real packaged process starts, becomes ready, exposes authenticated MCP health, shuts down and restarts cleanly |
 | Watcher / Cursor / Inbox | Existing six offline invariants remain green: reads do not dispatch, watcher alone dispatches, durable cursor, deduplication, fallback/retry and partial-init cleanup |
 | Manul / Todo | Operator-confirmed real integration is recorded as such; do not repeat or create disposable Todo tasks |
-| Live Slack crawl | Run the authenticated content/form-non-mutating crawler after PR #247 only in the dedicated synthetic Sphinx Lab. It may open channels/DMs and therefore may mark them read; confirm the workspace read-state preference and accept that side effect first. Inspect the manifest and blockers, and report discovered-view coverage separately from whole-workspace coverage |
-| Live passive Threads | Only when an already-existing dedicated Desktop/MCP session is available: call `sphinx_providers_health` and `sphinx_threads_view`; if unavailable, record BLOCKED without starting or restarting anything |
+| Live Slack crawl | WAIVED by operator for 1.0.0. Live coverage remains NOT VERIFIED; offline fixtures are not a substitute. A post-release crawl can be planned separately, only in the dedicated Sphinx Lab and after accepting possible read-state side effects |
+| Live passive Threads | WAIVED by operator for 1.0.0; prior preflight was BLOCKED because no existing dedicated Desktop/MCP session was available. Do not start/restart a session or navigate to manufacture PASS. May be revisited post-release |
 | Outbound | No live send or other mutation; all switches remain off and allowlist empty |
 | Documentation | README, roadmap, architecture, runbook, security notes and requirement registry agree on current behavior and limitations |
 
-No live Slack acceptance crawl may send, edit, delete, react, reply, upload, invite, submit forms, deliberately invoke mark-read/mark-unread actions, or modify workspace metadata. The crawler may open channels/DMs and may change message read-state as a side effect; it is therefore not guaranteed read-state neutral. Use only the dedicated synthetic Sphinx Lab, confirm its read-state preference and accept that side effect before running. Never use a personal browser profile.
+No live Slack acceptance crawl is required for the 1.0.0 release; the operator waived that gate. Any later crawl must not send, edit, delete, react, reply, upload, invite, submit forms, deliberately invoke mark-read/mark-unread actions, or modify workspace metadata. It may open channels/DMs and may change message read-state as a side effect. Use only the dedicated synthetic Sphinx Lab, confirm its read-state preference and accept that side effect before running. Never use a personal browser profile.
 
 ## Freeze policy
 
