@@ -366,6 +366,97 @@ class PlaywrightSlackUiEmojiReactionTest {
         }
     }
 
+
+    @Test
+    fun `does not authorize a disabled emoji picker entry`() = runBlocking {
+        val session = session(
+            pickerEntriesHtml = """
+                <button type="button" disabled data-qa="emoji_entry" data-emoji-name="thumbsup">:+1:</button>
+            """.trimIndent(),
+        )
+        try {
+            session.source.readSnapshotsNow()
+            var authorizationChecks = 0
+
+            val result = session.source.modifyReactionFromActiveConversation(command()) {
+                authorizationChecks += 1
+                null
+            }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.SlackReactionOutcomeUnknown>(failure.error)
+            assertEquals("SLACK_REACTION_OUTCOME_UNCONFIRMED", error.reason)
+            assertEquals(0, authorizationChecks, "A disabled picker entry must be rejected before final authorization")
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `does not retry or report success when the picker click fails after Slack changes the state`() = runBlocking {
+        val session = session(
+            pickerEntriesHtml = """
+                <button type="button"
+                        data-qa="emoji_entry"
+                        data-emoji-name="thumbsup"
+                        data-sphinx-click-failure-after-state-change="true">:+1:</button>
+            """.trimIndent(),
+        )
+        try {
+            session.source.readSnapshotsNow()
+            var authorizationChecks = 0
+
+            val result = session.source.modifyReactionFromActiveConversation(command()) {
+                authorizationChecks += 1
+                null
+            }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.SlackReactionOutcomeUnknown>(failure.error)
+            assertEquals("SLACK_REACTION_OUTCOME_UNCONFIRMED", error.reason)
+            assertEquals(1, authorizationChecks)
+
+            val observed = assertIs<ConnectorResult.Success<EmojiReactionResult>>(
+                session.source.modifyReactionFromActiveConversation(
+                    command(requestId = "reaction-after-ambiguous-click"),
+                ) {
+                    authorizationChecks += 1
+                    null
+                },
+            )
+            assertFalse(observed.value.changed)
+            assertEquals("added", observed.value.postActionState)
+            assertEquals(1, authorizationChecks, "The already-satisfied state must not trigger another authorization or click")
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `reaction modification does not trigger another watcher scan lifecycle`() = runBlocking {
+        var scanCallbacks = 0
+        val session = session(
+            onScanStarted = { scanCallbacks += 1 },
+            onScanSucceeded = { scanCallbacks += 1 },
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val callbacksAfterInitialFixtureRead = scanCallbacks
+            assertTrue(callbacksAfterInitialFixtureRead > 0)
+
+            val result = session.source.modifyReactionFromActiveConversation(command()) { null }
+
+            assertIs<ConnectorResult.Success<EmojiReactionResult>>(result)
+            assertEquals(
+                callbacksAfterInitialFixtureRead,
+                scanCallbacks,
+                "Reaction mutation must not start a watcher scan or intake cycle",
+            )
+        } finally {
+            session.close()
+        }
+    }
+
     @Test
     fun `refuses an emoji picker bound to a different message`() = runBlocking {
         val session = session(pickerMessageId = "1795560000.999999")
@@ -452,6 +543,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         duplicateMessageHtml: String = "",
         pickerMessageId: String = "1795560000.123456",
         pickerConversationId: String = conversationId,
+        onScanStarted: () -> Unit = {},
+        onScanSucceeded: (Boolean) -> Unit = {},
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-reaction-test")
         val fixture = directory.resolve("reactions.html")
@@ -481,6 +574,8 @@ class PlaywrightSlackUiEmojiReactionTest {
                 headless = true,
                 navigationTimeoutMillis = 2_000.0,
             ),
+            onScanStarted = onScanStarted,
+            onScanSucceeded = onScanSucceeded,
         )
         return Session(source, directory)
     }
@@ -628,6 +723,23 @@ class PlaywrightSlackUiEmojiReactionTest {
                 });
 
                 document.querySelectorAll('[data-qa="emoji_entry"]').forEach(function (entry) {
+                  entry.addEventListener('mouseenter', function () {
+                    if (!entry.hasAttribute('data-sphinx-click-failure-after-state-change')) { return; }
+                    const emoji = entry.getAttribute('data-emoji-name');
+                    let existing = null;
+                    reactionsState.forEach(function (reaction) {
+                      if (reaction.emoji === emoji) { existing = reaction; }
+                    });
+                    if (existing) {
+                      existing.operatorReacted = true;
+                      existing.count = existing.count + 1;
+                    } else {
+                      reactionsState.push({ emoji: emoji, count: 1, operatorReacted: true });
+                    }
+                    picker.hidden = true;
+                    renderChips();
+                    entry.remove();
+                  }, { once: true });
                   entry.addEventListener('click', function () {
                     const emoji = entry.getAttribute('data-emoji-name');
                     let existing = null;
