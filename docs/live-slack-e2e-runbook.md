@@ -1,0 +1,102 @@
+# Live Slack E2E validation — Sphinx Lab
+
+**Status:** authorized for execution; live evidence is still pending.
+**Workspace:** synthetic Sphinx Lab, Slack workspace ID `T0CJ373PAR1`.
+**Scope:** Sphinx Desktop, MCP and Playwright integration paths. This authorization applies only to this synthetic workspace, not to personal or production Slack workspaces.
+
+The operator has explicitly authorized testing all supported operations in Sphinx Lab, including creating and sending synthetic messages, thread activity where supported, adding/removing reactions, editing/deleting test content in Slack for setup or cleanup, and changing read state where the product or test setup requires it.
+
+## 1. Separate the crawler from product write tests
+
+The Gradle task `crawlSlackWorkspace` is a **workspace discovery and evidence-capture crawler**, not a full mutating E2E runner. Its current configuration intentionally:
+- permits classified navigation to channels, DMs and Threads, accepting that Slack may mark conversations read;
+- disables form/composer interactions and controls inside menus, dialogs and pickers;
+- blocks message/workspace mutations;
+- skips unknown provider controls and retains coverage blockers in the final report.
+
+The Slack adapter also classifies send, edit/delete, reaction, invite, join/leave and upload actions as forbidden to this generic crawler. Do not set `allowStateChangingActions=true` to turn it into a test bot: that global switch would enable broad state-changing clicks, not a narrow test case.
+
+Run the bounded navigation crawl from the repository root:
+
+```bash
+./gradlew :connectors:slack:crawlSlackWorkspace \
+  -PslackRecorderWorkspaceUrl=https://app.slack.com/client/T0CJ373PAR1 \
+  -PslackRecorderWorkspaceId=T0CJ373PAR1 \
+  -PslackRecorderProfile="$HOME/.local/share/sphinx/slack-workspace-recorder-profile" \
+  -PslackRecorderOutput="$HOME/.local/share/sphinx/slack-workspace-recorder-live"
+```
+
+Sign in only in the visible dedicated Chromium window when prompted. The crawler starts after the authenticated workspace is detected. It is configured for up to 750 states, 8,000 actions, depth 8 and 30 minutes. It can change read state as a navigation side effect; it will not deliberately click mark-read/mark-unread controls.
+
+Review the final `manifest.json` before calling the crawl complete. Record:
+- `automaticCrawl.status` and the final report;
+- `coverageComplete` and `workspaceCoverageComplete` separately;
+- `workspaceCoverageBlockers`, `unvisitedViewNodes`, `unvisitedViewVisits`;
+- `skippedByReason`, especially `provider-action-unclassified`, `workspace-state-changing-actions-skipped`, restoration failures and scroll-sampling limits;
+- exact state/action counts and the run's output directory.
+
+`coverageComplete=true` means the discovered visit queue drained; it does not prove complete historical message export. `workspaceCoverageComplete=true` is the stronger discovered-workspace coverage signal, but virtualized older history can still be incomplete.
+
+## 2. Live read-path tests through Sphinx
+
+Run Sphinx Desktop with a dedicated Sphinx Lab configuration and its own persistent browser profile. Do not reuse the personal Slack browser profile. Keep automatic replies and proactive/automatic messages disabled.
+
+Verify the supported read surfaces:
+1. `sphinx_resolve_destination`: exact workspace-scoped channel/DM ID resolution; ambiguous display names must return candidates, never auto-select.
+2. `sphinx_recent_messages`: recent cached messages and pagination/deduplication behavior.
+3. `sphinx_conversation_history`: bounded history for the exact conversation ID and kind, including normalized thread context where selectors support it.
+4. `sphinx_message_by_permalink`: exact workspace-host permalink lookup; out-of-range or ambiguous targets must fail closed.
+5. `sphinx_unread_conversations`: already-visible sidebar state only; confirm that unknown state remains UNKNOWN and that the tool does not open conversations.
+6. `sphinx_threads_view` and `sphinx_navigate_threads_view`: inspect the already-open global Threads view, then separately verify the explicit navigation path and its read-state side effects.
+
+Do not infer READ/UNREAD from typography, boldness or generic badges. Message-level unread filtering remains unsupported unless the provider has an independently validated state signal. Preserve the observed UNKNOWN cases in the result rather than forcing a PASS.
+
+## 3. Live manual-send test through Desktop confirmation
+
+The baseline example config defaults to `sendMessagesEnabled=false` and an empty outbound allowlist. For a dedicated Sphinx Lab test config only:
+- set the workspace ID/URL and the correct test-user ID;
+- use a dedicated Sphinx browser profile;
+- enable manual sending only for the test profile;
+- configure a narrow outbound allowlist for the exact synthetic test destination (not all workspaces/channels);
+- keep automatic messages and automatic replies disabled.
+
+Test sequence:
+1. Resolve the exact test destination with `sphinx_resolve_destination`.
+2. Prepare a single synthetic message with `sphinx_prepare_manual_send`; use a unique marker such as `SPHINX-LIVE-E2E-<run-id>`.
+3. Review the exact workspace, recipient, canonical destination and body in the Desktop panel.
+4. Confirm once in Desktop.
+5. Verify the message appears exactly once in the intended Sphinx Lab conversation and that the durable audit contains the exact target and outcome.
+6. Verify replay/idempotency through the proposal/request path without generating a second message.
+
+An ambiguous provider click/result is not retried. Inspect Slack and the durable proposal/audit state before any further action.
+
+## 4. Live emoji reaction ADD/REMOVE test
+
+The reaction proposal tool is conditional. It is available only when the complete live selector profile, exact message/conversation identity, positive READ-state evidence and outbound authorization are configured. The example config deliberately leaves the live read-state tuple unset and does not provide reaction selectors; offline mock selectors are not live Slack evidence.
+
+After capturing/validating the current Slack selectors and configuring a narrow Sphinx Lab allowlist:
+1. Create a synthetic test message through the manual-send workflow above. Use its exact returned message ID/timestamp, conversation ID and conversation kind; do not guess an identity.
+2. Prepare an ADD with `sphinx_modify_emoji_reaction` and review the exact target/action in Desktop.
+3. Confirm once; verify the expected reaction chip and provider result.
+4. Prepare REMOVE for that same exact message/emoji and confirm once.
+5. Verify the operator-owned reaction is absent and the provider result/audit records the exact target.
+6. Check idempotent no-op behavior only after verifying the current reaction state. Never retry an ambiguous click or a durable `CONFIRMING` proposal.
+
+Expected UI action counts are ADD=2 clicks (open picker + choose emoji), REMOVE=1 click (owned reaction chip), and already-satisfied no-op=0 clicks.
+
+## 5. Explicit product-scope boundary
+
+The current MCP surface includes reading messages/history/permalinks/Threads, destination resolution, manual-send preparation and emoji-reaction preparation. It does **not** expose general-purpose edit/delete-message tools, explicit mark-read/mark-unread tools, or a thread-reply send tool. Do not report those as Sphinx capabilities passing E2E. Native Slack edit/delete actions may be used in Sphinx Lab to prepare or clean up synthetic fixtures, but they are Slack UI actions, not Sphinx feature verification.
+
+## 6. Evidence and completion criteria
+
+Keep live evidence distinct from offline fixture/CI evidence. For each tested capability, record:
+- exact `main` commit SHA and app/config version;
+- workspace ID (Sphinx Lab only), test conversation ID/kind and message timestamp/ID where applicable;
+- operation/request ID, action, result and durable audit outcome;
+- before/after state evidence and whether Slack changed read state;
+- errors, retries (expected none after ambiguous clicks), skipped cases and unresolved selectors.
+
+Never commit the dedicated browser profile, cookies, tokens, credentials or raw session material. Keep raw captures local and review them before creating sanitized fixtures.
+
+A capability becomes **PASS** only when its live scenario was executed and the evidence above is available. Until then keep it **NOT RUN / NOT VERIFIED**, even when all offline tests and CI builds pass.
