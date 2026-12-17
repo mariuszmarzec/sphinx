@@ -184,6 +184,62 @@ class SqliteEmojiReactionProposalStoreTest {
         reopened.close()
     }
 
+
+    @Test
+    fun `terminal request id remains replayable beyond ninety day retention minimum`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-reaction-retention")
+        val database = directory.resolve("reactions.db")
+        val command = command()
+        val initialStore = SqliteEmojiReactionProposalStore(database, clock)
+        initialStore.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
+        assertTrue(initialStore.claimForConfirmation("T-TEST", command.requestId, now).acquired)
+        val completed = initialStore.complete(
+            workspaceId = "T-TEST",
+            requestId = command.requestId,
+            outcome = EmojiReactionResult(
+                message = command.message,
+                emoji = command.emoji,
+                action = command.action,
+                changed = true,
+                postActionState = "added",
+            ),
+            failureCode = null,
+            now = now.plusSeconds(1),
+        )
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, completed.status)
+        initialStore.close()
+
+        val afterNinetyOneDays = SqliteEmojiReactionProposalStore(
+            database,
+            Clock.fixed(now.plusSeconds(91L * 24 * 60 * 60), ZoneOffset.UTC),
+        )
+        try {
+            val retained = afterNinetyOneDays.find("T-TEST", command.requestId)
+            assertEquals(EmojiReactionProposalStatus.CONSUMED, retained?.status)
+            assertEquals(
+                retained,
+                afterNinetyOneDays.prepare(
+                    command,
+                    "slack://T-TEST/channel/C-TEST",
+                    now.plusSeconds(92L * 24 * 60 * 60),
+                ),
+                "A terminal requestId must continue replaying its durable result after 90 days",
+            )
+            assertFailsWith<IllegalStateException> {
+                runBlocking {
+                    afterNinetyOneDays.prepare(
+                        command(messageId = "1794935736.924990"),
+                        "slack://T-TEST/channel/C-TEST",
+                        now.plusSeconds(92L * 24 * 60 * 60),
+                    )
+                }
+            }
+        } finally {
+            afterNinetyOneDays.close()
+            directory.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun `request ids are scoped to workspace`() = runBlocking {
         val store = store()
