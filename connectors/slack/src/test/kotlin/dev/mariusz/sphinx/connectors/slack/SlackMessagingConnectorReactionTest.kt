@@ -1,0 +1,210 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import dev.mariusz.sphinx.domain.ConnectorCapability
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.EmojiReactionAction
+import dev.mariusz.sphinx.domain.EmojiReactionCommand
+import dev.mariusz.sphinx.domain.EmojiReactionResult
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
+import dev.mariusz.sphinx.security.OutboundAllowlistConfig
+import dev.mariusz.sphinx.security.OutboundAuditRecord
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.OutboundOperationType
+import dev.mariusz.sphinx.security.OutboundOutcome
+import dev.mariusz.sphinx.security.REDACTED_BODY_DIGEST
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class SlackMessagingConnectorReactionTest {
+    private val workspace = WorkspaceReference(
+        provider = ProviderReference(ProviderId("slack"), "Slack"),
+        id = WorkspaceId("T-TEST"),
+        displayName = "Sphinx Test",
+    )
+
+    @Test
+    fun `reaction capability stays unavailable when the UI source does not support reactions`() = runBlocking {
+        val source = FakeReactionSource(supportsEmojiReactions = false)
+        val connector = connector(source)
+
+        assertFalse(connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
+        val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(command()))
+        assertIs<ConnectorError.UnsupportedCapability>(failure.error)
+        assertEquals(0, source.uiCalls)
+        assertEquals(0, source.providerCalls)
+    }
+
+    @Test
+    fun `empty outbound allowlist denies before entering the reaction UI source and records notification`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val notifications = mutableListOf<OutboundAuditRecord>()
+        val source = FakeReactionSource()
+        val connector = connector(
+            source = source,
+            policy = OutboundAuthorizationPolicy(),
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { notifications += it },
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(command()))
+        val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
+
+        assertEquals("NO_RULES_CONFIGURED", denied.reason)
+        assertEquals(0, source.uiCalls, "A deny-all policy must stop before touching the Slack UI")
+        assertEquals(0, source.providerCalls)
+        assertEquals(listOf(OutboundOutcome.DENIED), records.map { it.outcome })
+        assertEquals(OutboundOperationType.EMOJI_REACTION_ADD, records.single().operationType)
+        assertEquals("1794935736.924989", records.single().providerMessageId)
+        assertEquals(1, notifications.size)
+        assertEquals("1794935736.924989", notifications.single().providerMessageId)
+    }
+
+    @Test
+    fun `allowlisted reaction preserves the exact target in pre and post provider audit records`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val source = FakeReactionSource()
+        val connector = connector(
+            source = source,
+            policy = allowChannelPolicy(),
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { },
+        )
+        val target = command()
+
+        val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(
+            connector.modifyReaction(target),
+        )
+
+        assertEquals(target.message, success.value.message)
+        assertEquals("thumbsup", success.value.emoji)
+        assertEquals(EmojiReactionAction.ADD, success.value.action)
+        assertTrue(success.value.changed)
+        assertEquals("added", success.value.postActionState)
+        assertEquals(1, source.uiCalls)
+        assertEquals(1, source.providerCalls)
+        assertEquals(
+            listOf(OutboundOutcome.ALLOWED, OutboundOutcome.ALLOWED),
+            records.map { it.outcome },
+        )
+        assertTrue(records.all { it.operationType == OutboundOperationType.EMOJI_REACTION_ADD })
+        assertTrue(
+            records.all { it.providerMessageId == target.message.id.value },
+            "Both the authorization and final result audit rows must retain the exact target message ID",
+        )
+        assertTrue(records.all { it.bodyDigest == REDACTED_BODY_DIGEST && it.bodyLength == 0 })
+    }
+
+    @Test
+    fun `policy reloaded to deny during UI preparation blocks the final reaction click`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val notifications = mutableListOf<OutboundAuditRecord>()
+        val policy = allowChannelPolicy()
+        val source = FakeReactionSource(
+            beforeAuthorization = {
+                policy.reload(OutboundAllowlistConfig.missing())
+            },
+        )
+        val connector = connector(
+            source = source,
+            policy = policy,
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { notifications += it },
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(command()))
+        val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
+
+        assertEquals("NO_RULES_CONFIGURED", denied.reason)
+        assertEquals(1, source.uiCalls, "The active UI adapter may prepare the exact target before the final policy check")
+        assertEquals(0, source.providerCalls, "The final policy check must run immediately before the single provider-side click")
+        assertEquals(
+            listOf(OutboundOutcome.ALLOWED, OutboundOutcome.DENIED),
+            records.map { it.outcome },
+        )
+        assertTrue(records.all { it.operationType == OutboundOperationType.EMOJI_REACTION_ADD })
+        assertEquals("1794935736.924989", records.last().providerMessageId)
+        assertEquals(1, notifications.size)
+        assertEquals("NO_RULES_CONFIGURED", notifications.single().reason?.code)
+    }
+
+    private fun connector(
+        source: SlackSnapshotReader,
+        policy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
+        audit: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
+        notifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
+    ) = SlackMessagingConnector(
+        source = source,
+        workspaceName = "Sphinx Test",
+        workspaceUrl = "https://app.slack.com/client/T-TEST",
+        currentUserId = "U-OPERATOR",
+        outboundPolicy = policy,
+        outboundAuditRecorder = audit,
+        outboundDenialNotifier = notifier,
+    )
+
+    private fun allowChannelPolicy() = OutboundAuthorizationPolicy(
+        OutboundAllowlistConfig(listOf("^slack://T-TEST/channel/C-TEST\\$")),
+    )
+
+    private fun command(
+        action: EmojiReactionAction = EmojiReactionAction.ADD,
+    ) = EmojiReactionCommand(
+        message = MessageReference(
+            conversation = ScopedConversationReference(
+                workspace = workspace,
+                id = ConversationId("C-TEST"),
+                kind = ConversationKind.PUBLIC_CHANNEL,
+            ),
+            id = MessageId("1794935736.924989"),
+        ),
+        emoji = "thumbsup",
+        action = action,
+        requestId = "reaction-connector-test",
+    )
+
+    private class FakeReactionSource(
+        override val supportsEmojiReactions: Boolean = true,
+        private val beforeAuthorization: suspend () -> Unit = {},
+    ) : SlackSnapshotReader, SlackUiEmojiReactionSource {
+        var uiCalls: Int = 0
+            private set
+        var providerCalls: Int = 0
+            private set
+
+        override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = emptyList()
+
+        override suspend fun modifyReactionFromActiveConversation(
+            command: EmojiReactionCommand,
+            authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+        ): ConnectorResult<EmojiReactionResult> {
+            uiCalls++
+            beforeAuthorization()
+            authorizeImmediatelyBeforeClick()?.let { return ConnectorResult.Failure(it) }
+            providerCalls++
+            return ConnectorResult.Success(
+                EmojiReactionResult(
+                    message = command.message,
+                    emoji = command.emoji,
+                    action = command.action,
+                    changed = true,
+                    postActionState = if (command.action == EmojiReactionAction.ADD) "added" else "removed",
+                ),
+            )
+        }
+    }
+}
