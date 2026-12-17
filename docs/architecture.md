@@ -68,7 +68,7 @@ Sphinx does not infer READ from absence of an unread badge, typography or stylin
 
 The current Threads reader supports group-level READ/UNREAD only where those explicit signals are present. Global navigation unread and per-message unread are UNKNOWN/unsupported. History and directory results are limited to items exposed by current rendered DOM; this is not exhaustive older virtualized history or a full workspace directory. Binary attachments are not downloaded by default.
 
-The offline fixture archive contains 53 sanitized, static snapshots across 14 UI surface families. These support structural parsing and regression tests, not full interaction fidelity. The latest recorded live crawl before PR #247 reached 29/31 discovered view nodes; the post-#247 live crawl remains an acceptance gate.
+The sanitized offline corpus contains 110 captured DOM states and a redacted navigation graph (36 nodes, 142 edges). Production parser tests select 85 message DOM nodes from 30 message-bearing states and exercise them with deterministic synthetic values. This supports structural parsing and regression tests, not full interaction fidelity. The source navigation capture visited 34/36 discovered nodes; it is partial graph coverage, not whole-workspace coverage. No post-#258 authenticated live crawl is accepted yet.
 
 ## Persistence and privacy
 
@@ -78,4 +78,4 @@ Do not commit browser profiles, cookies, local configuration, tokens, databases,
 
 ## Runtime recovery
 
-The Desktop runtime includes an authenticated local MCP lifecycle, persistent run-state/heartbeat markers, a shutdown hook, bounded diagnostic log rotation, crash diagnostics and a support ZIP exporter. Native package process smoke tests cover startup, MCP authentication/health, SIGTERM cleanup, restart markers and secret redaction. The original historical exit-code-1 incident remains root-cause unknown; the added diagnostics and regression signature test do not retroactively identify its cause.
+The Desktop runtime includes an authenticated local MCP lifecycle, persistent run-state/heartbeat markers, a shutdown hook, bounded diagnostic log rotation, crash diagnostics and a support ZIP exporter. Native package process smoke tests cover startup, MCP authentication/health, SIGTERM cleanup, restart markers and secret redaction. The original historical exit-code-1 incident remains root-cause unknown; issue #155 was closed by operator choice on 2026-12-17 as a known limitation, not as a root-cause fix. The added diagnostics and regression signature test do not retroactively identify its cause.
