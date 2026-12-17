@@ -158,7 +158,7 @@ class SlackMessagingConnectorReactionTest {
     )
 
     private fun allowChannelPolicy() = OutboundAuthorizationPolicy(
-        OutboundAllowlistConfig(listOf("^slack://T-TEST/channel/C-TEST\\$")),
+        OutboundAllowlistConfig(listOf("^slack://T-TEST/channel/C-TEST\$")),
     )
 
     private fun command(
