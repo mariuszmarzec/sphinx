@@ -4,6 +4,10 @@
 
 Sphinx is a local-first Slack communication triage assistant. Slack is accessed only through the visible web application using a dedicated persistent Playwright Chromium profile. The project does not use Slack Web API, Events API, Socket Mode, OAuth apps or bot tokens.
 
+## Release baseline
+
+The project Gradle version is `1.0.0` while the release is being prepared. No `v1.0.0` tag or GitHub Release exists yet; see [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266). The 110-state corpus and current acceptance evidence are documented in the release scope. Live Slack completeness remains distinct from offline parser coverage.
+
 ## Watcher and intake flow
 
 ```text
