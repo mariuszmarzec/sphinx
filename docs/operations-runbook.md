@@ -2,6 +2,10 @@
 
 This runbook describes the Sphinx 1.0.0 release candidate and separates offline-verified behavior from capabilities that still require isolated live Slack validation. Outbound manual and automatic sending are implemented but remain disabled by default; passing fixture tests do not authorize a live send. Release decisions and the final tag are tracked in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
 
+## Release status
+
+This checkout reports project version `1.0.0`; this does not by itself mean the 1.0.0 release has been published. Verify the accepted commit, CI run, tag and GitHub Release using [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266). Do not instruct users to install from a moving `main` branch when a published release asset/tag is available.
+
 ## 1. Prerequisites
 
 - Git access to the private repository (SSH key registered with GitHub for the one-line clone command).
