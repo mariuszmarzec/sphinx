@@ -6,6 +6,10 @@ Sphinx is a local-first Slack communication triage assistant built with Kotlin/J
 
 **Slack collection is Playwright-only.** Sphinx reads the visible Slack web application in a dedicated persistent browser profile. It does not use Slack Web API, Events API, Socket Mode, OAuth tokens, or bot tokens.
 
+## Version and release status
+
+The Gradle project version is `1.0.0`. The release is being prepared; no `v1.0.0` tag or GitHub Release has been published yet. Track acceptance decisions and publication in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
+
 ## Quick install and run (Linux / WSL)
 
 Requirements: Git access to this private repository, JDK 21+, Gradle 9.7+, Python 3 and OpenSSL. The installer installs the dedicated Playwright Chromium profile, creates the user config and MCP token, enables the local MCP host, and registers the `sphinx` command.
