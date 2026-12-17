@@ -46,6 +46,8 @@ data class SlackDomSelectors(
     val sendButtonSelector: String? = null,
     val sendButtonLabelAttribute: String? = null,
     val sendButtonExactLabels: List<String> = emptyList(),
+    /** Evidence-backed emoji reaction controls for Slack UI; absent means reactions stay unavailable. */
+    val reactions: SlackReactionsDomSelectors? = null,
     /** Evidence-backed DM intro-row peer identity; absent means DM sends fail closed. */
     val directMessagePeerRowSelector: String? = null,
     val directMessagePeerMemberSelector: String? = null,
@@ -111,6 +113,7 @@ data class SlackDomSelectors(
         require(attachmentIdAttribute.isNullOrBlank() || !attachmentSelector.isNullOrBlank()) {
             "attachmentIdAttribute requires an attachmentSelector"
         }
+        reactions?.validate()
         val threadFields = listOf(
             threadMessageContainers,
             threadMessageIdAttribute,
@@ -123,6 +126,56 @@ data class SlackDomSelectors(
         )
         require(threadFields.all { it == null } || threadFields.all { !it.isNullOrBlank() }) {
             "Thread message selectors must be configured as a complete set"
+        }
+    }
+}
+
+/**
+ * Evidence-backed emoji reaction selectors for the Slack UI.
+ *
+ * Every field must be captured from a real Slack session and supplied by config.
+ * Absent (null) fields mean the reaction capability stays unavailable; partially
+ * configured sets are rejected by [validate].
+ */
+data class SlackReactionsDomSelectors(
+    /** Root reaction row inside a message container; required to enable reactions. */
+    val containerSelector: String? = null,
+    /** Each existing reaction chip inside the container. */
+    val reactionButtonSelector: String? = null,
+    /** Attribute on a chip identifying the emoji (for example a data-emoji-name attribute). */
+    val reactionEmojiAttribute: String? = null,
+    /** Attribute on a chip carrying the reaction count. */
+    val reactionCountAttribute: String? = null,
+    /** Sub-element of a chip confirming the operator has already reacted with that emoji. */
+    val operatorReactedIndicatorSelector: String? = null,
+    /** The add-reaction trigger that opens the emoji picker. */
+    val addReactionButtonSelector: String? = null,
+    /** Root of the open emoji picker overlay. */
+    val pickerRootSelector: String? = null,
+    /** Individual emoji entries inside the picker. */
+    val pickerEmojiSelector: String? = null,
+    /** Attribute on a picker entry identifying the emoji. */
+    val pickerEmojiAttribute: String? = null,
+    /** Explicit control that closes the picker without selecting an emoji. */
+    val pickerCloseSelector: String? = null,
+) {
+    fun validate() {
+        require(!containerSelector.isNullOrBlank() ||
+            listOfNotNull(
+                reactionButtonSelector, reactionEmojiAttribute, reactionCountAttribute,
+                operatorReactedIndicatorSelector, addReactionButtonSelector, pickerRootSelector,
+                pickerEmojiSelector, pickerEmojiAttribute, pickerCloseSelector,
+            ).isEmpty()
+        ) {
+            "Emoji reaction selectors require the reaction container selector"
+        }
+        val chipFields = listOf(reactionButtonSelector, reactionEmojiAttribute, operatorReactedIndicatorSelector)
+        require(chipFields.all { it == null } || chipFields.all { !it.isNullOrBlank() }) {
+            "Reaction chip selectors must be configured as a complete set"
+        }
+        val pickerFields = listOf(addReactionButtonSelector, pickerRootSelector, pickerEmojiSelector, pickerEmojiAttribute, pickerCloseSelector)
+        require(pickerFields.all { it == null } || pickerFields.all { !it.isNullOrBlank() }) {
+            "Reaction picker selectors must be configured as a complete set"
         }
     }
 }

@@ -33,6 +33,9 @@ import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.DestinationResolution
+import dev.mariusz.sphinx.domain.EmojiReactionAction
+import dev.mariusz.sphinx.domain.EmojiReactionCommand
+import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.MessageReadFreshness
@@ -109,6 +112,7 @@ class SlackMessagingConnector(
             (source as? SlackUiMessageSender)?.supportsManualSend == true,
         conversationReadStateSupported = source.supportsConversationReadState &&
             source is SlackConversationReadStateReader,
+        emojiReactionsSupported = (source as? SlackUiEmojiReactionSource)?.supportsEmojiReactions == true,
     ),
     outboundPolicy = outboundPolicy,
     outboundAuditRecorder = outboundAuditRecorder,
@@ -123,6 +127,7 @@ class SlackMessagingConnector(
     private val threadsViewReader = source as? SlackThreadsViewReader
     private val threadsNavigationReader = source as? SlackThreadsNavigationReader
     private val uiMessageSender = source as? SlackUiMessageSender
+    private val uiEmojiReactionSource = source as? SlackUiEmojiReactionSource
     /** True only when the configured Playwright source supports passive global Threads reads. */
     val supportsGlobalThreadsView: Boolean get() = threadsViewReader != null
 
@@ -617,6 +622,8 @@ class SlackMessagingConnector(
                         is ConnectorError.Failed -> error.code.take(128)
                         is ConnectorError.UnsupportedCapability -> "UNSUPPORTED_CAPABILITY"
                         is ConnectorError.OutboundDenied -> "OUTBOUND_DENIED"
+                        is ConnectorError.SlackReactionTargetNotConfirmed -> "SLACK_REACTION_TARGET_NOT_CONFIRMED"
+                        is ConnectorError.SlackReactionOutcomeUnknown -> "SLACK_REACTION_OUTCOME_UNKNOWN"
                     }
                     try {
                         outboundAuditRecorder.record(
@@ -723,6 +730,64 @@ class SlackMessagingConnector(
                     return ConnectorError.Failed(
                         code = "OUTBOUND_AUDIT_UNAVAILABLE",
                         detail = "The final outbound authorization could not be durably audited.",
+                        retryable = false,
+                    )
+                }
+                try {
+                    outboundDenialNotifier.notify(record)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // A failed denial notification never changes the deny decision.
+                }
+                ConnectorError.OutboundDenied(
+                    canonicalAddress = decision.canonicalAddress,
+                    reason = decision.reason.code,
+                    policyVersion = decision.policyVersion,
+                )
+            }
+        }
+    }
+
+    override suspend fun providerModifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> {
+        val source = uiEmojiReactionSource
+        // The descriptor captures the initial capability; re-check the adapter before every invocation.
+        if (source?.supportsEmojiReactions != true) {
+            return ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(ConnectorCapability.MODIFY_EMOJI_REACTIONS),
+            )
+        }
+        return source.modifyReactionFromActiveConversation(command) {
+            authorizeReactionImmediatelyBeforeClick(command)
+        }
+    }
+
+    /**
+     * Mirrors the send path: the base connector checks and audits authorization
+     * before entering the UI adapter, and the policy is re-checked once more
+     * immediately before the reaction click so a policy reload during UI
+     * preparation cannot authorize a stale reaction.
+     */
+    private suspend fun authorizeReactionImmediatelyBeforeClick(command: EmojiReactionCommand): ConnectorError? {
+        return when (val decision = outboundPolicy.evaluate(command)) {
+            is OutboundDecision.Allowed -> null
+            is OutboundDecision.Denied -> {
+                val record = OutboundAuditRecord.build(
+                    command = command,
+                    decision = decision,
+                    operationType = when (command.action) {
+                        EmojiReactionAction.ADD -> OutboundOperationType.EMOJI_REACTION_ADD
+                        EmojiReactionAction.REMOVE -> OutboundOperationType.EMOJI_REACTION_REMOVE
+                    },
+                )
+                try {
+                    outboundAuditRecorder.record(record)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    return ConnectorError.Failed(
+                        code = "OUTBOUND_AUDIT_UNAVAILABLE",
+                        detail = "The final outbound reaction authorization could not be durably audited.",
                         retryable = false,
                     )
                 }
@@ -1118,6 +1183,7 @@ class SlackMessagingConnector(
             globalThreadsNavigationSupported: Boolean,
             sendMessagesSupported: Boolean,
             conversationReadStateSupported: Boolean,
+            emojiReactionsSupported: Boolean,
         ): ConnectorDescriptor {
             val provider = ProviderReference(ProviderId("slack"), "Slack")
             val capabilities = buildSet {
@@ -1130,6 +1196,7 @@ class SlackMessagingConnector(
                 if (globalThreadsNavigationSupported) add(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)
                 if (sendMessagesSupported) add(ConnectorCapability.SEND_MESSAGES)
                 if (conversationReadStateSupported) add(ConnectorCapability.READ_UNREAD_STATE)
+                if (emojiReactionsSupported) add(ConnectorCapability.MODIFY_EMOJI_REACTIONS)
             }
             return ConnectorDescriptor(provider, ConnectorCapabilities(capabilities))
         }

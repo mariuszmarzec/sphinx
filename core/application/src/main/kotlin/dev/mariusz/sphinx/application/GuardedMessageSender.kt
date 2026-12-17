@@ -67,6 +67,8 @@ internal fun ConnectorError.toSafeAuditCode(): String = when (this) {
     is ConnectorError.Failed -> "PROVIDER_FAILED"
     is ConnectorError.UnsupportedCapability -> "UNSUPPORTED_CAPABILITY"
     is ConnectorError.OutboundDenied -> "OUTBOUND_DENIED"
+    is ConnectorError.SlackReactionTargetNotConfirmed -> "SLACK_REACTION_TARGET_NOT_CONFIRMED"
+    is ConnectorError.SlackReactionOutcomeUnknown -> "SLACK_REACTION_OUTCOME_UNKNOWN"
 }
 
 /** Retryability is safe structured metadata; provider details remain excluded. */

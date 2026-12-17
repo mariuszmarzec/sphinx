@@ -161,6 +161,7 @@ enum class ConnectorCapability {
     RESOLVE_USERS,
     RESOLVE_CHANNELS,
     SEND_MESSAGES,
+    MODIFY_EMOJI_REACTIONS,
 }
 
 data class ConnectorCapabilities(
@@ -284,7 +285,48 @@ sealed interface ConnectorError {
         val reason: String,
         val policyVersion: Long,
     ) : ConnectorError
+
+    /**
+     * The reaction target could not be confirmed (wrong workspace, wrong conversation,
+     * missing message, or message in UNKNOWN/UNREAD state).
+     */
+    data class SlackReactionTargetNotConfirmed(
+        val workspaceId: String,
+        val conversationId: String,
+        val messageId: String,
+        val reason: String,
+    ) : ConnectorError
+
+    /**
+     * The post-click state could not be confirmed (picker ambiguity, disabled control,
+     * network hiccup, or ambiguous UI outcome).
+     */
+    data class SlackReactionOutcomeUnknown(
+        val emoji: String,
+        val action: EmojiReactionAction,
+        val reason: String,
+    ) : ConnectorError
 }
+
+enum class EmojiReactionAction {
+    ADD,
+    REMOVE,
+}
+
+data class EmojiReactionCommand(
+    val message: MessageReference,
+    val emoji: String,
+    val action: EmojiReactionAction,
+    val requestId: String,
+)
+
+data class EmojiReactionResult(
+    val message: MessageReference,
+    val emoji: String,
+    val action: EmojiReactionAction,
+    val changed: Boolean,
+    val postActionState: String, // "added" or "removed"
+)
 
 sealed interface ConnectorResult<out T> {
     data class Success<T>(val value: T) : ConnectorResult<T>
