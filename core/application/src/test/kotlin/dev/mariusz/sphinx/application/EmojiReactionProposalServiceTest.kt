@@ -23,13 +23,16 @@ import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import async
+import coroutineScope
+import runBlocking
 
 class EmojiReactionProposalServiceTest {
     private val now = Instant.parse("2026-12-17T10:00:00Z")
     private val clock = Clock.fixed(now, ZoneOffset.UTC)
 
     @Test
-    fun `operator confirmation invokes connector only once`() = kotlinx.coroutines.runBlocking {
+    fun `operator confirmation invokes connector only once`() = runBlocking {
         val connector = FakeReactionConnector()
         val service = service(connector)
         val command = command()
@@ -47,15 +50,15 @@ class EmojiReactionProposalServiceTest {
     }
 
     @Test
-    fun `concurrent operator confirmations still invoke provider once`() = kotlinx.coroutines.runBlocking {
+    fun `concurrent operator confirmations still invoke provider once`() = runBlocking {
         val connector = FakeReactionConnector()
         val service = service(connector)
         val command = command()
         service.prepare(command)
 
-        kotlinx.coroutines.coroutineScope {
-            val first = kotlinx.coroutines.async { service.confirmFromOperatorUi("T-TEST", command.requestId) }
-            val second = kotlinx.coroutines.async { service.confirmFromOperatorUi("T-TEST", command.requestId) }
+        coroutineScope {
+            val first = async { service.confirmFromOperatorUi("T-TEST", command.requestId) }
+            val second = async { service.confirmFromOperatorUi("T-TEST", command.requestId) }
             assertEquals(EmojiReactionProposalStatus.CONSUMED, first.await()?.status)
             assertEquals(EmojiReactionProposalStatus.CONSUMED, second.await()?.status)
         }
@@ -64,7 +67,7 @@ class EmojiReactionProposalServiceTest {
     }
 
     @Test
-    fun `cancelled proposal never reaches provider`() = kotlinx.coroutines.runBlocking {
+    fun `cancelled proposal never reaches provider`() = runBlocking {
         val connector = FakeReactionConnector()
         val service = service(connector)
         val command = command()
