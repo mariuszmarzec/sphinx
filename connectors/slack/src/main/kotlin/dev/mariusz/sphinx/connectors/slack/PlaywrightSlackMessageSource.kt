@@ -177,6 +177,10 @@ class PlaywrightSlackMessageSource(
     private var playwright: Playwright? = null
     private var context: BrowserContext? = null
     private var page: Page? = null
+    // Keep an offline fixture's DOM state across observation scans. Reloading it on
+    // every scan would erase simulated UI effects (and make post-click verification
+    // inspect a freshly reset document instead of the page that received the click).
+    private var mockFixtureLoadedPage: Page? = null
 
     /**
      * A lock is shared by every source instance targeting the same persistent
@@ -2038,8 +2042,11 @@ class PlaywrightSlackMessageSource(
         val selectors = config.selectors
         config.mockFixturePath?.let { fixture ->
             require(Files.isRegularFile(fixture)) { "Configured Slack mock fixture does not exist: $fixture" }
-            activePage.setContent(Files.readString(fixture))
-            emitDiagnostic(traceId, "MOCK_FIXTURE_LOADED", "SUCCEEDED")
+            if (mockFixtureLoadedPage !== activePage) {
+                activePage.setContent(Files.readString(fixture))
+                mockFixtureLoadedPage = activePage
+                emitDiagnostic(traceId, "MOCK_FIXTURE_LOADED", "SUCCEEDED")
+            }
         }
 
         val navigation = activePage.locator(selectors.conversationItems)
@@ -2714,6 +2721,7 @@ class PlaywrightSlackMessageSource(
         context = null
         playwright = null
         page = null
+        mockFixtureLoadedPage = null
     }
 
     private data class SlackConversationTarget(
