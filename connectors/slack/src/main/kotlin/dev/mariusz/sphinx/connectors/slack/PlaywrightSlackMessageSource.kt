@@ -1093,13 +1093,18 @@ class PlaywrightSlackMessageSource(
         val selectors = config.selectors
         if (!supportsConversationReadState) return false
         val rows = page.locator(selectors.conversationItems)
-        for (index in 0 until rows.count()) {
-            val row = rows.nth(index)
-            if (row.getAttribute(selectors.conversationIdAttribute) != conversationId) continue
-            if (!runCatching { row.isVisible }.getOrDefault(false)) continue
-            return explicitConversationReadState(row, selectors) == SlackConversationReadState.READ
+        val matchingRows = buildList {
+            for (index in 0 until rows.count()) {
+                val row = rows.nth(index)
+                if (row.getAttribute(selectors.conversationIdAttribute) != conversationId) continue
+                if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                add(row)
+            }
         }
-        return false
+        // Duplicate visible navigation rows are ambiguous evidence, not a reason to
+        // select the first matching conversation and authorize a provider mutation.
+        val row = matchingRows.singleOrNull() ?: return false
+        return explicitConversationReadState(row, selectors) == SlackConversationReadState.READ
     }
 
     /**
@@ -1110,14 +1115,18 @@ class PlaywrightSlackMessageSource(
     private fun findVisibleMessageContainer(page: Page, conversationId: String, messageId: String): Locator? {
         val conversationAttribute = config.selectors.messageConversationIdAttribute ?: return null
         val messages = page.locator(config.selectors.messageContainers)
-        for (index in 0 until messages.count()) {
-            val message = messages.nth(index)
-            if (message.getAttribute(conversationAttribute) != conversationId) continue
-            if (message.getAttribute(config.selectors.messageIdAttribute) != messageId) continue
-            if (!runCatching { message.isVisible }.getOrDefault(false)) continue
-            return message
+        val matchingMessages = buildList {
+            for (index in 0 until messages.count()) {
+                val message = messages.nth(index)
+                if (message.getAttribute(conversationAttribute) != conversationId) continue
+                if (message.getAttribute(config.selectors.messageIdAttribute) != messageId) continue
+                if (!runCatching { message.isVisible }.getOrDefault(false)) continue
+                add(message)
+            }
         }
-        return null
+        // Slack may render hidden/virtualized duplicates. Only one visible exact
+        // message container is sufficient evidence for an outbound mutation.
+        return matchingMessages.singleOrNull()
     }
 
     /**
