@@ -306,7 +306,7 @@ class SlackUiInventorySnapshotTest {
 
 
     @Test
-    fun \`snapshot exports emoji aliases only for reaction chips and picker entries\`() {
+    fun snapshotExportsEmojiAliasesOnlyForReactionChipsAndPickerEntries() {
         val privateMessageEmoji = "message_body_private_emoji"
         val privateGenericName = "generic_private_name"
         val html = """
@@ -342,12 +342,12 @@ class SlackUiInventorySnapshotTest {
                 page.setContent(html)
                 val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
 
-                assertContains(serialized, "\\"data-stringify-emoji\\":\\"thumbsup\\"")
-                assertContains(serialized, "\\"data-name\\":\\"sparkles\\"")
-                assertContains(serialized, "\\"ariaPressed\\":\\"false\\"")
+                assertContains(serialized, "\"data-stringify-emoji\":\"thumbsup\"")
+                assertContains(serialized, "\"data-name\":\"sparkles\"")
+                assertContains(serialized, "\"ariaPressed\":\"false\"")
                 assertFalse(serialized.contains(privateMessageEmoji))
                 assertFalse(serialized.contains(privateGenericName))
-                assertFalse(serialized.contains("\\"data-name\\":\\"unrelated_value\\""))
+                assertFalse(serialized.contains("\"data-name\":\"unrelated_value\""))
             } finally {
                 browser.close()
             }
