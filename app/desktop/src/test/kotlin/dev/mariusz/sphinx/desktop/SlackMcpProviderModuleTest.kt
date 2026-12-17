@@ -733,7 +733,7 @@ class SlackMcpProviderModuleTest {
                             "kind" to "PUBLIC_CHANNEL",
                         ),
                         "id" to "1794935736.924989",
-                    ),
+                    )
                 )
                 val rejectedWorkspace = client.callTool(
                     name = "sphinx_modify_emoji_reaction",
@@ -787,7 +787,7 @@ class SlackMcpProviderModuleTest {
                                 "kind" to "PUBLIC_CHANNEL",
                             ),
                             "id" to "1794935736.924990",
-                        ),
+                        )
                     ),
                 )
                 assertTrue(conflict.isError == true)
