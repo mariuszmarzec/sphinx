@@ -43,9 +43,12 @@ import kotlinx.serialization.json.put
 import java.time.Instant
 
 /**
- * Registers Slack MCP tools. Refreshing reads and proposal preparation share the exact same
- * Playwright source/profile lock as the background watcher and may navigate the browser under
- * the explicit read-state safety gate; the currently open Threads-view reader is passive.
+ * Registers Slack MCP tools. Browser-backed refresh operations share the Playwright source/profile
+ * lock with the watcher and may navigate only under the explicit read-state safety gate. Manual-send
+ * preparation may use that read path to resolve a recipient. Emoji-reaction preparation is local-only:
+ * it validates and persists an exact proposal without reading, navigating or mutating Slack. The
+ * separately confirmed Desktop action performs the reaction through the already-open READ context.
+ * The currently open Threads-view reader remains passive.
  */
 class SlackMcpProviderModule(
     private val connectorProvider: () -> SlackMessagingConnector?,
