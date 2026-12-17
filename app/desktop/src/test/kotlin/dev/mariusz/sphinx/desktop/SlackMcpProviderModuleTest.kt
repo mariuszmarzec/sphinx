@@ -648,7 +648,11 @@ class SlackMcpProviderModuleTest {
                             emoji = command.emoji,
                             action = command.action,
                             changed = true,
-                            postActionState = "added",
+                            postActionState = if (command.action == dev.mariusz.sphinx.domain.EmojiReactionAction.ADD) {
+                                "added"
+                            } else {
+                                "removed"
+                            },
                         ),
                     )
             },
@@ -751,16 +755,53 @@ class SlackMcpProviderModuleTest {
                 assertEquals(1, auditRecords.size)
                 assertEquals(0, providerInvocations)
 
-                // The operator may change the outbound allowlist after MCP prepare.
-                // Desktop Confirm must re-evaluate the current policy and block the action.
+                // Only the Desktop panel consumes the proposal. A later MCP replay
+                // returns the stored terminal result and must not click a second time.
+                val confirmed = proposalService.confirmFromOperatorUi("T-TEST", "reaction-mcp-request-1")
+                assertEquals(EmojiReactionProposalStatus.CONSUMED, confirmed?.status)
+                assertEquals(true, confirmed?.outcome?.changed)
+                assertEquals(1, providerInvocations)
+
+                val terminalReplay = client.callTool(
+                    name = "sphinx_modify_emoji_reaction",
+                    arguments = arguments,
+                )
+                assertFalse(terminalReplay.isError == true)
+                val terminalJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(terminalReplay.content.single()).text,
+                ).jsonObject
+                assertEquals("CONSUMED", terminalJson.getValue("status").jsonPrimitive.content)
+                assertEquals(true, terminalJson.getValue("changed").jsonPrimitive.content.toBoolean())
+                assertEquals("added", terminalJson.getValue("postActionState").jsonPrimitive.content)
+                assertEquals(true, terminalJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
+                assertEquals(false, terminalJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
+                assertEquals(1, providerInvocations, "Terminal MCP replay must return the saved result without invoking the provider again")
+
+                // A second, distinct request is prepared while the allowlist still allows it.
+                // Reloading to deny-all before Desktop Confirm must block the provider call.
+                val deniedArguments = arguments + mapOf(
+                    "requestId" to "reaction-mcp-denied-request",
+                    "messageId" to "1794935736.924991",
+                    "action" to "REMOVE",
+                )
+                val deniedPrepared = client.callTool(
+                    name = "sphinx_modify_emoji_reaction",
+                    arguments = deniedArguments,
+                )
+                assertFalse(deniedPrepared.isError == true)
+                val deniedPreparedJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(deniedPrepared.content.single()).text,
+                ).jsonObject
+                assertEquals("PENDING_REVIEW", deniedPreparedJson.getValue("status").jsonPrimitive.content)
+
                 policy.reload(OutboundAllowlistConfig.missing())
-                val denied = proposalService.confirmFromOperatorUi("T-TEST", "reaction-mcp-request-1")
+                val denied = proposalService.confirmFromOperatorUi("T-TEST", "reaction-mcp-denied-request")
                 assertEquals(EmojiReactionProposalStatus.DENIED, denied?.status)
                 assertEquals("NO_RULES_CONFIGURED", denied?.denialReason)
-                assertEquals(0, providerInvocations, "A policy reload to deny-all must block the provider adapter")
+                assertEquals(1, providerInvocations, "A policy reload to deny-all must block the provider adapter")
                 assertTrue(auditRecords.any {
                     it.outcome == OutboundOutcome.DENIED &&
-                        it.operationType == OutboundOperationType.EMOJI_REACTION_ADD
+                        it.operationType == OutboundOperationType.EMOJI_REACTION_REMOVE
                 })
                 assertEquals(1, denialNotifications.size)
             } finally {
