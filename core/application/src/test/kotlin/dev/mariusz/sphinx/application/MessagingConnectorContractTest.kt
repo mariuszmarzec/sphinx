@@ -10,6 +10,11 @@ import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
+import dev.mariusz.sphinx.domain.EmojiReactionAction
+import dev.mariusz.sphinx.domain.EmojiReactionCommand
+import dev.mariusz.sphinx.domain.EmojiReactionResult
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
 import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.MessagePageRequest
 import dev.mariusz.sphinx.domain.MessagingDestination
@@ -97,6 +102,56 @@ class MessagingConnectorContractTest {
 
         assertEquals(OutboundOutcome.ALLOWED, error.outcome)
         assertEquals(0, providerInvocations)
+    }
+
+
+    @Test
+    fun reactionCapableConnectorDoesNotInvokeProviderWhenAllowedAuditCannotBePersisted() = runBlocking {
+        var providerInvocations = 0
+        val reactionWorkspace = WorkspaceReference(
+            provider = ProviderReference(ProviderId("slack"), "Slack"),
+            id = WorkspaceId("T-TEST"),
+        )
+        val conversation = ScopedConversationReference(
+            workspace = reactionWorkspace,
+            id = ConversationId("C-TEST"),
+            kind = ConversationKind.PUBLIC_CHANNEL,
+        )
+        val command = EmojiReactionCommand(
+            message = MessageReference(conversation, MessageId("1794935736.924989")),
+            emoji = "thumbsup",
+            action = EmojiReactionAction.ADD,
+            requestId = "reaction-audit-failure",
+        )
+        val connector = object : CapabilityAwareMessagingConnector(
+            descriptor = ConnectorDescriptor(
+                provider = reactionWorkspace.provider,
+                capabilities = ConnectorCapabilities(setOf(ConnectorCapability.MODIFY_EMOJI_REACTIONS)),
+            ),
+            outboundPolicy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(listOf("slack://T-TEST/channel/C-TEST")),
+            ),
+            outboundAuditRecorder = OutboundAuditRecorder {
+                throw IllegalStateException("audit store unavailable")
+            },
+            outboundDenialNotifier = OutboundDenialNotifier { },
+        ) {
+            override suspend fun providerModifyReaction(
+                command: EmojiReactionCommand,
+            ): ConnectorResult<EmojiReactionResult> {
+                providerInvocations += 1
+                return ConnectorResult.Success(
+                    EmojiReactionResult(command.message, command.emoji, command.action, true, "added"),
+                )
+            }
+        }
+
+        val error = assertFailsWith<OutboundAuditUnavailableException> {
+            connector.modifyReaction(command)
+        }
+
+        assertEquals(OutboundOutcome.ALLOWED, error.outcome)
+        assertEquals(0, providerInvocations, "A reaction must not reach the provider without a durable ALLOWED audit")
     }
 
     @Test
