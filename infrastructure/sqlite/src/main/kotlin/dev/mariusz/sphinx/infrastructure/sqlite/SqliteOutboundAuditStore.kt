@@ -326,6 +326,7 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                 outcome,
                 reason,
                 matchedRuleIndex,
+                providerMessageId,
                 error,
                 triggerRuleId,
                 triggerRuleVersion,
