@@ -1,8 +1,8 @@
 # Changelog
 
-All notable changes to Sphinx are documented here. This file begins with the 1.0.0 release candidate history; the release date and final commit will be recorded when the tag is published.
+All notable changes to Sphinx are documented here. This file records the Sphinx 1.0.0 release contents, validation baseline and accepted limitations.
 
-## [1.0.0] — Unreleased
+## [1.0.0] — 2026-12-17
 
 ### Added
 - Local-first Slack triage through a dedicated Playwright Chromium profile and configurable DOM selectors.

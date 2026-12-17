@@ -33,6 +33,10 @@ The MCP host is part of the Desktop process, not a separate service. Its default
 Before live collection, edit `~/.config/sphinx/sphinx.json`: set the actual Slack workspace name, URL, workspace ID and member ID, and verify DOM selectors against that workspace. The sample selector values are not guaranteed to match a live Slack UI. On first browser launch, sign in manually in Sphinx's dedicated Chromium window. The first observation establishes a baseline and does not forward old messages to Manul.
 
 
+## Prebuilt Desktop release package
+
+The Sphinx 1.0.0 release workflow publishes a portable **Linux x86_64** Desktop app-image archive with a SHA-256 checksum. After release, download `Sphinx-v1.0.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/mariuszmarzec/sphinx/releases/tag/v1.0.0), verify it with `sha256sum -c SHA256SUMS`, extract it, and run `./bin/desktop`. The archive bundles its runtime and does not require the source-install JDK/Gradle toolchain. The 1.0.0 workflow does not publish prebuilt Windows or macOS binaries; source-install instructions above remain separate.
+
 ## Release 1.0 scope
 
 The planned 1.0 release boundary is frozen: local-first Slack triage through the visible Slack web UI, the durable Inbox/watcher, Manul/Todo handoff, the local MCP server, and guarded outbound capabilities that remain disabled by default. Teams, reactions, exhaustive historical crawling, and unbounded browser automation are outside 1.0. See [the release scope and acceptance gates](docs/sphinx-1.0-scope.md).
