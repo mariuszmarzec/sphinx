@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Post-1.0 Slack emoji reaction ADD/REMOVE proposals for exact messages, with a prepare-only MCP tool and a durable single-use Desktop confirmation. Provider execution is fail-closed, revalidates the outbound allowlist and requires complete captured selectors plus positive READ evidence. Offline tests pass; live Slack mutation remains NOT RUN / NOT VERIFIED.
+
+
 All notable changes to Sphinx are documented here. This file records the Sphinx 1.0.0 release contents, validation baseline and accepted limitations.
 
 ## [1.0.0] — 2026-12-17
