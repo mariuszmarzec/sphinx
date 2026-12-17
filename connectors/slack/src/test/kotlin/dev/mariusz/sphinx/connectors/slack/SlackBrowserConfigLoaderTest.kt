@@ -108,11 +108,12 @@ class SlackBrowserConfigLoaderTest {
 
     @Test
     fun `partial reaction selector profile is rejected instead of guessed`() {
-        val selectors = loadSettings(
-            null,
-            reactionProperties = """{"containerSelector":"[data-reactions]"}""",
-        ).browser.selectors
-        assertFailsWith<IllegalArgumentException> { selectors.validate() }
+        assertFailsWith<IllegalArgumentException> {
+            loadSettings(
+                null,
+                reactionProperties = """{"containerSelector":"[data-reactions]"}""",
+            )
+        }
     }
 
     private fun loadSettings(
