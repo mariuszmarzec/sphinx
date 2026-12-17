@@ -722,6 +722,32 @@ class SlackMcpProviderModuleTest {
                     "action" to "ADD",
                     "requestId" to "reaction-mcp-request-1",
                 )
+                val mismatchedWorkspace = arguments + (
+                    "message" to mapOf(
+                        "conversation" to mapOf(
+                            "workspace" to mapOf(
+                                "provider" to mapOf("id" to "slack"),
+                                "id" to "T-OTHER",
+                            ),
+                            "id" to "C-TEST",
+                            "kind" to "PUBLIC_CHANNEL",
+                        ),
+                        "id" to "1794935736.924989",
+                    ),
+                )
+                val rejectedWorkspace = client.callTool(
+                    name = "sphinx_modify_emoji_reaction",
+                    arguments = mismatchedWorkspace,
+                )
+                assertTrue(rejectedWorkspace.isError == true)
+                val workspaceError = Json.parseToJsonElement(
+                    assertIs<TextContent>(rejectedWorkspace.content.single()).text,
+                ).jsonObject
+                assertEquals("MESSAGE_WORKSPACE_MISMATCH", workspaceError.getValue("error").jsonPrimitive.content)
+                assertEquals(0, providerInvocations)
+                assertTrue(auditRecords.isEmpty(), "Mismatched nested MessageReference identity must fail before proposal audit")
+                assertTrue(proposalService.proposalsForOperator().isEmpty())
+
                 val prepared = client.callTool(
                     name = "sphinx_modify_emoji_reaction",
                     arguments = arguments,
@@ -802,7 +828,10 @@ class SlackMcpProviderModuleTest {
                 assertEquals("PUBLIC_CHANNEL", resultConversation.getValue("kind").jsonPrimitive.content)
                 val resultWorkspace = resultConversation.getValue("workspace").jsonObject
                 assertEquals("T-TEST", resultWorkspace.getValue("id").jsonPrimitive.content)
+                assertEquals("Sphinx Test", resultWorkspace.getValue("displayName").jsonPrimitive.content)
                 assertEquals("slack", resultWorkspace.getValue("provider").jsonObject.getValue("id").jsonPrimitive.content)
+                assertEquals("Slack", resultWorkspace.getValue("provider").jsonObject.getValue("displayName").jsonPrimitive.content)
+                assertEquals(true, resultMessage.getValue("conversation").jsonObject.getValue("displayName").jsonPrimitive.contentOrNull == null)
                 assertEquals(true, terminalJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
                 assertEquals(false, terminalJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
                 assertEquals(1, providerInvocations, "Terminal MCP replay must return the saved result without invoking the provider again")
