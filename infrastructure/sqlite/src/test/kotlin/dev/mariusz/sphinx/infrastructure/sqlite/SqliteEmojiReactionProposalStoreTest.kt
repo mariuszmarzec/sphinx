@@ -68,6 +68,32 @@ class SqliteEmojiReactionProposalStoreTest {
     }
 
     @Test
+    fun `concurrent prepare with one request id replays the same proposal across store instances`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-reaction-store-prepare-race")
+        val database = directory.resolve("reactions.db")
+        val firstStore = SqliteEmojiReactionProposalStore(database, clock)
+        val secondStore = SqliteEmojiReactionProposalStore(database, clock)
+        val command = command()
+
+        val results = coroutineScope {
+            val first = async {
+                firstStore.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
+            }
+            val second = async {
+                secondStore.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
+            }
+            listOf(first.await(), second.await())
+        }
+        assertEquals(results[0], results[1])
+        assertEquals(1, listOfNotNull(
+            firstStore.find("T-TEST", command.requestId),
+            secondStore.find("T-TEST", command.requestId),
+        ).distinctBy { it.requestId }.size)
+        firstStore.close()
+        secondStore.close()
+    }
+
+    @Test
     fun `claim is single use and consumed result is durable`() = runBlocking {
         val store = store()
         val command = command()

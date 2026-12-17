@@ -1142,7 +1142,7 @@ class PlaywrightSlackMessageSource(
         val indicatorSelector = reactions.operatorReactedIndicatorSelector ?: return null
 
         val containers = message.locator(containerSelector)
-        if (containers.count() == 0) return false
+        if (containers.count() == 0) return null
         if (containers.count() > 1) return null
 
         val buttons = containers.first().locator(buttonSelector)
@@ -1260,9 +1260,11 @@ class PlaywrightSlackMessageSource(
         // resulting state, but never retry: a duplicate click would toggle the reaction off.
         val clicked = runCatching { chosen.click() }.isSuccess
         val postState = awaitReactionState(page, target, emoji, expectedState = true)
-        return if (postState == true) {
-            ReactionStepResult(postState = true, changed = clicked || postState)
+        return if (clicked && postState == true) {
+            ReactionStepResult(postState = true, changed = true)
         } else {
+            // If Playwright reported a click failure, the state may have changed because
+            // another actor reacted. Never claim our operation succeeded or retry it.
             ReactionStepResult()
         }
     }
@@ -1319,9 +1321,10 @@ class PlaywrightSlackMessageSource(
 
         val clicked = runCatching { chip.click() }.isSuccess
         val postState = awaitReactionState(page, target, emoji, expectedState = false)
-        return if (postState == false) {
-            ReactionStepResult(postState = false, changed = clicked || !postState)
+        return if (clicked && postState == false) {
+            ReactionStepResult(postState = false, changed = true)
         } else {
+            // An uncertain click is never reported as a successful removal.
             ReactionStepResult()
         }
     }

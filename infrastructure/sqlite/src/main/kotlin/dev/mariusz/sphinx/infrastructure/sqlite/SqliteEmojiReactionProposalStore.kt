@@ -27,6 +27,7 @@ import java.security.MessageDigest
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.time.Clock
 import java.time.Instant
 
@@ -80,24 +81,38 @@ class SqliteEmojiReactionProposalStore(
 
             val now = clock.instant()
             val denied = denialReason != null
-            connection.prepareStatement(INSERT_SQL).use { statement ->
-                statement.setString(1, workspace)
-                statement.setString(2, command.requestId)
-                statement.setString(3, fingerprint(command))
-                statement.setString(4, command.message.conversation.workspace.provider.id.value)
-                statement.setString(5, command.message.conversation.id.value)
-                statement.setString(6, command.message.conversation.kind.name)
-                statement.setString(7, command.message.id.value)
-                statement.setString(8, canonicalDestination)
-                statement.setString(9, command.emoji)
-                statement.setString(10, command.action.name)
-                statement.setString(11, if (denied) EmojiReactionProposalStatus.DENIED.name else EmojiReactionProposalStatus.PENDING_REVIEW.name)
-                statement.setString(12, denialReason)
-                statement.setLong(13, now.toEpochMilli())
-                statement.setLong(14, expiresAt.toEpochMilli())
-                statement.setLong(15, if (denied) now.toEpochMilli() else 0L)
-                statement.setLong(16, now.toEpochMilli())
-                statement.executeUpdate()
+            try {
+                connection.prepareStatement(INSERT_SQL).use { statement ->
+                    statement.setString(1, workspace)
+                    statement.setString(2, command.requestId)
+                    statement.setString(3, fingerprint(command))
+                    statement.setString(4, command.message.conversation.workspace.provider.id.value)
+                    statement.setString(5, command.message.conversation.id.value)
+                    statement.setString(6, command.message.conversation.kind.name)
+                    statement.setString(7, command.message.id.value)
+                    statement.setString(8, canonicalDestination)
+                    statement.setString(9, command.emoji)
+                    statement.setString(10, command.action.name)
+                    statement.setString(11, if (denied) EmojiReactionProposalStatus.DENIED.name else EmojiReactionProposalStatus.PENDING_REVIEW.name)
+                    statement.setString(12, denialReason)
+                    statement.setLong(13, now.toEpochMilli())
+                    statement.setLong(14, expiresAt.toEpochMilli())
+                    statement.setLong(15, if (denied) now.toEpochMilli() else 0L)
+                    statement.setLong(16, now.toEpochMilli())
+                    statement.executeUpdate()
+                }
+            } catch (error: SQLException) {
+                // A second process may have inserted the same workspace/requestId after our
+                // initial read. Re-read the unique key and turn an identical payload into a
+                // replay; a conflicting payload remains a hard request-ID conflict.
+                val raced = findRow(workspace, command.requestId)
+                if (raced != null) {
+                    check(raced.toCommand() == command) {
+                        "Request ID is already bound to a different message, emoji or action"
+                    }
+                    return@withLock raced
+                }
+                throw error
             }
             findRow(workspace, command.requestId)
                 ?: error("Proposal insert completed but the row could not be read")

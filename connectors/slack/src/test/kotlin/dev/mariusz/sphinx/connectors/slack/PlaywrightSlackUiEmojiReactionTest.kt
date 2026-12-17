@@ -278,6 +278,33 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
     @Test
+    fun `refuses duplicate visible copies of the exact message target`() = runBlocking {
+        val duplicate = """
+            <div data-qa="message_container" data-msg-ts="1795560000.123456" data-msg-channel-id="DMOCK123">
+              <div data-qa="message_content">Duplicate virtualized message</div>
+              <div data-qa="message_reactions"></div>
+            </div>
+        """.trimIndent()
+        val session = session(duplicateMessageHtml = duplicate)
+        try {
+            session.source.readSnapshotsNow()
+            var authorizationChecks = 0
+
+            val result = session.source.modifyReactionFromActiveConversation(command()) {
+                authorizationChecks += 1
+                null
+            }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.SlackReactionTargetNotConfirmed>(failure.error)
+            assertEquals("SLACK_REACTION_MESSAGE_NOT_VISIBLE", error.reason)
+            assertEquals(0, authorizationChecks)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `reports an unknown outcome when the picker offers ambiguous entries`() = runBlocking {
         val session = session(
             pickerEntriesHtml = """
@@ -372,6 +399,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         readState: String = "read",
         initialReactionsJson: String = DEFAULT_INITIAL_REACTIONS,
         pickerEntriesHtml: String = DEFAULT_PICKER_ENTRIES,
+        duplicateMessageHtml: String = "",
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-reaction-test")
         val fixture = directory.resolve("reactions.html")
@@ -382,6 +410,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 readState = readState,
                 initialReactionsJson = initialReactionsJson,
                 pickerEntriesHtml = pickerEntriesHtml,
+                duplicateMessageHtml = duplicateMessageHtml,
             ),
         )
         val source = PlaywrightSlackMessageSource(
@@ -469,6 +498,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         readState: String,
         initialReactionsJson: String,
         pickerEntriesHtml: String,
+        duplicateMessageHtml: String,
     ): String = """
         <!doctype html>
         <html lang="en">
@@ -492,6 +522,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 <div data-qa="message_reactions"></div>
                 <button type="button" data-qa="add_reaction" aria-label="Add reaction">Add reaction</button>
               </div>
+              $duplicateMessageHtml
             </div>
             <div data-qa="emoji_picker" hidden>
               $pickerEntriesHtml

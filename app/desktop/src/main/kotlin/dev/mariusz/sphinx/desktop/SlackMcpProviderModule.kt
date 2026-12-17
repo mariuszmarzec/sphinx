@@ -982,13 +982,13 @@ class SlackMcpProviderModule(
             openWorldHint = true,
         )
 
-        // A reaction operation creates a prepare-only proposal; the actual click occurs
-        // only after desktop Confirm, making this an outbound mutation.
+        // This MCP operation only writes a local approval proposal. The actual
+        // Slack mutation is separately gated by the Desktop Confirm action.
         val MODIFY_REACTION_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = false,
-            destructiveHint = true,
+            destructiveHint = false,
             idempotentHint = true,
-            openWorldHint = true,
+            openWorldHint = false,
         )
 
         // These tools may navigate the active Slack browser during a refresh. Even though
