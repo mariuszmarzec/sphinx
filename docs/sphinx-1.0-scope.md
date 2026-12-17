@@ -1,7 +1,7 @@
 # Sphinx 1.0 scope and acceptance
 
 **Scope status:** frozen by the operator on 2026-12-15.  
-**Release status:** not yet released. This document defines what 1.0 includes and what evidence is still required before tagging it.
+**Release status:** 1.0.0 release candidate in preparation; no `v1.0.0` tag or GitHub Release has been published. The final release tracker is [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
 
 ## Product goal
 
@@ -31,7 +31,7 @@ Deferred work is not a 1.0 defect unless it blocks a capability explicitly liste
 
 ## Known limitations to disclose
 
-1. **Live workspace coverage:** the latest recorded authenticated crawl before PR #247 reached 29/31 discovered view nodes (PR #246, 2026-12-15). PR #247 changes app-rail scheduling and DMs route handling; no post-#247 authenticated crawl is recorded yet. The earlier 93.5% figure is not a final coverage claim.
+1. **Live workspace coverage:** the latest sanitized navigation capture records 34 of 36 discovered view nodes visited. That 94.4% figure describes only this captured navigation graph and is not whole-workspace coverage. A post-#258 authenticated crawl remains unverified.
 2. **Offline fixtures:** the repository contains 53 sanitized static DOM snapshots across 14 Slack UI surface families. They are structural fixtures, not a fully interactive or visually faithful Slack clone. The archive test opens each state offline and asserts there are no network requests.
 3. **Read state:** Threads read-state is group-level and requires explicit in-list unread markers and a completeness boundary. Global navigation unread and per-message unread are UNKNOWN/unsupported. Missing evidence is UNKNOWN, never inferred as READ.
 4. **History and lookup:** reads cover the content currently rendered by configured DOM selectors. They do not prove exhaustive older virtualized history or a complete Slack directory.
