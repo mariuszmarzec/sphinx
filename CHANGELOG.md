@@ -14,8 +14,8 @@ All notable changes to Sphinx are documented here. This file begins with the 1.0
 
 ### Safety and limitations
 - Outbound manual and automatic send capabilities remain disabled by default; the checked-in allowlist is empty. No live send is part of release acceptance.
-- Live Slack crawl and Threads acceptance remain separate from offline fixture/parser evidence.
-- SQLite Inbox and detailed intake JSONL contain plaintext message content; encryption at rest and automatic retention/deletion are not implemented.
+- Full live Slack crawl and Threads confirmation are waived by the operator for 1.0.0. Live coverage is NOT VERIFIED, not PASS; follow-up validation may happen after release.
+- SQLite Inbox and detailed intake JSONL contain plaintext message content; encryption at rest and automatic retention/deletion are not implemented. Operator accepts this for 1.0.0 only with non-sensitive data; do not collect confidential, regulated, personal, customer or otherwise sensitive workplace content.
 - Slack reaction execution is deferred beyond 1.0.0.
 - The historical Desktop exit-code-1 incident remains root-cause unknown; lifecycle diagnostics and regression coverage do not retroactively identify its cause.
 
