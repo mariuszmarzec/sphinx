@@ -67,7 +67,8 @@ internal suspend fun modifyReactionWithOutboundAuthorization(
             val audit = when (result) {
                 is ConnectorResult.Success -> record.copy(
                     outcome = OutboundOutcome.ALLOWED,
-                    providerMessageId = null,
+                    // Unlike a message send, a reaction's providerMessageId is the
+                    // target message, not a newly created provider result. Preserve it.
                     providerPermalink = null,
                 )
                 is ConnectorResult.Failure -> record.copy(
