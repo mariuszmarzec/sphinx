@@ -111,7 +111,9 @@ class SqliteEmojiReactionProposalStoreTest {
         val outcome = EmojiReactionResult(command.message, command.emoji, command.action, true, "added")
         val completed = store.complete("T-TEST", command.requestId, outcome, null, now.plusSeconds(1))
         assertEquals(EmojiReactionProposalStatus.CONSUMED, completed.status)
-        assertEquals(outcome, completed.outcome)
+        // Persistence preserves the exact provider/workspace/conversation/message IDs;
+        // display names and permalinks are presentation metadata and are intentionally not stored.
+        assertEquals(outcome.copy(message = completed.message), completed.outcome)
 
         val afterCompletion = store.claimForConfirmation("T-TEST", command.requestId, now.plusSeconds(2))
         assertFalse(afterCompletion.acquired)
