@@ -64,7 +64,7 @@ Outbound operations are separate from intake and from Manul draft generation:
 - Automatic replies and proactive messages are separately controlled, independently default-off capabilities. The application fixes the destination; the agent returns text only.
 - Both outbound paths require the shared non-empty allowlist, durable audit/denial handling and capture-backed selectors. Automatic replies/proactive messages additionally require persistent rate-limit, idempotency and echo-loop guardrails.
 - The checked-in example configuration keeps all outbound switches disabled and the allowlist empty. No live send is part of release acceptance.
-- Emoji reaction execution is deferred beyond 1.0; the open proposal PR does not yet include a completed Desktop confirmation + Playwright operation.
+- Post-1.0 exact-message Slack emoji reaction ADD/REMOVE is implemented in PR #269. MCP only prepares a durable proposal; a single-use Desktop confirmation owns the provider operation. The action is restricted to the already-open exact workspace/conversation/message in a positively READ context, with evidence-backed selectors, allowlist revalidation and durable audit. Reaction selectors are optional and absent by default; live Slack mutation remains NOT RUN / NOT VERIFIED.
 
 ## Read-state and coverage limits
 
