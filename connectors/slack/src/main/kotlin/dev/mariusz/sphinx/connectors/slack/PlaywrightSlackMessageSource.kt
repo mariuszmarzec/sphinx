@@ -154,7 +154,6 @@ class PlaywrightSlackMessageSource(
                 reactions.pickerRootSelector,
                 reactions.pickerEmojiSelector,
                 reactions.pickerEmojiAttribute,
-                reactions.pickerCloseSelector,
             )
             return !reactions.containerSelector.isNullOrBlank() &&
                 chipFields.all { !it.isNullOrBlank() } &&
@@ -997,17 +996,18 @@ class PlaywrightSlackMessageSource(
                         )
                     }
 
-                    // Re-check the policy immediately before the only permitted
-                    // provider-side click.
-                    authorizeImmediatelyBeforeClick()?.let { denial ->
-                        return@withContext ConnectorResult.Failure(denial)
+                    // The picker-opening click is not a provider mutation. Re-check policy
+                    // immediately before the one click that actually adds/removes the reaction.
+                    val step = when (command.action) {
+                        EmojiReactionAction.ADD -> addReactionThroughPicker(
+                            activePage, target, command.emoji, authorizeImmediatelyBeforeClick,
+                        )
+                        EmojiReactionAction.REMOVE -> removeReactionByChipClick(
+                            activePage, target, command.emoji, authorizeImmediatelyBeforeClick,
+                        )
                     }
-
-                    val postState = when (command.action) {
-                        EmojiReactionAction.ADD -> addReactionThroughPicker(activePage, target, command.emoji)
-                        EmojiReactionAction.REMOVE -> removeReactionByChipClick(activePage, target, command.emoji)
-                    }
-                    if (postState != expectedState) {
+                    step.denial?.let { return@withContext ConnectorResult.Failure(it) }
+                    if (step.postState != expectedState) {
                         return@withContext ConnectorResult.Failure(
                             ConnectorError.SlackReactionOutcomeUnknown(
                                 emoji = command.emoji,
@@ -1021,7 +1021,7 @@ class PlaywrightSlackMessageSource(
                             message = command.message,
                             emoji = command.emoji,
                             action = command.action,
-                            changed = true,
+                            changed = step.changed,
                             postActionState = postStateName(expectedState),
                         ),
                     )
@@ -1053,7 +1053,7 @@ class PlaywrightSlackMessageSource(
         val conversationId = currentConversationIdForSend(page, expectedWorkspaceId, currentPageUrl)
             ?: return null
         if (conversationId != conversation.id.value) return null
-        return ReactionTarget(conversationId, command.message.id.value)
+        return ReactionTarget(expectedWorkspaceId, conversationId, command.message.id.value)
     }
 
     private fun reactionTargetFailure(command: EmojiReactionCommand, reason: String): ConnectorResult.Failure =
@@ -1162,30 +1162,45 @@ class PlaywrightSlackMessageSource(
      * emoji entry and confirms the post-click state on the same message.
      * Closes the picker explicitly when no selection could be made.
      */
-    private fun addReactionThroughPicker(page: Page, target: ReactionTarget, emoji: String): Boolean? {
-        val reactions = config.selectors.reactions ?: return null
-        val addButtonSelector = reactions.addReactionButtonSelector ?: return null
-        val pickerRootSelector = reactions.pickerRootSelector ?: return null
-        val pickerEmojiSelector = reactions.pickerEmojiSelector ?: return null
-        val pickerEmojiAttribute = reactions.pickerEmojiAttribute ?: return null
+    private suspend fun addReactionThroughPicker(
+        page: Page,
+        target: ReactionTarget,
+        emoji: String,
+        authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+    ): ReactionStepResult {
+        val reactions = config.selectors.reactions ?: return ReactionStepResult()
+        val addButtonSelector = reactions.addReactionButtonSelector ?: return ReactionStepResult()
+        val pickerRootSelector = reactions.pickerRootSelector ?: return ReactionStepResult()
+        val pickerEmojiSelector = reactions.pickerEmojiSelector ?: return ReactionStepResult()
+        val pickerEmojiAttribute = reactions.pickerEmojiAttribute ?: return ReactionStepResult()
 
-        val message = findVisibleMessageContainer(page, target.conversationId, target.messageId) ?: return null
+        val message = findVisibleMessageContainer(page, target.conversationId, target.messageId)
+            ?: return ReactionStepResult()
         val addButtons = message.locator(addButtonSelector)
-        if (addButtons.count() != 1) return null
+        if (addButtons.count() != 1) return ReactionStepResult()
         val addControl = addButtons.first()
-        if (!runCatching { addControl.isVisible }.getOrDefault(false)) return null
-        if (runCatching { addControl.isDisabled() }.getOrDefault(true)) return null
+        if (!runCatching { addControl.isVisible }.getOrDefault(false) ||
+            runCatching { addControl.isDisabled() }.getOrDefault(true)
+        ) return ReactionStepResult()
 
+        // Opening the picker reveals options; it does not add a reaction.
         try {
             addControl.click()
         } catch (_: Exception) {
-            return null
+            dismissReactionPicker(page)
+            return ReactionStepResult()
         }
 
         val pickers = page.locator(pickerRootSelector)
-        if (pickers.count() != 1) return null
+        if (pickers.count() != 1) {
+            dismissReactionPicker(page)
+            return ReactionStepResult()
+        }
         val pickerRoot = pickers.first()
-        if (!runCatching { pickerRoot.isVisible }.getOrDefault(false)) return null
+        if (!runCatching { pickerRoot.isVisible }.getOrDefault(false)) {
+            dismissReactionPicker(page)
+            return ReactionStepResult()
+        }
 
         val entries = pickerRoot.locator(pickerEmojiSelector)
         var entry: Locator? = null
@@ -1197,45 +1212,74 @@ class PlaywrightSlackMessageSource(
                 entry = candidate
             }
         }
-        if (entryMatches == 0 || entryMatches > 1) {
-            closeReactionPicker(page)
-            return null
+        if (entryMatches != 1) {
+            dismissReactionPicker(page)
+            return ReactionStepResult()
         }
         val chosen = entry!!
-        if (!runCatching { chosen.isVisible }.getOrDefault(false)) {
-            closeReactionPicker(page)
-            return null
+        if (!runCatching { chosen.isVisible }.getOrDefault(false) ||
+            runCatching { chosen.isDisabled() }.getOrDefault(true)
+        ) {
+            dismissReactionPicker(page)
+            return ReactionStepResult()
         }
-        // Re-validate the positive read-state gate before the picker-selection
-        // click; a conversation that stopped being READ while the picker was
-        // open is no longer a confirmed reaction target.
-        if (!activeConversationIsRead(page, target.conversationId)) {
-            closeReactionPicker(page)
-            return null
+
+        // Reconfirm workspace route, exact visible message and positive READ state after
+        // opening the picker. Never navigate or restore a conversation to find the target.
+        val refreshedMessage = confirmedReactionMessage(page, target)
+        if (refreshedMessage == null) {
+            dismissReactionPicker(page)
+            return ReactionStepResult()
         }
-        try {
-            chosen.click()
-        } catch (_: Exception) {
-            closeReactionPicker(page)
-            return null
+        val refreshedState = readOperatorReactionState(refreshedMessage, emoji)
+            ?: run {
+                dismissReactionPicker(page)
+                return ReactionStepResult()
+            }
+        if (refreshedState) {
+            // Another actor reached the requested state while the picker was open.
+            dismissReactionPicker(page)
+            return ReactionStepResult(postState = true, changed = false)
         }
-        return awaitReactionState(page, target, emoji)
+
+        authorizeImmediatelyBeforeClick()?.let { denial ->
+            dismissReactionPicker(page)
+            return ReactionStepResult(denial = denial)
+        }
+
+        // A click exception can occur after the browser delivered the click. Observe the
+        // resulting state, but never retry: a duplicate click would toggle the reaction off.
+        val clicked = runCatching { chosen.click() }.isSuccess
+        val postState = awaitReactionState(page, target, emoji)
+        return if (postState == true) {
+            ReactionStepResult(postState = true, changed = clicked || postState)
+        } else {
+            ReactionStepResult()
+        }
     }
 
     /**
-     * Clicks the exact reaction chip that the operator already carries and
-     * confirms the post-click state on the same message.
+     * Removes only the exact, uniquely identified chip on the already-open READ conversation.
+     * The click is not retried when its outcome is ambiguous.
      */
-    private fun removeReactionByChipClick(page: Page, target: ReactionTarget, emoji: String): Boolean? {
-        val reactions = config.selectors.reactions ?: return null
-        val buttonSelector = reactions.reactionButtonSelector ?: return null
-        val emojiAttribute = reactions.reactionEmojiAttribute ?: return null
-        val indicatorSelector = reactions.operatorReactedIndicatorSelector ?: return null
-        val containerSelector = reactions.containerSelector ?: return null
+    private suspend fun removeReactionByChipClick(
+        page: Page,
+        target: ReactionTarget,
+        emoji: String,
+        authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+    ): ReactionStepResult {
+        val reactions = config.selectors.reactions ?: return ReactionStepResult()
+        val buttonSelector = reactions.reactionButtonSelector ?: return ReactionStepResult()
+        val emojiAttribute = reactions.reactionEmojiAttribute ?: return ReactionStepResult()
+        val indicatorSelector = reactions.operatorReactedIndicatorSelector ?: return ReactionStepResult()
+        val containerSelector = reactions.containerSelector ?: return ReactionStepResult()
 
-        val message = findVisibleMessageContainer(page, target.conversationId, target.messageId) ?: return null
+        val message = confirmedReactionMessage(page, target) ?: return ReactionStepResult()
+        val initialState = readOperatorReactionState(message, emoji) ?: return ReactionStepResult()
+        if (!initialState) return ReactionStepResult(postState = false, changed = false)
+
         val containers = message.locator(containerSelector)
-        if (containers.count() != 1) return null
+        if (containers.count() != 1) return ReactionStepResult()
         val buttons = containers.first().locator(buttonSelector)
         var entry: Locator? = null
         var matches = 0
@@ -1246,25 +1290,43 @@ class PlaywrightSlackMessageSource(
                 entry = button
             }
         }
-        if (matches != 1) return null
+        if (matches != 1) return ReactionStepResult()
         val chip = entry!!
-        if (!runCatching { chip.isVisible }.getOrDefault(false)) return null
-        if (chip.locator(indicatorSelector).count() == 0) return null
-
-        try {
-            chip.click()
-        } catch (_: Exception) {
-            return null
+        if (!runCatching { chip.isVisible }.getOrDefault(false) ||
+            runCatching { chip.isDisabled() }.getOrDefault(true)
+        ) return ReactionStepResult()
+        val indicators = chip.locator(indicatorSelector)
+        if (indicators.count() != 1 || !runCatching { indicators.first().isVisible }.getOrDefault(false)) {
+            return ReactionStepResult()
         }
-        return awaitReactionState(page, target, emoji)
+
+        val refreshedMessage = confirmedReactionMessage(page, target) ?: return ReactionStepResult()
+        val refreshedState = readOperatorReactionState(refreshedMessage, emoji) ?: return ReactionStepResult()
+        if (!refreshedState) return ReactionStepResult(postState = false, changed = false)
+
+        authorizeImmediatelyBeforeClick()?.let { denial ->
+            return ReactionStepResult(denial = denial)
+        }
+
+        val clicked = runCatching { chip.click() }.isSuccess
+        val postState = awaitReactionState(page, target, emoji)
+        return if (postState == false) {
+            ReactionStepResult(postState = false, changed = clicked || !postState)
+        } else {
+            ReactionStepResult()
+        }
     }
 
-    private fun closeReactionPicker(page: Page) {
-        val closeSelector = config.selectors.reactions?.pickerCloseSelector ?: return
-        runCatching {
-            val close = page.locator(closeSelector).first()
-            if (runCatching { close.isVisible }.getOrDefault(false)) close.click()
-        }
+    private fun confirmedReactionMessage(page: Page, target: ReactionTarget): Locator? {
+        val currentPageUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
+        if (currentConversationIdForSend(page, target.workspaceId, currentPageUrl) != target.conversationId) return null
+        if (!activeConversationIsRead(page, target.conversationId)) return null
+        return findVisibleMessageContainer(page, target.conversationId, target.messageId)
+    }
+
+    /** Escape closes the picker without introducing another provider-side click. */
+    private fun dismissReactionPicker(page: Page) {
+        runCatching { page.keyboard().press("Escape") }
     }
 
     /**
@@ -1297,8 +1359,15 @@ class PlaywrightSlackMessageSource(
     }
 
     private data class ReactionTarget(
+        val workspaceId: String,
         val conversationId: String,
         val messageId: String,
+    )
+
+    private data class ReactionStepResult(
+        val postState: Boolean? = null,
+        val changed: Boolean = false,
+        val denial: ConnectorError? = null,
     )
 
     private fun resolveSendTarget(
