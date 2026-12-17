@@ -15,6 +15,29 @@ import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackThreadListEntrySnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackUnreadState
 import dev.mariusz.sphinx.application.ManualSendConfirmationService
+import dev.mariusz.sphinx.application.EmojiReactionProposalService
+import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
+import dev.mariusz.sphinx.connectors.slack.SlackUiEmojiReactionSource
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.EmojiReactionAction
+import dev.mariusz.sphinx.domain.EmojiReactionCommand
+import dev.mariusz.sphinx.domain.EmojiReactionResult
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.ProviderId
+import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.WorkspaceId
+import dev.mariusz.sphinx.domain.WorkspaceReference
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteEmojiReactionProposalStore
+import dev.mariusz.sphinx.security.OutboundAllowlistConfig
+import dev.mariusz.sphinx.security.OutboundAuditRecord
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.OutboundOperationType
+import dev.mariusz.sphinx.security.OutboundOutcome
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.mcp.LocalMcpHost
 import dev.mariusz.sphinx.mcp.McpHostConfig
@@ -33,6 +56,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.time.Clock
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -598,6 +623,158 @@ class SlackMcpProviderModuleTest {
         }
     }
 
+
+    @Test
+    fun `reaction MCP tool prepares only and confirmation rechecks a reloaded allowlist`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-mcp-reactions")
+        val auditRecords = mutableListOf<OutboundAuditRecord>()
+        val denialNotifications = mutableListOf<OutboundAuditRecord>()
+        var providerInvocations = 0
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("slack://T-TEST/channel/C-TEST")),
+        )
+        val auditRecorder = OutboundAuditRecorder { record -> auditRecords += record }
+        val denialNotifier = OutboundDenialNotifier { record -> denialNotifications += record }
+        val reader = FakeReader(
+            snapshots = emptyList(),
+            explicitReadStateSupported = true,
+            supportsEmojiReactions = true,
+            reactionHandler = { command, authorize ->
+                providerInvocations += 1
+                authorize()?.let { ConnectorResult.Failure(it) }
+                    ?: ConnectorResult.Success(
+                        EmojiReactionResult(
+                            message = command.message,
+                            emoji = command.emoji,
+                            action = command.action,
+                            changed = true,
+                            postActionState = "added",
+                        ),
+                    )
+            },
+        )
+        val connector = SlackMessagingConnector(
+            source = reader,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            outboundPolicy = policy,
+            outboundAuditRecorder = auditRecorder,
+            outboundDenialNotifier = denialNotifier,
+        )
+        val proposalService = EmojiReactionProposalService(
+            store = SqliteEmojiReactionProposalStore(directory.resolve("emoji-reactions.db")),
+            policy = policy,
+            auditRecorder = auditRecorder,
+            denialNotifier = denialNotifier,
+            connector = connector,
+            clock = Clock.systemUTC(),
+        )
+        val module = SlackMcpProviderModule(
+            connectorProvider = { connector },
+            emojiReactionProposalServiceProvider = { proposalService },
+        )
+        val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+        val bearer = "sphinx-mcp-reactions-" + "x".repeat(40)
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0),
+            tokenProvider = { bearer },
+            providerLifecycle = registry,
+            serverFactory = registry::create,
+        )
+        val httpClient = HttpClient(CIO)
+
+        try {
+            val diagnostics = host.start()
+            assertEquals("READY", diagnostics.providers.single().state.name)
+            val client = httpClient.mcpStreamableHttp(
+                url = requireNotNull(diagnostics.endpointUrl),
+                requestBuilder = { header("Authorization", "Bearer $bearer") },
+            )
+            try {
+                val tools = client.listTools().tools
+                val reactionTool = tools.single { it.name == "sphinx_modify_emoji_reaction" }
+                assertEquals(false, reactionTool.annotations?.readOnlyHint)
+                assertEquals(false, reactionTool.annotations?.destructiveHint)
+                assertEquals(true, reactionTool.annotations?.idempotentHint)
+                assertTrue(reactionTool.description.orEmpty().contains("prepare-only"))
+                assertFalse(tools.any { it.name == "sphinx_confirm_emoji_reaction" })
+
+                val arguments = mapOf(
+                    "providerId" to "slack",
+                    "workspaceId" to "T-TEST",
+                    "conversationId" to "C-TEST",
+                    "conversationKind" to "PUBLIC_CHANNEL",
+                    "messageId" to "1794935736.924989",
+                    "emoji" to "thumbsup",
+                    "action" to "ADD",
+                    "requestId" to "reaction-mcp-request-1",
+                )
+                val prepared = client.callTool(
+                    name = "sphinx_modify_emoji_reaction",
+                    arguments = arguments,
+                )
+                assertFalse(prepared.isError == true)
+                val preparedJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(prepared.content.single()).text,
+                ).jsonObject
+                assertEquals("PENDING_REVIEW", preparedJson.getValue("status").jsonPrimitive.content)
+                assertEquals("T-TEST", preparedJson.getValue("workspaceId").jsonPrimitive.content)
+                assertEquals("C-TEST", preparedJson.getValue("conversationId").jsonPrimitive.content)
+                assertEquals("1794935736.924989", preparedJson.getValue("messageId").jsonPrimitive.content)
+                assertEquals(true, preparedJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
+                assertEquals(false, preparedJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
+                assertEquals(1, auditRecords.size)
+                assertEquals(OutboundOutcome.ALLOWED, auditRecords.single().outcome)
+                assertEquals(OutboundOperationType.EMOJI_REACTION_ADD, auditRecords.single().operationType)
+                assertEquals(0, providerInvocations)
+                assertEquals(1, proposalService.proposalsForOperator().size)
+
+                val replay = client.callTool(
+                    name = "sphinx_modify_emoji_reaction",
+                    arguments = arguments,
+                )
+                assertFalse(replay.isError == true)
+                assertEquals(1, auditRecords.size, "An identical requestId replay must not create another prepare audit")
+                assertEquals(1, proposalService.proposalsForOperator().size)
+                assertEquals(0, providerInvocations)
+
+                val conflict = client.callTool(
+                    name = "sphinx_modify_emoji_reaction",
+                    arguments = arguments + ("messageId" to "1794935736.924990"),
+                )
+                assertTrue(conflict.isError == true)
+                val conflictJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(conflict.content.single()).text,
+                ).jsonObject
+                assertEquals("REQUEST_ID_CONFLICT", conflictJson.getValue("error").jsonPrimitive.content)
+                assertEquals(1, auditRecords.size)
+                assertEquals(0, providerInvocations)
+
+                // The operator may change the outbound allowlist after MCP prepare.
+                // Desktop Confirm must re-evaluate the current policy and block the action.
+                policy.reload(OutboundAllowlistConfig.missing())
+                val denied = proposalService.confirmFromOperatorUi("T-TEST", "reaction-mcp-request-1")
+                assertEquals(EmojiReactionProposalStatus.DENIED, denied?.status)
+                assertEquals("NO_RULES_CONFIGURED", denied?.denialReason)
+                assertEquals(0, providerInvocations, "A policy reload to deny-all must block the provider adapter")
+                assertTrue(auditRecords.any {
+                    it.outcome == OutboundOutcome.DENIED &&
+                        it.operationType == OutboundOperationType.EMOJI_REACTION_ADD
+                })
+                assertEquals(1, denialNotifications.size)
+            } finally {
+                (client.transport as StreamableHttpClientTransport).terminateSession()
+                client.close()
+            }
+        } finally {
+            httpClient.close()
+            host.close()
+            proposalService.close()
+            directory.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun `reports explicit unread conversations and filters unread messages through MCP`() = runBlocking {
         val unreadMessageId = "1794935736.924989"
@@ -714,7 +891,16 @@ class SlackMcpProviderModuleTest {
         },
         private val conversationStates: List<SlackConversationReadStateSnapshot> = emptyList(),
         private val explicitReadStateSupported: Boolean = false,
-    ) : SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader {
+        override val supportsEmojiReactions: Boolean = false,
+        private val reactionHandler: suspend (
+            EmojiReactionCommand,
+            suspend () -> ConnectorError?,
+        ) -> ConnectorResult<EmojiReactionResult> = { command, _ ->
+            ConnectorResult.Failure(
+                ConnectorError.UnsupportedCapability(dev.mariusz.sphinx.domain.ConnectorCapability.MODIFY_EMOJI_REACTIONS),
+            )
+        },
+    ) : SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiEmojiReactionSource {
         override val supportsConversationReadState: Boolean
             get() = explicitReadStateSupported
 
@@ -724,6 +910,11 @@ class SlackMcpProviderModuleTest {
         override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? = threadsView
         override suspend fun navigateToThreadsViewNow(): SlackThreadsNavigationResult =
             SlackThreadsNavigationResult(navigationStatus())
+        override suspend fun modifyReactionFromActiveConversation(
+            command: EmojiReactionCommand,
+            authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+        ): ConnectorResult<EmojiReactionResult> =
+            reactionHandler(command, authorizeImmediatelyBeforeClick)
     }
 
     private fun message(
