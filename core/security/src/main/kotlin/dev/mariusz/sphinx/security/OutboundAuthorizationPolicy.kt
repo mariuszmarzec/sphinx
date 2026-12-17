@@ -278,6 +278,7 @@ data class OutboundAuditRecord(
     val matchedRuleIndex: Int? = null,
     val bodyDigest: String = REDACTED_BODY_DIGEST,
     val bodyLength: Int = 0,
+    /** Provider message associated with the operation; for reactions this is the target message ID. */
     val providerMessageId: String? = null,
     val providerPermalink: String? = null,
     /** Stable safe category only; never a provider exception/detail string. */
@@ -358,7 +359,7 @@ data class OutboundAuditRecord(
                 },
                 bodyDigest = REDACTED_BODY_DIGEST,
                 bodyLength = 0,
-                providerMessageId = null,
+                providerMessageId = command.message.id.value,
                 providerPermalink = null,
                 error = error,
             )
