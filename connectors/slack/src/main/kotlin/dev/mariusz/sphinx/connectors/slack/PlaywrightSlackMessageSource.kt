@@ -1057,24 +1057,15 @@ class PlaywrightSlackMessageSource(
             ?: return null
         if (conversationId != conversation.id.value) return null
 
-        // Conversation kind is part of the target identity too. Do not let a caller
-        // classify a visible DM as a channel (or vice versa) merely because the opaque
-        // conversation ID and route happen to match.
-        val navigationRows = page.locator(config.selectors.conversationItems)
-        val matchingRows = buildList {
-            for (index in 0 until navigationRows.count()) {
-                val row = navigationRows.nth(index)
-                if (row.getAttribute(config.selectors.conversationIdAttribute) != conversationId) continue
-                if (!runCatching { row.isVisible }.getOrDefault(false)) continue
-                add(row)
-            }
-        }
-        val navigationRow = matchingRows.singleOrNull() ?: return null
-        val kindValue = navigationRow.getAttribute(config.selectors.conversationKindAttribute) ?: return null
-        val visibleKind = runCatching { parseConversationKind(kindValue) }.getOrNull() ?: return null
+        val visibleKind = activeConversationKind(page, conversationId) ?: return null
         if (visibleKind != conversation.kind) return null
 
-        return ReactionTarget(expectedWorkspaceId, conversationId, command.message.id.value)
+        return ReactionTarget(
+            workspaceId = expectedWorkspaceId,
+            conversationId = conversationId,
+            conversationKind = conversation.kind,
+            messageId = command.message.id.value,
+        )
     }
 
     private fun reactionTargetFailure(command: EmojiReactionCommand, reason: String): ConnectorResult.Failure =
@@ -1431,8 +1422,25 @@ class PlaywrightSlackMessageSource(
     private fun confirmedReactionMessage(page: Page, target: ReactionTarget): Locator? {
         val currentPageUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
         if (currentConversationIdForSend(page, target.workspaceId, currentPageUrl) != target.conversationId) return null
+        if (activeConversationKind(page, target.conversationId) != target.conversationKind) return null
         if (!activeConversationIsRead(page, target.conversationId)) return null
         return findVisibleMessageContainer(page, target.conversationId, target.messageId)
+    }
+
+    /** Return the unique visible navigation-row kind for an exact conversation ID. */
+    private fun activeConversationKind(page: Page, conversationId: String): ConversationKind? {
+        val rows = page.locator(config.selectors.conversationItems)
+        val matchingRows = buildList {
+            for (index in 0 until rows.count()) {
+                val row = rows.nth(index)
+                if (row.getAttribute(config.selectors.conversationIdAttribute) != conversationId) continue
+                if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                add(row)
+            }
+        }
+        val row = matchingRows.singleOrNull() ?: return null
+        val kindText = row.getAttribute(config.selectors.conversationKindAttribute) ?: return null
+        return runCatching { parseConversationKind(kindText) }.getOrNull()
     }
 
     /** Escape closes the picker without introducing another provider-side click. */
@@ -1457,8 +1465,7 @@ class PlaywrightSlackMessageSource(
         val deadline = System.currentTimeMillis() + REACTION_SETTLE_TIMEOUT_MILLIS
         var lastKnownState: Boolean? = null
         while (System.currentTimeMillis() < deadline) {
-            val message = findVisibleMessageContainer(page, target.conversationId, target.messageId)
-                ?: return null
+            val message = confirmedReactionMessage(page, target) ?: return null
             val state = readOperatorReactionState(message, emoji)
             if (state == expectedState) return state
             if (state != null) lastKnownState = state
@@ -1477,6 +1484,7 @@ class PlaywrightSlackMessageSource(
     private data class ReactionTarget(
         val workspaceId: String,
         val conversationId: String,
+        val conversationKind: ConversationKind,
         val messageId: String,
     )
 
