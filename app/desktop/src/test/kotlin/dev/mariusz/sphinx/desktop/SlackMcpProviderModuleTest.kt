@@ -782,6 +782,19 @@ class SlackMcpProviderModuleTest {
                 assertEquals("CONSUMED", terminalJson.getValue("status").jsonPrimitive.content)
                 assertEquals(true, terminalJson.getValue("changed").jsonPrimitive.content.toBoolean())
                 assertEquals("added", terminalJson.getValue("postActionState").jsonPrimitive.content)
+                val resultObject = terminalJson.getValue("result").jsonObject
+                assertEquals("thumbsup", resultObject.getValue("emoji").jsonPrimitive.content)
+                assertEquals("ADD", resultObject.getValue("action").jsonPrimitive.content)
+                assertEquals(true, resultObject.getValue("changed").jsonPrimitive.content.toBoolean())
+                assertEquals("added", resultObject.getValue("postActionState").jsonPrimitive.content)
+                val resultMessage = resultObject.getValue("message").jsonObject
+                assertEquals("1794935736.924989", resultMessage.getValue("id").jsonPrimitive.content)
+                val resultConversation = resultMessage.getValue("conversation").jsonObject
+                assertEquals("C-TEST", resultConversation.getValue("id").jsonPrimitive.content)
+                assertEquals("PUBLIC_CHANNEL", resultConversation.getValue("kind").jsonPrimitive.content)
+                val resultWorkspace = resultConversation.getValue("workspace").jsonObject
+                assertEquals("T-TEST", resultWorkspace.getValue("id").jsonPrimitive.content)
+                assertEquals("slack", resultWorkspace.getValue("provider").jsonObject.getValue("id").jsonPrimitive.content)
                 assertEquals(true, terminalJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
                 assertEquals(false, terminalJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
                 assertEquals(1, providerInvocations, "Terminal MCP replay must return the saved result without invoking the provider again")
