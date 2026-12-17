@@ -316,7 +316,8 @@ class SlackUiInventorySnapshotTest {
                   <button type="button" aria-pressed="false" aria-label="2 reactions">
                     <img data-qa="emoji"
                          data-stringify-type="emoji"
-                         data-stringify-emoji=":thumbsup:" />
+                         data-stringify-emoji=":thumbsup:"
+                         width="16" height="16" />
                   </button>
                 </div>
                 <div data-qa="message_content">
