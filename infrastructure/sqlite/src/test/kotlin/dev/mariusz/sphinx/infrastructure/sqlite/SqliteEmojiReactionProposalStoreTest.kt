@@ -95,30 +95,68 @@ class SqliteEmojiReactionProposalStoreTest {
     }
 
     @Test
-    fun `claim is single use and consumed result is durable`() = runBlocking {
-        val store = store()
+    fun `claim is single use and consumed result remains durable after ninety one days`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-reaction-claim-retention")
+        val database = directory.resolve("reactions.db")
         val command = command()
-        store.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
+        try {
+            val store = SqliteEmojiReactionProposalStore(database, clock)
+            try {
+                store.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
 
-        val claim = store.claimForConfirmation("T-TEST", command.requestId, now)
-        assertTrue(claim.acquired)
-        assertEquals(EmojiReactionProposalStatus.CONFIRMING, claim.proposal?.status)
+                val claim = store.claimForConfirmation("T-TEST", command.requestId, now)
+                assertTrue(claim.acquired)
+                assertEquals(EmojiReactionProposalStatus.CONFIRMING, claim.proposal?.status)
 
-        val duplicate = store.claimForConfirmation("T-TEST", command.requestId, now)
-        assertFalse(duplicate.acquired)
-        assertEquals(EmojiReactionProposalStatus.CONFIRMING, duplicate.proposal?.status)
+                val duplicate = store.claimForConfirmation("T-TEST", command.requestId, now)
+                assertFalse(duplicate.acquired)
+                assertEquals(EmojiReactionProposalStatus.CONFIRMING, duplicate.proposal?.status)
 
-        val outcome = EmojiReactionResult(command.message, command.emoji, command.action, true, "added")
-        val completed = store.complete("T-TEST", command.requestId, outcome, null, now.plusSeconds(1))
-        assertEquals(EmojiReactionProposalStatus.CONSUMED, completed.status)
-        // Persistence preserves the exact provider/workspace/conversation/message IDs;
-        // display names and permalinks are presentation metadata and are intentionally not stored.
-        assertEquals(outcome.copy(message = completed.message), completed.outcome)
+                val outcome = EmojiReactionResult(command.message, command.emoji, command.action, true, "added")
+                val completed = store.complete("T-TEST", command.requestId, outcome, null, now.plusSeconds(1))
+                assertEquals(EmojiReactionProposalStatus.CONSUMED, completed.status)
+                // Persistence preserves the exact provider/workspace/conversation/message IDs;
+                // display names and permalinks are presentation metadata and are intentionally not stored.
+                assertEquals(outcome.copy(message = completed.message), completed.outcome)
 
-        val afterCompletion = store.claimForConfirmation("T-TEST", command.requestId, now.plusSeconds(2))
-        assertFalse(afterCompletion.acquired)
-        assertEquals(EmojiReactionProposalStatus.CONSUMED, afterCompletion.proposal?.status)
-        store.close()
+                val afterCompletion = store.claimForConfirmation("T-TEST", command.requestId, now.plusSeconds(2))
+                assertFalse(afterCompletion.acquired)
+                assertEquals(EmojiReactionProposalStatus.CONSUMED, afterCompletion.proposal?.status)
+            } finally {
+                store.close()
+            }
+
+            val afterNinetyOneDays = SqliteEmojiReactionProposalStore(
+                database,
+                Clock.fixed(now.plusSeconds(91L * 24 * 60 * 60), ZoneOffset.UTC),
+            )
+            try {
+                val retained = afterNinetyOneDays.find("T-TEST", command.requestId)
+                assertEquals(EmojiReactionProposalStatus.CONSUMED, retained?.status)
+                assertEquals(
+                    retained,
+                    afterNinetyOneDays.prepare(
+                        command,
+                        "slack://T-TEST/channel/C-TEST",
+                        now.plusSeconds(92L * 24 * 60 * 60),
+                    ),
+                    "A terminal requestId must continue replaying its durable result after 90 days",
+                )
+                assertFailsWith<IllegalStateException> {
+                    runBlocking {
+                        afterNinetyOneDays.prepare(
+                            command(messageId = "1794935736.924990"),
+                            "slack://T-TEST/channel/C-TEST",
+                            now.plusSeconds(92L * 24 * 60 * 60),
+                        )
+                    }
+                }
+            } finally {
+                afterNinetyOneDays.close()
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
     }
 
     @Test
@@ -184,61 +222,6 @@ class SqliteEmojiReactionProposalStoreTest {
         reopened.close()
     }
 
-
-    @Test
-    fun `terminal request id remains replayable beyond ninety day retention minimum`() = runBlocking {
-        val directory = Files.createTempDirectory("sphinx-reaction-retention")
-        val database = directory.resolve("reactions.db")
-        val command = command()
-        val initialStore = SqliteEmojiReactionProposalStore(database, clock)
-        initialStore.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
-        assertTrue(initialStore.claimForConfirmation("T-TEST", command.requestId, now).acquired)
-        val completed = initialStore.complete(
-            workspaceId = "T-TEST",
-            requestId = command.requestId,
-            outcome = EmojiReactionResult(
-                message = command.message,
-                emoji = command.emoji,
-                action = command.action,
-                changed = true,
-                postActionState = "added",
-            ),
-            failureCode = null,
-            now = now.plusSeconds(1),
-        )
-        assertEquals(EmojiReactionProposalStatus.CONSUMED, completed.status)
-        initialStore.close()
-
-        val afterNinetyOneDays = SqliteEmojiReactionProposalStore(
-            database,
-            Clock.fixed(now.plusSeconds(91L * 24 * 60 * 60), ZoneOffset.UTC),
-        )
-        try {
-            val retained = afterNinetyOneDays.find("T-TEST", command.requestId)
-            assertEquals(EmojiReactionProposalStatus.CONSUMED, retained?.status)
-            assertEquals(
-                retained,
-                afterNinetyOneDays.prepare(
-                    command,
-                    "slack://T-TEST/channel/C-TEST",
-                    now.plusSeconds(92L * 24 * 60 * 60),
-                ),
-                "A terminal requestId must continue replaying its durable result after 90 days",
-            )
-            assertFailsWith<IllegalStateException> {
-                runBlocking {
-                    afterNinetyOneDays.prepare(
-                        command(messageId = "1794935736.924990"),
-                        "slack://T-TEST/channel/C-TEST",
-                        now.plusSeconds(92L * 24 * 60 * 60),
-                    )
-                }
-            }
-        } finally {
-            afterNinetyOneDays.close()
-            directory.toFile().deleteRecursively()
-        }
-    }
 
     @Test
     fun `request ids are scoped to workspace`() = runBlocking {
