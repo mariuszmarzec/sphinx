@@ -1192,8 +1192,9 @@ class PlaywrightSlackMessageSource(
         val reactions = config.selectors.reactions ?: return ReactionStepResult()
         val addButtonSelector = reactions.addReactionButtonSelector ?: return ReactionStepResult()
 
-        val message = findVisibleMessageContainer(page, target.conversationId, target.messageId)
-            ?: return ReactionStepResult()
+        // Reconfirm the exact route, conversation kind, positive READ state and
+        // visible message immediately before opening the picker too.
+        val message = confirmedReactionMessage(page, target) ?: return ReactionStepResult()
         val addButtons = message.locator(addButtonSelector)
         if (addButtons.count() != 1) return ReactionStepResult()
         val addControl = addButtons.first()
