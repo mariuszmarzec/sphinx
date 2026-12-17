@@ -5,7 +5,7 @@
 
 ## Release execution tracker
 
-The final delivery checklist, operator decisions and publication evidence are tracked in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266). Issue #155 was closed by operator choice on 2026-12-17; its historic root cause remains UNKNOWN and is not claimed to be fixed. Slack reactions (#193) were deferred from 1.0.0 and are now tracked as a post-release implementation in [PR #269](https://github.com/mariuszmarzec/sphinx/pull/269); the implementation remains unmerged and live Slack mutation remains unverified.
+The final delivery checklist, operator decisions and publication evidence are tracked in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266). Issue #155 was closed by operator choice on 2026-12-17; its historic root cause remains UNKNOWN and is not claimed to be fixed. Slack reactions (#193) were kept outside the 1.0.0 release scope and were subsequently implemented after release in [PR #269](https://github.com/mariuszmarzec/sphinx/pull/269), merged as [a3dfa99](https://github.com/mariuszmarzec/sphinx/commit/a3dfa99a0716ad843d11dd86e4632e1a1186bf28). Exact PR-head Build #1792 and post-merge main Build #1793 passed. Offline acceptance is documented in [slack-emoji-reactions-acceptance.md](slack-emoji-reactions-acceptance.md); live Slack mutation remains NOT RUN / NOT VERIFIED.
 
 ## Product goal
 
@@ -26,7 +26,7 @@ The 1.0 finish line is a stable, documented, recoverable product—not exhaustiv
 ## Explicitly outside 1.0
 
 - Microsoft Teams connector implementation.
-- Slack emoji reaction execution. Issue #193 and PR #211 are deferred: the PR currently creates durable prepare-only proposals but does not complete the desktop confirmation and Playwright mutation path.
+- Slack emoji reaction execution was outside the 1.0.0 release artifact. It was implemented post-release in PR #269 as an exact-message, fail-closed ADD/REMOVE workflow with a durable prepare-only MCP proposal and a separate Desktop confirmation. This post-release implementation does not change the contents or acceptance status of the 1.0.0 release; live Slack mutation remains NOT RUN.
 - Edit/delete of Slack messages, file uploads, invitations, membership changes and arbitrary UI actions.
 - Exhaustive older virtualized history, full workspace directory search and binary attachment downloads.
 - Generic or LLM-directed browser crawling beyond the deterministic, classified and fail-closed Playwright workflow.
@@ -67,8 +67,16 @@ The following evidence must be reported separately:
 
 No live Slack acceptance crawl is required for the 1.0.0 release; the operator waived that gate. Any later crawl must not send, edit, delete, react, reply, upload, invite, submit forms, deliberately invoke mark-read/mark-unread actions, or modify workspace metadata. It may open channels/DMs and may change message read-state as a side effect. Use only the dedicated synthetic Sphinx Lab, confirm its read-state preference and accept that side effect before running. Never use a personal browser profile.
 
+## Final release evidence
+
+- Release candidate: `b6468e6a516030ff18c03a87fb9a77179a7ceea0`.
+- Build #1735 and Release #1 both completed SUCCESS on that exact SHA; the workflow ran the installer, Playwright Chromium setup, complete Gradle check/assemble matrix, native Linux x86_64 packaging and process smoke before publishing.
+- Tag `v1.0.0` and the GitHub Release point to the verified release candidate. The published Linux archive SHA-256 is `b146cfa817e3a7ff8d10761efe62e6e0559edd066c3bba8d7b10591850586a85`.
+- Live Slack crawl and passive Threads confirmation were explicitly waived by the operator. They remain NOT VERIFIED, not PASS.
+- After release, PR #269 merged as `a3dfa99`; exact PR-head Build #1792 and post-merge Build #1793 passed. This is post-release verification and does not alter the 1.0.0 artifact.
+
 ## Freeze policy
 
-From this point, accept code changes only when they fix a reproduced acceptance failure or satisfy a release gate. Prefer offline deterministic regression fixtures. Do not add a new feature merely because the architecture can support it.
+The `v1.0.0` tag and release artifact remain immutable. The 1.0 scope is closed; later code changes must be tracked as separate post-release work with their own acceptance criteria. Prefer offline deterministic regression fixtures. Do not add a new capability merely because the architecture can support it.
 
-Create and publish the `1.0.0` tag/release only after the required gates have a recorded PASS, or after the operator explicitly accepts a documented BLOCKED item as a release limitation.
+The 1.0.0 tag/release was created only after the required gates passed or were explicitly waived by the operator.
