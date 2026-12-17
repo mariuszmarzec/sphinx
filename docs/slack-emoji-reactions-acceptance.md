@@ -24,6 +24,22 @@
 
 ## Operational defaults and limitations
 
+The optional profile is read from `slack.selectors.reactions`. Required captured fields are:
+
+- `containerSelector`, `reactionButtonSelector`, `reactionEmojiAttribute`, and `operatorReactedIndicatorSelector`;
+- `addReactionButtonSelector`;
+- `pickerRootSelector`, `pickerEmojiSelector`, `pickerEmojiAttribute`;
+- `pickerMessageIdAttribute` and `pickerConversationIdAttribute`.
+
+The reaction capability also requires `slack.selectors.messageConversationIdAttribute` and the complete positive read-state tuple `conversationReadStateAttribute`, `conversationReadValue`, `conversationUnreadValue`. Partial selector profiles are rejected and missing profiles leave the capability disabled. No selector values are shipped or guessed.
+
+**Empty reaction state requirement:** `containerSelector` must identify exactly one reaction region inside the exact message even when that region contains no chips. An absent or ambiguous region is UNKNOWN, not proof that the operator has no reaction. The implementation therefore fails closed rather than adding a reaction when it cannot read the existing state.
+
+- The outbound allowlist remains deny-all when empty or absent.
+- MCP prepares a local proposal only. The actual operation is available only through the explicit Desktop Confirm path.
+- A proposal moves durably to `CONFIRMING` before the provider call. If the process crashes or the result is ambiguous, the action is not automatically retried.
+- SQLite proposal rows are retained indefinitely in this implementation; the regression suite verifies that a terminal request remains replayable after 91 days. No automatic deletion is implemented.
+- Offline fixtures prove application behavior against synthetic DOM only. They do not prove compatibility with the current live Slack DOM or verify a live mutation.
 - Reaction selectors are optional, have no guessed defaults and must be captured from the actual Slack DOM before the capability can register.
 - The outbound allowlist remains deny-all when empty or absent.
 - MCP prepares a local proposal only. The actual operation is available only through the explicit Desktop Confirm path.
