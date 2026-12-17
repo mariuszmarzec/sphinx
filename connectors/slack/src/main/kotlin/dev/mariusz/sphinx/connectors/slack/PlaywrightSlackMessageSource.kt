@@ -1250,7 +1250,7 @@ class PlaywrightSlackMessageSource(
         // A click exception can occur after the browser delivered the click. Observe the
         // resulting state, but never retry: a duplicate click would toggle the reaction off.
         val clicked = runCatching { chosen.click() }.isSuccess
-        val postState = awaitReactionState(page, target, emoji)
+        val postState = awaitReactionState(page, target, emoji, expectedState = true)
         return if (postState == true) {
             ReactionStepResult(postState = true, changed = clicked || postState)
         } else {
@@ -1309,7 +1309,7 @@ class PlaywrightSlackMessageSource(
         }
 
         val clicked = runCatching { chip.click() }.isSuccess
-        val postState = awaitReactionState(page, target, emoji)
+        val postState = awaitReactionState(page, target, emoji, expectedState = false)
         return if (postState == false) {
             ReactionStepResult(postState = false, changed = clicked || !postState)
         } else {
@@ -1341,13 +1341,16 @@ class PlaywrightSlackMessageSource(
         page: Page,
         target: ReactionTarget,
         emoji: String,
+        expectedState: Boolean,
     ): Boolean? {
         val deadline = System.currentTimeMillis() + REACTION_SETTLE_TIMEOUT_MILLIS
+        var lastKnownState: Boolean? = null
         while (System.currentTimeMillis() < deadline) {
             val message = findVisibleMessageContainer(page, target.conversationId, target.messageId)
                 ?: return null
             val state = readOperatorReactionState(message, emoji)
-            if (state != null) return state
+            if (state == expectedState) return state
+            if (state != null) lastKnownState = state
             try {
                 Thread.sleep(REACTION_SETTLE_POLL_MILLIS)
             } catch (_: InterruptedException) {
@@ -1355,7 +1358,9 @@ class PlaywrightSlackMessageSource(
                 return null
             }
         }
-        return null
+        // A known but unexpected state is returned only so the caller can fail closed;
+        // it must never be treated as confirmation of the requested action.
+        return lastKnownState
     }
 
     private data class ReactionTarget(
