@@ -94,7 +94,9 @@ class SlackBrowserConfigLoaderTest {
                 "addReactionButtonSelector": "button[data-add-reaction]",
                 "pickerRootSelector": "[data-emoji-picker]",
                 "pickerEmojiSelector": "button[data-picker-emoji]",
-                "pickerEmojiAttribute": "data-picker-emoji"
+                "pickerEmojiAttribute": "data-picker-emoji",
+                "pickerMessageIdAttribute": "data-message-id",
+                "pickerConversationIdAttribute": "data-conversation-id"
             }""".trimIndent(),
         )
         val selectors = requireNotNull(settings.browser.selectors.reactions)
@@ -103,6 +105,8 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("data-emoji", selectors.reactionEmojiAttribute)
         assertEquals("button[data-add-reaction]", selectors.addReactionButtonSelector)
         assertEquals("button[data-picker-emoji]", selectors.pickerEmojiSelector)
+        assertEquals("data-message-id", selectors.pickerMessageIdAttribute)
+        assertEquals("data-conversation-id", selectors.pickerConversationIdAttribute)
         settings.browser.selectors.validate()
     }
 

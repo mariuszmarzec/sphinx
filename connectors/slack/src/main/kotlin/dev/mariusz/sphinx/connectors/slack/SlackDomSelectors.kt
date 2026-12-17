@@ -156,6 +156,9 @@ data class SlackReactionsDomSelectors(
     val pickerEmojiSelector: String? = null,
     /** Attribute on a picker entry identifying the emoji. */
     val pickerEmojiAttribute: String? = null,
+    /** Attributes on the open picker root that bind it to its owning exact message and conversation. */
+    val pickerMessageIdAttribute: String? = null,
+    val pickerConversationIdAttribute: String? = null,
     /** Explicit control that closes the picker without selecting an emoji. */
     val pickerCloseSelector: String? = null,
 ) {
@@ -169,9 +172,12 @@ data class SlackReactionsDomSelectors(
             pickerRootSelector,
             pickerEmojiSelector,
             pickerEmojiAttribute,
+            pickerMessageIdAttribute,
+            pickerConversationIdAttribute,
         )
         // Either reactions are completely absent (safe default) or the complete
-        // evidence-backed read/add/remove selector profile is supplied.
+        // evidence-backed read/add/remove selector profile is supplied. The picker root
+        // must also identify the exact message and conversation that opened it.
         require(requiredFields.all { it == null } || requiredFields.all { !it.isNullOrBlank() }) {
             "Emoji reaction selectors must be absent or configured as a complete set"
         }

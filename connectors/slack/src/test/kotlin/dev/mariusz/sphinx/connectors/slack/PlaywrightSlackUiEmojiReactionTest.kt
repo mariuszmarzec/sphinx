@@ -350,6 +350,30 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
     @Test
+    fun `refuses an emoji picker bound to a different message`() = runBlocking {
+        val session = session(pickerMessageId = "1795560000.999999")
+        try {
+            session.source.readSnapshotsNow()
+            val result = session.source.modifyReactionFromActiveConversation(command()) { null }
+            assertIs<ConnectorResult.Failure>(result)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `refuses an emoji picker bound to a different conversation`() = runBlocking {
+        val session = session(pickerConversationId = "DOTHER")
+        try {
+            session.source.readSnapshotsNow()
+            val result = session.source.modifyReactionFromActiveConversation(command()) { null }
+            assertIs<ConnectorResult.Failure>(result)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `reaction capability requires the complete selector set and the read-state gate`() {
         val directory = Files.createTempDirectory("sphinx-slack-reaction-capability")
         try {
@@ -364,6 +388,15 @@ class PlaywrightSlackUiEmojiReactionTest {
             )
             assertFalse(withoutReadState.supportsEmojiReactions)
             withoutReadState.close()
+
+            val withoutMessageConversationScope = PlaywrightSlackMessageSource(
+                config = baseConfig(
+                    directory,
+                    selectors().copy(messageConversationIdAttribute = null),
+                ),
+            )
+            assertFalse(withoutMessageConversationScope.supportsEmojiReactions)
+            withoutMessageConversationScope.close()
         } finally {
             directory.toFile().deleteRecursively()
         }
@@ -400,6 +433,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         initialReactionsJson: String = DEFAULT_INITIAL_REACTIONS,
         pickerEntriesHtml: String = DEFAULT_PICKER_ENTRIES,
         duplicateMessageHtml: String = "",
+        pickerMessageId: String = "1795560000.123456",
+        pickerConversationId: String = conversationId,
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-reaction-test")
         val fixture = directory.resolve("reactions.html")
@@ -411,6 +446,8 @@ class PlaywrightSlackUiEmojiReactionTest {
                 initialReactionsJson = initialReactionsJson,
                 pickerEntriesHtml = pickerEntriesHtml,
                 duplicateMessageHtml = duplicateMessageHtml,
+                pickerMessageId = pickerMessageId,
+                pickerConversationId = pickerConversationId,
             ),
         )
         val source = PlaywrightSlackMessageSource(
@@ -480,6 +517,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         pickerRootSelector = "[data-qa='emoji_picker']",
         pickerEmojiSelector = "[data-qa='emoji_entry']",
         pickerEmojiAttribute = "data-emoji-name",
+        pickerMessageIdAttribute = "data-message-id",
+        pickerConversationIdAttribute = "data-conversation-id",
         pickerCloseSelector = "[data-qa='emoji_picker_close']",
     )
 
@@ -499,6 +538,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         initialReactionsJson: String,
         pickerEntriesHtml: String,
         duplicateMessageHtml: String,
+        pickerMessageId: String,
+        pickerConversationId: String,
     ): String = """
         <!doctype html>
         <html lang="en">
@@ -524,7 +565,10 @@ class PlaywrightSlackUiEmojiReactionTest {
               </div>
               $duplicateMessageHtml
             </div>
-            <div data-qa="emoji_picker" hidden>
+            <div data-qa="emoji_picker"
+                 data-message-id="$pickerMessageId"
+                 data-conversation-id="$pickerConversationId"
+                 hidden>
               $pickerEntriesHtml
               <button type="button" data-qa="emoji_picker_close" aria-label="Close emoji picker">Close</button>
             </div>

@@ -56,6 +56,8 @@ object SlackBrowserConfigLoader {
                 pickerRootSelector = optionalString(reactionJson, "pickerRootSelector"),
                 pickerEmojiSelector = optionalString(reactionJson, "pickerEmojiSelector"),
                 pickerEmojiAttribute = optionalString(reactionJson, "pickerEmojiAttribute"),
+                pickerMessageIdAttribute = optionalString(reactionJson, "pickerMessageIdAttribute"),
+                pickerConversationIdAttribute = optionalString(reactionJson, "pickerConversationIdAttribute"),
                 pickerCloseSelector = optionalString(reactionJson, "pickerCloseSelector"),
             )
         }

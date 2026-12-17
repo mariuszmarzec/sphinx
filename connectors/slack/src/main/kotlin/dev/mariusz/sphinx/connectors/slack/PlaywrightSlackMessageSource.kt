@@ -154,10 +154,13 @@ class PlaywrightSlackMessageSource(
                 reactions.pickerRootSelector,
                 reactions.pickerEmojiSelector,
                 reactions.pickerEmojiAttribute,
+                reactions.pickerMessageIdAttribute,
+                reactions.pickerConversationIdAttribute,
             )
             return !reactions.containerSelector.isNullOrBlank() &&
                 chipFields.all { !it.isNullOrBlank() } &&
                 pickerFields.all { !it.isNullOrBlank() } &&
+                !config.selectors.messageConversationIdAttribute.isNullOrBlank() &&
                 supportsConversationReadState
         }
 
@@ -1179,9 +1182,6 @@ class PlaywrightSlackMessageSource(
     ): ReactionStepResult {
         val reactions = config.selectors.reactions ?: return ReactionStepResult()
         val addButtonSelector = reactions.addReactionButtonSelector ?: return ReactionStepResult()
-        val pickerRootSelector = reactions.pickerRootSelector ?: return ReactionStepResult()
-        val pickerEmojiSelector = reactions.pickerEmojiSelector ?: return ReactionStepResult()
-        val pickerEmojiAttribute = reactions.pickerEmojiAttribute ?: return ReactionStepResult()
 
         val message = findVisibleMessageContainer(page, target.conversationId, target.messageId)
             ?: return ReactionStepResult()
@@ -1200,35 +1200,15 @@ class PlaywrightSlackMessageSource(
             return ReactionStepResult()
         }
 
-        val pickers = page.locator(pickerRootSelector)
-        if (pickers.count() != 1) {
-            dismissReactionPicker(page)
-            return ReactionStepResult()
-        }
-        val pickerRoot = pickers.first()
-        if (!runCatching { pickerRoot.isVisible }.getOrDefault(false)) {
-            dismissReactionPicker(page)
-            return ReactionStepResult()
-        }
-
-        val entries = pickerRoot.locator(pickerEmojiSelector)
-        var entry: Locator? = null
-        var entryMatches = 0
-        for (index in 0 until entries.count()) {
-            val candidate = entries.nth(index)
-            if (candidate.getAttribute(pickerEmojiAttribute) == emoji) {
-                entryMatches += 1
-                entry = candidate
+        // Slack's picker is often rendered as a page-level overlay. Its root must carry
+        // captured message+conversation identity; a merely unique global picker is not
+        // proof that it belongs to this target.
+        val picker = findBoundReactionPicker(page, target)
+            ?: run {
+                dismissReactionPicker(page)
+                return ReactionStepResult()
             }
-        }
-        if (entryMatches != 1) {
-            dismissReactionPicker(page)
-            return ReactionStepResult()
-        }
-        val chosen = entry!!
-        if (!runCatching { chosen.isVisible }.getOrDefault(false) ||
-            runCatching { chosen.isDisabled() }.getOrDefault(true)
-        ) {
+        if (findUniqueEnabledPickerEntry(picker, emoji) == null) {
             dismissReactionPicker(page)
             return ReactionStepResult()
         }
@@ -1256,9 +1236,38 @@ class PlaywrightSlackMessageSource(
             return ReactionStepResult(denial = denial)
         }
 
+        // Authorization persists an audit record and suspends. During that gap Slack
+        // UI state can change, so do not click the old picker/entry locators. Reconfirm
+        // the exact visible READ message and re-resolve picker ownership + emoji entry
+        // immediately before the single provider-side click.
+        val finalMessage = confirmedReactionMessage(page, target)
+        if (finalMessage == null) {
+            dismissReactionPicker(page)
+            return ReactionStepResult()
+        }
+        val finalState = readOperatorReactionState(finalMessage, emoji)
+            ?: run {
+                dismissReactionPicker(page)
+                return ReactionStepResult()
+            }
+        if (finalState) {
+            dismissReactionPicker(page)
+            return ReactionStepResult(postState = true, changed = false)
+        }
+        val finalPicker = findBoundReactionPicker(page, target)
+            ?: run {
+                dismissReactionPicker(page)
+                return ReactionStepResult()
+            }
+        val finalEntry = findUniqueEnabledPickerEntry(finalPicker, emoji)
+            ?: run {
+                dismissReactionPicker(page)
+                return ReactionStepResult()
+            }
+
         // A click exception can occur after the browser delivered the click. Observe the
         // resulting state, but never retry: a duplicate click would toggle the reaction off.
-        val clicked = runCatching { chosen.click() }.isSuccess
+        val clicked = runCatching { finalEntry.click() }.isSuccess
         val postState = awaitReactionState(page, target, emoji, expectedState = true)
         return if (clicked && postState == true) {
             ReactionStepResult(postState = true, changed = true)
@@ -1267,6 +1276,49 @@ class PlaywrightSlackMessageSource(
             // another actor reacted. Never claim our operation succeeded or retry it.
             ReactionStepResult()
         }
+    }
+
+    /**
+     * Resolve exactly one visible picker and require that its captured owner attributes
+     * identify this exact message and conversation. Hidden/stale overlays are ignored;
+     * multiple visible overlays are always ambiguous.
+     */
+    private fun findBoundReactionPicker(page: Page, target: ReactionTarget): Locator? {
+        val selectors = config.selectors.reactions ?: return null
+        val rootSelector = selectors.pickerRootSelector ?: return null
+        val messageIdAttribute = selectors.pickerMessageIdAttribute ?: return null
+        val conversationIdAttribute = selectors.pickerConversationIdAttribute ?: return null
+        val roots = page.locator(rootSelector)
+        val visibleRoots = buildList {
+            for (index in 0 until roots.count()) {
+                val root = roots.nth(index)
+                if (runCatching { root.isVisible }.getOrDefault(false)) add(root)
+            }
+        }
+        if (visibleRoots.size != 1) return null
+        val root = visibleRoots.single()
+        if (root.getAttribute(messageIdAttribute) != target.messageId) return null
+        if (root.getAttribute(conversationIdAttribute) != target.conversationId) return null
+        return root
+    }
+
+    /** Return one visible, enabled, exact emoji entry from an already-bound picker. */
+    private fun findUniqueEnabledPickerEntry(picker: Locator, emoji: String): Locator? {
+        val selectors = config.selectors.reactions ?: return null
+        val entrySelector = selectors.pickerEmojiSelector ?: return null
+        val emojiAttribute = selectors.pickerEmojiAttribute ?: return null
+        val entries = picker.locator(entrySelector)
+        val matches = buildList {
+            for (index in 0 until entries.count()) {
+                val candidate = entries.nth(index)
+                if (candidate.getAttribute(emojiAttribute) == emoji) add(candidate)
+            }
+        }
+        if (matches.size != 1) return null
+        val entry = matches.single()
+        if (!runCatching { entry.isVisible }.getOrDefault(false)) return null
+        if (runCatching { entry.isDisabled() }.getOrDefault(true)) return null
+        return entry
     }
 
     /**
@@ -1319,7 +1371,36 @@ class PlaywrightSlackMessageSource(
             return ReactionStepResult(denial = denial)
         }
 
-        val clicked = runCatching { chip.click() }.isSuccess
+        // The authorization/audit callback suspends. Re-read the route, positive READ
+        // state and exact message after it returns, then resolve the operator's own
+        // reaction chip again instead of clicking a stale locator.
+        val finalMessage = confirmedReactionMessage(page, target) ?: return ReactionStepResult()
+        val finalState = readOperatorReactionState(finalMessage, emoji) ?: return ReactionStepResult()
+        if (!finalState) return ReactionStepResult(postState = false, changed = false)
+
+        val finalContainers = finalMessage.locator(containerSelector)
+        if (finalContainers.count() != 1) return ReactionStepResult()
+        val finalButtons = finalContainers.first().locator(buttonSelector)
+        var finalChip: Locator? = null
+        var finalMatches = 0
+        for (index in 0 until finalButtons.count()) {
+            val button = finalButtons.nth(index)
+            if (button.getAttribute(emojiAttribute) == emoji) {
+                finalMatches += 1
+                finalChip = button
+            }
+        }
+        if (finalMatches != 1) return ReactionStepResult()
+        val confirmedChip = finalChip!!
+        if (!runCatching { confirmedChip.isVisible }.getOrDefault(false) ||
+            runCatching { confirmedChip.isDisabled() }.getOrDefault(true)
+        ) return ReactionStepResult()
+        val finalIndicators = confirmedChip.locator(indicatorSelector)
+        if (finalIndicators.count() != 1 ||
+            !runCatching { finalIndicators.first().isVisible }.getOrDefault(false)
+        ) return ReactionStepResult()
+
+        val clicked = runCatching { confirmedChip.click() }.isSuccess
         val postState = awaitReactionState(page, target, emoji, expectedState = false)
         return if (clicked && postState == false) {
             ReactionStepResult(postState = false, changed = true)
