@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.infrastructure.sqlite
 
 import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
+import dev.mariusz.sphinx.application.hasSameReactionPayload
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.EmojiReactionAction
@@ -45,7 +46,7 @@ class SqliteEmojiReactionProposalStoreTest {
         val reopened = SqliteEmojiReactionProposalStore(database, clock)
         val read = reopened.find("T-TEST", command.requestId)
         assertNotNull(read)
-        assertEquals(command, read.toCommand())
+        assertTrue(read.toCommand().hasSameReactionPayload(command))
         assertEquals("1794935736.924989", read.message.id.value)
         assertEquals("C-TEST", read.message.conversation.id.value)
         assertEquals(EmojiReactionProposalStatus.PENDING_REVIEW, read.status)

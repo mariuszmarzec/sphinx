@@ -3,6 +3,7 @@ package dev.mariusz.sphinx.infrastructure.sqlite
 import dev.mariusz.sphinx.application.EmojiReactionProposal
 import dev.mariusz.sphinx.application.EmojiReactionProposalClaim
 import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
+import dev.mariusz.sphinx.application.hasSameReactionPayload
 import dev.mariusz.sphinx.application.EmojiReactionProposalStore
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
@@ -73,7 +74,7 @@ class SqliteEmojiReactionProposalStore(
             val workspace = command.message.conversation.workspace.id.value
             val existing = findRow(workspace, command.requestId)
             if (existing != null) {
-                check(existing.toCommand() == command) {
+                check(existing.toCommand().hasSameReactionPayload(command)) {
                     "Request ID is already bound to a different message, emoji or action"
                 }
                 return@withLock existing
@@ -107,7 +108,7 @@ class SqliteEmojiReactionProposalStore(
                 // replay; a conflicting payload remains a hard request-ID conflict.
                 val raced = findRow(workspace, command.requestId)
                 if (raced != null) {
-                    check(raced.toCommand() == command) {
+                    check(raced.toCommand().hasSameReactionPayload(command)) {
                         "Request ID is already bound to a different message, emoji or action"
                     }
                     return@withLock raced

@@ -57,7 +57,7 @@ class EmojiReactionProposalService(
 
         val workspaceId = command.message.conversation.workspace.id.value
         store.find(workspaceId, command.requestId)?.let { existing ->
-            check(existing.toCommand() == command) {
+            check(existing.toCommand().hasSameReactionPayload(command)) {
                 "Request ID is already bound to a different message, emoji or action"
             }
             return existing
