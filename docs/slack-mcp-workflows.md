@@ -61,7 +61,13 @@ The operator reviews the exact workspace, conversation, message, emoji and actio
 
 ADD opens the picker and selects one emoji (two UI clicks); REMOVE clicks the operator-owned reaction chip once; an already-satisfied target state is a no-op with zero clicks. The capability is unavailable unless all captured reaction selectors and the positive read-state gate are configured. An empty or missing outbound allowlist denies execution.
 
-Offline regression coverage passes as documented in [the acceptance-to-test mapping](slack-emoji-reactions-acceptance.md). **No real Slack reaction has been added or removed during validation.** Live validation requires a dedicated test profile and an operator-designated harmless message; it remains NOT RUN / NOT VERIFIED.
+Offline regression coverage passes as documented in [the acceptance-to-test mapping](slack-emoji-reactions-acceptance.md). **No real Slack reaction has yet been added or removed during validation.** Live validation is authorized in Sphinx Lab and should use a dedicated test profile, complete selectors captured from the actual Slack UI, a narrow allowlist scoped to the synthetic workspace/conversation, and a synthetic message created for the test. The status remains NOT RUN / NOT VERIFIED until the action and its audit evidence are captured.
+
+## Live test workspace authorization
+
+The operator has explicitly authorized full live integration testing in the dedicated synthetic `Sphinx Lab` Slack workspace. Within that workspace, tests may create, send, reply to, edit and delete synthetic messages; create and reply in threads; add and remove reactions; navigate channels and DMs; and exercise read/unread operations wherever Sphinx exposes those capabilities. These actions are permitted because Sphinx Lab is a test workspace. This permission does not apply to personal or production Slack workspaces.
+
+Application-level safeguards remain in force during testing: manual sends still use the Desktop one-shot confirmation flow, reaction changes still use the Desktop confirmation path, exact target identity and read-state checks remain required, and outbound allowlists must be narrowly scoped to the test workspace/conversation. Test authorization does not imply that Sphinx implements an operation that is not present in the product.
 
 ## Offline E2E and live-evidence boundary
 
