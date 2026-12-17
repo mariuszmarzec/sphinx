@@ -54,6 +54,8 @@ class PlaywrightSlackUiEmojiReactionTest {
             assertEquals("added", success.value.postActionState)
             assertEquals(command().message, success.value.message)
             assertEquals(1, authorizationChecks, "The policy must be re-checked exactly once, before the only click")
+            val clicks = session.source.readSnapshotsNow().single().text
+            assertTrue(clicks.contains("[reaction-ui-clicks:2]"), "ADD must open the picker and select exactly one emoji")
         } finally {
             session.close()
         }
@@ -75,6 +77,8 @@ class PlaywrightSlackUiEmojiReactionTest {
             assertFalse(success.value.changed)
             assertEquals("added", success.value.postActionState)
             assertEquals(0, authorizationChecks, "No authorization is required when no provider-side click happens")
+            val clicks = session.source.readSnapshotsNow().single().text
+            assertTrue(clicks.contains("[reaction-ui-clicks:0]"), "Idempotent ADD must not click")
         } finally {
             session.close()
         }
@@ -98,6 +102,8 @@ class PlaywrightSlackUiEmojiReactionTest {
             assertTrue(success.value.changed)
             assertEquals("removed", success.value.postActionState)
             assertEquals(1, authorizationChecks)
+            val clicks = session.source.readSnapshotsNow().single().text
+            assertTrue(clicks.contains("[reaction-ui-clicks:1]"), "REMOVE must perform exactly one reaction-chip click")
         } finally {
             session.close()
         }
@@ -121,6 +127,8 @@ class PlaywrightSlackUiEmojiReactionTest {
             assertFalse(success.value.changed)
             assertEquals("removed", success.value.postActionState)
             assertEquals(0, authorizationChecks)
+            val clicks = session.source.readSnapshotsNow().single().text
+            assertTrue(clicks.contains("[reaction-ui-clicks:0]"), "Idempotent REMOVE must not click")
         } finally {
             session.close()
         }
@@ -494,6 +502,8 @@ class PlaywrightSlackUiEmojiReactionTest {
             assertFalse(observed.value.changed)
             assertEquals("added", observed.value.postActionState)
             assertEquals(1, authorizationChecks, "The already-satisfied state must not trigger another authorization or click")
+            val clicks = session.source.readSnapshotsNow().single().text
+            assertTrue(clicks.contains("[reaction-ui-clicks:1]"), "An ambiguous picker click must not retry the selection click")
         } finally {
             session.close()
         }
@@ -764,6 +774,19 @@ class PlaywrightSlackUiEmojiReactionTest {
                 const reactionsState = $initialReactionsJson;
                 const container = document.querySelector('[data-qa="message_reactions"]');
                 const picker = document.querySelector('[data-qa="emoji_picker"]');
+                let reactionUiClickCount = 0;
+                const messageContent = document.querySelector('[data-qa="message_content"]');
+
+                function noteReactionUiClick() {
+                  reactionUiClickCount += 1;
+                  if (messageContent) {
+                    messageContent.textContent = 'Fixture message awaiting an exact reaction [reaction-ui-clicks:' + reactionUiClickCount + ']';
+                  }
+                }
+
+                if (messageContent) {
+                  messageContent.textContent = 'Fixture message awaiting an exact reaction [reaction-ui-clicks:0]';
+                }
 
                 function renderChips() {
                   container.innerHTML = '';
@@ -782,6 +805,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                       chip.appendChild(indicator);
                     }
                     chip.addEventListener('click', function () {
+                      noteReactionUiClick();
                       if (!reaction.operatorReacted) { return; }
                       reaction.operatorReacted = false;
                       reaction.count = reaction.count - 1;
@@ -793,6 +817,7 @@ class PlaywrightSlackUiEmojiReactionTest {
 
                 document.querySelectorAll('[data-qa="add_reaction"]').forEach(function (button) {
                   button.addEventListener('click', function () {
+                    noteReactionUiClick();
                     picker.hidden = false;
                   });
                 });
@@ -816,6 +841,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                     entry.remove();
                   }, { once: true });
                   entry.addEventListener('click', function () {
+                    noteReactionUiClick();
                     const emoji = entry.getAttribute('data-emoji-name');
                     let existing = null;
                     reactionsState.forEach(function (reaction) {
