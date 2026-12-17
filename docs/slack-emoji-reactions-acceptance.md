@@ -2,7 +2,7 @@
 
 **Scope:** post-1.0 follow-up for issue [#193](https://github.com/mariuszmarzec/sphinx/issues/193), implemented in [PR #269](https://github.com/mariuszmarzec/sphinx/pull/269).
 
-**Evidence status:** offline-only. No live Slack session was opened and no real Slack reaction was added or removed. Live mutation remains **NOT RUN / BLOCKED** until the operator designates one harmless test message by workspace, conversation, message ID/timestamp and emoji.
+**Evidence status:** offline-only. Live mutation is explicitly authorized in the synthetic Sphinx Lab workspace `T0CJ373PAR1`, but no real Slack reaction has yet been added or removed. Live verification remains **NOT RUN / NOT VERIFIED** until a test message is created during the run, its exact identity is captured, and ADD/REMOVE evidence is recorded. See the [live Sphinx E2E runbook](live-slack-e2e-runbook.md).
 
 ## Acceptance mapping
 
@@ -20,7 +20,7 @@
 | Proposal expiry and cancellation are terminal | Five-minute maximum proposal TTL; cancel/expiry CAS | `claim expires at deadline and cannot be revived`; `pending cancellation is terminal and does not claim provider operation` | PASS |
 | Reaction action does not trigger watcher/intake work | Dedicated source operation does not call scan or intake | `reaction modification does not trigger another watcher scan lifecycle` | PASS |
 | Operator review displays exact target and has no confirm/cancel controls after claim | Desktop proposal panel | `confirm and cancel forward the exact workspace and request identity`; `confirming proposal explains unknown outcome and exposes no retry action` | PASS |
-| Live Slack UI and harmless test-message mutation | Operator-designated dedicated target required; no target may be invented | No live test is authorized or claimed | NOT RUN / BLOCKED |
+| Live Slack UI and harmless test-message mutation | Create a synthetic message through the supported Sphinx manual-send flow in Sphinx Lab, then use its exact returned workspace/conversation/message identity; complete live selectors and a narrow allowlist are required | No live test has been executed or claimed yet | NOT RUN / NOT VERIFIED |
 
 ## Operational defaults and limitations
 
@@ -39,7 +39,7 @@ The reaction capability also requires `slack.selectors.messageConversationIdAttr
 - MCP prepares a local proposal only. The actual operation is available only through the explicit Desktop Confirm path.
 - A proposal moves durably to `CONFIRMING` before the provider call. If the process crashes or the result is ambiguous, the action is not automatically retried.
 - SQLite proposal rows are retained indefinitely in this implementation; the regression suite verifies that a terminal request remains replayable after 91 days. No automatic deletion is implemented.
-- Offline fixtures prove application behavior against synthetic DOM only. They do not prove compatibility with the current live Slack DOM or verify a live mutation.
+- Offline fixtures prove application behavior against synthetic DOM only. They do not prove compatibility with the current live Slack DOM or verify a live mutation. The operator has authorized live ADD/REMOVE testing in Sphinx Lab; the live acceptance test must still be run and evidenced.
 - Reaction selectors are optional, have no guessed defaults and must be captured from the actual Slack DOM before the capability can register.
 - The outbound allowlist remains deny-all when empty or absent.
 - MCP prepares a local proposal only. The actual operation is available only through the explicit Desktop Confirm path.

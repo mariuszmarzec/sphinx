@@ -42,6 +42,8 @@ The default crawl budget is 750 captured DOM states, 8,000 interactions, depth 8
 
 The Slack evidence-capture profile explicitly requires provider classification for interactive controls and fails closed on unknown buttons. It disables form and overlay-item interactions and all message/workspace mutations. It separately allows only known read-state-changing navigation to channels, DMs and threads so their rendered UI can be captured; this can mark unread conversations as read. This exception is deliberate for the dedicated Sphinx Lab capture and is recorded as `readStateChangesAllowed=true` in the final report. The crawler does not send, edit, delete, react, upload, join, invite, mute, archive, or deliberately invoke mark-read/mark-unread actions. Sign-out and workspace/account destruction controls are never activated.
 
+This restriction applies to the **recorder/crawler**, not to the overall Sphinx test workspace. The operator has explicitly authorized full integration testing in synthetic Sphinx Lab. Supported Sphinx mutations are tested through their own Desktop/MCP workflows, not by turning the generic crawler into an arbitrary clicker. Follow the [live Sphinx E2E runbook](live-slack-e2e-runbook.md) for the read crawl and the separate write-operation scenarios.
+
 ## Raw data handling
 
 The configured Slack Lab workspace `T0CJ373PAR1` is a purpose-built synthetic test workspace for Sphinx. Its channels, members and messages are test data; they do not need to be anonymized before being used as source material for Sphinx mock fixtures. Raw HTML and screenshots are useful evidence, but they reference Slack-hosted scripts/styles and are not a self-contained offline mock by themselves.

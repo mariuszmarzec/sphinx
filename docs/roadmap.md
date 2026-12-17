@@ -49,8 +49,8 @@ package smoke step. The feature's offline evidence is mapped in
 
 ## Post-1.0 follow-up
 
-- [ ] **Live Slack crawl and passive Threads verification:** still NOT VERIFIED. Revisit only when the dedicated synthetic Sphinx Lab session is available. The crawler may mark conversations read as a navigation side effect; confirm the workspace preference and accept that risk before running. Do not start/restart a Desktop/MCP session or navigate solely to manufacture a PASS.
-- [ ] **Live emoji reaction verification:** offline behavior is covered, but no real Slack reaction has been added or removed. Requires a dedicated test profile, complete selectors captured from the actual Slack UI, a non-empty narrow allowlist, and an operator-designated harmless message. No target may be guessed.
+- [ ] **Live Slack crawl and Threads verification:** NOT YET VERIFIED. Run the full integration crawl against the dedicated synthetic `Sphinx Lab` workspace using the dedicated Sphinx Chromium profile. The operator has explicitly authorized full testing in this workspace, including message sends/replies, edits/deletes, reactions, thread activity, navigation and read/unread changes wherever the product exposes those operations. These actions are permitted in Sphinx Lab only; record side effects and evidence. Keep the result NOT VERIFIED until the real-workspace run and coverage report are captured.
+- [ ] **Live emoji reaction verification:** offline behavior is covered, but no real Slack reaction has yet been added or removed. It is authorized in Sphinx Lab. Use a dedicated test profile, complete selectors captured from the actual Slack UI, a narrow allowlist scoped to the synthetic workspace/conversation, and a synthetic test message created for the run. Keep NOT RUN / NOT VERIFIED until the action and its audit evidence are observed.
 - [ ] **Storage security milestone:** encryption at rest and configurable retention/deletion are not implemented. They require a separate scoped design/decision; until then, do not collect confidential, regulated, personal, customer or otherwise sensitive workplace content.
 - [ ] Microsoft Teams connector, exhaustive older virtualized history, full Slack directory search and binary attachment downloads remain outside the current product baseline.
 
@@ -60,4 +60,4 @@ package smoke step. The feature's offline evidence is mapped in
 - Prefer deterministic offline fixtures. Report offline behavior separately from live workspace compatibility.
 - Do not use personal browser profiles, export credentials/cookies, bypass security controls, or commit browser/session data.
 - No Slack send, reply, edit, delete, reaction, upload, invite, membership change, form submission or other workspace mutation is part of 1.0.0 release acceptance.
-- Any future live crawl must use only the dedicated synthetic Sphinx Lab. It may open channels/DMs and can mark them read as a side effect; it must not deliberately invoke mark-read/mark-unread controls.
+- Full live integration tests are authorized only in the dedicated synthetic Sphinx Lab workspace. Testers may exercise supported mutations there, including send/reply/edit/delete/reaction/thread and read/unread operations. Do not apply this authorization to personal or production workspaces. Keep test content synthetic and never commit browser/session data.
