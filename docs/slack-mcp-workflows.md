@@ -65,6 +65,8 @@ Offline regression coverage passes as documented in [the acceptance-to-test mapp
 
 ## Live test workspace authorization
 
+The execution sequence and required evidence for live testing are collected in the [live Sphinx E2E runbook](live-slack-e2e-runbook.md).
+
 The operator has explicitly authorized full live integration testing in the dedicated synthetic `Sphinx Lab` Slack workspace. Within that workspace, tests may create, send, reply to, edit and delete synthetic messages; create and reply in threads; add and remove reactions; navigate channels and DMs; and exercise read/unread operations wherever Sphinx exposes those capabilities. These actions are permitted because Sphinx Lab is a test workspace. This permission does not apply to personal or production Slack workspaces.
 
 Application-level safeguards remain in force during testing: manual sends still use the Desktop one-shot confirmation flow, reaction changes still use the Desktop confirmation path, exact target identity and read-state checks remain required, and outbound allowlists must be narrowly scoped to the test workspace/conversation. Test authorization does not imply that Sphinx implements an operation that is not present in the product.
