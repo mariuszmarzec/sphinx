@@ -2,6 +2,8 @@ package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
+import dev.mariusz.sphinx.application.EmojiReactionProposalService
+import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
 import dev.mariusz.sphinx.application.ManualSendConfirmationService
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.ConnectorError
@@ -41,13 +43,17 @@ import kotlinx.serialization.json.put
 import java.time.Instant
 
 /**
- * Registers Slack MCP tools. Refreshing reads and proposal preparation share the exact same
- * Playwright source/profile lock as the background watcher and may navigate the browser under
- * the explicit read-state safety gate; the currently open Threads-view reader is passive.
+ * Registers Slack MCP tools. Browser-backed refresh operations share the Playwright source/profile
+ * lock with the watcher and may navigate only under the explicit read-state safety gate. Manual-send
+ * preparation may use that read path to resolve a recipient. Emoji-reaction preparation is local-only:
+ * it validates and persists an exact proposal without reading, navigating or mutating Slack. The
+ * separately confirmed Desktop action performs the reaction through the already-open READ context.
+ * The currently open Threads-view reader remains passive.
  */
 class SlackMcpProviderModule(
     private val connectorProvider: () -> SlackMessagingConnector?,
     private val manualSendConfirmationServiceProvider: () -> ManualSendConfirmationService? = { null },
+    private val emojiReactionProposalServiceProvider: () -> EmojiReactionProposalService? = { null },
 ) : McpProviderModule {
     override val providerId: String = "slack"
 
@@ -137,6 +143,18 @@ class SlackMcpProviderModule(
             inputSchema = resolveDestinationSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(connector, request) }
+
+        emojiReactionProposalServiceProvider()?.let { service ->
+            if (connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
+                server.addTool(
+                    name = MODIFY_EMOJI_REACTION_TOOL,
+                    title = "Prepare an emoji reaction modification for operator review",
+                    description = "Prepare an exact Slack emoji reaction proposal for explicit confirmation in the Sphinx Desktop panel. This MCP tool is prepare-only: it does not navigate Slack, click a reaction, or mutate the workspace. The Desktop operator must review the exact workspace, conversation, message, emoji and action. Confirmation is single-use, checks the current outbound allowlist and only acts on the already-open READ conversation. Use a unique requestId; reusing it for different target data is rejected. The tool is registered only when all reaction DOM selectors and the positive read-state gate are configured.",
+                    inputSchema = modifyEmojiReactionSchema(),
+                    toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
+                ) { request -> callPrepareEmojiReactionProposal(connector, service, request) }
+            }
+        }
     }
 
     private suspend fun callUnreadConversations(
@@ -527,6 +545,174 @@ class SlackMcpProviderModule(
         }
     }
 
+    private suspend fun callPrepareEmojiReactionProposal(
+        connector: SlackMessagingConnector,
+        service: EmojiReactionProposalService,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments ?: return toolError("MISSING_ARGUMENTS")
+        val workspaceId = args.string("workspaceId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_WORKSPACE_ID")
+        if (workspaceId != connector.workspaceReference.id.value) return toolError("WRONG_WORKSPACE")
+
+        val message = args["message"] as? JsonObject
+            ?: return toolError("MISSING_MESSAGE")
+        val conversation = message["conversation"] as? JsonObject
+            ?: return toolError("MISSING_CONVERSATION")
+        val messageWorkspace = conversation["workspace"] as? JsonObject
+            ?: return toolError("MISSING_MESSAGE_WORKSPACE")
+        val messageProvider = messageWorkspace["provider"] as? JsonObject
+            ?: return toolError("MISSING_MESSAGE_PROVIDER")
+        val messageProviderId = messageProvider.string("id")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_MESSAGE_PROVIDER_ID")
+        if (messageProviderId != connector.providerReference.id.value) return toolError("UNSUPPORTED_PROVIDER")
+        val messageWorkspaceId = messageWorkspace.string("id")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_MESSAGE_WORKSPACE_ID")
+        if (messageWorkspaceId != workspaceId) return toolError("MESSAGE_WORKSPACE_MISMATCH")
+        val conversationId = conversation.string("id")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_CONVERSATION_ID")
+        val kind = conversation.string("kind")?.let {
+            enumValueOrNull<ConversationKind>(it) ?: return toolError("INVALID_CONVERSATION_KIND")
+        } ?: return toolError("MISSING_CONVERSATION_KIND")
+        val messageId = message.string("id")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_MESSAGE_ID")
+        val emoji = args.string("emoji")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_EMOJI")
+        val action = args.string("action")?.let {
+            enumValueOrNull<dev.mariusz.sphinx.domain.EmojiReactionAction>(it)
+                ?: return toolError("INVALID_REACTION_ACTION")
+        } ?: return toolError("MISSING_REACTION_ACTION")
+        val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_REQUEST_ID")
+
+        val command = dev.mariusz.sphinx.domain.EmojiReactionCommand(
+            message = dev.mariusz.sphinx.domain.MessageReference(
+                conversation = ScopedConversationReference(
+                    workspace = connector.workspaceReference,
+                    id = ConversationId(conversationId),
+                    kind = kind,
+                ),
+                id = dev.mariusz.sphinx.domain.MessageId(messageId),
+            ),
+            emoji = emoji,
+            action = action,
+            requestId = requestId,
+        )
+
+        val proposal = try {
+            service.prepare(command)
+        } catch (error: IllegalStateException) {
+            return if (error.message.orEmpty().contains("Request ID")) {
+                toolError("REQUEST_ID_CONFLICT")
+            } else {
+                toolError("REACTION_PROPOSAL_PREPARE_FAILED")
+            }
+        }
+
+        return when (proposal.status) {
+            EmojiReactionProposalStatus.PENDING_REVIEW -> success(
+                buildJsonObject {
+                    put("status", proposal.status.name)
+                    put("requestId", proposal.requestId)
+                    put("workspaceId", workspaceId)
+                    put("conversationId", conversationId)
+                    put("conversationKind", kind.name)
+                    put("messageId", messageId)
+                    put("canonicalDestination", proposal.canonicalDestination)
+                    put("emoji", emoji)
+                    put("action", action.name)
+                    put("preparedAt", proposal.preparedAt.toString())
+                    put("expiresAt", proposal.expiresAt.toString())
+                    put("requiresDesktopConfirmation", true)
+                    put("providerMutationPerformed", false)
+                },
+            )
+            EmojiReactionProposalStatus.DENIED -> connectorError(
+                ConnectorError.OutboundDenied(
+                    canonicalAddress = proposal.canonicalDestination,
+                    reason = proposal.denialReason ?: "OUTBOUND_DENIED",
+                    policyVersion = 0,
+                ),
+            )
+            else -> success(
+                buildJsonObject {
+                    put("status", proposal.status.name)
+                    put("requestId", proposal.requestId)
+                    put("workspaceId", workspaceId)
+                    put("conversationId", conversationId)
+                    put("conversationKind", kind.name)
+                    put("messageId", messageId)
+                    put("emoji", emoji)
+                    put("action", action.name)
+                    put("canonicalDestination", proposal.canonicalDestination)
+                    put("requiresDesktopConfirmation", false)
+                    proposal.outcome?.let { outcome ->
+                        val resultConversation = outcome.message.conversation
+                        val resultWorkspace = connector.workspaceReference
+                        put(
+                            "result",
+                            buildJsonObject {
+                                put(
+                                    "message",
+                                    buildJsonObject {
+                                        put(
+                                            "conversation",
+                                            buildJsonObject {
+                                                put(
+                                                    "workspace",
+                                                    buildJsonObject {
+                                                        put(
+                                                            "provider",
+                                                            buildJsonObject {
+                                                                put("id", resultWorkspace.provider.id.value)
+                                                                put("displayName", resultWorkspace.provider.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                                                            },
+                                                        )
+                                                        put("id", resultWorkspace.id.value)
+                                                        put("displayName", resultWorkspace.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                                                    },
+                                                )
+                                                put("id", resultConversation.id.value)
+                                                put("kind", resultConversation.kind.name)
+                                                put("displayName", resultConversation.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                                                put("permalink", resultConversation.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                                            },
+                                        )
+                                        put("id", outcome.message.id.value)
+                                    },
+                                )
+                                put("emoji", outcome.emoji)
+                                put("action", outcome.action.name)
+                                put("changed", outcome.changed)
+                                put("postActionState", outcome.postActionState)
+                            },
+                        )
+                        // Keep the commonly consumed scalar fields at the top level
+                        // for simple clients; the nested result is the full domain result.
+                        put("changed", outcome.changed)
+                        put("postActionState", outcome.postActionState)
+                    }
+                    proposal.failureCode?.let { put("failureCode", it) }
+                    // This field describes the original proposal outcome, not a new
+                    // provider call made by this MCP replay. Unknown CONSUMED outcomes
+                    // remain null so clients must not infer that no mutation happened.
+                    put(
+                        "providerMutationPerformed",
+                        when (proposal.status) {
+                            EmojiReactionProposalStatus.CONSUMED ->
+                                proposal.outcome?.changed?.let(::JsonPrimitive) ?: JsonNull
+                            EmojiReactionProposalStatus.CONFIRMING -> JsonNull
+                            else -> JsonPrimitive(false)
+                        },
+                    )
+                    if (proposal.status == EmojiReactionProposalStatus.CONFIRMING) {
+                        put("retryable", false)
+                    }
+                },
+            )
+        }
+    }
+
     private fun checkWorkspace(connector: SlackMessagingConnector, args: JsonObject?): CallToolResult? {
         val workspaceId = args.string("workspaceId")
         if (workspaceId != null && workspaceId != connector.workspaceReference.id.value) {
@@ -708,6 +894,10 @@ class SlackMcpProviderModule(
         is ConnectorError.AuthenticationRequired -> toolError("AUTHENTICATION_REQUIRED")
         is ConnectorError.Failed -> toolError(error.code)
         is ConnectorError.OutboundDenied -> toolError("UNEXPECTED_OUTBOUND_DENIAL")
+        is ConnectorError.SlackReactionTargetNotConfirmed ->
+            toolError("SLACK_REACTION_TARGET_NOT_CONFIRMED", error.reason)
+        is ConnectorError.SlackReactionOutcomeUnknown ->
+            toolError("SLACK_REACTION_OUTCOME_UNKNOWN", error.reason)
     }
 
     private fun success(json: JsonObject): CallToolResult = CallToolResult(
@@ -799,6 +989,67 @@ class SlackMcpProviderModule(
         required = listOf("destinationKind", "query"),
     )
 
+    private fun modifyEmojiReactionSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("workspaceId", stringSchema("Exact configured Slack workspace ID"))
+            put(
+                "message",
+                buildJsonObject {
+                    put("type", "object")
+                    put("description", "Provider-neutral MessageReference for the exact target, scoped by workspaceId above")
+                    put(
+                        "properties",
+                        buildJsonObject {
+                            put(
+                                "conversation",
+                                buildJsonObject {
+                                    put("type", "object")
+                                    put(
+                                        "properties",
+                                        buildJsonObject {
+                                            put(
+                                                "workspace",
+                                                buildJsonObject {
+                                                    put("type", "object")
+                                                    put(
+                                                        "properties",
+                                                        buildJsonObject {
+                                                            put(
+                                                                "provider",
+                                                                buildJsonObject {
+                                                                    put("type", "object")
+                                                                    put("properties", buildJsonObject {
+                                                                        put("id", stringSchema("Provider ID; must be slack"))
+                                                                    })
+                                                                    put("required", JsonArray(listOf(JsonPrimitive("id"))))
+                                                                },
+                                                            )
+                                                            put("id", stringSchema("Exact workspace ID; must equal workspaceId"))
+                                                        },
+                                                    )
+                                                    put("required", JsonArray(listOf(JsonPrimitive("provider"), JsonPrimitive("id"))))
+                                                },
+                                            )
+                                            put("id", stringSchema("Exact provider conversation ID; must already be open in Slack"))
+                                            put("kind", enumSchema(ConversationKind.entries.map { it.name }, "Exact provider conversation kind"))
+                                        },
+                                    )
+                                    put("required", JsonArray(listOf(JsonPrimitive("workspace"), JsonPrimitive("id"), JsonPrimitive("kind"))))
+                                },
+                            )
+                            put("id", stringSchema("Exact provider message ID/timestamp visible in the currently open conversation"))
+                        },
+                    )
+                    put("required", JsonArray(listOf(JsonPrimitive("conversation"), JsonPrimitive("id"))))
+                },
+            )
+            put("emoji", stringSchema("Exact emoji name/codepoint as represented by the configured reaction picker"))
+            put("action", enumSchema(dev.mariusz.sphinx.domain.EmojiReactionAction.entries.map { it.name }, "ADD or REMOVE the operator's own reaction"))
+            put("requestId", stringSchema("Caller-generated idempotency key scoped to the workspace"))
+        },
+        required = listOf("workspaceId", "message", "emoji", "action", "requestId"),
+    )
+
     private fun stringSchema(description: String, format: String? = null) = buildJsonObject {
         put("type", "string")
         put("description", description)
@@ -846,10 +1097,20 @@ class SlackMcpProviderModule(
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
         const val NAVIGATE_GLOBAL_THREADS_VIEW_TOOL = "sphinx_navigate_threads_view"
         const val PREPARE_MANUAL_SEND_TOOL = "sphinx_prepare_manual_send"
+        const val MODIFY_EMOJI_REACTION_TOOL = "sphinx_modify_emoji_reaction"
 
         val READ_ONLY_ANNOTATIONS = ToolAnnotations(
             readOnlyHint = true,
             destructiveHint = false,
+            idempotentHint = true,
+            openWorldHint = true,
+        )
+
+        // This MCP operation only writes a local approval proposal. The actual
+        // Slack mutation is separately gated by the Desktop Confirm action.
+        val MODIFY_REACTION_ANNOTATIONS = ToolAnnotations(
+            readOnlyHint = false,
+            destructiveHint = true,
             idempotentHint = true,
             openWorldHint = true,
         )

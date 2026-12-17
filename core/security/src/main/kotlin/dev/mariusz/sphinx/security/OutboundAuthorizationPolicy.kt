@@ -2,6 +2,8 @@ package dev.mariusz.sphinx.security
 
 import com.google.re2j.Pattern
 import com.google.re2j.PatternSyntaxException
+import dev.mariusz.sphinx.domain.EmojiReactionCommand
+import dev.mariusz.sphinx.domain.MessageReference
 import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import java.time.Clock
@@ -129,6 +131,17 @@ class OutboundAuthorizationPolicy(
     fun evaluate(command: SendMessageCommand): OutboundDecision {
         require(command.body.isNotBlank()) { "SendMessageCommand body must not be blank" }
         return evaluate(command.destination.toOutboundAddress())
+    }
+
+    /**
+     * Evaluate an emoji reaction command against the current policy snapshot.
+     *
+     * The destination is resolved from the message reference's conversation;
+     * the emoji name is NOT part of the authorization decision.
+     */
+    fun evaluate(command: EmojiReactionCommand): OutboundDecision {
+        require(command.emoji.isNotBlank()) { "EmojiReactionCommand emoji must not be blank" }
+        return evaluate(command.message.conversation.toOutboundAddress())
     }
 
     private fun evaluate(canonical: OutboundAddress): OutboundDecision {
@@ -265,6 +278,7 @@ data class OutboundAuditRecord(
     val matchedRuleIndex: Int? = null,
     val bodyDigest: String = REDACTED_BODY_DIGEST,
     val bodyLength: Int = 0,
+    /** Provider message associated with the operation; for reactions this is the target message ID. */
     val providerMessageId: String? = null,
     val providerPermalink: String? = null,
     /** Stable safe category only; never a provider exception/detail string. */
@@ -315,6 +329,42 @@ data class OutboundAuditRecord(
             )
         }
 
+        fun build(
+            command: EmojiReactionCommand,
+            decision: OutboundDecision,
+            operationType: OutboundOperationType,
+            error: String? = null,
+        ): OutboundAuditRecord {
+            val canonical = command.message.conversation.toOutboundAddress(
+                provider = command.message.conversation.workspace.provider.id.value,
+            )
+            val (provider, workspace, kind, id) = parseCanonical(canonical.value)
+            return OutboundAuditRecord(
+                occurredAt = Instant.now(),
+                correlationId = command.requestId,
+                provider = provider,
+                workspaceId = workspace,
+                destinationKind = kind,
+                destinationId = id,
+                operationType = operationType,
+                policyVersion = decision.policyVersion,
+                outcome = when (decision) {
+                    is OutboundDecision.Allowed -> OutboundOutcome.ALLOWED
+                    is OutboundDecision.Denied -> OutboundOutcome.DENIED
+                },
+                reason = if (decision is OutboundDecision.Denied) decision.reason else null,
+                matchedRuleIndex = when (decision) {
+                    is OutboundDecision.Allowed -> decision.matchedRuleIndex
+                    else -> null
+                },
+                bodyDigest = REDACTED_BODY_DIGEST,
+                bodyLength = 0,
+                providerMessageId = command.message.id.value,
+                providerPermalink = null,
+                error = error,
+            )
+        }
+
         private fun parseCanonical(addr: String): CanonicalParts {
             // <provider>://<workspace-id>/<kind>/<destination-id>
             val provider = addr.substringBefore("://")
@@ -340,6 +390,8 @@ enum class OutboundOperationType {
     MANUAL,
     AUTOMATIC_MESSAGE,
     AUTOMATIC_REPLY,
+    EMOJI_REACTION_ADD,
+    EMOJI_REACTION_REMOVE,
 }
 
 /** Outcome of an outbound authorization attempt. */

@@ -1,0 +1,178 @@
+package dev.mariusz.sphinx.application
+
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.EmojiReactionAction
+import dev.mariusz.sphinx.domain.EmojiReactionCommand
+import dev.mariusz.sphinx.security.OutboundAuditRecord
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.OutboundDecision
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.OutboundOperationType
+import dev.mariusz.sphinx.security.toOutboundAddress
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.Clock
+import java.time.Duration
+
+/**
+ * Prepare/confirm lifecycle for Slack reactions. The connector is the enforcement boundary:
+ * CapabilityAwareMessagingConnector performs the durable audit, policy re-check and final
+ * authorization immediately before the single UI action. This service owns only proposal state
+ * and its cross-instance single-use claim.
+ */
+class EmojiReactionProposalService(
+    private val store: EmojiReactionProposalStore,
+    private val policy: OutboundAuthorizationPolicy,
+    private val auditRecorder: OutboundAuditRecorder,
+    private val denialNotifier: OutboundDenialNotifier,
+    private val connector: EmojiReactionModifier,
+    private val clock: Clock,
+    private val ttl: Duration = Duration.ofMinutes(5),
+) : AutoCloseable {
+    private val localConfirmMutex = Mutex()
+
+    init {
+        require(!ttl.isNegative && !ttl.isZero && ttl <= Duration.ofMinutes(5)) {
+            "Reaction proposal TTL must be between 1ns and 5 minutes"
+        }
+    }
+
+    /**
+     * Evaluates policy and writes the prepare audit before making a proposal visible to the UI.
+     * Identical request IDs replay their stored state; conflicting payloads are rejected.
+     */
+    suspend fun prepare(command: EmojiReactionCommand): EmojiReactionProposal {
+        require(command.requestId.isNotBlank() && command.requestId.length <= 128) {
+            "Request ID must contain 1..128 characters"
+        }
+        require(command.emoji.isNotBlank() && command.emoji.length <= 128) {
+            "Emoji must contain 1..128 characters"
+        }
+        require(command.message.conversation.workspace.provider.id.value == "slack") {
+            "Emoji reactions are supported only for the Slack provider"
+        }
+
+        val workspaceId = command.message.conversation.workspace.id.value
+        store.find(workspaceId, command.requestId)?.let { existing ->
+            check(existing.toCommand().hasSameReactionPayload(command)) {
+                "Request ID is already bound to a different message, emoji or action"
+            }
+            return existing
+        }
+
+        val operationType = command.action.toOperationType()
+        val decision = policy.evaluate(command)
+        val audit = OutboundAuditRecord.build(
+            command = command,
+            decision = decision,
+            operationType = operationType,
+        )
+
+        // No proposal becomes visible until its policy decision is durably audited.
+        try {
+            auditRecorder.record(audit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw IllegalStateException("OUTBOUND_AUDIT_UNAVAILABLE; reaction proposal was not created", error)
+        }
+
+        val denialReason = (decision as? OutboundDecision.Denied)?.reason?.code
+        if (decision is OutboundDecision.Denied) {
+            try {
+                denialNotifier.notify(audit)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // A notification failure cannot change the deny decision.
+            }
+        }
+
+        return store.prepare(
+            command = command,
+            canonicalDestination = command.message.conversation.toOutboundAddress().value,
+            expiresAt = clock.instant().plus(ttl),
+            denialReason = denialReason,
+        )
+    }
+
+    /**
+     * The successful store CAS is the sole authority to call the connector. A second click,
+     * another Desktop instance, or a stale UI refresh cannot invoke the provider again.
+     */
+    suspend fun confirmFromOperatorUi(workspaceId: String, requestId: String): EmojiReactionProposal? =
+        localConfirmMutex.withLock {
+            val claim = store.claimForConfirmation(workspaceId, requestId, clock.instant())
+            val proposal = claim.proposal ?: return@withLock null
+            if (!claim.acquired) return@withLock proposal
+
+            try {
+                when (val result = connector.modifyReaction(proposal.toCommand())) {
+                    is ConnectorResult.Success -> store.complete(
+                        workspaceId = workspaceId,
+                        requestId = requestId,
+                        outcome = result.value,
+                        failureCode = null,
+                        now = clock.instant(),
+                    )
+                    is ConnectorResult.Failure -> {
+                        val denial = result.error as? ConnectorError.OutboundDenied
+                        if (denial != null) {
+                            store.denyClaimed(workspaceId, requestId, denial.reason, clock.instant())
+                        } else {
+                            store.complete(
+                                workspaceId = workspaceId,
+                                requestId = requestId,
+                                outcome = null,
+                                failureCode = result.error.safeReactionFailureCode(),
+                                now = clock.instant(),
+                            )
+                        }
+                    }
+                }
+            } catch (error: CancellationException) {
+                // Leave CONFIRMING durable. It is intentionally not retryable because the UI click
+                // may already have reached Slack before cancellation was observed.
+                throw error
+            } catch (error: Exception) {
+                store.complete(
+                    workspaceId = workspaceId,
+                    requestId = requestId,
+                    outcome = null,
+                    failureCode = error::class.simpleName?.take(64) ?: "PROVIDER_EXCEPTION",
+                    now = clock.instant(),
+                )
+            }
+        }
+
+    suspend fun cancelFromOperatorUi(workspaceId: String, requestId: String): EmojiReactionProposal? =
+        store.cancel(workspaceId, requestId, clock.instant())
+
+    suspend fun getProposal(workspaceId: String, requestId: String): EmojiReactionProposal? =
+        store.find(workspaceId, requestId)
+
+    suspend fun proposalsForOperator(): List<EmojiReactionProposal> =
+        store.proposalsForOperator(clock.instant())
+
+    override fun close() {
+        (store as? AutoCloseable)?.close()
+    }
+
+    private fun EmojiReactionAction.toOperationType(): OutboundOperationType = when (this) {
+        EmojiReactionAction.ADD -> OutboundOperationType.EMOJI_REACTION_ADD
+        EmojiReactionAction.REMOVE -> OutboundOperationType.EMOJI_REACTION_REMOVE
+    }
+
+    private fun ConnectorError.safeReactionFailureCode(): String = when (this) {
+        is ConnectorError.OutboundDenied -> "OUTBOUND_DENIED"
+        is ConnectorError.UnsupportedCapability -> "UNSUPPORTED_CAPABILITY"
+        is ConnectorError.AuthenticationRequired -> "AUTHENTICATION_REQUIRED"
+        is ConnectorError.ProviderUnavailable -> "PROVIDER_UNAVAILABLE"
+        is ConnectorError.Failed -> code.take(128)
+        is ConnectorError.SlackReactionTargetNotConfirmed -> reason.take(128)
+        is ConnectorError.SlackReactionOutcomeUnknown -> reason.take(128)
+    }
+}

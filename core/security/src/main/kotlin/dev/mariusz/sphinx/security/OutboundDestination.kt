@@ -1,7 +1,9 @@
 package dev.mariusz.sphinx.security
 
+import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.WorkspaceReference
 
 /**
@@ -67,6 +69,29 @@ fun MessagingDestination.toOutboundAddress(provider: String): OutboundAddress =
             is MessagingDestination.User -> userId.value
             is MessagingDestination.Channel -> conversationId.value
         },
+    )
+
+/**
+ * Resolve a [ScopedConversationReference] to its canonical [OutboundAddress].
+ *
+ * Used for emoji reactions which are scoped to a conversation rather than
+ * a destination kind. Maps conversation kinds to destination kinds:
+ * DIRECT_MESSAGE, GROUP_DIRECT_MESSAGE -> user; PUBLIC_CHANNEL, PRIVATE_CHANNEL -> channel.
+ */
+fun ScopedConversationReference.toOutboundAddress(): OutboundAddress =
+    toOutboundAddress(provider = workspace.provider.id.value)
+
+fun ScopedConversationReference.toOutboundAddress(provider: String): OutboundAddress =
+    OutboundAddress.of(
+        provider = provider,
+        workspace = workspace,
+        kind = when (kind) {
+            ConversationKind.DIRECT_MESSAGE,
+            ConversationKind.GROUP_DIRECT_MESSAGE -> DestinationKind.USER
+            ConversationKind.PUBLIC_CHANNEL,
+            ConversationKind.PRIVATE_CHANNEL -> DestinationKind.CHANNEL
+        },
+        destinationId = id.value,
     )
 
 private fun DestinationKind.canonicalName(): String = when (this) {

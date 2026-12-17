@@ -44,6 +44,24 @@ object SlackBrowserConfigLoader {
                 ?: throw IllegalArgumentException("Slack config '$key' must be an integer; got $configured")
         }
 
+        val reactionSelectors = selectorsJson["reactions"]?.let { value ->
+            val reactionJson = value.jsonObject
+            SlackReactionsDomSelectors(
+                containerSelector = optionalString(reactionJson, "containerSelector"),
+                reactionButtonSelector = optionalString(reactionJson, "reactionButtonSelector"),
+                reactionEmojiAttribute = optionalString(reactionJson, "reactionEmojiAttribute"),
+                reactionCountAttribute = optionalString(reactionJson, "reactionCountAttribute"),
+                operatorReactedIndicatorSelector = optionalString(reactionJson, "operatorReactedIndicatorSelector"),
+                addReactionButtonSelector = optionalString(reactionJson, "addReactionButtonSelector"),
+                pickerRootSelector = optionalString(reactionJson, "pickerRootSelector"),
+                pickerEmojiSelector = optionalString(reactionJson, "pickerEmojiSelector"),
+                pickerEmojiAttribute = optionalString(reactionJson, "pickerEmojiAttribute"),
+                pickerMessageIdAttribute = optionalString(reactionJson, "pickerMessageIdAttribute"),
+                pickerConversationIdAttribute = optionalString(reactionJson, "pickerConversationIdAttribute"),
+                pickerCloseSelector = optionalString(reactionJson, "pickerCloseSelector"),
+            )
+        }
+
         val currentUserId = requiredString(slack, "currentUserId")
         val workspaceUrl = requiredString(slack, "workspaceUrl")
         require(!currentUserId.startsWith("YOUR_") && !workspaceUrl.contains("YOUR_")) {
@@ -93,6 +111,7 @@ object SlackBrowserConfigLoader {
             directMessagePeerRowSelector = optionalString(selectorsJson, "directMessagePeerRowSelector"),
             directMessagePeerMemberSelector = optionalString(selectorsJson, "directMessagePeerMemberSelector"),
             directMessagePeerMemberIdAttribute = optionalString(selectorsJson, "directMessagePeerMemberIdAttribute"),
+            reactions = reactionSelectors,
         )
 
         return LoadedSlackSettings(

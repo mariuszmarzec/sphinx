@@ -44,6 +44,9 @@ import androidx.compose.ui.window.application
 import dev.mariusz.sphinx.application.ConnectorHealthSnapshot
 import dev.mariusz.sphinx.application.ConnectorHealthState
 import dev.mariusz.sphinx.application.ConnectorHealthTracker
+import dev.mariusz.sphinx.application.EmojiReactionProposal
+import dev.mariusz.sphinx.application.EmojiReactionProposalService
+import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
 import dev.mariusz.sphinx.application.InboxService
 import dev.mariusz.sphinx.application.ManualSendConfirmationService
 import dev.mariusz.sphinx.application.ManualSendConfirmationResult
@@ -121,7 +124,16 @@ private fun SphinxRoot() {
         }
     }
     val inboxService = remember(runtime) { InboxService(runtime.repository) }
-    InboxScreen(inboxService, runtime.startupMessage, runtime.healthTracker, runtime.outboundAuditStore, runtime.mcpHost, runtime.manualSendConfirmationService, runtime.sendMessagesSupported)
+    InboxScreen(
+        inboxService,
+        runtime.startupMessage,
+        runtime.healthTracker,
+        runtime.outboundAuditStore,
+        runtime.mcpHost,
+        runtime.manualSendConfirmationService,
+        runtime.emojiReactionProposalService,
+        runtime.sendMessagesSupported,
+    )
 }
 
 @Composable
@@ -132,6 +144,7 @@ private fun InboxScreen(
     outboundAuditStore: OutboundDenialNotificationStore,
     mcpHost: LocalMcpHost?,
     manualSendConfirmationService: ManualSendConfirmationService?,
+    emojiReactionProposalService: EmojiReactionProposalService?,
     sendMessagesSupported: Boolean,
 ) {
     val scope = rememberCoroutineScope()
@@ -150,6 +163,8 @@ private fun InboxScreen(
     var mcpDiagnostics by remember { mutableStateOf<McpHostDiagnostics?>(mcpHost?.diagnostics()) }
     var manualSendProposals by remember { mutableStateOf<List<ManualSendProposal>>(emptyList()) }
     var manualSendStatus by remember { mutableStateOf<String?>(null) }
+    var reactionProposals by remember { mutableStateOf<List<EmojiReactionProposal>>(emptyList()) }
+    var reactionStatus by remember { mutableStateOf<String?>(null) }
 
     suspend fun refresh() {
         runCatching { inboxService.getInboxItems() }
@@ -171,12 +186,15 @@ private fun InboxScreen(
         runCatching { manualSendConfirmationService?.pendingProposals().orEmpty() }
             .onSuccess { manualSendProposals = it }
             .onFailure { manualSendStatus = "Could not load prepared message proposals." }
+        runCatching { emojiReactionProposalService?.proposalsForOperator().orEmpty() }
+            .onSuccess { reactionProposals = it }
+            .onFailure { reactionStatus = "Could not load prepared reaction proposals." }
         healthSnapshot = healthTracker.snapshot()
         mcpDiagnostics = mcpHost?.diagnostics()
         loading = false
     }
 
-    LaunchedEffect(inboxService, outboundAuditStore, mcpHost, manualSendConfirmationService) {
+    LaunchedEffect(inboxService, outboundAuditStore, mcpHost, manualSendConfirmationService, emojiReactionProposalService) {
         while (true) {
             refresh()
             delay(2_500)
@@ -269,6 +287,56 @@ private fun InboxScreen(
                             "Prepared message cancelled."
                         } else {
                             "Proposal expired or was already consumed."
+                        }
+                        refresh()
+                    }
+                },
+            )
+            EmojiReactionProposalPanel(
+                proposals = reactionProposals,
+                statusMessage = reactionStatus,
+                onCopy = copyMessage,
+                onConfirm = { workspaceId, requestId ->
+                    scope.launch {
+                        reactionStatus = try {
+                            when (val proposal = emojiReactionProposalService?.confirmFromOperatorUi(workspaceId, requestId)) {
+                                null -> "Reaction proposal no longer exists."
+                                else -> when (proposal.status) {
+                                    EmojiReactionProposalStatus.CONSUMED -> {
+                                        val outcome = proposal.outcome
+                                        when {
+                                            outcome == null -> "Reaction operation consumed; outcome is unconfirmed (${proposal.failureCode ?: "UNKNOWN"}). Do not retry automatically."
+                                            !outcome.changed -> "Reaction was already in the requested state; no Slack change was needed."
+                                            else -> "Slack reaction ${outcome.postActionState} successfully."
+                                        }
+                                    }
+                                    EmojiReactionProposalStatus.DENIED ->
+                                        "Reaction blocked by outbound policy: ${proposal.denialReason ?: "OUTBOUND_DENIED"}."
+                                    EmojiReactionProposalStatus.EXPIRED ->
+                                        "Reaction proposal expired before confirmation."
+                                    EmojiReactionProposalStatus.CONFIRMING ->
+                                        "Reaction confirmation is already in progress or its outcome is unknown. Do not retry."
+                                    EmojiReactionProposalStatus.PENDING_REVIEW ->
+                                        "Reaction proposal remains pending review."
+                                }
+                            }
+                        } catch (_: Exception) {
+                            "Reaction outcome could not be confirmed. Check Slack and the local proposal status; do not retry automatically."
+                        }
+                        refresh()
+                    }
+                },
+                onCancel = { workspaceId, requestId ->
+                    scope.launch {
+                        reactionStatus = when (
+                            emojiReactionProposalService?.cancelFromOperatorUi(workspaceId, requestId)?.status
+                        ) {
+                            EmojiReactionProposalStatus.DENIED -> "Reaction proposal cancelled."
+                            EmojiReactionProposalStatus.EXPIRED -> "Reaction proposal had already expired."
+                            EmojiReactionProposalStatus.CONFIRMING,
+                            EmojiReactionProposalStatus.CONSUMED -> "Reaction was already claimed; it cannot be cancelled or retried."
+                            EmojiReactionProposalStatus.PENDING_REVIEW -> "Reaction proposal remains pending review."
+                            null -> "Reaction proposal no longer exists."
                         }
                         refresh()
                     }
@@ -611,6 +679,103 @@ internal fun ManualSendProposalPanel(
                                 ) {
                                     Text("Cancel")
                                 }
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal const val EMOJI_REACTION_CONFIRM_BUTTON_TAG = "emoji-reaction-confirm-button"
+internal const val EMOJI_REACTION_CANCEL_BUTTON_TAG = "emoji-reaction-cancel-button"
+
+@Composable
+internal fun EmojiReactionProposalPanel(
+    proposals: List<EmojiReactionProposal>,
+    statusMessage: String?,
+    onCopy: (String) -> Unit,
+    onConfirm: (workspaceId: String, requestId: String) -> Unit,
+    onCancel: (workspaceId: String, requestId: String) -> Unit,
+) {
+    if (proposals.isEmpty() && statusMessage == null) return
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Prepared Slack reactions — operator review", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            statusMessage?.let {
+                CopyableMessage(
+                    text = it,
+                    onCopy = onCopy,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            if (proposals.isEmpty()) {
+                Text("No pending reaction approvals.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(proposals, key = { "${it.message.conversation.workspace.id.value}:${it.requestId}" }) { proposal ->
+                        val conversation = proposal.message.conversation
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                "Slack · workspace ${conversation.workspace.id.value}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "${conversation.kind.name} · conversation ${conversation.id.value} · message ${proposal.message.id.value}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "${proposal.action.name} reaction :${proposal.emoji}:",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                "Prepared: ${proposal.preparedAt} · expires: ${proposal.expiresAt}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            when (proposal.status) {
+                                EmojiReactionProposalStatus.PENDING_REVIEW -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        modifier = Modifier.testTag(EMOJI_REACTION_CONFIRM_BUTTON_TAG),
+                                        onClick = {
+                                            onConfirm(conversation.workspace.id.value, proposal.requestId)
+                                        },
+                                    ) { Text("Confirm reaction") }
+                                    OutlinedButton(
+                                        modifier = Modifier.testTag(EMOJI_REACTION_CANCEL_BUTTON_TAG),
+                                        onClick = {
+                                            onCancel(conversation.workspace.id.value, proposal.requestId)
+                                        },
+                                    ) { Text("Cancel") }
+                                }
+                                EmojiReactionProposalStatus.CONFIRMING -> Text(
+                                    "Confirmation was claimed. The outcome may be unknown; do not retry this request.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                else -> Text(
+                                    "Status: ${proposal.status.name}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                         HorizontalDivider()
