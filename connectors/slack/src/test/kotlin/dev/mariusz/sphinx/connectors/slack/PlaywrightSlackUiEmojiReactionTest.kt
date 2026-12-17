@@ -391,6 +391,49 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
 
+
+    @Test
+    fun `does not authorize a disabled add reaction button`() = runBlocking {
+        val session = session(addReactionButtonDisabled = true)
+        try {
+            session.source.readSnapshotsNow()
+            var authorizationChecks = 0
+
+            val result = session.source.modifyReactionFromActiveConversation(command()) {
+                authorizationChecks += 1
+                null
+            }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.SlackReactionOutcomeUnknown>(failure.error)
+            assertEquals("SLACK_REACTION_OUTCOME_UNCONFIRMED", error.reason)
+            assertEquals(0, authorizationChecks, "A disabled add control must fail before authorization")
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `does not authorize ambiguous duplicate add reaction buttons`() = runBlocking {
+        val session = session(duplicateAddReactionButton = true)
+        try {
+            session.source.readSnapshotsNow()
+            var authorizationChecks = 0
+
+            val result = session.source.modifyReactionFromActiveConversation(command()) {
+                authorizationChecks += 1
+                null
+            }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.SlackReactionOutcomeUnknown>(failure.error)
+            assertEquals("SLACK_REACTION_OUTCOME_UNCONFIRMED", error.reason)
+            assertEquals(0, authorizationChecks, "An ambiguous add control must fail before authorization")
+        } finally {
+            session.close()
+        }
+    }
+
     @Test
     fun `does not authorize a disabled emoji picker entry`() = runBlocking {
         val session = session(
@@ -566,6 +609,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         initialReactionsJson: String = DEFAULT_INITIAL_REACTIONS,
         pickerEntriesHtml: String = DEFAULT_PICKER_ENTRIES,
         duplicateMessageHtml: String = "",
+        addReactionButtonDisabled: Boolean = false,
+        duplicateAddReactionButton: Boolean = false,
         pickerMessageId: String = "1795560000.123456",
         pickerConversationId: String = conversationId,
         onScanStarted: () -> Unit = {},
@@ -581,6 +626,8 @@ class PlaywrightSlackUiEmojiReactionTest {
                 initialReactionsJson = initialReactionsJson,
                 pickerEntriesHtml = pickerEntriesHtml,
                 duplicateMessageHtml = duplicateMessageHtml,
+                addReactionButtonDisabled = addReactionButtonDisabled,
+                duplicateAddReactionButton = duplicateAddReactionButton,
                 pickerMessageId = pickerMessageId,
                 pickerConversationId = pickerConversationId,
             ),
@@ -675,6 +722,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         initialReactionsJson: String,
         pickerEntriesHtml: String,
         duplicateMessageHtml: String,
+        addReactionButtonDisabled: Boolean,
+        duplicateAddReactionButton: Boolean,
         pickerMessageId: String,
         pickerConversationId: String,
     ): String = """
@@ -698,7 +747,8 @@ class PlaywrightSlackUiEmojiReactionTest {
                 <time data-ts="1795560000.123456"></time>
                 <a href="/archives/$conversationId/p1795560000123456">permalink</a>
                 <div data-qa="message_reactions"></div>
-                <button type="button" data-qa="add_reaction" aria-label="Add reaction">Add reaction</button>
+                <button type="button" data-qa="add_reaction" aria-label="Add reaction" ${if (addReactionButtonDisabled) "disabled" else ""}>Add reaction</button>
+                ${if (duplicateAddReactionButton) """<button type="button" data-qa="add_reaction" aria-label="Add reaction">Duplicate add reaction</button>""" else ""}
               </div>
               $duplicateMessageHtml
             </div>
