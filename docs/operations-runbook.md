@@ -1,6 +1,6 @@
 # Operations runbook
 
-This runbook describes the merged implementation and separates offline-verified behavior from capabilities that still require isolated live Slack validation. Outbound manual and automatic sending are implemented but remain disabled by default; passing fixture tests do not authorize a live send.
+This runbook describes the Sphinx 1.0.0 release candidate and separates offline-verified behavior from capabilities that still require isolated live Slack validation. Outbound manual and automatic sending are implemented but remain disabled by default; passing fixture tests do not authorize a live send. Release decisions and the final tag are tracked in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
 
 ## 1. Prerequisites
 
