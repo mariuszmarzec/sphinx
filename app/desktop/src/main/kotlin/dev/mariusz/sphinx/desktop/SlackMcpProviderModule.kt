@@ -559,6 +559,16 @@ class SlackMcpProviderModule(
             ?: return toolError("MISSING_MESSAGE")
         val conversation = message["conversation"]?.let { runCatching { it.jsonObject }.getOrNull() }
             ?: return toolError("MISSING_CONVERSATION")
+        val messageWorkspace = conversation["workspace"]?.let { runCatching { it.jsonObject }.getOrNull() }
+            ?: return toolError("MISSING_MESSAGE_WORKSPACE")
+        val messageProvider = messageWorkspace["provider"]?.let { runCatching { it.jsonObject }.getOrNull() }
+            ?: return toolError("MISSING_MESSAGE_PROVIDER")
+        val messageProviderId = messageProvider.string("id")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_MESSAGE_PROVIDER_ID")
+        if (messageProviderId != connector.providerReference.id.value) return toolError("UNSUPPORTED_PROVIDER")
+        val messageWorkspaceId = messageWorkspace.string("id")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_MESSAGE_WORKSPACE_ID")
+        if (messageWorkspaceId != workspaceId) return toolError("MESSAGE_WORKSPACE_MISMATCH")
         val conversationId = conversation.string("id")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_CONVERSATION_ID")
         val kind = conversation.string("kind")?.let {
@@ -988,11 +998,34 @@ class SlackMcpProviderModule(
                                     put(
                                         "properties",
                                         buildJsonObject {
+                                            put(
+                                                "workspace",
+                                                buildJsonObject {
+                                                    put("type", "object")
+                                                    put(
+                                                        "properties",
+                                                        buildJsonObject {
+                                                            put(
+                                                                "provider",
+                                                                buildJsonObject {
+                                                                    put("type", "object")
+                                                                    put("properties", buildJsonObject {
+                                                                        put("id", stringSchema("Provider ID; must be slack"))
+                                                                    })
+                                                                    put("required", JsonArray(listOf(JsonPrimitive("id"))))
+                                                                },
+                                                            )
+                                                            put("id", stringSchema("Exact workspace ID; must equal workspaceId"))
+                                                        },
+                                                    )
+                                                    put("required", JsonArray(listOf(JsonPrimitive("provider"), JsonPrimitive("id"))))
+                                                },
+                                            )
                                             put("id", stringSchema("Exact provider conversation ID; must already be open in Slack"))
                                             put("kind", enumSchema(ConversationKind.entries.map { it.name }, "Exact provider conversation kind"))
                                         },
                                     )
-                                    put("required", JsonArray(listOf(JsonPrimitive("id"), JsonPrimitive("kind"))))
+                                    put("required", JsonArray(listOf(JsonPrimitive("workspace"), JsonPrimitive("id"), JsonPrimitive("kind"))))
                                 },
                             )
                             put("id", stringSchema("Exact provider message ID/timestamp visible in the currently open conversation"))
