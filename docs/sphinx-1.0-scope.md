@@ -1,11 +1,11 @@
 # Sphinx 1.0 scope and acceptance
 
 **Scope status:** frozen by the operator on 2026-12-15.  
-**Release status:** 1.0.0 release candidate in preparation; no `v1.0.0` tag or GitHub Release has been published. The final release tracker is [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266).
+**Release status:** Sphinx `v1.0.0` was published on 2026-12-17. The final tag, exact commit, CI evidence and release assets are recorded in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266) and [GitHub Release v1.0.0](https://github.com/mariuszmarzec/sphinx/releases/tag/v1.0.0).
 
 ## Release execution tracker
 
-The final delivery checklist, open issues, operator decisions and tag/release steps are tracked in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266). Issue #155 was closed by operator choice on 2026-12-17; its historic root cause remains UNKNOWN and is not claimed to be fixed. Slack reactions (#193) remain deferred beyond 1.0.0.
+The final delivery checklist, operator decisions and publication evidence are tracked in [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266). Issue #155 was closed by operator choice on 2026-12-17; its historic root cause remains UNKNOWN and is not claimed to be fixed. Slack reactions (#193) were deferred from 1.0.0 and are now tracked as a post-release implementation in [PR #269](https://github.com/mariuszmarzec/sphinx/pull/269); the implementation remains unmerged and live Slack mutation remains unverified.
 
 ## Product goal
 
