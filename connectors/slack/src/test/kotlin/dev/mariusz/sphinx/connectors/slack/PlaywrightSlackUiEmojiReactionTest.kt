@@ -61,6 +61,33 @@ class PlaywrightSlackUiEmojiReactionTest {
         }
     }
 
+
+    @Test
+    fun `adds reaction when captured Slack add button uses Add a reaction label`() = runBlocking {
+        val session = session(
+            addReactionButtonLabel = "Add a reaction",
+            addReactionButtonSelector = "[aria-label='Add a reaction']",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            var authorizationChecks = 0
+
+            val result = session.source.modifyReactionFromActiveConversation(command()) {
+                authorizationChecks += 1
+                null
+            }
+
+            val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(result)
+            assertTrue(success.value.changed)
+            assertEquals("added", success.value.postActionState)
+            assertEquals(1, authorizationChecks)
+            val clicks = session.source.readSnapshotsNow().single().text
+            assertTrue(clicks.contains("[reaction-ui-clicks:2]"), "The alternate observed add label must still use exactly two clicks")
+        } finally {
+            session.close()
+        }
+    }
+
     @Test
     fun `already held reaction is an idempotent no-op without any provider click`() = runBlocking {
         val session = session(initialReactionsJson = """[{"emoji":"thumbsup","count":2,"operatorReacted":true}]""")
@@ -621,6 +648,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         duplicateMessageHtml: String = "",
         addReactionButtonDisabled: Boolean = false,
         duplicateAddReactionButton: Boolean = false,
+        addReactionButtonLabel: String = "Add reaction",
+        addReactionButtonSelector: String = "[data-qa='add_reaction']",
         pickerMessageId: String = "1795560000.123456",
         pickerConversationId: String = conversationId,
         onScanStarted: () -> Unit = {},
@@ -638,6 +667,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 duplicateMessageHtml = duplicateMessageHtml,
                 addReactionButtonDisabled = addReactionButtonDisabled,
                 duplicateAddReactionButton = duplicateAddReactionButton,
+                addReactionButtonLabel = addReactionButtonLabel,
                 pickerMessageId = pickerMessageId,
                 pickerConversationId = pickerConversationId,
             ),
@@ -650,7 +680,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 currentUserId = "UMARIUSZ",
                 profileDirectory = directory.resolve("profile"),
                 cursorFile = directory.resolve("cursor.json"),
-                selectors = selectors(),
+                selectors = selectors(addReactionButtonSelector = addReactionButtonSelector),
                 mockFixturePath = fixture,
                 emitExistingMessagesOnFirstScan = true,
                 headless = true,
@@ -678,6 +708,7 @@ class PlaywrightSlackUiEmojiReactionTest {
     private fun selectors(
         withReactions: Boolean = true,
         withReadState: Boolean = true,
+        addReactionButtonSelector: String = "[data-qa='add_reaction']",
     ) = SlackDomSelectors(
         conversationItems = "[data-qa='channel-sidebar-channel']",
         conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
@@ -698,16 +729,16 @@ class PlaywrightSlackUiEmojiReactionTest {
         conversationUnreadValue = if (withReadState) "unread" else null,
         mentionTargetSelector = "[data-member-id]",
         mentionTargetAttribute = "data-member-id",
-        reactions = if (withReactions) reactionSelectors() else null,
+        reactions = if (withReactions) reactionSelectors(addReactionButtonSelector) else null,
     )
 
-    private fun reactionSelectors() = SlackReactionsDomSelectors(
+    private fun reactionSelectors(addReactionButtonSelector: String) = SlackReactionsDomSelectors(
         containerSelector = "[data-qa='message_reactions']",
         reactionButtonSelector = "[data-qa='message_reaction_chip']",
         reactionEmojiAttribute = "data-emoji-name",
         reactionCountAttribute = "data-reaction-count",
         operatorReactedIndicatorSelector = "[data-qa='operator_reacted']",
-        addReactionButtonSelector = "[data-qa='add_reaction']",
+        addReactionButtonSelector = addReactionButtonSelector,
         pickerRootSelector = "[data-qa='emoji_picker']",
         pickerEmojiSelector = "[data-qa='emoji_entry']",
         pickerEmojiAttribute = "data-emoji-name",
@@ -734,6 +765,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         duplicateMessageHtml: String,
         addReactionButtonDisabled: Boolean,
         duplicateAddReactionButton: Boolean,
+        addReactionButtonLabel: String,
         pickerMessageId: String,
         pickerConversationId: String,
     ): String = """
@@ -757,8 +789,8 @@ class PlaywrightSlackUiEmojiReactionTest {
                 <time data-ts="1795560000.123456"></time>
                 <a href="/archives/$conversationId/p1795560000123456">permalink</a>
                 <div data-qa="message_reactions"></div>
-                <button type="button" data-qa="add_reaction" aria-label="Add reaction" ${if (addReactionButtonDisabled) "disabled" else ""}>Add reaction</button>
-                ${if (duplicateAddReactionButton) """<button type="button" data-qa="add_reaction" aria-label="Add reaction">Duplicate add reaction</button>""" else ""}
+                <button type="button" data-qa="add_reaction" aria-label="$addReactionButtonLabel" ${if (addReactionButtonDisabled) "disabled" else ""}>$addReactionButtonLabel</button>
+                ${if (duplicateAddReactionButton) """<button type="button" data-qa="add_reaction" aria-label="$addReactionButtonLabel">Duplicate add reaction</button>""" else ""}
               </div>
               $duplicateMessageHtml
             </div>
