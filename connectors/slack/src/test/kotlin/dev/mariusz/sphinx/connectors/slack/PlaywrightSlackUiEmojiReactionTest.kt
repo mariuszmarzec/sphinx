@@ -207,6 +207,30 @@ class PlaywrightSlackUiEmojiReactionTest {
         }
     }
 
+
+    @Test
+    fun `refuses the exact route when the supplied conversation kind does not match the visible Slack row`() = runBlocking {
+        val session = session()
+        try {
+            session.source.readSnapshotsNow()
+            var authorizationChecks = 0
+
+            val result = session.source.modifyReactionFromActiveConversation(
+                command(conversationKind = ConversationKind.PUBLIC_CHANNEL),
+            ) {
+                authorizationChecks += 1
+                null
+            }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.SlackReactionTargetNotConfirmed>(failure.error)
+            assertEquals("SLACK_REACTION_TARGET_NOT_CONFIRMED", error.reason)
+            assertEquals(0, authorizationChecks, "A mismatched conversation kind must be rejected before authorization")
+        } finally {
+            session.close()
+        }
+    }
+
     @Test
     fun `refuses a reaction from a different workspace`() = runBlocking {
         val session = session()
@@ -517,6 +541,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         emoji: String = "thumbsup",
         action: EmojiReactionAction = EmojiReactionAction.ADD,
         requestId: String = "reaction-test-1",
+        conversationKind: ConversationKind = ConversationKind.DIRECT_MESSAGE,
     ) = EmojiReactionCommand(
         message = MessageReference(
             conversation = ScopedConversationReference(
@@ -526,7 +551,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                     displayName = "Sphinx Mock",
                 ),
                 id = ConversationId(conversationId),
-                kind = ConversationKind.DIRECT_MESSAGE,
+                kind = conversationKind,
             ),
             id = MessageId(messageId),
         ),
