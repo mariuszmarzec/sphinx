@@ -61,9 +61,22 @@ class SqliteEmojiReactionProposalStoreTest {
         val retry = store.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
         assertEquals(first, retry)
 
-        val conflicting = command(messageId = "1794935736.924990")
-        assertFailsWith<IllegalStateException> {
-            runBlocking { store.prepare(conflicting, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300)) }
+        val conflictingPayloads = listOf(
+            command(messageId = "1794935736.924990"),
+            command(emoji = "heart"),
+            command(action = EmojiReactionAction.REMOVE),
+            command(conversationId = "C-OTHER"),
+        )
+        conflictingPayloads.forEach { conflicting ->
+            assertFailsWith<IllegalStateException> {
+                runBlocking {
+                    store.prepare(
+                        conflicting,
+                        "slack://T-TEST/channel/C-TEST",
+                        now.plusSeconds(300),
+                    )
+                }
+            }
         }
         store.close()
     }
@@ -244,7 +257,10 @@ class SqliteEmojiReactionProposalStoreTest {
 
     private fun command(
         workspaceId: String = "T-TEST",
+        conversationId: String = "C-TEST",
         messageId: String = "1794935736.924989",
+        emoji: String = "thumbsup",
+        action: EmojiReactionAction = EmojiReactionAction.ADD,
     ): EmojiReactionCommand {
         val workspace = WorkspaceReference(
             provider = ProviderReference(ProviderId("slack"), "Slack"),
@@ -252,13 +268,13 @@ class SqliteEmojiReactionProposalStoreTest {
         )
         val conversation = ScopedConversationReference(
             workspace = workspace,
-            id = ConversationId("C-TEST"),
+            id = ConversationId(conversationId),
             kind = ConversationKind.PUBLIC_CHANNEL,
         )
         return EmojiReactionCommand(
             message = MessageReference(conversation, MessageId(messageId)),
-            emoji = "thumbsup",
-            action = EmojiReactionAction.ADD,
+            emoji = emoji,
+            action = action,
             requestId = "same-request-id",
         )
     }
