@@ -8,6 +8,8 @@ import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.EmojiReactionAction
+import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessageReference
 import dev.mariusz.sphinx.domain.MessagingDestination
@@ -92,6 +94,56 @@ class SqliteOutboundAuditStoreTest {
             assertTrue(notification.readAt != null)
         } finally {
             restarted.close()
+        }
+    }
+
+
+    @Test
+    fun `reaction audit retains the exact target message identity across restart`() = runBlocking {
+        val database = Files.createTempDirectory("sphinx-reaction-audit-target").resolve("outbound-audit.db")
+        val workspace = WorkspaceReference(
+            provider = ProviderReference(ProviderId("slack"), "Slack"),
+            id = WorkspaceId("T-TEST"),
+        )
+        val conversation = ScopedConversationReference(
+            workspace = workspace,
+            id = ConversationId("C-TEST"),
+            kind = ConversationKind.PUBLIC_CHANNEL,
+        )
+        val command = EmojiReactionCommand(
+            message = MessageReference(conversation, MessageId("1794935736.924989")),
+            emoji = "thumbsup",
+            action = EmojiReactionAction.ADD,
+            requestId = "reaction-audit-target-request",
+        )
+        val decision = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("slack://T-TEST/channel/C-TEST")),
+        ).evaluate(command)
+        val record = OutboundAuditRecord.build(
+            command = command,
+            decision = decision,
+            operationType = OutboundOperationType.EMOJI_REACTION_ADD,
+        )
+
+        val firstStore = SqliteOutboundAuditStore(database)
+        try {
+            firstStore.record(record)
+        } finally {
+            firstStore.close()
+        }
+
+        val reopened = SqliteOutboundAuditStore(database)
+        try {
+            val persisted = reopened.listAuditRecords().single()
+            assertEquals("slack", persisted.provider)
+            assertEquals("T-TEST", persisted.workspaceId)
+            assertEquals("channel", persisted.destinationKind)
+            assertEquals("C-TEST", persisted.destinationId)
+            assertEquals("1794935736.924989", persisted.providerMessageId)
+            assertEquals(OutboundOperationType.EMOJI_REACTION_ADD, persisted.operationType)
+            assertFalse(persisted.correlationId.contains(command.requestId))
+        } finally {
+            reopened.close()
         }
     }
 
