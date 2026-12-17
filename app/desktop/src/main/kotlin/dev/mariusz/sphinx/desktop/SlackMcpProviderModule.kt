@@ -661,12 +661,21 @@ class SlackMcpProviderModule(
                                                 put(
                                                     "workspace",
                                                     buildJsonObject {
-                                                        put("provider", buildJsonObject { put("id", resultWorkspace.provider.id.value) })
+                                                        put(
+                                                            "provider",
+                                                            buildJsonObject {
+                                                                put("id", resultWorkspace.provider.id.value)
+                                                                put("displayName", resultWorkspace.provider.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                                                            },
+                                                        )
                                                         put("id", resultWorkspace.id.value)
+                                                        put("displayName", resultWorkspace.displayName?.let(::JsonPrimitive) ?: JsonNull)
                                                     },
                                                 )
                                                 put("id", resultConversation.id.value)
                                                 put("kind", resultConversation.kind.name)
+                                                put("displayName", resultConversation.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                                                put("permalink", resultConversation.permalink?.let(::JsonPrimitive) ?: JsonNull)
                                             },
                                         )
                                         put("id", outcome.message.id.value)
