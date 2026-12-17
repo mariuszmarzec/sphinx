@@ -645,12 +645,16 @@ class SlackMcpProviderModule(
                     // remain null so clients must not infer that no mutation happened.
                     put(
                         "providerMutationPerformed",
-                        if (proposal.status == EmojiReactionProposalStatus.CONSUMED) {
-                            proposal.outcome?.changed?.let(::JsonPrimitive) ?: JsonNull
-                        } else {
-                            JsonPrimitive(false)
+                        when (proposal.status) {
+                            EmojiReactionProposalStatus.CONSUMED ->
+                                proposal.outcome?.changed?.let(::JsonPrimitive) ?: JsonNull
+                            EmojiReactionProposalStatus.CONFIRMING -> JsonNull
+                            else -> JsonPrimitive(false)
                         },
                     )
+                    if (proposal.status == EmojiReactionProposalStatus.CONFIRMING) {
+                        put("retryable", false)
+                    }
                 },
             )
         }
