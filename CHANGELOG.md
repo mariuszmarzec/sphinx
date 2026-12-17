@@ -22,4 +22,4 @@ All notable changes to Sphinx are documented here. This file records the Sphinx 
 ### Verification baseline
 - Exact-main Build #1726 on `762d53e52ba19ef45bb1ebb32633404cb577387f`: installer, Playwright Chromium setup, Gradle `check assemble`, native packaged Desktop smoke all passed.
 - JUnit artifact: 67 XML files, 464 tests, 0 failures, 0 errors, 0 skipped.
-- This is a pre-release baseline, not a final release-tag verification. The final candidate SHA must be tested again after all release changes.
+- The release workflow repeats installer, Chromium, full Gradle test, native package and process-smoke verification on the exact commit before creating the annotated `v1.0.0` tag and publishing assets. Consult the linked release workflow run for the final commit, test counts and publication result.
