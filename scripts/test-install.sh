@@ -66,14 +66,26 @@ grep -Fq 'Add this to your shell startup file' <<< "$OTHER_SHELL_OUTPUT" || fail
 BROWSER_HOME="$TEST_ROOT/browser-home"
 FAKE_BIN="$TEST_ROOT/fake-bin"
 mkdir -p "$BROWSER_HOME" "$FAKE_BIN"
-cat > "$FAKE_BIN/gradle" <<'FAKE_GRADLE'
+cat > "$FAKE_BIN/gradle" <<'NO_GLOBAL_GRADLE'
 #!/usr/bin/env bash
+printf '[sphinx-install-test] ERROR: unexpected global gradle invocation\n' >&2
+exit 97
+NO_GLOBAL_GRADLE
+cat > "$FAKE_BIN/gradlew" <<'FAKE_GRADLEW'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then
+  printf 'Gradle 9.7.0\n'
+  exit 0
+fi
+if [[ -n "${SPHINX_EXPECT_TOKEN:-}" ]]; then
+  [[ "${SPHINX_MCP_AUTH_TOKEN:-}" == "$SPHINX_EXPECT_TOKEN" ]] || exit 92
+fi
 printf '%s\n' "$*" >> "$SPHINX_GRADLE_LOG"
-FAKE_GRADLE
-chmod +x "$FAKE_BIN/gradle"
-BROWSER_LOG="$TEST_ROOT/gradle.log"
-HOME="$BROWSER_HOME" SHELL=/bin/bash PATH="$FAKE_BIN:$PATH" SPHINX_GRADLE_LOG="$BROWSER_LOG" "$INSTALLER" >/dev/null
-grep -Fq ':connectors:slack:installSlackBrowser' "$BROWSER_LOG" || fail "Default install did not install Playwright Chromium."
+FAKE_GRADLEW
+chmod +x "$FAKE_BIN/gradle" "$FAKE_BIN/gradlew"
+BROWSER_LOG="$TEST_ROOT/gradle-wrapper.log"
+HOME="$BROWSER_HOME" SHELL=/bin/bash PATH="$FAKE_BIN:$PATH" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$BROWSER_LOG" "$INSTALLER" >/dev/null
+grep -Fq ':connectors:slack:installSlackBrowser' "$BROWSER_LOG" || fail "Default install did not install Playwright Chromium through the wrapper."
 [[ -f "$BROWSER_HOME/.local/bin/sphinx" ]] || fail "Default install did not register the global command."
 
 # Exercise the installed command without opening a desktop window.
@@ -82,18 +94,16 @@ cat > "$FAKE_BIN/java" <<'FAKE_JAVA'
 #!/usr/bin/env bash
 echo 'openjdk version "21.0.1" 2023-10-17' >&2
 FAKE_JAVA
-cat > "$FAKE_BIN/gradle" <<'FAKE_GRADLE_RUN'
-#!/usr/bin/env bash
-if [[ -n "${SPHINX_EXPECT_TOKEN:-}" ]]; then
-  [[ "${SPHINX_MCP_AUTH_TOKEN:-}" == "$SPHINX_EXPECT_TOKEN" ]] || exit 92
-fi
-printf '%s\n' "$*" >> "$SPHINX_GRADLE_LOG"
-FAKE_GRADLE_RUN
-chmod +x "$FAKE_BIN/java" "$FAKE_BIN/gradle"
+chmod +x "$FAKE_BIN/java"
 EXPECTED_TOKEN="$(cat "$BROWSER_HOME/.config/sphinx/mcp-token")"
-PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_EXPECT_TOKEN="$EXPECTED_TOKEN" SPHINX_GRADLE_LOG="$RUN_LOG" "$BROWSER_HOME/.local/bin/sphinx"
-grep -Fq ':app:desktop:run' "$RUN_LOG" || fail "The sphinx command did not start the Desktop Gradle task."
+PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_EXPECT_TOKEN="$EXPECTED_TOKEN" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$RUN_LOG" "$BROWSER_HOME/.local/bin/sphinx"
+grep -Fq ':app:desktop:run' "$RUN_LOG" || fail "The sphinx command did not start Desktop through the Gradle Wrapper."
 grep -Fq -- '--no-daemon' "$RUN_LOG" || fail "The sphinx command did not use --no-daemon."
+
+DOCTOR_LOG="$TEST_ROOT/doctor-gradle-wrapper.log"
+DOCTOR_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor)"
+grep -Fq -- '--version' "$DOCTOR_LOG" || fail "sphinx doctor did not inspect the Gradle Wrapper."
+grep -Fq 'Gradle: 9.7.0' <<<"$DOCTOR_OUTPUT" || fail "sphinx doctor did not report the wrapper Gradle version."
 
 # Exercise sphinx update against an isolated local bare remote.
 command -v git >/dev/null 2>&1 || fail "git is required for update command tests."
@@ -129,7 +139,7 @@ fi
 [[ "$(git -C "$UPDATE_CHECKOUT" rev-parse HEAD)" == "$UPDATED_SHA" ]] || fail "sphinx update changed HEAD despite local uncommitted changes."
 
 NO_MCP_RUN_LOG="$TEST_ROOT/no-mcp-launcher-gradle.log"
-env -u SPHINX_MCP_AUTH_TOKEN PATH="$FAKE_BIN:$PATH" HOME="$NO_MCP_HOME" SPHINX_GRADLE_LOG="$NO_MCP_RUN_LOG" "$NO_MCP_HOME/.local/bin/sphinx"
+env -u SPHINX_MCP_AUTH_TOKEN PATH="$FAKE_BIN:$PATH" HOME="$NO_MCP_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$NO_MCP_RUN_LOG" "$NO_MCP_HOME/.local/bin/sphinx"
 grep -Fq ':app:desktop:run' "$NO_MCP_RUN_LOG" || fail "The sphinx command did not start Desktop when MCP was explicitly disabled."
 
 printf '[sphinx-install-test] Installer and sphinx command tests passed.\n'
