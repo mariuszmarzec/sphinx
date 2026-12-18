@@ -44,7 +44,6 @@ import dev.mariusz.sphinx.mcp.McpHostConfig
 import dev.mariusz.sphinx.mcp.ProviderNeutralMcpServerFactory
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
-import io.ktor.client.request.header
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
 import io.modelcontextprotocol.kotlin.sdk.client.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
