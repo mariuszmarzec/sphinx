@@ -14,6 +14,7 @@ import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
@@ -85,6 +86,36 @@ class PlaywrightSlackUiEmojiReactionTest {
             assertEquals(1, authorizationChecks)
             val snapshot = session.source.readSnapshotsNow().single()
             assertTrue(snapshot.text.contains("[reaction-ui-clicks:2]"))
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `causal singleton picker replacement during authorization is rejected`() = runBlocking {
+        val session = session(
+            causalPickerOwnership = true,
+            replacePickerAfterOpen = true,
+            capturedReactionChipShape = true,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            assertTrue(session.source.supportsEmojiReactions)
+
+            var authorizationChecks = 0
+            val result = session.source.modifyReactionFromActiveConversation(command()) {
+                authorizationChecks += 1
+                delay(150)
+                null
+            }
+
+            assertIs<ConnectorResult.Failure>(result)
+            assertEquals(1, authorizationChecks)
+            val snapshot = session.source.readSnapshotsNow().single()
+            assertTrue(
+                snapshot.text.contains("[reaction-ui-clicks:1]"),
+                "Opening the picker may occur, but a replacement dialog must not receive the authorized emoji click",
+            )
         } finally {
             session.close()
         }
@@ -764,6 +795,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         pickerConversationId: String = conversationId,
         causalPickerOwnership: Boolean = false,
         pickerInitiallyVisible: Boolean = false,
+        replacePickerAfterOpen: Boolean = false,
         capturedReactionChipShape: Boolean = false,
         capturedUnknownPressedValue: Boolean = false,
         onScanStarted: () -> Unit = {},
@@ -786,6 +818,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 pickerConversationId = pickerConversationId,
                 causalPickerOwnership = causalPickerOwnership,
                 pickerInitiallyVisible = pickerInitiallyVisible,
+                replacePickerAfterOpen = replacePickerAfterOpen,
                 capturedReactionChipShape = capturedReactionChipShape,
                 capturedUnknownPressedValue = capturedUnknownPressedValue,
             ),
@@ -911,6 +944,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         pickerConversationId: String,
         causalPickerOwnership: Boolean,
         pickerInitiallyVisible: Boolean,
+        replacePickerAfterOpen: Boolean,
         capturedReactionChipShape: Boolean,
         capturedUnknownPressedValue: Boolean,
     ): String = """
@@ -1006,6 +1040,12 @@ class PlaywrightSlackUiEmojiReactionTest {
                   button.addEventListener('click', function () {
                     noteReactionUiClick();
                     picker.hidden = false;
+                    if (${replacePickerAfterOpen}) {
+                      window.setTimeout(function () {
+                        const replacement = picker.cloneNode(true);
+                        picker.replaceWith(replacement);
+                      }, 25);
+                    }
                   });
                 });
 
