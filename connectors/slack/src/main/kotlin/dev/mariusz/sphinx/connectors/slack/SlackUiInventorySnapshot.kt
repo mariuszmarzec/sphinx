@@ -189,6 +189,7 @@ internal object SlackUiInventorySnapshot {
               'data-qa-channel-sidebar-channel-type': new Set([
                 'channel','public_channel','private_channel','im','mpim','direct_message','group_dm'
               ]),
+              'data-qa-channel-sidebar-is-starred': new Set(['true','false']),
               'data-stringify-type': new Set([
                 'user','broadcast','channel','emoji','special','file','mrkdwn','link'
               ])
