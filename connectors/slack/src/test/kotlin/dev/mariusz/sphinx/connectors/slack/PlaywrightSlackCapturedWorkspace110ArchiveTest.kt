@@ -406,6 +406,9 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
         val summaries = mutableListOf<String>()
         var composerCount = 0
         var sendEvidenceCount = 0
+        var sendOptionsEvidenceCount = 0
+        var sendButtonsInsideReplyContainerCount = 0
+        var sendButtonsInsideMessageInputCount = 0
 
         files.filterKeys { it.endsWith(".html") }.forEach { (file, bytes) ->
             val document = Jsoup.parse(String(bytes, StandardCharsets.UTF_8))
@@ -413,21 +416,54 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
                 .forEach { composer ->
                     composerCount++
                     val row = composer.closest("[role='listitem'][data-qa='virtual-list-item']")
+                    val replyContainer = composer.closest("[data-qa='reply_container']")
                     val buttons = row?.select("button").orEmpty()
-                    val buttonFacts = buttons.map { button ->
-                        val ariaLabel = button.attr("aria-label")
+                    val sendButtons = buttons.filter { button ->
+                        val dataQa = button.attr("data-qa")
+                        val ariaLabel = button.attr("aria-label").trim().lowercase()
+                        dataQa.equals("texty_send_button", ignoreCase = true) ||
+                            ariaLabel in setOf("send", "send message", "send now")
+                    }
+                    val sendOptionsButtons = buttons.filter {
+                        it.attr("data-qa").equals("texty_send_options_button", ignoreCase = true)
+                    }
+                    sendEvidenceCount += sendButtons.size
+                    sendOptionsEvidenceCount += sendOptionsButtons.size
+                    sendButtonsInsideReplyContainerCount += sendButtons.count { button ->
+                        button.closest("[data-qa='reply_container']") === replyContainer
+                    }
+                    sendButtonsInsideMessageInputCount += sendButtons.count { button ->
+                        button.closest("[data-qa='message_input']") === composer
+                    }
+                    val sendButtonFacts = sendButtons.map { button ->
                         val dataQa = button.attr("data-qa")
                         val role = button.attr("role")
                         val type = button.attr("type")
                         val disabled = button.hasAttr("disabled")
                         val ariaDisabled = button.attr("aria-disabled")
-                        val classes = button.classNames().sorted().joinToString(" ")
-                        val isSend = ariaLabel.equals("send", true) ||
-                            ariaLabel.equals("send message", true) ||
-                            ariaLabel.equals("send now", true) ||
-                            dataQa.contains("send", true)
-                        if (isSend) sendEvidenceCount++
-                        "button(qa=$dataQa,label=$ariaLabel,role=$role,type=$type,disabled=$disabled,ariaDisabled=$ariaDisabled,class=$classes)"
+                        val labelKind = when (button.attr("aria-label").trim().lowercase()) {
+                            "send" -> "send"
+                            "send message" -> "send-message"
+                            "send now" -> "send-now"
+                            else -> "redacted-or-absent"
+                        }
+                        val buttonAncestors = buildList {
+                            var current: org.jsoup.nodes.Element? = button
+                            repeat(6) {
+                                val element = current ?: return@repeat
+                                add(
+                                    "${element.tagName()}(qa=${element.attr("data-qa")},role=${element.attr("role")}," +
+                                        "replyContainer=${element.hasAttr("data-qa") && element.attr("data-qa") == "reply_container"}," +
+                                        "threadRootPresent=${element.hasAttr("data-thread-ts")})",
+                                )
+                                current = element.parent()
+                            }
+                        }
+                        "sendButton(qa=$dataQa,labelKind=$labelKind,role=$role,type=$type," +
+                            "disabled=$disabled,ariaDisabled=$ariaDisabled," +
+                            "insideReplyContainer=${button.closest("[data-qa='reply_container']") === replyContainer}," +
+                            "insideMessageInput=${button.closest("[data-qa='message_input']") === composer}," +
+                            "ancestors=${buttonAncestors.joinToString(" > ")})"
                     }
                     val ancestorFacts = buildList {
                         var current: org.jsoup.nodes.Element? = composer
@@ -447,14 +483,20 @@ class PlaywrightSlackCapturedWorkspace110ArchiveTest {
                         append("; threadTsPresent=").append(composer.hasAttr("data-thread-ts"))
                         append("; editorCount=").append(composer.select("[role='textbox'],[contenteditable='true']").size)
                         append("; rowFound=").append(row != null)
+                        append("; sendButtonsInReplyContainer=").append(replyContainer?.select("button[data-qa='texty_send_button']")?.size ?: 0)
+                        append("; sendButtonsInMessageInput=").append(composer.select("button[data-qa='texty_send_button']").size)
+                        append("; sendOptionsInReplyContainer=").append(replyContainer?.select("button[data-qa='texty_send_options_button']")?.size ?: 0)
                         append("; ancestors=").append(ancestorFacts.joinToString(" > "))
-                        append("; buttons=").append(buttonFacts.joinToString(" | "))
+                        append("; sendControls=").append(sendButtonFacts.joinToString(" | "))
                     }
                 }
         }
 
         println("THREAD_REPLY_COMPOSER_COUNT=$composerCount")
         println("THREAD_REPLY_SEND_EVIDENCE_COUNT=$sendEvidenceCount")
+        println("THREAD_REPLY_SEND_OPTIONS_EVIDENCE_COUNT=$sendOptionsEvidenceCount")
+        println("THREAD_REPLY_SEND_BUTTONS_INSIDE_REPLY_CONTAINER=$sendButtonsInsideReplyContainerCount")
+        println("THREAD_REPLY_SEND_BUTTONS_INSIDE_MESSAGE_INPUT=$sendButtonsInsideMessageInputCount")
         summaries.forEach { println("THREAD_REPLY_COMPOSER_EVIDENCE=$it") }
 
         // This is an evidence probe, not an acceptance test: an archive may omit
