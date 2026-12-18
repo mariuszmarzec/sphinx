@@ -1,0 +1,35 @@
+name: macOS background browser smoke
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "connectors/slack/**"
+      - "gradle/libs.versions.toml"
+      - ".github/workflows/macos-background-browser.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-background-browser:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.7.0"
+      - name: Install Playwright Chromium
+        run: ./gradlew :connectors:slack:installSlackBrowser --no-daemon --console=plain
+      - name: Verify CDP persistent context and macOS launch focus
+        run: >-
+          ./gradlew :connectors:slack:test
+          --tests "dev.mariusz.sphinx.connectors.slack.MacOsBackgroundChromiumLauncherTest"
+          --tests "dev.mariusz.sphinx.connectors.slack.MacOsBackgroundLaunchFocusTest"
+          --no-daemon
+          --console=plain
