@@ -181,6 +181,31 @@ class SlackThreadReplyComposerResolverTest {
     }
 
     @Test
+    fun `rejects an active Threads page whose URL belongs to another workspace`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(fixtureHtml())
+
+                val result = SlackThreadReplyComposerResolver.resolve(
+                    page = page,
+                    thread = thread(firstRootTimestamp),
+                    expectedWorkspace = workspace,
+                    expectedConversationId = conversationId,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/TOTHER12345",
+                    configuredWorkspaceUrl = configuredWorkspaceUrl,
+                )
+
+                assertEquals(SlackThreadReplyComposerResolutionStatus.WORKSPACE_MISMATCH, result.status)
+                assertNull(result.composer)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `rejects a thread reference from another workspace`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
