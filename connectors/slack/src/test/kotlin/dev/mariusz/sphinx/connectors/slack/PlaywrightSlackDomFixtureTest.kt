@@ -184,7 +184,7 @@ class PlaywrightSlackDomFixtureTest {
     fun `invalid sidebar section identifiers are omitted`() = runBlocking {
         val original = Files.readString(
             Path.of(requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI()),
-        ).replace("\\r\\n", "\\n")
+        ).replace("\r\n", "\n")
         val malformedHtml = original.replace(
             """data-channel-id="C-MOCK-FYI" data-channel-kind="channel"""",
             """data-channel-id="C-MOCK-FYI" data-channel-kind="channel" data-starred="true" data-section-id="SECTION WITH SPACES"""",
