@@ -154,6 +154,7 @@ internal object MacOsBackgroundChromiumLauncher {
 
     internal fun buildOpenCommand(appBundle: Path, userDataDirectory: Path): List<String> = listOf(
         OPEN_COMMAND,
+        "-n",
         "-g",
         "-a",
         appBundle.toAbsolutePath().normalize().toString(),
