@@ -1043,6 +1043,11 @@ class PlaywrightSlackUiEmojiReactionTest {
                     if (${replacePickerAfterOpen}) {
                       window.setTimeout(function () {
                         const replacement = picker.cloneNode(true);
+                        replacement.addEventListener('click', function (event) {
+                          if (event.target.closest('[data-qa="emoji_entry"]')) {
+                            noteReactionUiClick();
+                          }
+                        });
                         picker.replaceWith(replacement);
                       }, 25);
                     }
