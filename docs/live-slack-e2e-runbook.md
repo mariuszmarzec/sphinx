@@ -100,7 +100,7 @@ Before the first mutation:
 
 1. Run `captureSlackUiInventory` against the dedicated Sphinx Lab profile with a synthetic test conversation and message visible. Capture the message container identity attributes, reaction region, chip structure, Add reaction control, picker root and emoji-entry structure. Share only the sanitized inventory JSON; never share the browser profile.
 2. Capture both the exact positive READ attribute/value and a distinct UNREAD value on known test conversations. Independently verify the states in Slack. A missing unread marker, boldness, font weight or generic badge is not positive READ evidence.
-3. Capture a positive operator-owned chip state, `button[aria-pressed="true"]`, on a synthetic test message. The earlier capture only showed `false`; this positive state is a required live acceptance gate.
+3. Confirm that the observed chip uses `aria-pressed` and that the current state is interpreted strictly (`true`/`false`; unknown values remain UNKNOWN). The earlier capture showed `false`. The required positive `true` evidence is produced and recorded by the Sphinx ADD post-state below; do not perform a manual reaction mutation just to manufacture it.
 4. The captured Slack picker was a `role="dialog"` with emoji grid entries and did not expose message/conversation owner attributes. In that case configure `pickerOwnershipMode="CAUSAL_SINGLETON"` with both picker owner attributes null. The default `EXPLICIT_TARGET_ATTRIBUTES` mode still requires both exact owner attributes. Do not select the causal mode merely because it is convenient: its pre-click no-visible-picker and same-DOM-node checks must be verified by the live Sphinx Lab operation.
 5. Keep the outbound allowlist narrow to the exact synthetic test workspace and conversation. The example config remains deny-all.
 
@@ -111,7 +111,7 @@ After the evidence gates above pass and the dedicated profile is configured:
 1. Create a synthetic test message through the manual-send workflow above. Use its exact returned message ID/timestamp, conversation ID and conversation kind; do not guess an identity.
 2. Confirm that the exact conversation has a positive READ state. Sphinx must not navigate to another conversation to find it.
 3. Prepare an ADD with `sphinx_modify_emoji_reaction` for one selected emoji that is not already owned by the operator. Review the exact target/action in Desktop.
-4. Confirm once. Verify the reaction chip appears on the exact message and exposes `aria-pressed="true"`; record the provider result and audit entry. This live post-state is also the positive operator-owned evidence for the action.
+4. Confirm once. Verify the reaction chip appears on the exact message and exposes `aria-pressed="true"`; record the provider result and audit entry. This is the required live positive operator-owned evidence. Do not proceed to REMOVE unless this post-state is positively observed.
 5. Prepare REMOVE for the same exact message/emoji and confirm once.
 6. Verify the operator-owned reaction is absent (`aria-pressed="false"` or no matching chip in a uniquely observed reaction region) and the provider result/audit records the exact target.
 7. Check idempotent no-op behavior only after verifying the current reaction state. Never retry an ambiguous click or a durable `CONFIRMING` proposal.
