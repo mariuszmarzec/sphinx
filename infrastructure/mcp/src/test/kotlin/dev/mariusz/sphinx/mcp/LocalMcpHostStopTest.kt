@@ -31,7 +31,6 @@ class LocalMcpHostStopTest {
             )
             val second = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             assertEquals(listOf("health"), first.listTools().tools.map { it.name })
             assertEquals(listOf("health"), second.listTools().tools.map { it.name })
