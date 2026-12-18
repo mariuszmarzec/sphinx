@@ -1672,14 +1672,17 @@ class PlaywrightSlackMessageSource(
                     !conversationId.startsWith("C") ||
                     kind !in setOf(ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL)
                 ) return null
-                if (destination.channelName != null) {
+                // Copy the public cross-module property into a local immutable value;
+                // Kotlin cannot smart-cast a getter from another module.
+                val requestedChannelName = destination.channelName
+                if (requestedChannelName != null) {
                     val titles = page.locator(config.selectors.conversationTitle)
                     if (titles.count() != 1) return null
                     if (!runCatching { titles.first().isVisible }.getOrDefault(false)) return null
                     val currentName = runCatching {
                         titles.first().innerText().trim().removePrefix("#").trim()
                     }.getOrNull()?.takeIf(String::isNotBlank) ?: return null
-                    val approvedName = destination.channelName.trim().removePrefix("#").trim()
+                    val approvedName = requestedChannelName.trim().removePrefix("#").trim()
                     if (currentName != approvedName) return null
                 }
                 SendTarget(conversationId, kind)
