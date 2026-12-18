@@ -708,6 +708,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         addReactionButtonSelector: String = "[data-qa='add_reaction']",
         pickerMessageId: String = "1795560000.123456",
         pickerConversationId: String = conversationId,
+        causalPickerOwnership: Boolean = false,
+        pickerInitiallyVisible: Boolean = false,
         capturedReactionChipShape: Boolean = false,
         capturedUnknownPressedValue: Boolean = false,
         onScanStarted: () -> Unit = {},
@@ -728,6 +730,8 @@ class PlaywrightSlackUiEmojiReactionTest {
                 addReactionButtonLabel = addReactionButtonLabel,
                 pickerMessageId = pickerMessageId,
                 pickerConversationId = pickerConversationId,
+                causalPickerOwnership = causalPickerOwnership,
+                pickerInitiallyVisible = pickerInitiallyVisible,
                 capturedReactionChipShape = capturedReactionChipShape,
                 capturedUnknownPressedValue = capturedUnknownPressedValue,
             ),
@@ -743,6 +747,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 selectors = selectors(
                     addReactionButtonSelector = addReactionButtonSelector,
                     capturedReactionChipShape = capturedReactionChipShape,
+                    causalPickerOwnership = causalPickerOwnership,
                 ),
                 mockFixturePath = fixture,
                 emitExistingMessagesOnFirstScan = true,
@@ -773,6 +778,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         withReadState: Boolean = true,
         addReactionButtonSelector: String = "[data-qa='add_reaction']",
         capturedReactionChipShape: Boolean = false,
+        causalPickerOwnership: Boolean = false,
     ) = SlackDomSelectors(
         conversationItems = "[data-qa='channel-sidebar-channel']",
         conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
@@ -793,12 +799,17 @@ class PlaywrightSlackUiEmojiReactionTest {
         conversationUnreadValue = if (withReadState) "unread" else null,
         mentionTargetSelector = "[data-member-id]",
         mentionTargetAttribute = "data-member-id",
-        reactions = if (withReactions) reactionSelectors(addReactionButtonSelector, capturedReactionChipShape) else null,
+        reactions = if (withReactions) {
+            reactionSelectors(addReactionButtonSelector, capturedReactionChipShape, causalPickerOwnership)
+        } else {
+            null
+        },
     )
 
     private fun reactionSelectors(
         addReactionButtonSelector: String,
         capturedReactionChipShape: Boolean = false,
+        causalPickerOwnership: Boolean = false,
     ) = SlackReactionsDomSelectors(
         containerSelector = "[data-qa='message_reactions']",
         reactionButtonSelector = "[data-qa='message_reaction_chip']",
@@ -813,8 +824,13 @@ class PlaywrightSlackUiEmojiReactionTest {
         pickerRootSelector = "[data-qa='emoji_picker']",
         pickerEmojiSelector = "[data-qa='emoji_entry']",
         pickerEmojiAttribute = "data-emoji-name",
-        pickerMessageIdAttribute = "data-message-id",
-        pickerConversationIdAttribute = "data-conversation-id",
+        pickerOwnershipMode = if (causalPickerOwnership) {
+            SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON
+        } else {
+            SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES
+        },
+        pickerMessageIdAttribute = if (causalPickerOwnership) null else "data-message-id",
+        pickerConversationIdAttribute = if (causalPickerOwnership) null else "data-conversation-id",
         pickerCloseSelector = "[data-qa='emoji_picker_close']",
     )
 
@@ -839,6 +855,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         addReactionButtonLabel: String,
         pickerMessageId: String,
         pickerConversationId: String,
+        causalPickerOwnership: Boolean,
+        pickerInitiallyVisible: Boolean,
         capturedReactionChipShape: Boolean,
         capturedUnknownPressedValue: Boolean,
     ): String = """
@@ -868,9 +886,8 @@ class PlaywrightSlackUiEmojiReactionTest {
               $duplicateMessageHtml
             </div>
             <div data-qa="emoji_picker"
-                 data-message-id="$pickerMessageId"
-                 data-conversation-id="$pickerConversationId"
-                 hidden>
+                 ${if (causalPickerOwnership) "" else "data-message-id=\\\"$pickerMessageId\\\" data-conversation-id=\\\"$pickerConversationId\\\""}
+                 ${if (pickerInitiallyVisible) "" else "hidden"}>
               $pickerEntriesHtml
               <button type="button" data-qa="emoji_picker_close" aria-label="Close emoji picker">Close</button>
             </div>
