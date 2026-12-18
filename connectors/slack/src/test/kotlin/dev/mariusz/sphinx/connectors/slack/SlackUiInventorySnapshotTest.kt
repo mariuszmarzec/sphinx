@@ -118,15 +118,15 @@ class SlackUiInventorySnapshotTest {
               <div data-qa="channel-sidebar-channel"
                    data-qa-channel-sidebar-channel-id="C0CHU374G8P"
                    data-qa-channel-sidebar-channel-type="channel"
-                   data-qa-channel-sidebar-is-starred="true"></div>
+                   data-qa-channel-sidebar-is-starred="true" style="width:16px;height:16px"></div>
               <div data-qa="channel-sidebar-channel"
                    data-qa-channel-sidebar-channel-id="C0CJ46HL6E9"
                    data-qa-channel-sidebar-channel-type="channel"
-                   data-qa-channel-sidebar-is-starred="false"></div>
+                   data-qa-channel-sidebar-is-starred="false" style="width:16px;height:16px"></div>
               <div data-qa="channel-sidebar-channel"
                    data-qa-channel-sidebar-channel-id="C0CJD6AQ5RA"
                    data-qa-channel-sidebar-channel-type="channel"
-                   data-qa-channel-sidebar-is-starred="maybe"></div>
+                   data-qa-channel-sidebar-is-starred="maybe" style="width:16px;height:16px"></div>
               <article data-qa="message_container"
                        data-message-id="$messageTs"
                        data-user-id="$senderId"
