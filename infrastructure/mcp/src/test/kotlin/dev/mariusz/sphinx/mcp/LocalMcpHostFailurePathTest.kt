@@ -31,6 +31,7 @@ import kotlin.test.assertTrue
 class LocalMcpHostFailurePathTest {
     @Test
     fun `malformed initialization request releases its reserved session slot`() = runBlocking {
+        val secret = "malformed-test-secret-that-must-not-leak"
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
             serverFactory = ::newTestServer,
@@ -69,6 +70,7 @@ class LocalMcpHostFailurePathTest {
 
     @Test
     fun `server factory failure releases reserved capacity and exposes no secret`() = runBlocking {
+        val secret = "factory-test-secret-that-must-not-leak"
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
             serverFactory = {
