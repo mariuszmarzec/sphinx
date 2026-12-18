@@ -24,14 +24,20 @@
 
 ## Operational defaults and limitations
 
-The optional profile is read from `slack.selectors.reactions`. Required captured fields are:
+The optional profile is read from `slack.selectors.reactions`. The complete profile includes:
 
-- `containerSelector`, `reactionButtonSelector`, `reactionEmojiAttribute`, and `operatorReactedIndicatorSelector`;
+- `containerSelector`, `reactionButtonSelector`, and `reactionEmojiAttribute`;
+- exactly one operator-owned state strategy: `operatorReactedAttribute` with exact `operatorReactedValue` / `operatorNotReactedValue` values (the captured Slack chip uses `aria-pressed="true"/"false"`), or the legacy `operatorReactedIndicatorSelector` used by older offline fixtures;
 - `addReactionButtonSelector`;
-- `pickerRootSelector`, `pickerEmojiSelector`, `pickerEmojiAttribute`;
-- `pickerMessageIdAttribute` and `pickerConversationIdAttribute`.
+- `pickerRootSelector`, `pickerEmojiSelector`, and `pickerEmojiAttribute`;
+- an explicit picker ownership mode.
 
-The reaction capability also requires `slack.selectors.messageConversationIdAttribute` and the complete positive read-state tuple `conversationReadStateAttribute`, `conversationReadValue`, `conversationUnreadValue`. Partial selector profiles are rejected and missing profiles leave the capability disabled. No selector values are shipped or guessed.
+Picker ownership has two supported modes:
+
+- `EXPLICIT_TARGET_ATTRIBUTES` is the default and requires both `pickerMessageIdAttribute` and `pickerConversationIdAttribute`; the visible picker must match the exact target IDs.
+- `CAUSAL_SINGLETON` is opt-in. Set both picker owner attributes to null. The Sphinx-managed page must have no visible picker before it clicks the unique Add reaction control inside the exact target message. After that click, exactly one picker must become visible. Sphinx retains the actual picker DOM node and revalidates that the same node is still the sole visible picker immediately before the final emoji click, including across the authorization/audit wait. A pre-existing or replaced dialog is rejected.
+
+The reaction capability also requires `slack.selectors.messageConversationIdAttribute` and the complete positive read-state tuple `conversationReadStateAttribute`, `conversationReadValue`, `conversationUnreadValue`. Picker ownership mode does not weaken the READ gate. Partial selector profiles are rejected and missing profiles leave the capability disabled. No selector values are shipped or guessed.
 
 **Empty reaction state requirement:** `containerSelector` must identify exactly one reaction region inside the exact message even when that region contains no chips. An absent or ambiguous region is UNKNOWN, not proof that the operator has no reaction. The implementation therefore fails closed rather than adding a reaction when it cannot read the existing state.
 
@@ -41,6 +47,9 @@ The reaction capability also requires `slack.selectors.messageConversationIdAttr
 - SQLite proposal rows are retained indefinitely in this implementation; the regression suite verifies that a terminal request remains replayable after 91 days. No automatic deletion is implemented.
 - Offline fixtures prove application behavior against synthetic DOM only. They do not prove compatibility with the current live Slack DOM or verify a live mutation. The operator has authorized live ADD/REMOVE testing in Sphinx Lab; the live acceptance test must still be run and evidenced.
 - Reaction selectors are optional, have no guessed defaults and must be captured from the actual Slack DOM before the capability can register.
+- Before a live test, capture a positive operator-owned `aria-pressed="true"` reaction on a synthetic test message and verify the exact message/conversation identity. The earlier capture only showed `false`; offline fixture coverage does not substitute for the live positive case.
+- Capture a positive READ value for the exact test conversation and a distinct UNREAD value on a known test conversation. Do not equate missing unread markers, normal font weight or generic styling with READ.
+- If the live Slack picker has no message/conversation owner attributes, use `CAUSAL_SINGLETON` only after confirming the pre-click no-visible-picker condition and the unique dialog opened by the exact target's Add reaction control. The same dialog node must remain present through authorization.
 - The outbound allowlist remains deny-all when empty or absent.
 - MCP prepares a local proposal only. The actual operation is available only through the explicit Desktop Confirm path.
 - A proposal moves durably to `CONFIRMING` before the provider call. If the process crashes or the result is ambiguous, the action is not automatically retried.
