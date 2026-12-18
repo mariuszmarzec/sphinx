@@ -112,12 +112,17 @@ class SlackThreadReplyPostSendVerifierTest {
             rootMessageTs = "1794935682.674949",
             latestReply = reply(newReplyId, operatorUserId, exactBody),
         )
-        val after = snapshot(afterTime, reply(baselineReplyId, "U1234568", "Unrelated reply"))
-            .copy(entries = snapshot(afterTime, reply(baselineReplyId, "U1234568", "Unrelated reply")).entries + wrongThread)
+        val latestReplyInRequestedThread = reply(
+            "1794936999.000001",
+            "U1234568",
+            "A different new reply in the requested thread",
+        )
+        val after = snapshot(afterTime, latestReplyInRequestedThread)
+            .copy(entries = snapshot(afterTime, latestReplyInRequestedThread).entries + wrongThread)
 
         val result = verify(after = after)
 
-        assertEquals(SlackThreadReplyPostSendVerificationStatus.AFTER_REPLY_NOT_NEW, result.status)
+        assertEquals(SlackThreadReplyPostSendVerificationStatus.AFTER_REPLY_AUTHOR_MISMATCH, result.status)
         assertFalse(result.isVerified)
     }
 
