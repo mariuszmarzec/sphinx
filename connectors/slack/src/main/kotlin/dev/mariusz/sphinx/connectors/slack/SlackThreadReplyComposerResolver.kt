@@ -101,28 +101,32 @@ internal object SlackThreadReplyComposerResolver {
             )
         }
 
-        val snapshot = SlackThreadsViewDomReader.capture(
+        val viewRead = SlackThreadsViewDomReader.inspect(
             page = page,
             currentPageUrl = currentPageUrl,
             configuredWorkspaceUrl = configuredWorkspaceUrl,
             selectors = selectors,
-        ) ?: return SlackThreadReplyComposerResolution(
+        )
+        val snapshot = viewRead.snapshot ?: return SlackThreadReplyComposerResolution(
             SlackThreadReplyComposerResolutionStatus.THREADS_VIEW_NOT_CONFIRMED,
         )
 
-        // Do not collapse repeated DOM root observations here: duplicate matches are ambiguous for writes.
-        val matchingRoots = snapshot.entries.filter { root ->
-            root.conversationId == conversationId && root.rootMessageTs == rootTimestamp
-        }
-        val root = when (matchingRoots.size) {
-            0 -> return SlackThreadReplyComposerResolution(
-                SlackThreadReplyComposerResolutionStatus.ROOT_NOT_FOUND,
-            )
-            1 -> matchingRoots.single()
-            else -> return SlackThreadReplyComposerResolution(
+        // The general Threads snapshot collapses duplicate root rows for display. Writes
+        // use the raw structural count from the same inspection and fail closed on duplicates.
+        val rootObservationCount = viewRead.rootIdentityCounts
+            .firstOrNull { it.conversationId == conversationId && it.rootMessageTs == rootTimestamp }
+            ?.observationCount ?: 0
+        if (rootObservationCount > 1) {
+            return SlackThreadReplyComposerResolution(
                 SlackThreadReplyComposerResolutionStatus.ROOT_AMBIGUOUS,
             )
         }
+
+        val root = snapshot.entries.singleOrNull { entry ->
+            entry.conversationId == conversationId && entry.rootMessageTs == rootTimestamp
+        } ?: return SlackThreadReplyComposerResolution(
+            SlackThreadReplyComposerResolutionStatus.ROOT_NOT_FOUND,
+        )
 
         val composerCandidates = page.locator(selectors.replyComposerSelector)
         val matchingComposers = buildList {
