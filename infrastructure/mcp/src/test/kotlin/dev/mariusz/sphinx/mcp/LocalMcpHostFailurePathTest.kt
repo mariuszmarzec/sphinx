@@ -31,7 +31,6 @@ import kotlin.test.assertTrue
 class LocalMcpHostFailurePathTest {
     @Test
     fun `malformed initialization request releases its reserved session slot`() = runBlocking {
-        val secret = "malformed-test-secret-that-must-not-leak"
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
             serverFactory = ::newTestServer,
@@ -45,7 +44,6 @@ class LocalMcpHostFailurePathTest {
                 setBody("{")
             }
             assertTrue(malformed.status.value in 400..599, "Malformed JSON-RPC initialization must fail closed")
-            assertFalse(malformed.bodyAsText().contains(secret))
             withTimeout(3_000) {
                 while (host.diagnostics().activeSessions != 0) delay(25)
             }
