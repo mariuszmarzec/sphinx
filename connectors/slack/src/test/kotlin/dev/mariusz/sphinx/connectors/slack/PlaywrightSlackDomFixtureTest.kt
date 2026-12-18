@@ -1339,6 +1339,70 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `popup storm during repeated watcher scans does not grow the persistent context pages`() = runBlocking {
+        val original = Files.readString(
+            Path.of(requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI()),
+        ).replace("\r\n", "\n")
+        val popupFixture = original
+            .replace(
+                """href="/client/T-MOCK/C-MOCK-CHANNEL" """,
+                """onclick="window.open('about:blank', '_blank')" """,
+            )
+            .replace(
+                """href="/client/T-MOCK/D-MOCK-DM" """,
+                """onclick="window.open('about:blank', '_blank')" """,
+            )
+            .replace(
+                """href="/client/T-MOCK/G-MOCK-GROUP" """,
+                """onclick="window.open('about:blank', '_blank')" """,
+            )
+            .replace(
+                """href="/client/T-MOCK/C-MOCK-FYI" """,
+                """onclick="window.open('about:blank', '_blank')" """,
+            )
+        assertFalse(
+            popupFixture == original,
+            "The popup fixture must replace each conversation href with a popup-producing click",
+        )
+        val fixture = Files.createTempFile("sphinx-slack-popup-storm", ".html")
+        Files.writeString(fixture, popupFixture)
+        val directory = Files.createTempDirectory("sphinx-slack-popup-storm-test")
+        val events = mutableListOf<SlackDiagnosticEvent>()
+        val diagnostics = SlackDiagnosticLogger { events += it }
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, directory).copy(
+                navigationTimeoutMillis = 300.0,
+                maxConversationsPerCycle = 4,
+            ),
+            diagnostics = diagnostics,
+        )
+
+        try {
+            repeat(3) { cycle ->
+                source.readSnapshotsNow()
+                assertEquals(
+                    1,
+                    source.currentBrowserPageCountForTesting(),
+                    "Watcher cycle ${cycle + 1} must reuse its single managed page and close scan popups",
+                )
+            }
+
+            val closedPopups = events.count {
+                it.stage == "BROWSER_POPUP" &&
+                    it.outcome == "BLOCKED" &&
+                    it.reasonCode == "UNEXPECTED_POPUP_CLOSED"
+            }
+            assertTrue(
+                closedPopups >= 8,
+                "Repeated fixture scans should create and close a popup storm; observed $closedPopups closed popups",
+            )
+        } finally {
+            source.close()
+            Files.deleteIfExists(fixture)
+        }
+    }
+
+    @Test
     fun `unexpected pages are closed only while the watcher is scanning`() {
         val directory = Files.createTempDirectory("sphinx-slack-popup-policy-test")
         val config = PlaywrightSlackConfig(
