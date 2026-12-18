@@ -32,6 +32,8 @@ data class SlackThreadsDomSelectors(
     val replyComposerSelector: String = "[data-qa='reply_container'] [data-qa='message_input'][data-thread-ts]",
     val replyComposerChannelIdAttribute: String = "data-channel-id",
     val replyComposerRootTimestampAttribute: String = "data-thread-ts",
+    /** Editor inside the exact reply composer; observed as role=textbox in sanitized Sphinx Lab fixtures. */
+    val replyComposerEditorSelector: String = "[role='textbox']",
     val mentionTargetSelector: String = "[data-member-id]",
     val mentionTargetAttribute: String = "data-member-id",
     /** Global app-shell navigation tabs, distinct from workspace sidebar tree items. */
