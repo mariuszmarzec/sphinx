@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.BrowserContext
+import com.microsoft.playwright.ElementHandle
 import com.microsoft.playwright.Locator
 import com.microsoft.playwright.Page
 import com.microsoft.playwright.Playwright
@@ -158,13 +159,20 @@ class PlaywrightSlackMessageSource(
                 reactions.pickerRootSelector,
                 reactions.pickerEmojiSelector,
                 reactions.pickerEmojiAttribute,
-                reactions.pickerMessageIdAttribute,
-                reactions.pickerConversationIdAttribute,
             )
+            val hasPickerOwnershipProof = when (reactions.pickerOwnershipMode) {
+                SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES ->
+                    !reactions.pickerMessageIdAttribute.isNullOrBlank() &&
+                        !reactions.pickerConversationIdAttribute.isNullOrBlank()
+                SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON ->
+                    reactions.pickerMessageIdAttribute == null &&
+                        reactions.pickerConversationIdAttribute == null
+            }
             return !reactions.containerSelector.isNullOrBlank() &&
                 chipFields.all { !it.isNullOrBlank() } &&
                 hasOperatorStateStrategy &&
                 pickerFields.all { !it.isNullOrBlank() } &&
+                hasPickerOwnershipProof &&
                 !config.selectors.messageConversationIdAttribute.isNullOrBlank() &&
                 supportsConversationReadState
         }
