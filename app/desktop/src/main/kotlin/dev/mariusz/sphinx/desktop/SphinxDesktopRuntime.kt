@@ -28,6 +28,8 @@ import dev.mariusz.sphinx.infrastructure.sqlite.SqliteEmojiReactionProposalStore
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
+import dev.mariusz.sphinx.security.SlackNameAllowlistRule
+import dev.mariusz.sphinx.security.SlackNameDestinationKind
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
@@ -296,7 +298,7 @@ class SphinxDesktopRuntime private constructor(
                 val allowlistConfig = allowlistConfigResult.getOrElse { OutboundAllowlistConfig.missing() }
                 val outboundPolicy = OutboundAuthorizationPolicy(allowlistConfig)
                 val allowlistValid = allowlistConfigResult.isSuccess &&
-                    allowlistConfig.rules.isNotEmpty() &&
+                    (allowlistConfig.rules.isNotEmpty() || allowlistConfig.slackNameRules.isNotEmpty()) &&
                     outboundPolicy.reload(allowlistConfig) is ReloadResult.Applied
 
                 // Load automation config and create orchestrator
@@ -523,14 +525,30 @@ class SphinxDesktopRuntime private constructor(
         private fun loadOutboundAllowlist(
             root: kotlinx.serialization.json.JsonObject,
         ): OutboundAllowlistConfig {
-            val value = root["outbound"]?.jsonObject?.get("allowlistRegex")
-                ?: return OutboundAllowlistConfig.missing()
-            val rules = value.jsonArray.map { element ->
+            val outbound = root["outbound"]?.jsonObject ?: return OutboundAllowlistConfig.missing()
+            val rules = outbound["allowlistRegex"]?.jsonArray?.map { element ->
                 val primitive = element.jsonPrimitive
                 require(primitive.isString) { "outbound.allowlistRegex entries must be strings" }
                 primitive.content
-            }
-            return OutboundAllowlistConfig(rules)
+            }.orEmpty()
+            val slackNameRules = outbound["slackNameAllowlist"]?.jsonArray?.mapIndexed { index, element ->
+                val rule = element.jsonObject
+                val workspaceId = rule["workspaceId"]?.jsonPrimitive?.content
+                    ?.takeIf(String::isNotBlank)
+                    ?: throw IllegalArgumentException("outbound.slackNameAllowlist[$index].workspaceId is required")
+                val kind = when (rule["destinationKind"]?.jsonPrimitive?.content) {
+                    "USER" -> SlackNameDestinationKind.USER
+                    "CHANNEL" -> SlackNameDestinationKind.CHANNEL
+                    else -> throw IllegalArgumentException(
+                        "outbound.slackNameAllowlist[$index].destinationKind must be USER or CHANNEL",
+                    )
+                }
+                val regex = rule["regex"]?.jsonPrimitive?.content
+                    ?.takeIf(String::isNotBlank)
+                    ?: throw IllegalArgumentException("outbound.slackNameAllowlist[$index].regex is required")
+                SlackNameAllowlistRule(workspaceId, kind, regex)
+            }.orEmpty()
+            return OutboundAllowlistConfig(rules = rules, slackNameRules = slackNameRules)
         }
 
         internal fun defaultConfigFile(

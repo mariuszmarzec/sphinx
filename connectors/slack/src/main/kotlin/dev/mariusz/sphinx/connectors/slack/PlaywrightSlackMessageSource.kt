@@ -1664,7 +1664,7 @@ class PlaywrightSlackMessageSource(
         return when (destination) {
             is MessagingDestination.User -> {
                 if (!conversationId.startsWith("D") || kind != ConversationKind.DIRECT_MESSAGE) return null
-                if (!hasConfirmedDirectMessagePeer(page, destination.userId.value)) return null
+                if (!hasConfirmedDirectMessagePeer(page, destination.userId.value, destination.username)) return null
                 SendTarget(conversationId, kind)
             }
             is MessagingDestination.Channel -> {
@@ -1672,6 +1672,19 @@ class PlaywrightSlackMessageSource(
                     !conversationId.startsWith("C") ||
                     kind !in setOf(ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL)
                 ) return null
+                // Copy the public cross-module property into a local immutable value;
+                // Kotlin cannot smart-cast a getter from another module.
+                val requestedChannelName = destination.channelName
+                if (requestedChannelName != null) {
+                    val titles = page.locator(config.selectors.conversationTitle)
+                    if (titles.count() != 1) return null
+                    if (!runCatching { titles.first().isVisible }.getOrDefault(false)) return null
+                    val currentName = runCatching {
+                        titles.first().innerText().trim().removePrefix("#").trim()
+                    }.getOrNull()?.takeIf(String::isNotBlank) ?: return null
+                    val approvedName = requestedChannelName.trim().removePrefix("#").trim()
+                    if (currentName != approvedName) return null
+                }
                 SendTarget(conversationId, kind)
             }
         }
@@ -1695,7 +1708,11 @@ class PlaywrightSlackMessageSource(
         return match.groupValues[1]
     }
 
-    private fun hasConfirmedDirectMessagePeer(page: Page, userId: String): Boolean {
+    private fun hasConfirmedDirectMessagePeer(
+        page: Page,
+        userId: String,
+        expectedUsername: String? = null,
+    ): Boolean {
         if (!userId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
         // These selectors come from the captured DM introduction row; a generic
         // mention elsewhere in message history is not sufficient peer evidence.
@@ -1709,8 +1726,18 @@ class PlaywrightSlackMessageSource(
         val memberLinks = introRow.locator(memberSelector)
         if (memberLinks.count() != 1) return false
         val peerLink = memberLinks.first()
-        return runCatching { peerLink.isVisible }.getOrDefault(false) &&
-            peerLink.getAttribute(memberIdAttribute) == userId
+        if (!runCatching { peerLink.isVisible }.getOrDefault(false) ||
+            peerLink.getAttribute(memberIdAttribute) != userId
+        ) return false
+        if (expectedUsername == null) return true
+        val usernameSelector = config.selectors.directMessagePeerUsernameSelector ?: return false
+        val usernameNodes = peerLink.locator(usernameSelector)
+        if (usernameNodes.count() != 1) return false
+        if (!runCatching { usernameNodes.first().isVisible }.getOrDefault(false)) return false
+        val currentUsername = runCatching {
+            usernameNodes.first().innerText().trim().removePrefix("@")
+        }.getOrNull()?.takeIf(String::isNotBlank) ?: return false
+        return currentUsername == expectedUsername.trim().removePrefix("@")
     }
 
     private fun uniqueVisibleComposerRoot(page: Page): Locator? {
@@ -2505,7 +2532,8 @@ class PlaywrightSlackMessageSource(
                     messageTs = messageId,
                     senderId = senderId,
                     senderDisplayName = senderName,
-                    senderUsername = null,
+                    senderUsername = selectors.senderUsernameSelector
+                        ?.let { exactlyOneVisibleText(message, it)?.removePrefix("@") },
                     text = text,
                     sentAt = sentAt,
                     collectedAt = Instant.now(),
@@ -2560,6 +2588,9 @@ class PlaywrightSlackMessageSource(
                         messageTs = replyId,
                         senderId = replySenderId,
                         senderDisplayName = replyName,
+                        // Thread reply snapshots do not currently capture a validated member handle.
+                        // Never inherit the root author's username for a different reply author.
+                        senderUsername = null,
                         text = reply.text,
                         sentAt = replySentAt,
                         permalink = reply.permalink ?: permalink,
@@ -3199,6 +3230,15 @@ class PlaywrightSlackMessageSource(
             val locator = parent.locator(selector)
             if (locator.count() == 0) "" else locator.first().innerText().trim()
         }.getOrDefault("")
+
+    /** Read one visible semantic value only; ambiguous matches never become an authorization input. */
+    private fun exactlyOneVisibleText(parent: Locator, selector: String): String? = runCatching {
+        val nodes = parent.locator(selector)
+        if (nodes.count() != 1) return null
+        val node = nodes.first()
+        if (!node.isVisible) return null
+        node.innerText().trim().takeIf(String::isNotBlank)
+    }.getOrNull()
 
     private fun attribute(parent: Locator, selector: String, name: String): String? =
         runCatching {

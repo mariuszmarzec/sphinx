@@ -54,6 +54,10 @@ data class SlackDomSelectors(
     val directMessagePeerRowSelector: String? = null,
     val directMessagePeerMemberSelector: String? = null,
     val directMessagePeerMemberIdAttribute: String? = null,
+    /** Optional captured username node inside each sender message; never infer from display name. */
+    val senderUsernameSelector: String? = null,
+    /** Optional captured username node inside the exact DM peer link. */
+    val directMessagePeerUsernameSelector: String? = null,
 ) {
     fun validate() {
         val required = listOf(
@@ -100,6 +104,15 @@ data class SlackDomSelectors(
         )
         require(directMessagePeerFields.all { it == null } || directMessagePeerFields.all { !it.isNullOrBlank() }) {
             "Direct-message peer selectors must be configured as a complete set"
+        }
+        require(senderUsernameSelector == null || senderUsernameSelector.isNotBlank()) {
+            "senderUsernameSelector must be null or a non-blank captured selector"
+        }
+        require(directMessagePeerUsernameSelector == null || directMessagePeerUsernameSelector.isNotBlank()) {
+            "directMessagePeerUsernameSelector must be null or a non-blank captured selector"
+        }
+        require(directMessagePeerUsernameSelector == null || directMessagePeerFields.all { it != null }) {
+            "directMessagePeerUsernameSelector requires the complete direct-message peer identity selector set"
         }
         val readStateFields = listOf(conversationReadStateAttribute, conversationReadValue, conversationUnreadValue)
         require(readStateFields.all { it == null } || readStateFields.all { !it.isNullOrBlank() }) {

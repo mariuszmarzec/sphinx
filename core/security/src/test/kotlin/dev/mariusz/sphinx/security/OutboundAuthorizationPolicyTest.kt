@@ -40,11 +40,17 @@ class OutboundAuthorizationPolicyTest {
     private val providerRef = ProviderReference(ProviderId("slack"))
     private val workspaceRef = WorkspaceReference(providerRef, WorkspaceId("T123456"))
 
-    private fun userDest(userId: String = "U123456", displayName: String? = null) =
-        MessagingDestination.User(workspaceRef, UserId(userId), displayName)
+    private fun userDest(
+        userId: String = "U123456",
+        displayName: String? = null,
+        username: String? = null,
+    ) = MessagingDestination.User(workspaceRef, UserId(userId), displayName, username)
 
-    private fun channelDest(channelId: String = "C123456", displayName: String? = null) =
-        MessagingDestination.Channel(workspaceRef, ConversationId(channelId), displayName)
+    private fun channelDest(
+        channelId: String = "C123456",
+        displayName: String? = null,
+        channelName: String? = null,
+    ) = MessagingDestination.Channel(workspaceRef, ConversationId(channelId), displayName, channelName)
 
     private fun sendCmd(dest: MessagingDestination = userDest(), body: String = "hi", requestId: String = "req-1") =
         SendMessageCommand(dest, body, null, requestId)
@@ -149,6 +155,78 @@ class OutboundAuthorizationPolicyTest {
         assertDenied(
             policy2.evaluate(userDest(userId = "U123456", displayName = "Bob")),
             DenialReason.NO_MATCH,
+        )
+    }
+
+    @Test
+    fun slackChannelNameRuleAllowsOnlyFullMatchInConfiguredWorkspaceAndKind() {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.CHANNEL, "^ventures-engineer-.*$"),
+                ),
+            ),
+        )
+        assertAllowed(policy.evaluate(channelDest(channelName = "ventures-engineer-android")))
+        assertDenied(policy.evaluate(channelDest(channelName = "other-ventures-engineer-android")), DenialReason.NO_MATCH)
+        assertDenied(policy.evaluate(userDest(username = "ventures-engineer-android")), DenialReason.NO_MATCH)
+
+        val foreignWorkspace = WorkspaceReference(providerRef, WorkspaceId("T999999"))
+        val foreignChannel = MessagingDestination.Channel(
+            workspace = foreignWorkspace,
+            conversationId = ConversationId("C999999"),
+            channelName = "ventures-engineer-android",
+        )
+        assertDenied(policy.evaluate(foreignChannel), DenialReason.NO_MATCH)
+    }
+
+    @Test
+    fun slackUserNameRuleUsesUsernameAndNeverDisplayName() {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.USER, "^buildbot-.*$"),
+                ),
+            ),
+        )
+        assertAllowed(policy.evaluate(userDest(displayName = "CI Bot", username = "buildbot-release")))
+        assertDenied(policy.evaluate(userDest(displayName = "buildbot-release")), DenialReason.NO_MATCH)
+        assertDenied(policy.evaluate(userDest(displayName = "CI Bot", username = "other-user")), DenialReason.NO_MATCH)
+        assertDenied(policy.evaluate(channelDest(channelName = "buildbot-release")), DenialReason.NO_MATCH)
+    }
+
+    @Test
+    fun exactCanonicalRuleRemainsIndependentAndNameRulesRequireLiveRevalidation() {
+        val namePolicy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.CHANNEL, "^ventures-engineer-.*$"),
+                ),
+            ),
+        )
+        assertTrue(namePolicy.requiresSlackNameRevalidation(channelDest(channelName = "ventures-engineer-android")))
+
+        val exactPolicy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(rules = listOf("slack://T123456/channel/C123456")),
+        )
+        assertAllowed(exactPolicy.evaluate(channelDest()))
+        assertTrue(!exactPolicy.requiresSlackNameRevalidation(channelDest()))
+    }
+
+    @Test
+    fun invalidSlackNameRuleInvalidatesMixedRulesetIncludingValidIdRule() {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                rules = listOf("slack://T123456/user/U123456"),
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.CHANNEL, "["),
+                ),
+            ),
+        )
+        assertDenied(policy.evaluate(userDest()), DenialReason.POLICY_INVALID)
+        assertDenied(
+            policy.evaluate(channelDest(channelName = "ventures-engineer-android")),
+            DenialReason.POLICY_INVALID,
         )
     }
 

@@ -78,6 +78,28 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `captured member username selectors are loaded explicitly for name allowlist checks`() {
+        val settings = loadSettings(
+            pollInterval = null,
+            includeSendSelectors = true,
+            nameSelectorProperties = """,
+                  "senderUsernameSelector": "[data-qa='message_sender_name'] [data-qa='member_handle']",
+                  "directMessagePeerUsernameSelector": "[data-qa='member_handle']"
+            """.trimIndent(),
+        )
+
+        assertEquals(
+            "[data-qa='message_sender_name'] [data-qa='member_handle']",
+            settings.browser.selectors.senderUsernameSelector,
+        )
+        assertEquals(
+            "[data-qa='member_handle']",
+            settings.browser.selectors.directMessagePeerUsernameSelector,
+        )
+        settings.browser.selectors.validate()
+    }
+
+    @Test
     fun `reaction selector profile is absent and disabled by default`() {
         assertEquals(null, loadSettings(null).browser.selectors.reactions)
     }
@@ -168,6 +190,7 @@ class SlackBrowserConfigLoaderTest {
     private fun loadSettings(
         pollInterval: String?,
         includeSendSelectors: Boolean = false,
+        nameSelectorProperties: String = "",
         reactionProperties: String? = null,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
@@ -215,7 +238,7 @@ class SlackBrowserConfigLoaderTest {
                   "mentionTargetSelector": "[data-mention]",
                   "mentionTargetAttribute": "data-user-id",
                   "attachmentSelector": "[data-file-id]",
-                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties$reactionSelectorProperties
+                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties$nameSelectorProperties$reactionSelectorProperties
                 }
               }
             }

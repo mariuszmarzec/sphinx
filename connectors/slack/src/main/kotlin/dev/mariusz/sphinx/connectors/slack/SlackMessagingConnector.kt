@@ -707,8 +707,18 @@ class SlackMessagingConnector(
                 ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
             )
         }
-        return sender.sendFromActiveConversation(command) {
-            authorizeImmediatelyBeforeClick(command)
+        val uiCommand = when (val destination = command.destination) {
+            is MessagingDestination.User -> {
+                if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
+                else command.copy(destination = destination.copy(username = null))
+            }
+            is MessagingDestination.Channel -> {
+                if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
+                else command.copy(destination = destination.copy(channelName = null))
+            }
+        }
+        return sender.sendFromActiveConversation(uiCommand) {
+            authorizeImmediatelyBeforeClick(uiCommand)
         }
     }
 
@@ -912,7 +922,8 @@ class SlackMessagingConnector(
                 }
             }
         }.groupBy { it.id }.values.map { references ->
-            references.firstOrNull { !it.displayName.isNullOrBlank() || !it.username.isNullOrBlank() }
+            references.firstOrNull { !it.username.isNullOrBlank() }
+                ?: references.firstOrNull { !it.displayName.isNullOrBlank() }
                 ?: references.first()
         }
         val exactId = users.filter { it.id.value == term }
@@ -927,7 +938,11 @@ class SlackMessagingConnector(
             }
         }
         return matched.sortedWith(compareBy<UserReference> { it.displayName.orEmpty().lowercase() }.thenBy { it.id.value })
-            .map { MessagingDestination.User(workspace, it.id, it.displayName) }
+            .map { reference ->
+                val candidate = MessagingDestination.User(workspace, reference.id, reference.displayName, reference.username)
+                if (outboundPolicy.requiresSlackNameRevalidation(candidate)) candidate
+                else candidate.copy(username = null)
+            }
     }
 
     private fun resolveChannels(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
@@ -947,11 +962,14 @@ class SlackMessagingConnector(
         }
         return matched.sortedWith(compareBy<SlackMessageSnapshot> { it.conversationName.lowercase() }.thenBy { it.conversationId })
             .map {
-                MessagingDestination.Channel(
+                val candidate = MessagingDestination.Channel(
                     workspace = workspace,
                     conversationId = ConversationId(it.conversationId),
                     displayName = it.conversationName,
+                    channelName = it.conversationName.trim().removePrefix("#").trim(),
                 )
+                if (outboundPolicy.requiresSlackNameRevalidation(candidate)) candidate
+                else candidate.copy(channelName = null)
             }
     }
 
