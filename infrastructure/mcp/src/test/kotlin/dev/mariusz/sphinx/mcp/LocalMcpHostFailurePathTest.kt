@@ -36,7 +36,6 @@ class LocalMcpHostFailurePathTest {
         val secret = "sphinx-malformed-init-" + "m".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
-            tokenProvider = { secret },
             serverFactory = ::newTestServer,
         )
         val httpClient = HttpClient(CIO)
@@ -44,7 +43,6 @@ class LocalMcpHostFailurePathTest {
         try {
             val endpoint = requireNotNull(host.start().endpointUrl)
             val malformed = httpClient.post(endpoint) {
-                header(HttpHeaders.Authorization, "Bearer $secret")
                 contentType(ContentType.Application.Json)
                 setBody("{")
             }
@@ -58,7 +56,6 @@ class LocalMcpHostFailurePathTest {
             // The bad first POST must not leave the sole session slot wedged.
             val client = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             try {
                 assertEquals(listOf("health"), client.listTools().tools.map { it.name })
@@ -78,7 +75,6 @@ class LocalMcpHostFailurePathTest {
         val secret = "sphinx-factory-failure-" + "f".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
-            tokenProvider = { secret },
             serverFactory = {
                 throw IllegalStateException("provider-token=$secret")
             },
@@ -88,7 +84,6 @@ class LocalMcpHostFailurePathTest {
         try {
             val endpoint = requireNotNull(host.start().endpointUrl)
             val response = httpClient.post(endpoint) {
-                header(HttpHeaders.Authorization, "Bearer $secret")
                 contentType(ContentType.Application.Json)
                 setBody("{}")
             }
