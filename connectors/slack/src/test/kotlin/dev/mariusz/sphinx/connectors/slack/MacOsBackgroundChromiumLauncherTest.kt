@@ -147,7 +147,7 @@ class MacOsBackgroundChromiumLauncherTest {
             popup.close()
             assertEquals(1, context.pages().size)
         } finally {
-            runCatching { connectedSessionOrNull(session)?.closeBrowser() }
+            runCatching { session?.closeBrowser() }
             runCatching {
                 if (process != null && !process.isAlive) {
                     process.waitFor(1, TimeUnit.SECONDS)
