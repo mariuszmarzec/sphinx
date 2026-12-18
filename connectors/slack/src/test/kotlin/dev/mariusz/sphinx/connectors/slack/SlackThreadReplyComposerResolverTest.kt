@@ -220,6 +220,30 @@ class SlackThreadReplyComposerResolverTest {
     }
 
     @Test
+    fun `rejects a reply composer scoped to another conversation even when the root is present`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                val wrongConversationComposer = fixtureHtml().replaceFirst(
+                    """data-channel-id="$conversationId" data-thread-ts="$firstRootTimestamp"""",
+                    """data-channel-id="COTHER1234" data-thread-ts="$firstRootTimestamp"""",
+                )
+                page.setContent(wrongConversationComposer)
+
+                val result = resolve(page, firstRootTimestamp)
+
+                assertEquals(SlackThreadReplyComposerResolutionStatus.COMPOSER_NOT_FOUND, result.status)
+                assertNotNull(result.root)
+                assertNull(result.composer)
+                assertNull(result.editor)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `rejects a root when its exact reply composer is absent`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
