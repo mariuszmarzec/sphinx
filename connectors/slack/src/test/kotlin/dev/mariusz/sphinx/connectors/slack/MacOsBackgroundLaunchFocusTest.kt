@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import java.nio.file.Files
@@ -12,6 +13,7 @@ import kotlin.test.assertEquals
 class MacOsBackgroundLaunchFocusTest {
     @Test
     @EnabledOnOs(OS.MAC)
+    @EnabledIfEnvironmentVariable(named = "SPHINX_INTERACTIVE_MACOS", matches = "true")
     fun `background Chromium launch preserves the frontmost application`() {
         val testDirectory = Files.createTempDirectory("sphinx-macos-background-focus")
         val profile = testDirectory.resolve("profile")
