@@ -4,7 +4,16 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - "connectors/slack/**"
+      # Run this hosted workflow only when the isolated background-launch
+      # implementation or its dedicated macOS tests change. General Slack
+      # adapter changes are covered by the normal Build workflow and must not
+      # fail this workflow because the launcher test class is absent.
+      - "connectors/slack/src/main/kotlin/dev/mariusz/sphinx/connectors/slack/MacOsBackgroundChromiumLauncher.kt"
+      - "connectors/slack/src/test/kotlin/dev/mariusz/sphinx/connectors/slack/MacOsBackgroundChromiumLauncherTest.kt"
+      - "connectors/slack/src/test/kotlin/dev/mariusz/sphinx/connectors/slack/MacOsBackgroundLaunchFocusTest.kt"
+      - "connectors/slack/src/main/kotlin/dev/mariusz/sphinx/connectors/slack/SlackBrowserConfigLoader.kt"
+      - "connectors/slack/src/test/kotlin/dev/mariusz/sphinx/connectors/slack/SlackBrowserConfigLoaderTest.kt"
+      - "config/sphinx.example.json"
       - "gradle/libs.versions.toml"
   workflow_dispatch:
 
