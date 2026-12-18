@@ -1,7 +1,6 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import java.nio.file.Files
@@ -20,10 +19,9 @@ class MacOsBackgroundLaunchFocusTest {
 
         try {
             val frontmostBefore = frontmostBundleIdentifier()
-            assumeTrue(
-                !frontmostBefore.isNullOrBlank(),
-                "This test requires an interactive macOS Launch Services session",
-            )
+            check(!frontmostBefore.isNullOrBlank()) {
+                "This test requires an interactive macOS Launch Services session; refusing a skipped focus check"
+            }
 
             session = MacOsBackgroundChromiumLauncher.launch(
                 playwright = playwright,
