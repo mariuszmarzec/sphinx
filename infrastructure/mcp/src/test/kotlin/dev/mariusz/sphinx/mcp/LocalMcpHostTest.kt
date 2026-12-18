@@ -42,8 +42,7 @@ class LocalMcpHostTest {
 
     @Test
     fun `binds loopback and completes initialize tools list and call over Streamable HTTP`() = runBlocking {
-        val secret = "sphinx-test-token-" + "x".repeat(40)
-        val host = newHost(secret)
+        val host = newHost()
         val httpClient = HttpClient(CIO)
 
         try {
@@ -54,11 +53,9 @@ class LocalMcpHostTest {
             assertTrue(diagnostics.port in 1..65_535)
             assertEquals("/mcp", diagnostics.endpointPath)
             assertTrue(diagnostics.endpointUrl.orEmpty().startsWith("http://127.0.0.1:"))
-            assertFalse(diagnostics.toString().contains(secret))
-
+    
             val client = httpClient.mcpStreamableHttp(
                 url = requireNotNull(diagnostics.endpointUrl),
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             try {
                 val tools = client.listTools()
@@ -83,7 +80,6 @@ class LocalMcpHostTest {
 
     @Test
     fun `provider health is available through Streamable HTTP without provider secrets`() = runBlocking {
-        val bearer = "sphinx-health-tool-" + "t".repeat(40)
         val providerSecret = "cookie-value-must-not-leak"
         val registry = ProviderNeutralMcpServerFactory(
             providerModules = listOf(
@@ -100,7 +96,6 @@ class LocalMcpHostTest {
         )
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0),
-            tokenProvider = { bearer },
             providerLifecycle = registry,
             serverFactory = registry::create,
         )
@@ -111,7 +106,6 @@ class LocalMcpHostTest {
             assertEquals(McpProviderState.DEGRADED, diagnostics.providers.single().state)
             val client = httpClient.mcpStreamableHttp(
                 url = requireNotNull(diagnostics.endpointUrl),
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $bearer") },
             )
             try {
                 val tools = client.listTools()
@@ -131,66 +125,20 @@ class LocalMcpHostTest {
     }
 
     @Test
-    fun `missing or weak bearer secret fails closed before binding`() = runBlocking {
-        val missing = LocalMcpHost(
-            config = McpHostConfig(port = 0),
-            tokenProvider = { null },
-            serverFactory = ::newTestServer,
-        )
-        val missingError = assertFailsWith<IllegalStateException> { missing.start() }
-        assertEquals(McpHostState.FAILED, missing.diagnostics().state)
-        assertNull(missing.diagnostics().port)
-        assertFalse(missingError.message.orEmpty().contains("null"))
-        missing.close()
-
-        val weakSecret = "too-short-secret"
-        val weak = LocalMcpHost(
-            config = McpHostConfig(port = 0),
-            tokenProvider = { weakSecret },
-            serverFactory = ::newTestServer,
-        )
-        val weakError = assertFailsWith<IllegalStateException> { weak.start() }
-        assertEquals(McpHostState.FAILED, weak.diagnostics().state)
-        assertNull(weak.diagnostics().port)
-        assertFalse(weakError.message.orEmpty().contains(weakSecret))
-        weak.close()
-    }
-
-    @Test
-    fun `rejects missing bearer token and hostile host or origin`() = runBlocking {
-        val secret = "sphinx-auth-check-" + "z".repeat(40)
-        val host = newHost(secret)
+    fun `does not require bearer auth but still rejects hostile host or origin`() = runBlocking {
+        val host = newHost()
         val httpClient = HttpClient(CIO)
         try {
-            val diagnostics = host.start()
-            val url = requireNotNull(diagnostics.endpointUrl)
-
-            val missingAuth = httpClient.post(url) {
-                contentType(ContentType.Application.Json)
-                setBody("{}")
-            }
-            assertEquals(HttpStatusCode.Unauthorized, missingAuth.status)
-
-            val wrongAuth = httpClient.post(url) {
-                header(HttpHeaders.Authorization, "Bearer wrong-token")
-                contentType(ContentType.Application.Json)
-                setBody("{}")
-            }
-            assertEquals(HttpStatusCode.Unauthorized, wrongAuth.status)
-
-            val missingSession = httpClient.get(url) {
-                header(HttpHeaders.Authorization, "Bearer $secret")
-            }
+            val url = requireNotNull(host.start().endpointUrl)
+            val missingSession = httpClient.get(url)
             assertEquals(HttpStatusCode.BadRequest, missingSession.status)
 
             val unknownSession = httpClient.get(url) {
-                header(HttpHeaders.Authorization, "Bearer $secret")
                 header("Mcp-Session-Id", "not-a-real-session")
             }
             assertEquals(HttpStatusCode.NotFound, unknownSession.status)
 
             val hostileOrigin = httpClient.post(url) {
-                header(HttpHeaders.Authorization, "Bearer $secret")
                 header(HttpHeaders.Origin, "http://evil.example")
                 contentType(ContentType.Application.Json)
                 setBody("{}")
@@ -198,7 +146,6 @@ class LocalMcpHostTest {
             assertEquals(HttpStatusCode.Forbidden, hostileOrigin.status)
 
             val hostileHost = httpClient.post(url) {
-                header(HttpHeaders.Authorization, "Bearer $secret")
                 header(HttpHeaders.Host, "evil.example")
                 contentType(ContentType.Application.Json)
                 setBody("{}")
@@ -212,17 +159,14 @@ class LocalMcpHostTest {
 
     @Test
     fun `rejects request bodies larger than configured limit`() = runBlocking {
-        val secret = "sphinx-size-limit-" + "q".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxRequestBodySize = 1_024),
-            tokenProvider = { secret },
             serverFactory = ::newTestServer,
         )
         val client = HttpClient(CIO)
         try {
             val endpoint = requireNotNull(host.start().endpointUrl)
             val response = client.post(endpoint) {
-                header(HttpHeaders.Authorization, "Bearer $secret")
                 contentType(ContentType.Application.Json)
                 setBody("""{"padding":"${"x".repeat(2_048)}"}""")
             }
@@ -269,10 +213,8 @@ class LocalMcpHostTest {
 
     @Test
     fun `enforces maximum concurrent MCP sessions before allocating another server session`() = runBlocking {
-        val secret = "sphinx-session-capacity-" + "m".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
-            tokenProvider = { secret },
             serverFactory = ::newTestServer,
         )
         val httpClient = HttpClient(CIO)
@@ -281,7 +223,6 @@ class LocalMcpHostTest {
             val endpoint = requireNotNull(host.start().endpointUrl)
             val client = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             try {
                 assertEquals(listOf("health"), client.listTools().tools.map { it.name })
@@ -290,7 +231,6 @@ class LocalMcpHostTest {
                 // Capacity is rejected before the request body is parsed or another
                 // Server/session is created, so the body can be deliberately minimal.
                 val overflow = httpClient.post(endpoint) {
-                    header(HttpHeaders.Authorization, "Bearer $secret")
                     contentType(ContentType.Application.Json)
                     setBody("{}")
                 }
@@ -320,9 +260,8 @@ class LocalMcpHostTest {
         assertFailsWith<IllegalArgumentException> { McpHostConfig(shutdownTimeoutMillis = 0) }
     }
 
-    private fun newHost(secret: String) = LocalMcpHost(
+    private fun newHost() = LocalMcpHost(
         config = McpHostConfig(port = 0),
-        tokenProvider = { secret },
         serverFactory = ::newTestServer,
     )
 
