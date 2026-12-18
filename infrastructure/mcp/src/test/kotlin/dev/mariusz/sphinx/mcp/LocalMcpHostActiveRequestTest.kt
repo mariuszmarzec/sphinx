@@ -26,7 +26,6 @@ import kotlin.test.assertIs
 class LocalMcpHostActiveRequestTest {
     @Test
     fun `idle cleanup does not close a session while a tool request is active`() = runBlocking {
-        val secret = "sphinx-active-request-" + "a".repeat(40)
         val requestStarted = CompletableDeferred<Unit>()
         val finishRequest = CompletableDeferred<Unit>()
         val host = LocalMcpHost(
