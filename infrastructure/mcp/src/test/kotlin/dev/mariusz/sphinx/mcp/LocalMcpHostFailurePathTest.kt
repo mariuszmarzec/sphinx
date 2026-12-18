@@ -33,7 +33,6 @@ import kotlin.test.assertTrue
 class LocalMcpHostFailurePathTest {
     @Test
     fun `malformed initialization request releases its reserved session slot`() = runBlocking {
-        val secret = "sphinx-malformed-init-" + "m".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
             serverFactory = ::newTestServer,
@@ -72,7 +71,6 @@ class LocalMcpHostFailurePathTest {
 
     @Test
     fun `server factory failure releases reserved capacity and exposes no secret`() = runBlocking {
-        val secret = "sphinx-factory-failure-" + "f".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
             serverFactory = {
