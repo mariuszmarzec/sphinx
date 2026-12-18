@@ -1,6 +1,8 @@
 package dev.mariusz.sphinx.connectors.slack
 
+import com.microsoft.playwright.Playwright
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -125,5 +127,93 @@ class SlackUiInventoryCaptureTest {
                 workspaceId,
             ),
         )
+    }
+
+    @Test
+    fun `inspects only draft presence and exact thread Send state without retaining text`() {
+        val privateDraft = "PRIVATE_DRAFT_MUST_NOT_BE_RETAINED"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTimestamp = "1794935682.674949"
+        val html = """
+            <html><body>
+              <div data-qa="reply_container" style="display:block;width:500px;height:200px">
+                <div data-qa="message_input"
+                     data-channel-id="$conversationId"
+                     data-thread-ts="$rootTimestamp"
+                     style="display:block;width:400px;height:100px">
+                  <div role="textbox" contenteditable="true"
+                       style="display:block;width:380px;height:80px">$privateDraft</div>
+                </div>
+                <div data-qa="texty_composer_toolbar" style="display:block;width:400px;height:40px">
+                  <button type="button" data-qa="texty_send_button"
+                          aria-disabled="false"
+                          style="display:block;width:40px;height:20px">Send</button>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+
+                val evidence = SlackUiInventoryCapture.inspectThreadReplyDraftState(
+                    page = page,
+                    conversationId = conversationId,
+                    rootMessageTs = rootTimestamp,
+                    expectedDraftPresent = true,
+                )
+
+                assertEquals(conversationId, evidence.conversationId)
+                assertEquals(rootTimestamp, evidence.rootMessageTs)
+                assertTrue(evidence.draftPresent)
+                assertEquals("false", evidence.ariaDisabled)
+                assertFalse(evidence.nativeDisabled)
+                assertTrue(evidence.playwrightEnabled)
+                assertFalse(evidence.toJson().toString().contains(privateDraft))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `rejects duplicate composers for the same target thread`() {
+        val conversationId = "C0CK3QVB8AC"
+        val rootTimestamp = "1794935682.674949"
+        val composer = """
+            <div data-qa="reply_container" style="display:block;width:500px;height:100px">
+              <div data-qa="message_input" data-channel-id="$conversationId"
+                   data-thread-ts="$rootTimestamp" style="display:block;width:400px;height:60px">
+                <div role="textbox" contenteditable="true"
+                     style="display:block;width:380px;height:40px">draft</div>
+              </div>
+              <button type="button" data-qa="texty_send_button"
+                      style="display:block;width:40px;height:20px"></button>
+            </div>
+        """.trimIndent()
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent("<html><body>$composer$composer</body></html>")
+
+                val failure = runCatching {
+                    SlackUiInventoryCapture.inspectThreadReplyDraftState(
+                        page = page,
+                        conversationId = conversationId,
+                        rootMessageTs = rootTimestamp,
+                        expectedDraftPresent = true,
+                    )
+                }.exceptionOrNull()
+
+                assertTrue(failure is IllegalStateException)
+                assertTrue(failure.message.orEmpty().contains("found 2"))
+            } finally {
+                browser.close()
+            }
+        }
     }
 }
