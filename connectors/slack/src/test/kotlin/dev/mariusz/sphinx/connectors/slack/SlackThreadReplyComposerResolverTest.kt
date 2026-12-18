@@ -86,7 +86,14 @@ class SlackThreadReplyComposerResolverTest {
                       </a>
                     </div>
                 """.trimIndent()
-                val html = fixtureHtml().replace("</div>\n</body>", "$duplicateRoot</div>\n</body>")
+                val rootRow = """
+                    <div role="listitem" data-qa="virtual-list-item">
+                      <a href="https://sphinx-lab.slack.com/archives/$conversationId/p1794935736924989">
+                        <span data-channel-id="$conversationId"></span>
+                      </a>
+                    </div>
+                """.trimIndent()
+                val html = fixtureHtml().replaceFirst(rootRow, "$rootRow\n$duplicateRoot")
                 page.setContent(html)
 
                 val result = resolve(page, firstRootTimestamp)
