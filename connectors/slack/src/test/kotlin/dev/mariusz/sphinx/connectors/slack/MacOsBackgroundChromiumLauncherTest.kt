@@ -65,6 +65,7 @@ class MacOsBackgroundChromiumLauncherTest {
             Path.of("/tmp/sphinx-profile"),
         )
         assertEquals("/usr/bin/open", command.first())
+        assertTrue(command.contains("-n"), "Use a dedicated Chromium app instance rather than forwarding args to another one")
         assertTrue(command.contains("-g"), "Launch Services must not activate Chromium")
         assertFalse(command.contains("-j"), "Chromium remains visible rather than hidden")
         assertTrue(command.contains("--remote-debugging-address=127.0.0.1"))
