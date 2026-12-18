@@ -298,11 +298,27 @@ class SlackThreadReplyComposerResolverTest {
         ),
     )
 
-    private fun fixtureHtml(): String = Files.readString(
-        Path.of(
-            requireNotNull(
-                javaClass.getResource("/slack/fixtures/sphinx-lab-global-threads-app-host.html"),
-            ).toURI(),
-        ),
-    ).replace("\r\n", "\n")
+    private fun fixtureHtml(): String {
+        val html = Files.readString(
+            Path.of(
+                requireNotNull(
+                    javaClass.getResource("/slack/fixtures/sphinx-lab-global-threads-app-host.html"),
+                ).toURI(),
+            ),
+        ).replace("\r\n", "\n")
+        // The sanitized archive strips styling and text; give empty captured controls
+        // a minimal box so Playwright can exercise the production visibility gate.
+        val visibilityStyle = """
+            <style>
+              [data-qa='reply_container'],
+              [data-qa='message_input'],
+              [data-qa='message_input'] [role='textbox'] {
+                display: block;
+                min-height: 2px;
+                min-width: 2px;
+              }
+            </style>
+        """.trimIndent()
+        return html.replace("<body>", "<body>$visibilityStyle")
+    }
 }
