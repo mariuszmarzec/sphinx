@@ -35,7 +35,6 @@ class LocalMcpHostActiveRequestTest {
                 maxSessions = 1,
                 sessionIdleTimeoutMillis = 2_000,
             ),
-            tokenProvider = { secret },
             serverFactory = {
                 newTestServer {
                     requestStarted.complete(Unit)
@@ -49,7 +48,6 @@ class LocalMcpHostActiveRequestTest {
             val endpoint = requireNotNull(host.start().endpointUrl)
             val client = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             try {
                 assertEquals(listOf("block", "health"), client.listTools().tools.map { it.name }.sorted())
