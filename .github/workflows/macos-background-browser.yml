@@ -1,4 +1,4 @@
-name: macOS background browser smoke
+name: macOS CDP browser smoke
 
 on:
   pull_request:
@@ -25,10 +25,14 @@ jobs:
           gradle-version: "9.7.0"
       - name: Install Playwright Chromium
         run: ./gradlew :connectors:slack:installSlackBrowser --no-daemon --console=plain
-      - name: Verify CDP persistent context and macOS launch focus
+      - name: Verify CDP persistent context, pages and popup lifecycle
         run: >-
           ./gradlew :connectors:slack:test
           --tests "dev.mariusz.sphinx.connectors.slack.MacOsBackgroundChromiumLauncherTest"
-          --tests "dev.mariusz.sphinx.connectors.slack.MacOsBackgroundLaunchFocusTest"
           --no-daemon
           --console=plain
+
+      - name: Explain interactive macOS focus test
+        run: |
+          echo "This hosted runner is not an interactive desktop session."
+          echo "Run SPHINX_INTERACTIVE_MACOS=true ./gradlew :connectors:slack:test --tests dev.mariusz.sphinx.connectors.slack.MacOsBackgroundLaunchFocusTest on an interactive Mac to verify foreground preservation."
