@@ -1405,22 +1405,24 @@ class PlaywrightSlackMessageSource(
         page: Page,
         target: ReactionTarget,
         binding: ReactionPickerBinding,
-    ): Locator? = when (binding.mode) {
-        SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES ->
-            findBoundReactionPicker(page, target)
-        SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON -> {
-            val original = binding.elementHandle ?: return null
-            val visible = visibleReactionPickerRoots(page)
-            if (visible.size != 1) return null
-            val current = runCatching { visible.single().elementHandle() }.getOrNull() ?: return null
-            val sameNode = try {
-                original.evaluate("(original, candidate) => original === candidate", current) as? Boolean == true
-            } catch (_: Exception) {
-                false
-            } finally {
-                runCatching { current.dispose() }
+    ): Locator? {
+        return when (binding.mode) {
+            SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES ->
+                findBoundReactionPicker(page, target)
+            SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON -> {
+                val original = binding.elementHandle ?: return null
+                val visible = visibleReactionPickerRoots(page)
+                if (visible.size != 1) return null
+                val current = runCatching { visible.single().elementHandle() }.getOrNull() ?: return null
+                val sameNode = try {
+                    (original.evaluate("(original, candidate) => original === candidate", current) as? Boolean) == true
+                } catch (_: Exception) {
+                    false
+                } finally {
+                    runCatching { current.dispose() }
+                }
+                if (sameNode) visible.single() else null
             }
-            if (sameNode) visible.single() else null
         }
     }
 
