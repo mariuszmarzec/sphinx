@@ -3,6 +3,7 @@ package dev.mariusz.sphinx.connectors.slack
 import com.microsoft.playwright.Locator
 import com.microsoft.playwright.Page
 import dev.mariusz.sphinx.domain.ThreadReference
+import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.WorkspaceReference
 
 /**
@@ -82,6 +83,19 @@ internal object SlackThreadReplyComposerResolver {
             )
         }
         if (!slackConversationId.matches(conversationId) || !slackTimestamp.matches(rootTimestamp)) {
+            return SlackThreadReplyComposerResolution(
+                SlackThreadReplyComposerResolutionStatus.INVALID_THREAD_REFERENCE,
+            )
+        }
+
+        val conversationKindMatchesId = when {
+            conversationId.startsWith("C") ->
+                rootConversation.kind in setOf(ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL)
+            conversationId.startsWith("D") -> rootConversation.kind == ConversationKind.DIRECT_MESSAGE
+            conversationId.startsWith("G") -> rootConversation.kind == ConversationKind.GROUP_DIRECT_MESSAGE
+            else -> false
+        }
+        if (!conversationKindMatchesId) {
             return SlackThreadReplyComposerResolution(
                 SlackThreadReplyComposerResolutionStatus.INVALID_THREAD_REFERENCE,
             )
