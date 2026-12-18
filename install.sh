@@ -57,6 +57,7 @@ while (($# > 0)); do
 done
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+GRADLEW="${SPHINX_GRADLEW:-$SCRIPT_DIR/gradlew}"
 [[ -f "$SCRIPT_DIR/scripts/sphinx.sh" ]] || fail "Launcher not found: $SCRIPT_DIR/scripts/sphinx.sh"
 command -v python3 >/dev/null 2>&1 || fail "python3 is required to safely merge MCP settings into sphinx.json."
 command -v openssl >/dev/null 2>&1 || fail "openssl is required to generate the persistent MCP token."
@@ -256,10 +257,11 @@ else
 fi
 
 if [[ "$INSTALL_BROWSER" == true ]]; then
-  command -v gradle >/dev/null 2>&1 || fail "Gradle was not found. Install Gradle 9.7+ or rerun with --skip-browser to initialize config only."
+  [[ -x "$GRADLEW" ]] || fail "Gradle Wrapper is missing or not executable: $GRADLEW."
+  [[ -f "$SCRIPT_DIR/gradle/wrapper/gradle-wrapper.jar" && -f "$SCRIPT_DIR/gradle/wrapper/gradle-wrapper.properties" ]] || fail "Gradle Wrapper files are incomplete in $SCRIPT_DIR/gradle/wrapper."
   command -v java >/dev/null 2>&1 || fail "Java 21+ was not found on PATH."
-  say "Installing Playwright Chromium..."
-  (cd "$SCRIPT_DIR" && gradle :connectors:slack:installSlackBrowser --no-daemon --console=plain)
+  say "Installing Playwright Chromium with the Gradle Wrapper..."
+  (cd "$SCRIPT_DIR" && "$GRADLEW" :connectors:slack:installSlackBrowser --no-daemon --console=plain)
 else
   say "Skipping Playwright Chromium installation (--skip-browser)."
 fi
