@@ -71,6 +71,32 @@ class SlackThreadReplyComposerResolverTest {
     }
 
     @Test
+    fun `rejects duplicate observations of the exact root as ambiguous`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                val duplicateRoot = """
+                    <div role="listitem" data-qa="virtual-list-item">
+                      <a href="/archives/$conversationId/p1794935736924989">
+                        <span data-channel-id="$conversationId"></span>
+                      </a>
+                    </div>
+                """.trimIndent()
+                val html = fixtureHtml().replace("</div>\\n</body>", "$duplicateRoot</div>\\n</body>")
+                page.setContent(html)
+
+                val result = resolve(page, firstRootTimestamp)
+
+                assertEquals(SlackThreadReplyComposerResolutionStatus.ROOT_AMBIGUOUS, result.status)
+                assertNull(result.composer)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `rejects a root that is not present in the current Threads view`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
