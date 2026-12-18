@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+GRADLEW="${SPHINX_GRADLEW:-$REPO_ROOT/gradlew}"
 
 say() { printf '[sphinx] %s\n' "$1"; }
 fail() { printf '[sphinx] ERROR: %s\n' "$1" >&2; exit 1; }
@@ -67,7 +68,8 @@ PY
 
 check_runtime() {
   command -v java >/dev/null 2>&1 || fail "Java 21+ was not found on PATH."
-  command -v gradle >/dev/null 2>&1 || fail "Gradle 9.7+ was not found on PATH."
+  [[ -x "$GRADLEW" ]] || fail "Gradle Wrapper is missing or not executable: $GRADLEW. Restore the repo gradlew file and its executable bit."
+  [[ -f "$REPO_ROOT/gradle/wrapper/gradle-wrapper.jar" && -f "$REPO_ROOT/gradle/wrapper/gradle-wrapper.properties" ]] || fail "Gradle Wrapper files are incomplete in $REPO_ROOT/gradle/wrapper."
   local version_output major
   version_output="$(java -version 2>&1 || true)"
   major="$(sed -nE 's/.*version "([0-9]+).*/\1/p' <<<"$version_output" | head -n 1)"
@@ -142,7 +144,7 @@ case "$ACTION" in
     fi
     say "Config: OK"
     say "Java: $(java -version 2>&1 | head -n 1)"
-    say "Gradle: $(gradle --version | sed -n 's/^Gradle \([0-9.]*\)$/\1/p' | head -n 1)"
+    say "Gradle: $("$GRADLEW" --version | sed -n 's/^Gradle \\([0-9.]*\\)$/\\1/p' | head -n 1)"
     say "Runtime checks passed."
     ;;
   run)
@@ -157,7 +159,7 @@ case "$ACTION" in
       say "Starting Sphinx Desktop (MCP disabled in config)..."
     fi
     cd "$REPO_ROOT"
-    exec gradle :app:desktop:run --no-daemon --console=plain "$@"
+    exec "$GRADLEW" :app:desktop:run --no-daemon --console=plain "$@"
     ;;
   *)
     usage >&2
