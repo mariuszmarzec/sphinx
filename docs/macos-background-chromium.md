@@ -47,14 +47,21 @@ Playwright documents CDP attachment as significantly lower fidelity than its nat
 
 ## Verification
 
-The macOS workflow `.github/workflows/macos-background-browser.yml` runs:
+The hosted macOS workflow `.github/workflows/macos-background-browser.yml` runs the CDP lifecycle test:
 
 ```sh
 ./gradlew :connectors:slack:installSlackBrowser --no-daemon --console=plain
 ./gradlew :connectors:slack:test \
   --tests "dev.mariusz.sphinx.connectors.slack.MacOsBackgroundChromiumLauncherTest" \
-  --tests "dev.mariusz.sphinx.connectors.slack.MacOsBackgroundLaunchFocusTest" \
   --no-daemon --console=plain
 ```
 
-The focus test compares `NSWorkspace.shared.frontmostApplication` before and after launching the visible Chromium app. A passing CDP lifecycle test alone does not establish focus preservation; the macOS focus test must run rather than be skipped.
+GitHub-hosted macOS runners used by this repository do not expose a usable interactive frontmost application to `NSWorkspace`; the AppKit foreground probe timed out there even before launching Chromium. The hosted workflow therefore verifies CDP, persistent context and popup lifecycle, but it does not claim that foreground preservation has passed.
+
+Run the separate focus test from an interactive Terminal session on a real Mac:
+
+```sh
+bash scripts/test-macos-background-focus.sh
+```
+
+The script sets `SPHINX_INTERACTIVE_MACOS=true`. The test compares `NSWorkspace.shared.frontmostApplication` before and after launching the visible Chromium app using `open -n -g`. It fails if no frontmost application can be read; it is not silently skipped. Keep `macOsBackgroundLaunch` disabled until this check passes on the target Mac.
