@@ -2807,6 +2807,14 @@ class PlaywrightSlackMessageSource(
         }
     }
 
+    /** Page-count seam used by offline regression tests for watcher-owned popup cleanup. */
+    internal suspend fun currentBrowserPageCountForTesting(): Int =
+        profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                context?.pages()?.size ?: 0
+            }
+        }
+
     /**
      * The Slack watcher owns one persistent page. Popups created while a scan is
      * navigating the sidebar are not needed for read-only collection and otherwise
