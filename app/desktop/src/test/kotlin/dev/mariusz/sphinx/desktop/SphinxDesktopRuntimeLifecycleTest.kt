@@ -173,7 +173,6 @@ class SphinxDesktopRuntimeLifecycleTest {
         var initializationScope: kotlinx.coroutines.CoroutineScope? = null
         val degradedRuntime = SphinxDesktopRuntime.createWithInitializationHook(
             appDirectory = appDirectory,
-            mcpTokenProvider = { "test-only-mcp-token-with-enough-entropy-123456" },
         ) { source, _, scope ->
             createdSource = source
             initializationScope = scope
