@@ -1,7 +1,5 @@
 package dev.mariusz.sphinx.connectors.slack
 
-private val SECTION_ID_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
-
 import com.microsoft.playwright.Browser
 import com.microsoft.playwright.BrowserContext
 import com.microsoft.playwright.CDPSession
@@ -65,6 +63,8 @@ import java.time.OffsetDateTime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.UUID
+
+private val SECTION_ID_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
 
 data class PlaywrightSlackConfig(
     val workspaceName: String,
