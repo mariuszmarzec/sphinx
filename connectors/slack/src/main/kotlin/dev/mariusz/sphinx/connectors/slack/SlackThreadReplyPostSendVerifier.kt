@@ -1,7 +1,5 @@
 package dev.mariusz.sphinx.connectors.slack
 
-import java.math.BigDecimal
-
 /**
  * Fail-closed outcome for verifying a newly posted reply in the global Threads view.
  *
