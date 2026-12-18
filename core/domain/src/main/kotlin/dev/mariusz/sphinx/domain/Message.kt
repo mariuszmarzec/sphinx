@@ -32,6 +32,8 @@ data class ConversationReference(
     val name: String?,
     val kind: ConversationKind,
     val permalink: String? = null,
+    /** Null when the provider did not expose a trustworthy sidebar star state. */
+    val isStarred: Boolean? = null,
 )
 
 /** A normalized, immutable message received from an external source. */
