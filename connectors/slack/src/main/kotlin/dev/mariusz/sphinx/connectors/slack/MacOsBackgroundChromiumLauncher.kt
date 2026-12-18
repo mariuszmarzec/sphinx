@@ -50,7 +50,7 @@ internal object MacOsBackgroundChromiumLauncher {
             )
 
         if (Files.exists(activePortFile)) {
-            return connectToExistingBrowser(
+            return connectToActivePort(
                 playwright = playwright,
                 activePortFile = activePortFile,
                 timeoutMillis = minOf(timeoutMillis, EXISTING_BROWSER_CONNECT_TIMEOUT_MILLIS),
@@ -112,7 +112,7 @@ internal object MacOsBackgroundChromiumLauncher {
         }
     }
 
-    private fun connectToExistingBrowser(
+    internal fun connectToActivePort(
         playwright: Playwright,
         activePortFile: Path,
         timeoutMillis: Long,
