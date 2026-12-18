@@ -1675,6 +1675,7 @@ class PlaywrightSlackMessageSource(
                 if (destination.channelName != null) {
                     val titles = page.locator(config.selectors.conversationTitle)
                     if (titles.count() != 1) return null
+                    if (!runCatching { titles.first().isVisible }.getOrDefault(false)) return null
                     val currentName = runCatching {
                         titles.first().innerText().trim().removePrefix("#").trim()
                     }.getOrNull()?.takeIf(String::isNotBlank) ?: return null
@@ -1729,6 +1730,7 @@ class PlaywrightSlackMessageSource(
         val usernameSelector = config.selectors.directMessagePeerUsernameSelector ?: return false
         val usernameNodes = peerLink.locator(usernameSelector)
         if (usernameNodes.count() != 1) return false
+        if (!runCatching { usernameNodes.first().isVisible }.getOrDefault(false)) return false
         val currentUsername = runCatching {
             usernameNodes.first().innerText().trim().removePrefix("@")
         }.getOrNull()?.takeIf(String::isNotBlank) ?: return false
@@ -2528,7 +2530,7 @@ class PlaywrightSlackMessageSource(
                     senderId = senderId,
                     senderDisplayName = senderName,
                     senderUsername = selectors.senderUsernameSelector
-                        ?.let { innerText(message, it).trim().removePrefix("@").takeIf(String::isNotBlank) },
+                        ?.let { exactlyOneVisibleText(message, it)?.removePrefix("@") },
                     text = text,
                     sentAt = sentAt,
                     collectedAt = Instant.now(),
@@ -3225,6 +3227,15 @@ class PlaywrightSlackMessageSource(
             val locator = parent.locator(selector)
             if (locator.count() == 0) "" else locator.first().innerText().trim()
         }.getOrDefault("")
+
+    /** Read one visible semantic value only; ambiguous matches never become an authorization input. */
+    private fun exactlyOneVisibleText(parent: Locator, selector: String): String? = runCatching {
+        val nodes = parent.locator(selector)
+        if (nodes.count() != 1) return null
+        val node = nodes.first()
+        if (!node.isVisible) return null
+        node.innerText().trim().takeIf(String::isNotBlank)
+    }.getOrNull()
 
     private fun attribute(parent: Locator, selector: String, name: String): String? =
         runCatching {
