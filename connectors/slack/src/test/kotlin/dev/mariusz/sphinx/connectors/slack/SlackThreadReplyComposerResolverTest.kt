@@ -196,6 +196,27 @@ class SlackThreadReplyComposerResolverTest {
     }
 
     @Test
+    fun `rejects a thread reference whose conversation kind disagrees with its Slack id`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(fixtureHtml())
+
+                val result = resolve(
+                    page = page,
+                    thread = thread(firstRootTimestamp, kind = ConversationKind.GROUP_DIRECT_MESSAGE),
+                )
+
+                assertEquals(SlackThreadReplyComposerResolutionStatus.INVALID_THREAD_REFERENCE, result.status)
+                assertNull(result.composer)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `rejects a root when its exact reply composer is absent`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
@@ -316,12 +337,13 @@ class SlackThreadReplyComposerResolverTest {
     private fun thread(
         rootTimestamp: String,
         rootWorkspace: WorkspaceReference = workspace,
+        kind: ConversationKind = ConversationKind.PUBLIC_CHANNEL,
     ): ThreadReference = ThreadReference(
         rootMessage = MessageReference(
             conversation = ScopedConversationReference(
                 workspace = rootWorkspace,
                 id = ConversationId(conversationId),
-                kind = ConversationKind.PUBLIC_CHANNEL,
+                kind = kind,
             ),
             id = MessageId(rootTimestamp),
         ),
