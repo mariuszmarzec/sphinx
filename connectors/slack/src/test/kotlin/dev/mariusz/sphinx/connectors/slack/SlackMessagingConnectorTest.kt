@@ -78,7 +78,7 @@ class SlackMessagingConnectorTest {
             requestId = "thread-send-must-fail",
         )
 
-        val result = connector.send(command)
+        val result = connector.sendMessage(command)
 
         val failure = assertIs<ConnectorResult.Failure>(result)
         val error = assertIs<ConnectorError.Failed>(failure.error)
