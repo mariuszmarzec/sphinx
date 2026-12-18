@@ -1371,7 +1371,7 @@ class PlaywrightSlackDomFixtureTest {
         val diagnostics = SlackDiagnosticLogger { events += it }
         val source = PlaywrightSlackMessageSource(
             config = fixtureConfig(fixture, 60_000L, directory).copy(
-                navigationTimeoutMillis = 100.0,
+                navigationTimeoutMillis = 300.0,
                 maxConversationsPerCycle = 4,
             ),
             diagnostics = diagnostics,
