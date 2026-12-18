@@ -134,26 +134,29 @@ class PlaywrightSlackDomFixtureTest {
         val starredHtml = original
             .replace(
                 """data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"""",
-                """data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel" data-starred="false"""",
+                """data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel" data-starred="false" data-section-id="SECTION-CHANNELS"""",
             )
             .replace(
                 """data-channel-id="D-MOCK-DM" data-channel-kind="im"""",
-                """data-channel-id="D-MOCK-DM" data-channel-kind="im" data-starred="false"""",
+                """data-channel-id="D-MOCK-DM" data-channel-kind="im" data-starred="false" data-section-id="SECTION-DMS"""",
             )
             .replace(
                 """data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"""",
-                """data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim" data-starred="unknown"""",
+                """data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim" data-starred="unknown" data-section-id="SECTION-GROUPS"""",
             )
             .replace(
                 """data-channel-id="C-MOCK-FYI" data-channel-kind="channel"""",
-                """data-channel-id="C-MOCK-FYI" data-channel-kind="channel" data-starred="true"""",
+                """data-channel-id="C-MOCK-FYI" data-channel-kind="channel" data-starred="true" data-section-id="SECTION-STARRED"""",
             )
         assertTrue(starredHtml != original, "The fixture must exercise the starred conversation attribute")
 
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-starred-priority-test")
         val fixture = temporaryDirectory.resolve("starred-workspace.html")
         Files.writeString(fixture, starredHtml)
-        val selectors = fixtureSelectors().copy(conversationStarredAttribute = "data-starred")
+        val selectors = fixtureSelectors().copy(
+            conversationStarredAttribute = "data-starred",
+            conversationSectionIdAttribute = "data-section-id",
+        )
         val source = PlaywrightSlackMessageSource(
             fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
                 selectors = selectors,
@@ -171,7 +174,52 @@ class PlaywrightSlackDomFixtureTest {
         assertTrue(snapshots.isNotEmpty())
         assertEquals(setOf("C-MOCK-FYI"), snapshots.map { it.conversationId }.toSet())
         assertTrue(snapshots.all { it.conversationIsStarred == true })
-        assertEquals(true, SlackMessageMapper("U-MARIUSZ").map(snapshots.first()).conversation.isStarred)
+        assertTrue(snapshots.all { it.conversationSectionId == "SECTION-STARRED" })
+        val mappedConversation = SlackMessageMapper("U-MARIUSZ").map(snapshots.first()).conversation
+        assertEquals(true, mappedConversation.isStarred)
+        assertEquals("SECTION-STARRED", mappedConversation.sectionId)
+    }
+
+    @Test
+    fun `invalid sidebar section identifiers are omitted`() = runBlocking {
+        val original = Files.readString(
+            Path.of(requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI()),
+        ).replace("\r\n", "\n")
+        val malformedHtml = original.replace(
+            """data-channel-id="C-MOCK-FYI" data-channel-kind="channel"""",
+            """data-channel-id="C-MOCK-FYI" data-channel-kind="channel" data-starred="true" data-section-id="SECTION WITH SPACES"""",
+        )
+        assertTrue(malformedHtml != original)
+
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-invalid-section-test")
+        val fixture = temporaryDirectory.resolve("invalid-section.html")
+        Files.writeString(fixture, malformedHtml)
+        val selectors = fixtureSelectors().copy(
+            conversationStarredAttribute = "data-starred",
+            conversationSectionIdAttribute = "data-section-id",
+        )
+        val source = PlaywrightSlackMessageSource(
+            fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                selectors = selectors,
+                maxConversationsPerCycle = 1,
+            ),
+        )
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+            Files.deleteIfExists(fixture)
+        }
+
+        assertTrue(snapshots.isNotEmpty())
+        assertEquals(setOf("C-MOCK-FYI"), snapshots.map { it.conversationId }.toSet())
+        assertTrue(snapshots.all { it.conversationIsStarred == true })
+        assertTrue(snapshots.all { it.conversationSectionId == null })
+        assertEquals(
+            null,
+            SlackMessageMapper("U-MARIUSZ").map(snapshots.first()).conversation.sectionId,
+        )
     }
 
     @Test

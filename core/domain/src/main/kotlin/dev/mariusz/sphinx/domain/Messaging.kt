@@ -52,6 +52,8 @@ data class ScopedConversationReference(
     val permalink: String? = null,
     /** Null when the provider did not expose a trustworthy sidebar star state. */
     val isStarred: Boolean? = null,
+    /** Provider-native sidebar section ID; null when not exposed. */
+    val sectionId: String? = null,
 )
 
 data class MessageReference(

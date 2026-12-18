@@ -8,6 +8,13 @@ import kotlin.test.assertTrue
 
 class SlackBrowserConfigLoaderTest {
     @Test
+    fun `sidebar metadata selectors default to the captured Slack attributes`() {
+        val selectors = loadSettings(null).browser.selectors
+        assertEquals("data-qa-channel-sidebar-is-starred", selectors.conversationStarredAttribute)
+        assertEquals("data-qa-channel-sidebar-channel-section-id", selectors.conversationSectionIdAttribute)
+    }
+
+    @Test
     fun `missing poll interval defaults to sixty seconds`() {
         assertEquals(60_000L, loadSettings(null).browser.pollIntervalMillis)
     }

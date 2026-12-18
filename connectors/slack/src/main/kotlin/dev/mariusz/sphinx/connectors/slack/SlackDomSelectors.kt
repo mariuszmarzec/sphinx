@@ -58,6 +58,8 @@ data class SlackDomSelectors(
     val senderUsernameSelector: String? = null,
     /** Optional captured username node inside the exact DM peer link. */
     val directMessagePeerUsernameSelector: String? = null,
+    /** Explicit Slack sidebar section identity; null when the row exposes no safe section ID. */
+    val conversationSectionIdAttribute: String? = "data-qa-channel-sidebar-channel-section-id",
 ) {
     fun validate() {
         val required = listOf(
@@ -123,6 +125,9 @@ data class SlackDomSelectors(
         }
         require(conversationStarredAttribute == null || conversationStarredAttribute.isNotBlank()) {
             "conversationStarredAttribute must be null or a non-blank attribute name"
+        }
+        require(conversationSectionIdAttribute == null || conversationSectionIdAttribute.isNotBlank()) {
+            "conversationSectionIdAttribute must be null or a non-blank attribute name"
         }
         threads?.validate()
         require(!mentionTargetSelector.isNullOrBlank() && !mentionTargetAttribute.isNullOrBlank()) {
