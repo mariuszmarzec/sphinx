@@ -149,9 +149,36 @@ internal object SlackUiInventorySnapshot {
             name.length <= 64 &&
             /^(?:id|href|datetime|role|type|tabindex|contenteditable|data-[a-z0-9_-]+|aria-[a-z0-9_-]+)$/.test(name);
 
-          const safeIdentityAttributeValue = (name, rawValue) => {
+          // Emoji aliases are safe to retain only at the two UI locations needed
+          // to identify reaction chips and picker entries. Never export emoji values
+          // from message-body images, composer/toolbars or arbitrary data-name attrs.
+          const safeEmojiAlias = (rawValue) => {
+            if (!rawValue || rawValue.length > 66) return null;
+            const value = rawValue.trim().replace(/^:|:$/g, '').toLowerCase();
+            return /^[a-z0-9_+-]{1,64}$/.test(value) ? value : null;
+          };
+          const isReactionChipEmojiImage = (element) => {
+            const button = element.parentElement;
+            return element.tagName.toLowerCase() === 'img' &&
+              element.getAttribute('data-qa') === 'emoji' &&
+              button && button.tagName.toLowerCase() === 'button' &&
+              button.hasAttribute('aria-pressed') &&
+              button.closest('[data-qa="message_container"]') !== null;
+          };
+          const isPickerEmojiEntry = (element) =>
+            element.tagName.toLowerCase() === 'button' &&
+            element.getAttribute('role') === 'gridcell' &&
+            element.getAttribute('data-qa') === 'emoji_list_item';
+
+          const safeIdentityAttributeValue = (element, name, rawValue) => {
             if (!rawValue || rawValue.length > 128) return null;
             const value = rawValue.trim();
+            if (name === 'data-stringify-emoji' && isReactionChipEmojiImage(element)) {
+              return safeEmojiAlias(value);
+            }
+            if (name === 'data-name' && isPickerEmojiEntry(element)) {
+              return safeEmojiAlias(value);
+            }
             const slackId = /^[TCDFGUW][A-Z0-9]{6,30}$/.test(value);
             const userId = /^U[A-Z0-9]{6,30}$/.test(value);
             const messageTimestamp = /^p?\d{10,20}(?:\.\d{1,9})?$/.test(value);
@@ -255,7 +282,7 @@ internal object SlackUiInventorySnapshot {
             for (const attribute of Array.from(element.attributes)) {
               const name = attribute.name.toLowerCase();
               if (!attributeNameAllowed(name)) continue;
-              const safeValue = safeIdentityAttributeValue(name, attribute.value);
+              const safeValue = safeIdentityAttributeValue(element, name, attribute.value);
               if (safeValue !== null) safeAttributes[name] = safeValue;
             }
             const attrs = {

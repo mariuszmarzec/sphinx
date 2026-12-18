@@ -303,4 +303,57 @@ class SlackUiInventorySnapshotTest {
             }
         }
     }
+
+
+    @Test
+    fun snapshotExportsEmojiAliasesOnlyForReactionChipsAndPickerEntries() {
+        val privateMessageEmoji = "message_body_private_emoji"
+        val privateGenericName = "generic_private_name"
+        val html = """
+            <html><body>
+              <article data-qa="message_container">
+                <div role="group">
+                  <button type="button" aria-pressed="false" aria-label="2 reactions">
+                    <img data-qa="emoji"
+                         data-stringify-type="emoji"
+                         data-stringify-emoji=":thumbsup:"
+                         width="16" height="16" />
+                  </button>
+                </div>
+                <div data-qa="message_content">
+                  <img data-qa="emoji"
+                       data-stringify-type="emoji"
+                       data-stringify-emoji="$privateMessageEmoji"
+                       width="16" height="16" />
+                </div>
+              </article>
+              <div role="dialog">
+                <button type="button" role="gridcell" data-qa="emoji_list_item"
+                        data-name="sparkles"></button>
+                <button type="button" role="gridcell" data-qa="other_item"
+                        data-name="$privateGenericName"></button>
+              </div>
+              <div data-name="unrelated_value">unrelated</div>
+            </body></html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+                val serialized = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1").toString()
+
+                assertContains(serialized, "\"data-stringify-emoji\":\"thumbsup\"")
+                assertContains(serialized, "\"data-name\":\"sparkles\"")
+                assertContains(serialized, "\"ariaPressed\":\"false\"")
+                assertFalse(serialized.contains(privateMessageEmoji))
+                assertFalse(serialized.contains(privateGenericName))
+                assertFalse(serialized.contains("\"data-name\":\"unrelated_value\""))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
 }
