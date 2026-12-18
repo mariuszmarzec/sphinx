@@ -7,6 +7,8 @@ import com.microsoft.playwright.CDPSession
 import com.microsoft.playwright.Playwright
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.LinkOption
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 /**
@@ -50,16 +52,20 @@ internal object MacOsBackgroundChromiumLauncher {
             )
 
         if (Files.exists(activePortFile)) {
-            return connectToActivePort(
-                playwright = playwright,
-                activePortFile = activePortFile,
-                timeoutMillis = minOf(timeoutMillis, EXISTING_BROWSER_CONNECT_TIMEOUT_MILLIS),
-            ) ?: throw IllegalStateException(
-                "The Sphinx Chromium profile already has a DevToolsActivePort file, " +
-                    "but its endpoint is not reachable. Refusing to relaunch against a possibly active profile: $userDataDirectory",
-            )
+            val existingConnection = runCatching {
+                connectToActivePort(
+                    playwright = playwright,
+                    activePortFile = activePortFile,
+                    timeoutMillis = minOf(timeoutMillis, EXISTING_BROWSER_CONNECT_TIMEOUT_MILLIS),
+                )
+            }
+            existingConnection.getOrNull()?.let { return it }
         }
 
+        // Chromium leaves Singleton* metadata after an unclean exit. Remove only
+        // demonstrably stale locks; never launch against a profile owned by a live or
+        // foreign-host process. Cookies, storage and all other profile data are retained.
+        clearStaleProfileArtifacts(userDataDirectory)
         launchInBackground(appBundle, userDataDirectory)
         return awaitNewBrowser(
             playwright = playwright,
@@ -74,6 +80,45 @@ internal object MacOsBackgroundChromiumLauncher {
     internal fun findAppBundle(executablePath: Path): Path? =
         generateSequence(executablePath.toAbsolutePath().normalize()) { it.parent }
             .firstOrNull { it.fileName?.toString()?.endsWith(".app", ignoreCase = true) == true }
+
+    internal fun isSingletonLockOwnedByLiveProcess(
+        lockTarget: String,
+        currentHostName: String,
+        isProcessAlive: (Long) -> Boolean,
+    ): Boolean {
+        val separator = lockTarget.lastIndexOf('-')
+        if (separator <= 0 || separator == lockTarget.lastIndex) return true
+        val ownerHost = lockTarget.substring(0, separator)
+        val ownerPid = lockTarget.substring(separator + 1).toLongOrNull() ?: return true
+        if (ownerPid <= 0 || ownerHost != currentHostName) return true
+        return isProcessAlive(ownerPid)
+    }
+
+    private fun clearStaleProfileArtifacts(userDataDirectory: Path) {
+        val lockFile = userDataDirectory.resolve(SINGLETON_LOCK_FILE)
+        if (Files.exists(lockFile, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isSymbolicLink(lockFile)) {
+                throw IllegalStateException(
+                    "Chromium profile has a non-symlink SingletonLock; refusing to alter a possibly active profile: $userDataDirectory",
+                )
+            }
+            val lockTarget = runCatching { Files.readSymbolicLink(lockFile).toString() }.getOrNull()
+                ?: throw IllegalStateException("Could not read Chromium SingletonLock: $lockFile")
+            val currentHost = runCatching { InetAddress.getLocalHost().hostName }.getOrNull()
+                ?: throw IllegalStateException("Could not determine this Mac's hostname to validate Chromium profile ownership")
+            val live = isSingletonLockOwnedByLiveProcess(lockTarget, currentHost) { pid ->
+                ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+            }
+            if (live) {
+                throw IllegalStateException(
+                    "The Sphinx Chromium profile is still owned by a live or foreign-host process; refusing to launch a second browser: $userDataDirectory",
+                )
+            }
+        }
+
+        listOf(SINGLETON_LOCK_FILE, SINGLETON_SOCKET_FILE, SINGLETON_COOKIE_FILE, DEVTOOLS_ACTIVE_PORT_FILE)
+            .forEach { name -> Files.deleteIfExists(userDataDirectory.resolve(name)) }
+    }
 
     internal fun parseDevToolsActivePort(content: String): Int? {
         val lines = content.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
@@ -173,6 +218,9 @@ internal object MacOsBackgroundChromiumLauncher {
 
     private const val OPEN_COMMAND = "/usr/bin/open"
     private const val DEVTOOLS_ACTIVE_PORT_FILE = "DevToolsActivePort"
+    private const val SINGLETON_LOCK_FILE = "SingletonLock"
+    private const val SINGLETON_SOCKET_FILE = "SingletonSocket"
+    private const val SINGLETON_COOKIE_FILE = "SingletonCookie"
     private const val OPEN_COMMAND_TIMEOUT_MILLIS = 5_000L
     private const val CONNECT_ATTEMPT_TIMEOUT_MILLIS = 1_000L
     private const val EXISTING_BROWSER_CONNECT_TIMEOUT_MILLIS = 3_000L
