@@ -1,6 +1,8 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -71,6 +73,48 @@ class MacOsBackgroundChromiumLauncherTest {
         assertTrue(command.contains("--remote-debugging-address=127.0.0.1"))
         assertTrue(command.contains("--remote-debugging-port=0"))
         assertTrue(command.any { it.startsWith("--user-data-dir=") })
+    }
+
+    @Test
+    @EnabledOnOs(OS.MAC)
+    fun `Launch Services starts a dedicated visible Chromium and exposes its persistent CDP context`() {
+        val directory = Files.createTempDirectory("sphinx-macos-open-background-test")
+        val profile = directory.resolve("profile")
+        Files.createDirectories(profile)
+        val playwright = Playwright.create()
+        var session: MacOsBackgroundChromiumLauncher.Session? = null
+
+        try {
+            session = MacOsBackgroundChromiumLauncher.launch(
+                playwright = playwright,
+                profileDirectory = profile,
+                timeoutMillis = 30_000,
+            )
+            val context = session.context
+            val page = context.pages().firstOrNull() ?: context.newPage()
+            assertEquals(2, page.evaluate("1 + 1"))
+            assertTrue(Files.isRegularFile(profile.resolve("DevToolsActivePort")))
+            assertTrue(context.pages().isNotEmpty())
+        } finally {
+            runCatching { session?.closeBrowser() }
+            runCatching { terminateChromiumForProfile(profile) }
+            runCatching { playwright.close() }
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    private fun terminateChromiumForProfile(profile: Path) {
+        val argument = "--user-data-dir=${profile.toAbsolutePath().normalize()}"
+        val owned = ProcessHandle.allProcesses().filter { process ->
+            process.info().commandLine().orElse("").contains(argument)
+        }.toList()
+        owned.forEach { process -> runCatching { process.destroy() } }
+        owned.forEach { process ->
+            runCatching {
+                if (!process.onExit().get(2, TimeUnit.SECONDS).isAlive) return@runCatching
+                process.destroyForcibly()
+            }
+        }
     }
 
     @Test
