@@ -116,8 +116,11 @@ internal object SlackThreadReplyComposerResolver {
         val rootObservationCount = viewRead.rootIdentityCounts
             .firstOrNull { it.conversationId == conversationId && it.rootMessageTs == rootTimestamp }
             ?.observationCount ?: 0
-        if (rootObservationCount > 1) {
-            return SlackThreadReplyComposerResolution(
+        when {
+            rootObservationCount == 0 -> return SlackThreadReplyComposerResolution(
+                SlackThreadReplyComposerResolutionStatus.ROOT_NOT_FOUND,
+            )
+            rootObservationCount > 1 -> return SlackThreadReplyComposerResolution(
                 SlackThreadReplyComposerResolutionStatus.ROOT_AMBIGUOUS,
             )
         }
