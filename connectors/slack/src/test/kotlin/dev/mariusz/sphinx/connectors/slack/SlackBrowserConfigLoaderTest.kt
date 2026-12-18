@@ -27,6 +27,25 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `macOS background launch is disabled by default`() {
+        assertEquals(false, loadSettings(null).browser.macOsBackgroundLaunch)
+    }
+
+    @Test
+    fun `macOS background launch is enabled only by explicit configuration`() {
+        assertEquals(
+            true,
+            loadSettings(null, macOsBackgroundLaunch = true).browser.macOsBackgroundLaunch,
+        )
+    }
+
+    @Test
+    fun `macOS background launch cannot be combined with headless mode`() {
+        val browser = loadSettings(null, macOsBackgroundLaunch = true).browser
+        assertFailsWith<IllegalArgumentException> { browser.copy(headless = true) }
+    }
+
+    @Test
     fun `conversation navigation safety confirmation defaults to false`() {
         assertEquals(false, loadSettings(null).browser.leaveUnseenMessagesUnreadPreferenceConfirmed)
     }
@@ -124,9 +143,11 @@ class SlackBrowserConfigLoaderTest {
         pollInterval: String?,
         includeSendSelectors: Boolean = false,
         reactionProperties: String? = null,
+        macOsBackgroundLaunch: Boolean = false,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
+        val macOsBackgroundLaunchProperty = if (macOsBackgroundLaunch) "\"macOsBackgroundLaunch\": true," else ""
         val sendSelectorProperties = if (includeSendSelectors) {
             ",\n" + """
                   "sendComposerRootSelector": "[role='group']",
@@ -151,6 +172,7 @@ class SlackBrowserConfigLoaderTest {
                 "workspaceUrl": "https://mock.invalid/client/T-TEST",
                 "currentUserId": "U-TEST",
                 $pollProperty
+                $macOsBackgroundLaunchProperty
                 "selectors": {
                   "conversationItems": "a",
                   "conversationIdAttribute": "data-id",
