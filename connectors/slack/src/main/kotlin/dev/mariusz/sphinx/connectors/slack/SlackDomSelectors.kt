@@ -218,6 +218,8 @@ data class SlackReactionsDomSelectors(
             operatorReactedAttribute,
             operatorReactedValue,
             operatorNotReactedValue,
+            pickerMessageIdAttribute,
+            pickerConversationIdAttribute,
         )
         require(optionalFields.all { it == null || !it.isNullOrBlank() }) {
             "Optional emoji reaction selectors and attributes must not be blank"
@@ -238,10 +240,7 @@ data class SlackReactionsDomSelectors(
         require(operatorReactedValue == null || operatorReactedValue != operatorNotReactedValue) {
             "Operator-reacted and not-reacted values must be different"
         }
-        val configuredFields = requiredFields + optionalFields + listOf(
-            pickerMessageIdAttribute,
-            pickerConversationIdAttribute,
-        )
+        val configuredFields = requiredFields + optionalFields
         require(configuredFields.filterNotNull().none {
             it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__")
         }) {
