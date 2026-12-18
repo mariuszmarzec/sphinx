@@ -291,23 +291,42 @@ object SlackUiInventoryCapture {
             "The exact target reply_container is not visible."
         }
 
-        val editors = composer.locator("[role='textbox']")
-        val visibleEditors = buildList {
-            for (index in 0 until editors.count()) {
-                val editor = editors.nth(index)
-                if (runCatching { editor.isVisible }.getOrDefault(false)) add(editor)
+        // Slack may expose a role=textbox wrapper separately from the actual
+        // editable surface. Prefer the real contenteditable/input element and
+        // fall back to role=textbox only when no explicit editable surface exists.
+        val editableCandidates = composer.locator("textarea, input, [contenteditable='true'], [contenteditable='']")
+        val visibleEditableCandidates = buildList {
+            for (index in 0 until editableCandidates.count()) {
+                val candidate = editableCandidates.nth(index)
+                if (runCatching { candidate.isVisible }.getOrDefault(false)) add(candidate)
+            }
+        }
+        val visibleEditors = if (visibleEditableCandidates.isNotEmpty()) {
+            visibleEditableCandidates
+        } else {
+            val textboxes = composer.locator("[role='textbox']")
+            buildList {
+                for (index in 0 until textboxes.count()) {
+                    val textbox = textboxes.nth(index)
+                    if (runCatching { textbox.isVisible }.getOrDefault(false)) add(textbox)
+                }
             }
         }
         check(visibleEditors.size == 1) {
-            "Expected exactly one visible editor in the target composer; found ${visibleEditors.size}."
+            "Expected exactly one visible editable surface in the target composer; found ${visibleEditors.size}."
         }
         val draftPresent = visibleEditors.single().evaluate(
             """
             element => {
-              const value = (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
-                ? element.value
-                : (element.innerText || element.textContent || "");
-              return String(value).trim().length > 0;
+              const values = [];
+              if (typeof element.value === "string") values.push(element.value);
+              if (typeof element.innerText === "string") values.push(element.innerText);
+              if (typeof element.textContent === "string") values.push(element.textContent);
+              if (typeof element.getAttribute === "function") {
+                values.push(element.getAttribute("data-value"));
+                values.push(element.getAttribute("aria-valuetext"));
+              }
+              return values.some(value => typeof value === "string" && value.trim().length > 0);
             }
             """.trimIndent(),
         ) as? Boolean ?: false
