@@ -86,14 +86,14 @@ class SlackThreadReplyComposerResolverTest {
                       </a>
                     </div>
                 """.trimIndent()
-                val rootRow = """
-                    <div role="listitem" data-qa="virtual-list-item">
-                      <a href="https://sphinx-lab.slack.com/archives/$conversationId/p1794935736924989">
-                        <span data-channel-id="$conversationId"></span>
-                      </a>
-                    </div>
-                """.trimIndent()
-                val html = fixtureHtml().replaceFirst(rootRow, "$rootRow\n$duplicateRoot")
+                val originalHtml = fixtureHtml()
+                val insertionMarker = "<!-- Row 2: Message row -->"
+                assertTrue(originalHtml.contains(insertionMarker))
+                val html = originalHtml.replaceFirst(
+                    insertionMarker,
+                    "$duplicateRoot\n    $insertionMarker",
+                )
+                assertTrue(html != originalHtml, "The fixture must contain the duplicate root row.")
                 page.setContent(html)
 
                 val result = resolve(page, firstRootTimestamp)
