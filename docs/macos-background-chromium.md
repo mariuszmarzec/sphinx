@@ -2,7 +2,7 @@
 
 The Slack connector normally starts a visible persistent Chromium context directly through Playwright. On macOS, the initial app launch can activate Chromium and steal focus from the application the operator is using.
 
-An opt-in alternative uses macOS Launch Services to open the Playwright-bundled Chromium app with `open -g` (background launch, not hidden), then attaches Playwright to the same persistent profile over Chrome DevTools Protocol (CDP).
+An opt-in alternative uses macOS Launch Services to open a dedicated instance of the Playwright-bundled Chromium app with `open -n -g` (new instance, background launch, not hidden), then attaches Playwright to the same persistent profile over Chrome DevTools Protocol (CDP).
 
 ## Configuration
 
@@ -32,7 +32,7 @@ The option is rejected when `headless=true` or when using a synthetic mock fixtu
 
 ## Lifecycle and safety
 
-- Launch Services receives `open -g -a <Chromium.app>`; Sphinx does not request hidden mode and does not use Accessibility APIs.
+- Launch Services receives `open -n -g -a <Chromium.app>`; Sphinx does not request hidden mode and does not use Accessibility APIs.
 - Chromium receives the dedicated Sphinx `user-data-dir`, `--remote-debugging-address=127.0.0.1` and `--remote-debugging-port=0`. CDP is not exposed on the LAN.
 - Sphinx attaches to the default persistent BrowserContext. The existing cookies, local storage, login and other profile data are retained.
 - The CDP connection is configured as local and with `noDefaults=true`, so Playwright does not apply its default context overrides to the operator's persistent browser settings.
