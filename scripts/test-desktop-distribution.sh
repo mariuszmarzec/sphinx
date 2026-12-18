@@ -89,8 +89,6 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 [[ "$MCP_STATUS" == "200" ]] || { echo "MCP endpoint did not become ready for unauthenticated initialize (HTTP $MCP_STATUS)" >&2; exit 1; }
-MCP_SESSION_ID="$(tr -d '\\r' < "$SMOKE_ROOT/mcp-headers.txt" | awk 'tolower($1) == "mcp-session-id:" {print $2; exit}')"
-[[ -n "$MCP_SESSION_ID" ]] || { echo "MCP initialize did not return a session id" >&2; exit 1; }
 MCP_SESSION_ID="$(tr -d '\r' < "$SMOKE_ROOT/mcp-headers.txt" | awk 'tolower($1) == "mcp-session-id:" {print $2; exit}')"
 [[ -n "$MCP_SESSION_ID" ]] || { echo "MCP initialize did not return a session id" >&2; exit 1; }
 
@@ -202,7 +200,7 @@ echo "SQLITE_INBOX_DB=PASS"
 echo "SHUTDOWN_START=PASS"
 echo "SHUTDOWN_COMPLETE=PASS"
 echo "MCP_UNAUTHENTICATED_INITIALIZE=PASS"
-echo "MCP_AUTHENTICATED_INITIALIZE=PASS"
+echo "MCP_SESSION_INITIALIZED=PASS"
 echo "MCP_TOOLS_LIST_HEALTH=PASS"
 echo "MCP_PROVIDER_FAILED_CLOSED=PASS"
 echo "RUN_STATE_RUNNING=PASS"
