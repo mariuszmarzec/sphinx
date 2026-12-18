@@ -171,7 +171,7 @@ internal object SlackUiInventorySnapshot {
           };
           const safeDomReferenceList = (rawValue) => {
             if (!rawValue || rawValue.length > 512) return null;
-            const values = rawValue.trim().split(/\\s+/);
+            const values = rawValue.trim().split(/\s+/);
             if (values.length < 1 || values.length > 16) return null;
             const tokens = values.map(hashDomReferenceToken);
             return tokens.every(Boolean) ? tokens.join(' ') : null;
