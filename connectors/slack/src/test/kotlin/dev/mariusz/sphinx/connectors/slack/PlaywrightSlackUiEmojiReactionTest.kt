@@ -105,7 +105,7 @@ class PlaywrightSlackUiEmojiReactionTest {
             var authorizationChecks = 0
             val result = session.source.modifyReactionFromActiveConversation(command()) {
                 authorizationChecks += 1
-                delay(150)
+                delay(300)
                 null
             }
 
@@ -1049,7 +1049,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                           }
                         });
                         picker.replaceWith(replacement);
-                      }, 25);
+                      }, 100);
                     }
                   });
                 });
