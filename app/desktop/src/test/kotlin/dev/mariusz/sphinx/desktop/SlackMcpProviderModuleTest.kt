@@ -21,6 +21,7 @@ import dev.mariusz.sphinx.connectors.slack.SlackUiEmojiReactionSource
 import dev.mariusz.sphinx.connectors.slack.SlackUiMessageSender
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.EmojiReactionAction
 import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.EmojiReactionResult
