@@ -145,10 +145,8 @@ class SlackMcpProviderModuleTest {
             manualSendConfirmationServiceProvider = { manualSendService },
         )
         val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
-        val bearer = "sphinx-mcp-contract-" + "x".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0),
-            tokenProvider = { bearer },
             providerLifecycle = registry,
             serverFactory = registry::create,
         )
@@ -159,7 +157,6 @@ class SlackMcpProviderModuleTest {
             assertEquals("READY", diagnostics.providers.single().state.name)
             val client = httpClient.mcpStreamableHttp(
                 url = requireNotNull(diagnostics.endpointUrl),
-                requestBuilder = { header("Authorization", "Bearer $bearer") },
             )
             try {
                 val tools = client.listTools().tools
@@ -679,10 +676,8 @@ class SlackMcpProviderModuleTest {
             emojiReactionProposalServiceProvider = { proposalService },
         )
         val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
-        val bearer = "sphinx-mcp-reactions-" + "x".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0),
-            tokenProvider = { bearer },
             providerLifecycle = registry,
             serverFactory = registry::create,
         )
@@ -693,7 +688,6 @@ class SlackMcpProviderModuleTest {
             assertEquals("READY", diagnostics.providers.single().state.name)
             val client = httpClient.mcpStreamableHttp(
                 url = requireNotNull(diagnostics.endpointUrl),
-                requestBuilder = { header("Authorization", "Bearer $bearer") },
             )
             try {
                 val tools = client.listTools().tools
@@ -917,10 +911,8 @@ class SlackMcpProviderModuleTest {
         )
         val module = SlackMcpProviderModule(connectorProvider = { connector })
         val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
-        val bearer = "sphinx-mcp-unread-" + "x".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0),
-            tokenProvider = { bearer },
             providerLifecycle = registry,
             serverFactory = registry::create,
         )
@@ -931,7 +923,6 @@ class SlackMcpProviderModuleTest {
             assertEquals("READY", diagnostics.providers.single().state.name)
             val client = httpClient.mcpStreamableHttp(
                 url = requireNotNull(diagnostics.endpointUrl),
-                requestBuilder = { header("Authorization", "Bearer $bearer") },
             )
             try {
                 val tools = client.listTools().tools
