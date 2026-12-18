@@ -922,7 +922,8 @@ class SlackMessagingConnector(
                 }
             }
         }.groupBy { it.id }.values.map { references ->
-            references.firstOrNull { !it.displayName.isNullOrBlank() || !it.username.isNullOrBlank() }
+            references.firstOrNull { !it.username.isNullOrBlank() }
+                ?: references.firstOrNull { !it.displayName.isNullOrBlank() }
                 ?: references.first()
         }
         val exactId = users.filter { it.id.value == term }

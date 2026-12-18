@@ -2583,6 +2583,9 @@ class PlaywrightSlackMessageSource(
                         messageTs = replyId,
                         senderId = replySenderId,
                         senderDisplayName = replyName,
+                        // Thread reply snapshots do not currently capture a validated member handle.
+                        // Never inherit the root author's username for a different reply author.
+                        senderUsername = null,
                         text = reply.text,
                         sentAt = replySentAt,
                         permalink = reply.permalink ?: permalink,

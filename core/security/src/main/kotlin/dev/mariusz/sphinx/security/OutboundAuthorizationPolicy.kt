@@ -254,7 +254,7 @@ class OutboundAuthorizationPolicy(
     @Synchronized
     fun reload(config: OutboundAllowlistConfig): ReloadResult {
         val newVersion = versionCounter.incrementAndGet()
-        val candidate = compileRules(config.rules, newVersion)
+        val candidate = compileRules(config, newVersion)
         state.set(candidate)
         return when (candidate) {
             is PolicyState.Valid -> ReloadResult.Applied(
