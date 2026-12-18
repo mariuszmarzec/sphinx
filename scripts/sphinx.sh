@@ -144,7 +144,7 @@ case "$ACTION" in
     fi
     say "Config: OK"
     say "Java: $(java -version 2>&1 | head -n 1)"
-    say "Gradle: $("$GRADLEW" --version | sed -n 's/^Gradle \\([0-9.]*\\)$/\\1/p' | head -n 1)"
+    say "Gradle: $("$GRADLEW" --version | awk '$1 == "Gradle" { print $2; exit }')"
     say "Runtime checks passed."
     ;;
   run)
