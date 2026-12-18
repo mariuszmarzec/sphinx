@@ -2,8 +2,6 @@ package dev.mariusz.sphinx.mcp
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
-import io.ktor.client.request.header
-import io.ktor.http.HttpHeaders
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
 import io.modelcontextprotocol.kotlin.sdk.client.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -27,14 +25,12 @@ import kotlin.test.assertNotNull
 class LocalMcpHostSessionExpiryTest {
     @Test
     fun `idle session expires and frees the only slot for a new client`() = runBlocking {
-        val secret = "sphinx-session-idle-" + "i".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(
                 port = 0,
                 maxSessions = 1,
                 sessionIdleTimeoutMillis = 1_000,
             ),
-            tokenProvider = { secret },
             serverFactory = ::newTestServer,
         )
         val httpClient = HttpClient(CIO)
@@ -43,7 +39,6 @@ class LocalMcpHostSessionExpiryTest {
             val endpoint = requireNotNull(host.start().endpointUrl)
             val firstClient = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             try {
                 assertEquals(listOf("health"), firstClient.listTools().tools.map { it.name })
@@ -59,7 +54,6 @@ class LocalMcpHostSessionExpiryTest {
 
             val secondClient = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             try {
                 assertEquals(listOf("health"), secondClient.listTools().tools.map { it.name })
@@ -76,10 +70,8 @@ class LocalMcpHostSessionExpiryTest {
 
     @Test
     fun `concurrent session initialization never exceeds max session capacity`() = runBlocking {
-        val secret = "sphinx-session-race-" + "r".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
-            tokenProvider = { secret },
             serverFactory = ::newTestServer,
         )
         val httpClient = HttpClient(CIO)
@@ -91,7 +83,6 @@ class LocalMcpHostSessionExpiryTest {
                 startTogether.await()
                 httpClient.mcpStreamableHttp(
                     url = endpoint,
-                    requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
                 ).also { it.listTools() }
             }
 

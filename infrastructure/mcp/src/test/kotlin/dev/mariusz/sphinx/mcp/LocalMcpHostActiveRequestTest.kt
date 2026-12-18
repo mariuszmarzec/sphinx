@@ -2,8 +2,6 @@ package dev.mariusz.sphinx.mcp
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
-import io.ktor.client.request.header
-import io.ktor.http.HttpHeaders
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
 import io.modelcontextprotocol.kotlin.sdk.client.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -26,7 +24,6 @@ import kotlin.test.assertIs
 class LocalMcpHostActiveRequestTest {
     @Test
     fun `idle cleanup does not close a session while a tool request is active`() = runBlocking {
-        val secret = "sphinx-active-request-" + "a".repeat(40)
         val requestStarted = CompletableDeferred<Unit>()
         val finishRequest = CompletableDeferred<Unit>()
         val host = LocalMcpHost(
@@ -35,7 +32,6 @@ class LocalMcpHostActiveRequestTest {
                 maxSessions = 1,
                 sessionIdleTimeoutMillis = 2_000,
             ),
-            tokenProvider = { secret },
             serverFactory = {
                 newTestServer {
                     requestStarted.complete(Unit)
@@ -49,7 +45,6 @@ class LocalMcpHostActiveRequestTest {
             val endpoint = requireNotNull(host.start().endpointUrl)
             val client = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             try {
                 assertEquals(listOf("block", "health"), client.listTools().tools.map { it.name }.sorted())

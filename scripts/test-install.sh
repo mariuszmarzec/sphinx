@@ -18,8 +18,6 @@ HOME="$MIGRATION_HOME" SHELL=/bin/bash "$INSTALLER" --skip-browser >/dev/null
 [[ -f "$MIGRATION_HOME/.config/sphinx/sphinx.json" ]] || fail "Legacy config was not migrated."
 grep -Fq '"legacy": true' "$MIGRATION_HOME/.config/sphinx/sphinx.json" || fail "Migrated config content changed."
 [[ ! -e "$MIGRATION_HOME/.local/share/sphinx/sphinx.json" ]] || fail "Legacy config was not moved."
-[[ -s "$MIGRATION_HOME/.config/sphinx/mcp-token" ]] || fail "Persistent MCP token was not generated."
-[[ "$(stat -c '%a' "$MIGRATION_HOME/.config/sphinx/mcp-token")" == "600" ]] || fail "MCP token permissions are not 600."
 grep -Fq '"enabled": true' "$MIGRATION_HOME/.config/sphinx/sphinx.json" || fail "MCP was not enabled on install."
 
 FRESH_HOME="$TEST_ROOT/fresh-home"
@@ -30,17 +28,13 @@ grep -Fq '"enabled": true' "$FRESH_HOME/.config/sphinx/sphinx.json" || fail "MCP
 grep -Fq '"port": 38700' "$FRESH_HOME/.config/sphinx/sphinx.json" || fail "MCP port default is missing."
 [[ -d "$FRESH_HOME/.local/share/sphinx" ]] || fail "Runtime data directory was not created."
 [[ -f "$FRESH_HOME/.zshrc" ]] || fail "Zsh startup file was not configured."
-[[ "$(grep -Fc '# >>> Sphinx MCP token >>>' "$FRESH_HOME/.zshrc")" == "1" ]] || fail "Zsh token block was not added exactly once."
 [[ "$(grep -Fc '# >>> Sphinx CLI PATH >>>' "$FRESH_HOME/.zshrc")" == "1" ]] || fail "Sphinx CLI PATH block was not added exactly once."
 [[ -f "$FRESH_HOME/.local/bin/sphinx" ]] || fail "Global sphinx command was not installed."
 grep -Fq '# Installed by Sphinx install.sh' "$FRESH_HOME/.local/bin/sphinx" || fail "Installed command marker is missing."
-TOKEN_BEFORE="$(cat "$FRESH_HOME/.config/sphinx/mcp-token")"
 printf '{"custom":true,"mcp":{"enabled":false}}\n' > "$FRESH_HOME/.config/sphinx/sphinx.json"
 HOME="$FRESH_HOME" SHELL=/usr/bin/zsh "$INSTALLER" --skip-browser --mock >/dev/null
 grep -Fq '"custom": true' "$FRESH_HOME/.config/sphinx/sphinx.json" || fail "Existing config values were overwritten on rerun."
 grep -Fq '"enabled": true' "$FRESH_HOME/.config/sphinx/sphinx.json" || fail "Existing config MCP setting was not enabled on rerun."
-[[ "$(cat "$FRESH_HOME/.config/sphinx/mcp-token")" == "$TOKEN_BEFORE" ]] || fail "Existing MCP token was rotated on rerun."
-[[ "$(grep -Fc '# >>> Sphinx MCP token >>>' "$FRESH_HOME/.zshrc")" == "1" ]] || fail "Zsh token block was duplicated."
 [[ "$(grep -Fc '# >>> Sphinx CLI PATH >>>' "$FRESH_HOME/.zshrc")" == "1" ]] || fail "Sphinx CLI PATH block was duplicated."
 
 NO_MCP_HOME="$TEST_ROOT/no-mcp-home"
@@ -59,8 +53,6 @@ grep -Fq '"old":true' "$CONFLICT_HOME/.local/share/sphinx/sphinx.json" || fail "
 OTHER_SHELL_HOME="$TEST_ROOT/other-shell-home"
 mkdir -p "$OTHER_SHELL_HOME"
 OTHER_SHELL_OUTPUT="$(HOME="$OTHER_SHELL_HOME" SHELL=/bin/fish "$INSTALLER" --skip-browser)"
-OTHER_SHELL_TOKEN="$(cat "$OTHER_SHELL_HOME/.config/sphinx/mcp-token")"
-[[ "$OTHER_SHELL_OUTPUT" != *"$OTHER_SHELL_TOKEN"* ]] || fail "Installer printed the MCP token."
 grep -Fq 'Add this to your shell startup file' <<< "$OTHER_SHELL_OUTPUT" || fail "Non-Bash/Zsh shell setup hint is missing."
 
 BROWSER_HOME="$TEST_ROOT/browser-home"
@@ -78,9 +70,6 @@ if [[ "${1:-}" == "--version" ]]; then
   printf 'Gradle 9.7.0\n'
   exit 0
 fi
-if [[ -n "${SPHINX_EXPECT_TOKEN:-}" ]]; then
-  [[ "${SPHINX_MCP_AUTH_TOKEN:-}" == "$SPHINX_EXPECT_TOKEN" ]] || exit 92
-fi
 FAKE_GRADLEW
 chmod +x "$FAKE_BIN/gradle" "$FAKE_BIN/gradlew"
 BROWSER_LOG="$TEST_ROOT/gradle-wrapper.log"
@@ -95,8 +84,7 @@ cat > "$FAKE_BIN/java" <<'FAKE_JAVA'
 echo 'openjdk version "21.0.1" 2023-10-17' >&2
 FAKE_JAVA
 chmod +x "$FAKE_BIN/java"
-EXPECTED_TOKEN="$(cat "$BROWSER_HOME/.config/sphinx/mcp-token")"
-PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_EXPECT_TOKEN="$EXPECTED_TOKEN" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$RUN_LOG" "$BROWSER_HOME/.local/bin/sphinx"
+PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$RUN_LOG" "$BROWSER_HOME/.local/bin/sphinx"
 grep -Fq ':app:desktop:run' "$RUN_LOG" || fail "The sphinx command did not start Desktop through the Gradle Wrapper."
 grep -Fq -- '--no-daemon' "$RUN_LOG" || fail "The sphinx command did not use --no-daemon."
 
@@ -139,7 +127,7 @@ fi
 [[ "$(git -C "$UPDATE_CHECKOUT" rev-parse HEAD)" == "$UPDATED_SHA" ]] || fail "sphinx update changed HEAD despite local uncommitted changes."
 
 NO_MCP_RUN_LOG="$TEST_ROOT/no-mcp-launcher-gradle.log"
-env -u SPHINX_MCP_AUTH_TOKEN PATH="$FAKE_BIN:$PATH" HOME="$NO_MCP_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$NO_MCP_RUN_LOG" "$NO_MCP_HOME/.local/bin/sphinx"
+PATH="$FAKE_BIN:$PATH" HOME="$NO_MCP_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$NO_MCP_RUN_LOG" "$NO_MCP_HOME/.local/bin/sphinx"
 grep -Fq ':app:desktop:run' "$NO_MCP_RUN_LOG" || fail "The sphinx command did not start Desktop when MCP was explicitly disabled."
 
 printf '[sphinx-install-test] Installer and sphinx command tests passed.\n'

@@ -35,7 +35,6 @@ case "$OS_NAME" in
 esac
 
 CONFIG_FILE="$CONFIG_DIR/sphinx.json"
-TOKEN_FILE="$CONFIG_DIR/mcp-token"
 MCP_ENABLED=false
 MCP_URL="http://127.0.0.1:38700/mcp"
 
@@ -106,17 +105,6 @@ update_checkout() {
   fail "Local main has diverged from origin/main. Resolve the Git history manually; no reset was performed."
 }
 
-load_mcp_token() {
-  if [[ -z "${SPHINX_MCP_AUTH_TOKEN:-}" && -s "$TOKEN_FILE" ]]; then
-    IFS= read -r SPHINX_MCP_AUTH_TOKEN < "$TOKEN_FILE" || true
-    export SPHINX_MCP_AUTH_TOKEN
-  fi
-  [[ -n "${SPHINX_MCP_AUTH_TOKEN:-}" ]] || fail "MCP token is missing. Run '$REPO_ROOT/install.sh'."
-  if ! LC_ALL=C awk 'BEGIN { valid = 0 } { valid = (NR == 1 && length($0) >= 32 && $0 !~ /[^ -~]/) } END { exit !(NR == 1 && valid) }' <<<"$SPHINX_MCP_AUTH_TOKEN"; then
-    fail "SPHINX_MCP_AUTH_TOKEN must contain at least 32 printable ASCII characters."
-  fi
-}
-
 ACTION="${1:-run}"
 case "$ACTION" in
   -h|--help|help)
@@ -136,9 +124,7 @@ case "$ACTION" in
     check_config
     check_runtime
     if [[ "$MCP_ENABLED" == true ]]; then
-      [[ -s "$TOKEN_FILE" ]] || fail "Missing persistent MCP token: $TOKEN_FILE"
       say "MCP: enabled at $MCP_URL"
-      say "Token: present (value hidden)"
     else
       say "MCP: disabled in $CONFIG_FILE"
     fi
@@ -152,7 +138,6 @@ case "$ACTION" in
     check_config
     check_runtime
     if [[ "$MCP_ENABLED" == true ]]; then
-      load_mcp_token
       say "Starting Sphinx Desktop + MCP..."
       say "MCP endpoint: $MCP_URL"
     else

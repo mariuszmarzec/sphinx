@@ -2,8 +2,6 @@ package dev.mariusz.sphinx.mcp
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
-import io.ktor.client.request.header
-import io.ktor.http.HttpHeaders
 import io.modelcontextprotocol.kotlin.sdk.client.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
@@ -20,10 +18,8 @@ import kotlin.test.assertEquals
 class LocalMcpHostStopTest {
     @Test
     fun `host stop closes active sessions and releases all capacity`() = runBlocking {
-        val secret = "sphinx-stop-active-session-" + "s".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 2),
-            tokenProvider = { secret },
             serverFactory = ::newTestServer,
         )
         val httpClient = HttpClient(CIO)
@@ -32,11 +28,9 @@ class LocalMcpHostStopTest {
             val endpoint = requireNotNull(host.start().endpointUrl)
             val first = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             val second = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             assertEquals(listOf("health"), first.listTools().tools.map { it.name })
             assertEquals(listOf("health"), second.listTools().tools.map { it.name })

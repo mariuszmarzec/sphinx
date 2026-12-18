@@ -12,7 +12,7 @@ The Gradle project version is `1.0.0`. Release acceptance, publication and asset
 
 ## Quick install and run (Linux / WSL)
 
-Requirements: Git access to this private repository, JDK 21+, Gradle 9.7+, Python 3 and OpenSSL. The installer installs the dedicated Playwright Chromium profile, creates the user config and MCP token, enables the local MCP host, and registers the `sphinx` command.
+Requirements: Git access to this private repository, JDK 21+, Gradle 9.7+ via the repository wrapper, and Python 3. The installer installs the dedicated Playwright Chromium profile, creates the user config, enables the local MCP host, and registers the `sphinx` command.
 
 Fresh install — paste this as one command:
 
@@ -28,7 +28,7 @@ sphinx
 
 The same command can be run as `sphinx run`. Use `sphinx update` to fast-forward a clean checkout from `origin/main` (it refuses local modifications or diverged history), and `sphinx doctor` to check Java, Gradle, config and the local token. From an existing checkout, rerun setup with `./install.sh`; the installer preserves workspace settings and tokens while enabling MCP. Pass `--no-mcp` only when the local MCP host should remain disabled.
 
-The MCP host is part of the Desktop process, not a separate service. Its default endpoint is `http://127.0.0.1:38700/mcp`; configure an MCP client with Streamable HTTP and the `Authorization: Bearer` header using the token stored in `~/.config/sphinx/mcp-token`. The token value is never printed by the installer.
+The MCP host is part of the Desktop process, not a separate service. Its default endpoint is `http://127.0.0.1:38700/mcp`; configure an MCP client with Streamable HTTP and no Authorization header. The host binds only to `127.0.0.1` and retains DNS-rebinding, Host and Origin checks. Local processes on the same machine can access it.
 
 Before live collection, edit `~/.config/sphinx/sphinx.json`: set the actual Slack workspace name, URL, workspace ID and member ID, and verify DOM selectors against that workspace. The sample selector values are not guaranteed to match a live Slack UI. On first browser launch, sign in manually in Sphinx's dedicated Chromium window. The first observation establishes a baseline and does not forward old messages to Manul.
 
@@ -121,7 +121,7 @@ Inspect `manifest.json` and the snapshot JSON before sharing. Upload only the sa
 
 ## Local MCP host
 
-The local MCP Streamable HTTP host was introduced in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48). It can be enabled independently of Slack collection by adding `mcp.enabled=true` to `sphinx.json`. It binds only to `127.0.0.1` and requires `SPHINX_MCP_AUTH_TOKEN` (minimum 32 printable ASCII characters) in the process environment. The bearer token is not stored in configuration.
+The local MCP Streamable HTTP host was introduced in [PR #48](https://github.com/mariuszmarzec/sphinx/pull/48). It can be enabled independently of Slack collection by adding `mcp.enabled=true` to `sphinx.json`. It binds only to `127.0.0.1`, requires no bearer token, and enforces DNS-rebinding, Host and Origin checks. Treat the endpoint as trusted to local processes running under your user account.
 
 Default example settings:
 
@@ -168,7 +168,7 @@ Manual Slack sending is an optional, operator-confirmed UI capability and remain
 | connectors:slack | Playwright browser collector, DOM selector profile, normalized read connector, pagination and recipient resolution |
 | infrastructure:sqlite | Inbox persistence and source-message deduplication |
 | infrastructure:logging | Append-only local intake and fallback log |
-| infrastructure:mcp | Authenticated loopback-only MCP Streamable HTTP host |
+| infrastructure:mcp | Unauthenticated loopback-only MCP Streamable HTTP host with DNS-rebinding/Host/Origin checks |
 | infrastructure:manul | Restricted Manul Todo Local process adapter |
 | app:desktop | Compose Desktop UI and runtime assembly |
 
@@ -187,9 +187,9 @@ Initialize Sphinx from the repository root with the installer:
 ./install.sh
 ```
 
-The installer creates the user config from `config/sphinx.example.json`, creates a persistent MCP token, configures token loading in `~/.zshrc` or `~/.bashrc` when applicable, creates the runtime data directory, and installs Playwright Chromium. On Linux/WSL, the config is stored at `~/.config/sphinx/sphinx.json` and runtime state (Inbox DB, logs, browser profile and cursor) at `~/.local/share/sphinx`. On Windows, run it from Git Bash; it uses `%LOCALAPPDATA%\Sphinx`.
+The installer creates the user config from `config/sphinx.example.json`, creates the runtime data directory, and installs Playwright Chromium. On Linux/WSL, the config is stored at `~/.config/sphinx/sphinx.json` and runtime state (Inbox DB, logs, browser profile and cursor) at `~/.local/share/sphinx`. On Windows, run it from Git Bash; it uses `%LOCALAPPDATA%\Sphinx`.
 
-The installer is safe to re-run: it never overwrites an existing config or rotates an existing MCP token. On Linux/WSL it moves the legacy `~/.local/share/sphinx/sphinx.json` only when the new config does not exist. Use `./install.sh --skip-browser` to initialize configuration without the Chromium download. Use `./install.sh --mock` for the synthetic no-Slack configuration in `config/sphinx.mock.json`; it is intended for local demos and E2E tests only.
+The installer is safe to re-run: it preserves existing configuration values. On Linux/WSL it moves the legacy `~/.local/share/sphinx/sphinx.json` only when the new config does not exist. Use `./install.sh --skip-browser` to initialize configuration without the Chromium download. Use `./install.sh --mock` for the synthetic no-Slack configuration in `config/sphinx.mock.json`; it is intended for local demos and E2E tests only.
 
 Fill in workspaceName, workspaceUrl, and currentUserId. Selector values in the example are intentionally placeholders. Inspect a real Slack UI and replace them with selectors/attributes from that DOM before launching the watcher. Sphinx refuses to start when selector placeholders remain.
 

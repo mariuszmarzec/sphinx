@@ -159,15 +159,13 @@ class SphinxDesktopRuntime private constructor(
          */
         internal fun createWithInitializationHook(
             appDirectory: Path,
-            mcpTokenProvider: () -> String? = { System.getenv("SPHINX_MCP_AUTH_TOKEN") },
             onInitialized: (PlaywrightSlackMessageSource, AutomationOrchestrator, CoroutineScope) -> Unit,
         ): SphinxDesktopRuntime =
-            create(appDirectory, appDirectory.resolve("sphinx.json"), mcpTokenProvider, onInitialized)
+            create(appDirectory, appDirectory.resolve("sphinx.json"), onInitialized)
 
         private fun create(
             appDirectory: Path,
             configFile: Path,
-            mcpTokenProvider: () -> String? = { System.getenv("SPHINX_MCP_AUTH_TOKEN") },
             initializationHook: ((PlaywrightSlackMessageSource, AutomationOrchestrator, CoroutineScope) -> Unit)? = null,
         ): SphinxDesktopRuntime {
             Files.createDirectories(appDirectory)
@@ -255,7 +253,7 @@ class SphinxDesktopRuntime private constructor(
                     emojiReactionProposalServiceProvider = { emojiReactionProposalServiceRef.get() },
                 )
                 mcpHost = try {
-                    createMcpHost(root, listOf(slackMcpProvider), mcpTokenProvider)
+                    createMcpHost(root, listOf(slackMcpProvider))
                 } catch (error: Exception) {
                     mcpConfigFailure = error::class.simpleName ?: "INVALID_MCP_CONFIG"
                     DesktopCrashDiagnostics.recordBackgroundFailure("MCP_HOST", "CONFIGURATION", error)
@@ -452,7 +450,6 @@ class SphinxDesktopRuntime private constructor(
         private fun createMcpHost(
             root: kotlinx.serialization.json.JsonObject,
             builtInProviders: List<McpProviderModule> = emptyList(),
-            tokenProvider: () -> String? = { System.getenv("SPHINX_MCP_AUTH_TOKEN") },
         ): LocalMcpHost? {
             val settings = root["mcp"]?.jsonObject ?: return null
             val enabled = settings["enabled"]?.jsonPrimitive?.booleanOrNull ?: false
@@ -471,7 +468,6 @@ class SphinxDesktopRuntime private constructor(
             )
             return LocalMcpHost(
                 config = config,
-                tokenProvider = tokenProvider,
                 providerLifecycle = providerRegistry,
                 serverFactory = providerRegistry::create,
             )

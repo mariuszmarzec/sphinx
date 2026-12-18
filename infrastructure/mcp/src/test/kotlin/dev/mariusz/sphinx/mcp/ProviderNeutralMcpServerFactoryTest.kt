@@ -179,7 +179,6 @@ class ProviderNeutralMcpServerFactoryTest {
         )
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0),
-            tokenProvider = { "sphinx-provider-lifecycle-" + "h".repeat(40) },
             providerLifecycle = registry,
             serverFactory = registry::create,
         )

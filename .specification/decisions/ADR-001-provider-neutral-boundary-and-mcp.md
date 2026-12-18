@@ -14,7 +14,7 @@ Sphinx currently has a Slack Playwright intake path. The next milestone needs pr
 3. Each connector declares capabilities. Unsupported operations return typed errors.
 4. Slack is the first connector and stays Playwright-only. Teams implementation is not part of this milestone.
 5. MCP tools depend only on application ports and normalized domain models.
-6. Host MCP as a local Sphinx service using MCP Streamable HTTP bound to loopback. Reject remote binding and validate Host/Origin. Document and test the local authentication/origin protection before release.
+6. Host MCP as a local Sphinx service using MCP Streamable HTTP bound to IPv4 loopback only. Reject remote binding and enforce DNS-rebinding, Host and Origin checks. Do not require bearer authentication; access is intentionally available to local processes on the same machine.
 7. The running Sphinx service owns the persistent browser profile. MCP refresh and background polling use one scan coordinator to prevent concurrent Playwright access.
 
 ## Canonical destination identity
