@@ -1,6 +1,5 @@
 package dev.mariusz.sphinx.mcp
 
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
