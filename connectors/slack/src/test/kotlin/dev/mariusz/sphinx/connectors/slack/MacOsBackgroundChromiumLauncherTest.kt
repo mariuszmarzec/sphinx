@@ -27,6 +27,34 @@ class MacOsBackgroundChromiumLauncherTest {
     }
 
     @Test
+    fun `singleton lock validation refuses live and foreign profile owners`() {
+        assertTrue(
+            MacOsBackgroundChromiumLauncher.isSingletonLockOwnedByLiveProcess(
+                "mac-host-321",
+                "mac-host",
+            ) { it == 321L },
+        )
+        assertFalse(
+            MacOsBackgroundChromiumLauncher.isSingletonLockOwnedByLiveProcess(
+                "mac-host-321",
+                "mac-host",
+            ) { false },
+        )
+        assertTrue(
+            MacOsBackgroundChromiumLauncher.isSingletonLockOwnedByLiveProcess(
+                "other-host-321",
+                "mac-host",
+            ) { false },
+        )
+        assertTrue(
+            MacOsBackgroundChromiumLauncher.isSingletonLockOwnedByLiveProcess(
+                "malformed",
+                "mac-host",
+            ) { false },
+        )
+    }
+
+    @Test
     fun `Chromium executable path resolves to its enclosing macOS app bundle`() {
         val executable = Path.of(
             "/Users/test/Library/Caches/ms-playwright/chromium-1234/chrome-mac/Chromium.app/Contents/MacOS/Chromium",
@@ -96,9 +124,12 @@ class MacOsBackgroundChromiumLauncherTest {
                 }
                 if (session == null) Thread.sleep(100)
             }
-            assertNotNull(session, "Chromium did not expose a usable CDP endpoint: $lastError")
+            val connectedSession = assertNotNull(
+                session,
+                "Chromium did not expose a usable CDP endpoint: $lastError",
+            )
 
-            val context = session.context
+            val context = connectedSession.context
             val page = context.pages().firstOrNull() ?: context.newPage()
             assertEquals(2, page.evaluate("1 + 1"))
 
@@ -116,7 +147,7 @@ class MacOsBackgroundChromiumLauncherTest {
             popup.close()
             assertEquals(1, context.pages().size)
         } finally {
-            runCatching { session?.closeBrowser() }
+            runCatching { connectedSessionOrNull(session)?.closeBrowser() }
             runCatching {
                 if (process != null && !process.isAlive) {
                     process.waitFor(1, TimeUnit.SECONDS)
