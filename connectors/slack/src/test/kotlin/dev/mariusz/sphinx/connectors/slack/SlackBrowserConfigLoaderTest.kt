@@ -27,6 +27,25 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `macOS background launch is disabled by default`() {
+        assertEquals(false, loadSettings(null).browser.macOsBackgroundLaunch)
+    }
+
+    @Test
+    fun `macOS background launch is enabled only by explicit configuration`() {
+        assertEquals(
+            true,
+            loadSettings(null, macOsBackgroundLaunch = true).browser.macOsBackgroundLaunch,
+        )
+    }
+
+    @Test
+    fun `macOS background launch cannot be combined with headless mode`() {
+        val browser = loadSettings(null, macOsBackgroundLaunch = true).browser
+        assertFailsWith<IllegalArgumentException> { browser.copy(headless = true) }
+    }
+
+    @Test
     fun `conversation navigation safety confirmation defaults to false`() {
         assertEquals(false, loadSettings(null).browser.leaveUnseenMessagesUnreadPreferenceConfirmed)
     }
@@ -111,51 +130,6 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
-    fun `causal singleton reaction picker ownership loads only when explicitly selected`() {
-        val settings = loadSettings(
-            null,
-            reactionProperties = """{
-                "containerSelector": "[data-reactions]",
-                "reactionButtonSelector": "button[data-emoji]",
-                "reactionEmojiAttribute": "data-emoji",
-                "operatorReactedIndicatorSelector": "[data-own-reaction]",
-                "addReactionButtonSelector": "button[data-add-reaction]",
-                "pickerRootSelector": "[role='dialog']",
-                "pickerEmojiSelector": "button[data-picker-emoji]",
-                "pickerEmojiAttribute": "data-picker-emoji",
-                "pickerOwnershipMode": "CAUSAL_SINGLETON"
-            }""".trimIndent(),
-        )
-        val selectors = requireNotNull(settings.browser.selectors.reactions)
-
-        assertEquals(SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON, selectors.pickerOwnershipMode)
-        assertEquals(null, selectors.pickerMessageIdAttribute)
-        assertEquals(null, selectors.pickerConversationIdAttribute)
-        settings.browser.selectors.validate()
-    }
-
-    @Test
-    fun `unknown reaction picker ownership mode is rejected`() {
-        val error = assertFailsWith<IllegalArgumentException> {
-            loadSettings(
-                null,
-                reactionProperties = """{
-                    "containerSelector": "[data-reactions]",
-                    "reactionButtonSelector": "button[data-emoji]",
-                    "reactionEmojiAttribute": "data-emoji",
-                    "operatorReactedIndicatorSelector": "[data-own-reaction]",
-                    "addReactionButtonSelector": "button[data-add-reaction]",
-                    "pickerRootSelector": "[role='dialog']",
-                    "pickerEmojiSelector": "button[data-picker-emoji]",
-                    "pickerEmojiAttribute": "data-picker-emoji",
-                    "pickerOwnershipMode": "BEST_GUESS"
-                }""".trimIndent(),
-            )
-        }
-        assertTrue(error.message.orEmpty().contains("pickerOwnershipMode"))
-    }
-
-    @Test
     fun `partial reaction selector profile is rejected instead of guessed`() {
         assertFailsWith<IllegalArgumentException> {
             loadSettings(
@@ -169,9 +143,11 @@ class SlackBrowserConfigLoaderTest {
         pollInterval: String?,
         includeSendSelectors: Boolean = false,
         reactionProperties: String? = null,
+        macOsBackgroundLaunch: Boolean = false,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
+        val macOsBackgroundLaunchProperty = if (macOsBackgroundLaunch) "\"macOsBackgroundLaunch\": true," else ""
         val sendSelectorProperties = if (includeSendSelectors) {
             ",\n" + """
                   "sendComposerRootSelector": "[role='group']",
@@ -196,6 +172,7 @@ class SlackBrowserConfigLoaderTest {
                 "workspaceUrl": "https://mock.invalid/client/T-TEST",
                 "currentUserId": "U-TEST",
                 $pollProperty
+                $macOsBackgroundLaunchProperty
                 "selectors": {
                   "conversationItems": "a",
                   "conversationIdAttribute": "data-id",
