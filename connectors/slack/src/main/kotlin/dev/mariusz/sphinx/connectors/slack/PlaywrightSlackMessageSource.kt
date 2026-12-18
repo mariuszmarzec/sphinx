@@ -182,6 +182,9 @@ class PlaywrightSlackMessageSource(
     private var playwright: Playwright? = null
     private var context: BrowserContext? = null
     private var page: Page? = null
+    private var guardedPopupPage: Page? = null
+    @Volatile private var scanInProgress: Boolean = false
+    @Volatile private var currentScanTraceId: String? = null
     // Keep an offline fixture's DOM state across observation scans. Reloading it on
     // every scan would erase simulated UI effects (and make post-click verification
     // inspect a freshly reset document instead of the page that received the click).
@@ -2052,9 +2055,13 @@ class PlaywrightSlackMessageSource(
     private fun scanOnce(traceId: String): SlackScanResult {
         val activePage = ensureBrowser(traceId)
         val originalPageUrl = runCatching { activePage.url() }.getOrDefault(config.workspaceUrl)
+        scanInProgress = true
+        currentScanTraceId = traceId
         return try {
             scanOnceOnPage(traceId, activePage)
         } finally {
+            scanInProgress = false
+            currentScanTraceId = null
             restoreOriginalWorkspacePage(activePage, originalPageUrl, traceId)
         }
     }
@@ -2525,29 +2532,26 @@ class PlaywrightSlackMessageSource(
                 val openPageUrls = openPages.map { candidate ->
                     runCatching { if (candidate.isClosed) null else candidate.url() }.getOrNull()
                 }
-                // Re-evaluate the whole persistent context on every poll. An operator
-                // may open global Threads after the watcher started or add another tab.
-                // Prefer that view, never take over a conversation tab, and keep the
-                // existing fixture page in offline/mock mode.
-                val selectedLandingIndex = selectLandingSurfaceIndex(openPageUrls)
-                val selectedLandingPage = selectedLandingIndex?.let(openPages::get)
-                val existingFixturePage = if (config.mockFixturePath != null) {
-                    existingPage?.takeIf { candidate ->
-                        runCatching { !candidate.isClosed }.getOrDefault(false)
-                    }
-                } else {
-                    null
+                // Prefer a safe landing page, but reuse a same-workspace conversation page
+                // when necessary. This prevents a new tab being created on each poll when
+                // the persistent Slack profile was last left inside a channel.
+                // Reuse the page already owned by this source first. Only recover a
+                // different page when the managed page has actually been closed.
+                val existingManagedPage = existingPage?.takeIf { candidate ->
+                    runCatching { !candidate.isClosed }.getOrDefault(false)
                 }
+                val selectedManagedPageIndex = selectManagedWorkspacePageIndex(openPageUrls)
+                val selectedManagedPage = selectedManagedPageIndex?.let(openPages::get)
                 val blankPage = openPages.firstOrNull { candidate ->
                     runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
                         .getOrDefault(false)
                 }
-                val activePage = selectedLandingPage
-                    ?: existingFixturePage
+                val activePage = existingManagedPage
+                    ?: selectedManagedPage
                     ?: blankPage
                     ?: existingContext.newPage()
                 activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
-                activePage to selectedLandingIndex?.let(openPageUrls::getOrNull)
+                activePage to openPageUrls.getOrNull(openPages.indexOf(activePage))
             }.getOrNull()
 
             if (reusableSelection != null) {
@@ -2569,6 +2573,7 @@ class PlaywrightSlackMessageSource(
                     activePage.navigate(config.workspaceUrl)
                 }
                 page = activePage
+                installUnexpectedPopupGuard(activePage)
                 return activePage
             }
 
@@ -2593,26 +2598,27 @@ class PlaywrightSlackMessageSource(
         Files.createDirectories(config.profileDirectory)
         val pw = Playwright.create()
         try {
+            // Do not force a maximized window: it can steal screen space/focus on macOS.
+            // Routine scanning must reuse this page and never bring Chromium to the front.
             val options = com.microsoft.playwright.BrowserType.LaunchPersistentContextOptions()
                 .setHeadless(config.headless)
-                .setArgs(listOf("--start-maximized"))
             val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
             val openPages = browserContext.pages()
             val openPageUrls = openPages.map { candidate ->
                 runCatching { if (candidate.isClosed) null else candidate.url() }.getOrNull()
             }
-            // Prefer a restored global Threads page even when another Slack tab was
-            // created earlier. Conversation tabs are never eligible for takeover.
-            val selectedLandingIndex = selectLandingSurfaceIndex(openPageUrls)
-            val selectedLandingPage = selectedLandingIndex?.let(openPages::get)
-            val activePage = selectedLandingPage
+            // Prefer a restored global Threads/workspace page, but reuse a conversation
+            // page in the configured workspace instead of opening another tab.
+            val selectedManagedPageIndex = selectManagedWorkspacePageIndex(openPageUrls)
+            val selectedManagedPage = selectedManagedPageIndex?.let(openPages::get)
+            val activePage = selectedManagedPage
                 ?: openPages.firstOrNull { candidate ->
                     runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
                         .getOrDefault(false)
                 }
                 ?: browserContext.newPage()
             activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
-            val selectedLandingUrl = selectedLandingIndex?.let(openPageUrls::getOrNull)
+            val selectedLandingUrl = selectedManagedPageIndex?.let(openPageUrls::getOrNull)
             traceId?.let {
                 emitDiagnostic(
                     traceId = it,
@@ -2632,6 +2638,7 @@ class PlaywrightSlackMessageSource(
             playwright = pw
             context = browserContext
             page = activePage
+            installUnexpectedPopupGuard(activePage)
             traceId?.let {
                 emitDiagnostic(
                     traceId = it,
@@ -2688,6 +2695,12 @@ class PlaywrightSlackMessageSource(
             ?: urls.indexOfFirst { it != null && isSafeLandingPage(it) }
                 .takeIf { it >= 0 }
 
+    /** Prefer a safe landing page, then reuse a conversation page in this workspace. */
+    internal fun selectManagedWorkspacePageIndex(urls: List<String?>): Int? =
+        selectLandingSurfaceIndex(urls)
+            ?: urls.indexOfFirst { url -> url != null && isConfiguredWorkspacePage(url) }
+                .takeIf { it >= 0 }
+
     /**
      * A safe landing surface belongs to this workspace and is not a conversation route.
      * This allows global Threads/workspace views to be restored without reopening a
@@ -2738,12 +2751,53 @@ class PlaywrightSlackMessageSource(
         }
     }
 
+    /**
+     * The Slack watcher owns one persistent page. Popups created while a scan is
+     * navigating the sidebar are not needed for read-only collection and otherwise
+     * accumulate as unbounded Chromium tabs. Only close pages created during a scan;
+     * manually opened pages outside a scan are left untouched.
+     */
+    private fun installUnexpectedPopupGuard(managedPage: Page) {
+        if (guardedPopupPage === managedPage) return
+        guardedPopupPage = managedPage
+        // Page.onPopup is scoped to popups created by the Sphinx-managed Slack page.
+        // Do not subscribe to BrowserContext.onPage: that would also observe and possibly
+        // close unrelated pages opened manually by the operator in the same context.
+        managedPage.onPopup { popup ->
+            if (shouldCloseUnexpectedPopup(
+                    scanActive = scanInProgress,
+                    isManagedPopup = popup !== managedPage,
+                ) &&
+                runCatching { !popup.isClosed }.getOrDefault(false)
+            ) {
+                currentScanTraceId?.let { activeTraceId ->
+                    emitDiagnostic(
+                        traceId = activeTraceId,
+                        stage = "BROWSER_POPUP",
+                        outcome = "BLOCKED",
+                        reasonCode = "UNEXPECTED_POPUP_CLOSED",
+                    )
+                }
+                runCatching { popup.close() }
+            }
+        }
+        // Pre-existing pages are never closed; only popups emitted by this page
+        // during a watcher scan are eligible for cleanup.
+        page = managedPage
+    }
+
+    internal fun shouldCloseUnexpectedPopup(scanActive: Boolean, isManagedPopup: Boolean): Boolean =
+        scanActive && isManagedPopup
+
     private fun closeBrowserSession() {
         runCatching { context?.close() }
         runCatching { playwright?.close() }
         context = null
         playwright = null
         page = null
+        guardedPopupPage = null
+        scanInProgress = false
+        currentScanTraceId = null
         mockFixtureLoadedPage = null
     }
 
