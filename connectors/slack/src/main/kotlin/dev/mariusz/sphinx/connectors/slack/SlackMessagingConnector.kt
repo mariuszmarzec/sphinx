@@ -966,6 +966,7 @@ class SlackMessagingConnector(
             kind = snapshot.conversationKind,
             displayName = snapshot.conversationName,
             permalink = safeHttpsUrl(snapshot.permalink),
+            isStarred = snapshot.conversationIsStarred,
         )
         val author = UserReference(
             workspace = workspace,

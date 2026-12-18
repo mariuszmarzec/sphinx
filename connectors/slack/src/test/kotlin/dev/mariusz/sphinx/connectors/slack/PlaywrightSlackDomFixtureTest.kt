@@ -127,6 +127,54 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `starred sidebar conversations are retained and prioritized before the scan limit`() = runBlocking {
+        val original = Files.readString(
+            Path.of(requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI()),
+        ).replace("\r\n", "\n")
+        val starredHtml = original
+            .replace(
+                """data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel"""",
+                """data-channel-id="C-MOCK-CHANNEL" data-channel-kind="channel" data-starred="false"""",
+            )
+            .replace(
+                """data-channel-id="D-MOCK-DM" data-channel-kind="im"""",
+                """data-channel-id="D-MOCK-DM" data-channel-kind="im" data-starred="false"""",
+            )
+            .replace(
+                """data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim"""",
+                """data-channel-id="G-MOCK-GROUP" data-channel-kind="mpim" data-starred="unknown"""",
+            )
+            .replace(
+                """data-channel-id="C-MOCK-FYI" data-channel-kind="channel"""",
+                """data-channel-id="C-MOCK-FYI" data-channel-kind="channel" data-starred="true"""",
+            )
+        assertTrue(starredHtml != original, "The fixture must exercise the starred conversation attribute")
+
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-starred-priority-test")
+        val fixture = temporaryDirectory.resolve("starred-workspace.html")
+        Files.writeString(fixture, starredHtml)
+        val selectors = fixtureSelectors().copy(conversationStarredAttribute = "data-starred")
+        val source = PlaywrightSlackMessageSource(
+            fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                selectors = selectors,
+                maxConversationsPerCycle = 1,
+            ),
+        )
+
+        val snapshots = try {
+            source.readSnapshotsNow()
+        } finally {
+            source.close()
+            Files.deleteIfExists(fixture)
+        }
+
+        assertTrue(snapshots.isNotEmpty())
+        assertEquals(setOf("C-MOCK-FYI"), snapshots.map { it.conversationId }.toSet())
+        assertTrue(snapshots.all { it.conversationIsStarred == true })
+        assertEquals(true, SlackMessageMapper("U-MARIUSZ").map(snapshots.first()).conversation.isStarred)
+    }
+
+    @Test
     fun `source reports scan lifecycle and cursor persistence`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),

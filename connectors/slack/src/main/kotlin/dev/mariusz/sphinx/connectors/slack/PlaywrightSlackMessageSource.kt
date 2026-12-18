@@ -2094,19 +2094,10 @@ class PlaywrightSlackMessageSource(
             )
         }
 
-        val candidateLimit = minOf(navigationCount, config.maxConversationsPerCycle)
-        if (navigationCount > candidateLimit) {
-            emitDiagnostic(
-                traceId = traceId,
-                stage = "CONVERSATION_SCAN_LIMIT",
-                outcome = "PARTIAL",
-                conversationCount = navigationCount,
-                messageCount = candidateLimit,
-                reasonCode = "MAX_CONVERSATIONS_PER_CYCLE",
-            )
-        }
+        // Discover the visible sidebar rows before applying the per-cycle limit so
+        // explicitly starred rows can be prioritized even when they appear later in DOM order.
         val targets = buildList {
-            for (index in 0 until candidateLimit) {
+            for (index in 0 until navigationCount) {
                 val item = navigation.nth(index)
                 val href = item.getAttribute("href")?.takeIf(String::isNotBlank)
                 val id = item.getAttribute(selectors.conversationIdAttribute)
@@ -2150,6 +2141,7 @@ class PlaywrightSlackMessageSource(
                         kind = parseConversationKind(kindText),
                         hasHref = href != null,
                         readState = explicitConversationReadState(item, selectors),
+                        isStarred = explicitConversationStarredState(item, selectors),
                     ),
                 )
             }
@@ -2170,13 +2162,26 @@ class PlaywrightSlackMessageSource(
 
         val uniqueTargets = targets.groupBy { it.id }.map { (_, matches) ->
             val states = matches.map { it.readState }.distinct()
+            val starredStates = matches.map { it.isStarred }.distinct()
             matches.first().copy(
                 hasHref = matches.any { it.hasHref },
                 readState = if (states.size == 1) states.single() else SlackConversationReadState.UNKNOWN,
+                isStarred = if (starredStates.size == 1) starredStates.single() else null,
+            )
+        }.sortedByDescending { it.isStarred == true }
+        val selectedTargets = uniqueTargets.take(config.maxConversationsPerCycle)
+        if (uniqueTargets.size > selectedTargets.size) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_SCAN_LIMIT",
+                outcome = "PARTIAL",
+                conversationCount = uniqueTargets.size,
+                messageCount = selectedTargets.size,
+                reasonCode = "MAX_CONVERSATIONS_PER_CYCLE",
             )
         }
 
-        for (target in uniqueTargets) {
+        for (target in selectedTargets) {
             val expectedRouteWorkspaceId = expectedWorkspaceId ?: expectedMockWorkspaceId
             emitDiagnostic(
                 traceId = traceId,
@@ -2409,6 +2414,7 @@ class PlaywrightSlackMessageSource(
                     traceId = traceId,
                     sourceMode = if (config.mockFixturePath != null) "MOCK" else "LIVE",
                     conversationReadState = target.readState,
+                    conversationIsStarred = target.isStarred,
                 )
                 collected += rootSnapshot
                 emitDiagnostic(
@@ -2807,6 +2813,7 @@ class PlaywrightSlackMessageSource(
         val kind: ConversationKind,
         val hasHref: Boolean,
         val readState: SlackConversationReadState = SlackConversationReadState.UNKNOWN,
+        val isStarred: Boolean? = null,
     )
 
     private data class ConversationItemLookup(
@@ -2917,6 +2924,18 @@ class PlaywrightSlackMessageSource(
      * attribute and exact operator-supplied values. Generic badges and styling are
      * intentionally excluded; they are used only by the separate navigation guard.
      */
+    private fun explicitConversationStarredState(
+        item: Locator,
+        selectors: SlackDomSelectors,
+    ): Boolean? {
+        val attribute = selectors.conversationStarredAttribute ?: return null
+        return when (runCatching { item.getAttribute(attribute) }.getOrNull()?.trim()?.lowercase()) {
+            "true" -> true
+            "false" -> false
+            else -> null
+        }
+    }
+
     private fun explicitConversationReadState(
         item: Locator,
         selectors: SlackDomSelectors,

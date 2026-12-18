@@ -115,6 +115,18 @@ class SlackUiInventorySnapshotTest {
 
         val html = """
             <html><body><main>
+              <div data-qa="channel-sidebar-channel"
+                   data-qa-channel-sidebar-channel-id="C0CHU374G8P"
+                   data-qa-channel-sidebar-channel-type="channel"
+                   data-qa-channel-sidebar-is-starred="true" style="width:16px;height:16px"></div>
+              <div data-qa="channel-sidebar-channel"
+                   data-qa-channel-sidebar-channel-id="C0CJ46HL6E9"
+                   data-qa-channel-sidebar-channel-type="channel"
+                   data-qa-channel-sidebar-is-starred="false" style="width:16px;height:16px"></div>
+              <div data-qa="channel-sidebar-channel"
+                   data-qa-channel-sidebar-channel-id="C0CJD6AQ5RA"
+                   data-qa-channel-sidebar-channel-type="channel"
+                   data-qa-channel-sidebar-is-starred="maybe" style="width:16px;height:16px"></div>
               <article data-qa="message_container"
                        data-message-id="$messageTs"
                        data-user-id="$senderId"
@@ -149,6 +161,9 @@ class SlackUiInventorySnapshotTest {
                 assertContains(serialized, "\"data-mention-id\":\"$mentionId\"")
                 assertContains(serialized, "\"data-message-sender\":\"$senderId\"")
                 assertContains(serialized, "\"data-qa-channel-sidebar-channel-type\":\"im\"")
+                assertContains(serialized, "\"data-qa-channel-sidebar-is-starred\":\"true\"")
+                assertContains(serialized, "\"data-qa-channel-sidebar-is-starred\":\"false\"")
+                assertFalse(serialized.contains("\"data-qa-channel-sidebar-is-starred\":\"maybe\""))
                 assertContains(serialized, "\"data-stringify-type\":\"user\"")
                 assertContains(serialized, "\"data-file-id\":\"F0123456789\"")
                 assertContains(serialized, "\"data-reaction-count\":\"3\"")

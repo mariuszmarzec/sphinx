@@ -53,6 +53,8 @@ data class SlackMessageSnapshot(
     val sourceMode: String = "UNKNOWN",
     /** Derived only from the optional configured read-state attribute, never from generic badges or styling. */
     val conversationReadState: SlackConversationReadState = SlackConversationReadState.UNKNOWN,
+    /** Explicit Slack sidebar metadata; null means the DOM value was absent or unrecognized. */
+    val conversationIsStarred: Boolean? = null,
 )
 
 class SlackMessageMapper(
@@ -66,6 +68,7 @@ class SlackMessageMapper(
             name = snapshot.conversationName,
             kind = snapshot.conversationKind,
             permalink = snapshot.permalink,
+            isStarred = snapshot.conversationIsStarred,
         ),
         sender = Person(
             id = PersonId(snapshot.senderId),
