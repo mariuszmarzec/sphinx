@@ -106,6 +106,15 @@ tasks.register<JavaExec>("captureSlackUiInventory") {
         project.providers.gradleProperty("slackInventoryMaxConversations").orNull?.let {
             cliArgs += listOf("--max-conversations", it)
         }
+        project.providers.gradleProperty("slackInventoryCapturePurpose").orNull?.let {
+            cliArgs += listOf("--capture-purpose", it)
+        }
+        project.providers.gradleProperty("slackInventoryTargetConversationId").orNull?.let {
+            cliArgs += listOf("--target-conversation-id", it)
+        }
+        project.providers.gradleProperty("slackInventoryTargetRootTimestamp").orNull?.let {
+            cliArgs += listOf("--target-root-timestamp", it)
+        }
         setArgs(cliArgs)
     }
 }
