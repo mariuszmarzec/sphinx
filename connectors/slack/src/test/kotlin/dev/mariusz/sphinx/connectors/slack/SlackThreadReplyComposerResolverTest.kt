@@ -141,6 +141,35 @@ class SlackThreadReplyComposerResolverTest {
     }
 
     @Test
+    fun `accepts matching provider and workspace ids when display metadata differs`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(fixtureHtml())
+                val sameIdentityDifferentDisplayName = workspace.copy(
+                    provider = workspace.provider.copy(displayName = null),
+                    displayName = null,
+                )
+
+                val result = SlackThreadReplyComposerResolver.resolve(
+                    page = page,
+                    thread = thread(firstRootTimestamp, sameIdentityDifferentDisplayName),
+                    expectedWorkspace = workspace,
+                    expectedConversationId = conversationId,
+                    currentPageUrl = currentPageUrl,
+                    configuredWorkspaceUrl = configuredWorkspaceUrl,
+                )
+
+                assertEquals(SlackThreadReplyComposerResolutionStatus.RESOLVED, result.status)
+                assertEquals(firstRootTimestamp, result.root?.rootMessageTs)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `rejects a thread reference from another workspace`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
