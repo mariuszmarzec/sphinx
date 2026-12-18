@@ -157,6 +157,40 @@ internal object SlackUiInventorySnapshot {
             const value = rawValue.trim().replace(/^:|:$/g, '').toLowerCase();
             return /^[a-z0-9_+-]{1,64}$/.test(value) ? value : null;
           };
+
+          // Preserve only opaque, deterministic references needed to inspect the
+          // reaction-trigger <-> picker ARIA ownership graph. Never emit raw DOM IDs.
+          const hashDomReferenceToken = (rawValue) => {
+            if (!rawValue || rawValue.length > 128 || !/^[A-Za-z0-9_.:-]+$/.test(rawValue)) return null;
+            let hash = 14695981039346656037n;
+            for (let index = 0; index < rawValue.length; index += 1) {
+              hash ^= BigInt(rawValue.charCodeAt(index));
+              hash = BigInt.asUintN(64, hash * 1099511628211n);
+            }
+            return 'domref-' + hash.toString(16).padStart(16, '0');
+          };
+          const safeDomReferenceList = (rawValue) => {
+            if (!rawValue || rawValue.length > 512) return null;
+            const values = rawValue.trim().split(/\\s+/);
+            if (values.length < 1 || values.length > 16) return null;
+            const tokens = values.map(hashDomReferenceToken);
+            return tokens.every(Boolean) ? tokens.join(' ') : null;
+          };
+          const isReactionAddControlOwner = (element) => {
+            if (!element.closest('[data-qa="message_container"]')) return false;
+            const isTrigger = (candidate) =>
+              candidate.tagName.toLowerCase() === 'button' &&
+              labelKind(candidate.getAttribute('aria-label')) === 'add-reaction';
+            if (isTrigger(element)) return true;
+            return Array.from(element.querySelectorAll('button')).filter(isTrigger).length === 1;
+          };
+          const isReactionPickerReferenceElement = (element) => {
+            const dialog = element.closest('[role="dialog"]');
+            if (dialog && dialog.querySelector('button[data-qa="emoji_group_tab_search"]')) return true;
+            const presentation = element.closest('[role="presentation"]');
+            if (presentation && presentation.querySelector('button[role="gridcell"][data-qa="emoji_list_item"]')) return true;
+            return element.getAttribute('role') === 'grid' && element.hasAttribute('aria-owns');
+          };
           const isReactionChipEmojiImage = (element) => {
             const button = element.parentElement;
             return element.tagName.toLowerCase() === 'img' &&
@@ -178,6 +212,13 @@ internal object SlackUiInventorySnapshot {
             }
             if (name === 'data-name' && isPickerEmojiEntry(element)) {
               return safeEmojiAlias(value);
+            }
+            if (name === 'id' && isReactionPickerReferenceElement(element)) {
+              return hashDomReferenceToken(value);
+            }
+            if (name === 'aria-owns' &&
+                (isReactionAddControlOwner(element) || isReactionPickerReferenceElement(element))) {
+              return safeDomReferenceList(value);
             }
             const slackId = /^[TCDFGUW][A-Z0-9]{6,30}$/.test(value);
             const userId = /^U[A-Z0-9]{6,30}$/.test(value);
