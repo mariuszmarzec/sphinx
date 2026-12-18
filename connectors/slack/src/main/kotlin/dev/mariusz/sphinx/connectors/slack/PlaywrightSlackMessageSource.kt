@@ -1615,19 +1615,20 @@ class PlaywrightSlackMessageSource(
     )
 
     private data class ReactionPickerBinding(
-    val mode: SlackReactionPickerOwnershipMode,
-    val elementHandle: ElementHandle? = null,
-) {
-    fun dispose() {
-        runCatching { elementHandle?.dispose() }
+        val mode: SlackReactionPickerOwnershipMode,
+        val elementHandle: ElementHandle? = null,
+    ) {
+        fun dispose() {
+            runCatching { elementHandle?.dispose() }
+        }
     }
-}
 
-private data class ReactionStepResult(
+    private data class ReactionStepResult(
         val postState: Boolean? = null,
         val changed: Boolean = false,
         val denial: ConnectorError? = null,
     )
+
 
     private fun resolveSendTarget(
         page: Page,
