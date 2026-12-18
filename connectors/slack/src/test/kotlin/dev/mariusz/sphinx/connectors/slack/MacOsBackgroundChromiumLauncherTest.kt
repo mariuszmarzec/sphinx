@@ -28,29 +28,21 @@ class MacOsBackgroundChromiumLauncherTest {
 
     @Test
     fun `singleton lock validation refuses live and foreign profile owners`() {
-        assertTrue(
-            MacOsBackgroundChromiumLauncher.isSingletonLockOwnedByLiveProcess(
-                "mac-host-321",
-                "mac-host",
-            ) { it == 321L },
+        assertEquals(
+            MacOsBackgroundChromiumLauncher.SingletonLockState.LIVE_LOCAL_PROCESS,
+            MacOsBackgroundChromiumLauncher.classifySingletonLock("mac-host-321", "mac-host") { it == 321L },
         )
-        assertFalse(
-            MacOsBackgroundChromiumLauncher.isSingletonLockOwnedByLiveProcess(
-                "mac-host-321",
-                "mac-host",
-            ) { false },
+        assertEquals(
+            MacOsBackgroundChromiumLauncher.SingletonLockState.STALE_LOCAL_PROCESS,
+            MacOsBackgroundChromiumLauncher.classifySingletonLock("mac-host-321", "mac-host") { false },
         )
-        assertTrue(
-            MacOsBackgroundChromiumLauncher.isSingletonLockOwnedByLiveProcess(
-                "other-host-321",
-                "mac-host",
-            ) { false },
+        assertEquals(
+            MacOsBackgroundChromiumLauncher.SingletonLockState.UNKNOWN_OR_FOREIGN_PROCESS,
+            MacOsBackgroundChromiumLauncher.classifySingletonLock("other-host-321", "mac-host") { false },
         )
-        assertTrue(
-            MacOsBackgroundChromiumLauncher.isSingletonLockOwnedByLiveProcess(
-                "malformed",
-                "mac-host",
-            ) { false },
+        assertEquals(
+            MacOsBackgroundChromiumLauncher.SingletonLockState.UNKNOWN_OR_FOREIGN_PROCESS,
+            MacOsBackgroundChromiumLauncher.classifySingletonLock("malformed", "mac-host") { false },
         )
     }
 
