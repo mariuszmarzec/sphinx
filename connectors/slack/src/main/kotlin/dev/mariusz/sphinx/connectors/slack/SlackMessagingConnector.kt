@@ -795,6 +795,17 @@ class SlackMessagingConnector(
     }
 
     override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
+        // Keep thread sends fail-closed at the connector boundary, even when a
+        // provider adapter is permissive or replaced by another implementation.
+        if (command.thread != null) {
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "THREAD_SEND_NOT_SUPPORTED",
+                    detail = "The active Slack UI sender cannot safely target a thread composer.",
+                    retryable = false,
+                ),
+            )
+        }
         val sender = uiMessageSender
         if (sender?.supportsManualSend != true) {
             return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
