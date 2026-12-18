@@ -182,7 +182,7 @@ class PlaywrightSlackMessageSource(
     private var playwright: Playwright? = null
     private var context: BrowserContext? = null
     private var page: Page? = null
-    private var guardedPageContext: BrowserContext? = null
+    private var guardedPopupPage: Page? = null
     @Volatile private var scanInProgress: Boolean = false
     @Volatile private var currentScanTraceId: String? = null
     // Keep an offline fixture's DOM state across observation scans. Reloading it on
@@ -2535,25 +2535,23 @@ class PlaywrightSlackMessageSource(
                 // Prefer a safe landing page, but reuse a same-workspace conversation page
                 // when necessary. This prevents a new tab being created on each poll when
                 // the persistent Slack profile was last left inside a channel.
+                // Reuse the page already owned by this source first. Only recover a
+                // different page when the managed page has actually been closed.
+                val existingManagedPage = existingPage?.takeIf { candidate ->
+                    runCatching { !candidate.isClosed }.getOrDefault(false)
+                }
                 val selectedManagedPageIndex = selectManagedWorkspacePageIndex(openPageUrls)
                 val selectedManagedPage = selectedManagedPageIndex?.let(openPages::get)
-                val existingFixturePage = if (config.mockFixturePath != null) {
-                    existingPage?.takeIf { candidate ->
-                        runCatching { !candidate.isClosed }.getOrDefault(false)
-                    }
-                } else {
-                    null
-                }
                 val blankPage = openPages.firstOrNull { candidate ->
                     runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
                         .getOrDefault(false)
                 }
-                val activePage = selectedManagedPage
-                    ?: existingFixturePage
+                val activePage = existingManagedPage
+                    ?: selectedManagedPage
                     ?: blankPage
                     ?: existingContext.newPage()
                 activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
-                activePage to selectedManagedPageIndex?.let(openPageUrls::getOrNull)
+                activePage to openPageUrls.getOrNull(openPages.indexOf(activePage))
             }.getOrNull()
 
             if (reusableSelection != null) {
@@ -2575,7 +2573,7 @@ class PlaywrightSlackMessageSource(
                     activePage.navigate(config.workspaceUrl)
                 }
                 page = activePage
-                installUnexpectedPopupGuard(existingContext, activePage, traceId)
+                installUnexpectedPopupGuard(activePage)
                 return activePage
             }
 
@@ -2640,7 +2638,7 @@ class PlaywrightSlackMessageSource(
             playwright = pw
             context = browserContext
             page = activePage
-            installUnexpectedPopupGuard(browserContext, activePage, traceId)
+            installUnexpectedPopupGuard(activePage)
             traceId?.let {
                 emitDiagnostic(
                     traceId = it,
@@ -2759,13 +2757,9 @@ class PlaywrightSlackMessageSource(
      * accumulate as unbounded Chromium tabs. Only close pages created during a scan;
      * manually opened pages outside a scan are left untouched.
      */
-    private fun installUnexpectedPopupGuard(
-        browserContext: BrowserContext,
-        managedPage: Page,
-        traceId: String?,
-    ) {
-        if (guardedPageContext === browserContext) return
-        guardedPageContext = browserContext
+    private fun installUnexpectedPopupGuard(managedPage: Page) {
+        if (guardedPopupPage === managedPage) return
+        guardedPopupPage = managedPage
         // Page.onPopup is scoped to popups created by the Sphinx-managed Slack page.
         // Do not subscribe to BrowserContext.onPage: that would also observe and possibly
         // close unrelated pages opened manually by the operator in the same context.
@@ -2801,7 +2795,7 @@ class PlaywrightSlackMessageSource(
         context = null
         playwright = null
         page = null
-        guardedPageContext = null
+        guardedPopupPage = null
         scanInProgress = false
         currentScanTraceId = null
         mockFixtureLoadedPage = null
