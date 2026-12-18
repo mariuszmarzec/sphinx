@@ -135,6 +135,15 @@ data class SlackDomSelectors(
     }
 }
 
+/** Determines how a Slack emoji picker is bound to the exact message that opened it. */
+enum class SlackReactionPickerOwnershipMode {
+    /** Require the picker root to expose exact message and conversation ID attributes. */
+    EXPLICIT_TARGET_ATTRIBUTES,
+
+    /** Prove a unique picker appeared after clicking the exact message's add-reaction control. */
+    CAUSAL_SINGLETON,
+}
+
 /**
  * Evidence-backed emoji reaction selectors for the Slack UI.
  *
@@ -169,6 +178,8 @@ data class SlackReactionsDomSelectors(
     val pickerEmojiSelector: String? = null,
     /** Attribute on a picker entry identifying the emoji. */
     val pickerEmojiAttribute: String? = null,
+    /** Picker ownership proof; defaults to explicit owner attributes. */
+    val pickerOwnershipMode: SlackReactionPickerOwnershipMode = SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES,
     /** Attributes on the open picker root that bind it to its owning exact message and conversation. */
     val pickerMessageIdAttribute: String? = null,
     val pickerConversationIdAttribute: String? = null,
@@ -184,9 +195,15 @@ data class SlackReactionsDomSelectors(
             pickerRootSelector,
             pickerEmojiSelector,
             pickerEmojiAttribute,
-            pickerMessageIdAttribute,
-            pickerConversationIdAttribute,
         )
+        val hasAnyPickerOwnerAttribute =
+            !pickerMessageIdAttribute.isNullOrBlank() || !pickerConversationIdAttribute.isNullOrBlank()
+        val hasCompletePickerOwnerAttributes =
+            !pickerMessageIdAttribute.isNullOrBlank() && !pickerConversationIdAttribute.isNullOrBlank()
+        val hasValidPickerOwnership = when (pickerOwnershipMode) {
+            SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES -> hasCompletePickerOwnerAttributes
+            SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON -> !hasAnyPickerOwnerAttribute
+        }
         val operatorStateFields = listOf(
             operatorReactedAttribute,
             operatorReactedValue,
@@ -205,10 +222,14 @@ data class SlackReactionsDomSelectors(
         require(optionalFields.all { it == null || !it.isNullOrBlank() }) {
             "Optional emoji reaction selectors and attributes must not be blank"
         }
-        val isCompletelyUnconfigured = requiredFields.all { it == null } && optionalFields.all { it == null }
+        val isCompletelyUnconfigured =
+            requiredFields.all { it == null } &&
+                optionalFields.all { it == null } &&
+                !hasAnyPickerOwnerAttribute
         require(
             isCompletelyUnconfigured ||
                 (requiredFields.all { !it.isNullOrBlank() } &&
+                    hasValidPickerOwnership &&
                     (hasLegacyOperatorIndicator xor hasOperatorStateAttribute) &&
                     (!hasAnyOperatorStateAttribute || hasOperatorStateAttribute)),
         ) {
@@ -217,7 +238,10 @@ data class SlackReactionsDomSelectors(
         require(operatorReactedValue == null || operatorReactedValue != operatorNotReactedValue) {
             "Operator-reacted and not-reacted values must be different"
         }
-        val configuredFields = requiredFields + optionalFields
+        val configuredFields = requiredFields + optionalFields + listOf(
+            pickerMessageIdAttribute,
+            pickerConversationIdAttribute,
+        )
         require(configuredFields.filterNotNull().none {
             it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__")
         }) {
