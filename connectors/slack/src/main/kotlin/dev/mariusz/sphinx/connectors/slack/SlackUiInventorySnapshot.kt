@@ -111,7 +111,7 @@ internal object SlackUiInventorySnapshot {
             if (!value || value.length > 64 || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(value)) return null;
             const normalized = value.toLowerCase();
             const structuralWords = new Set([
-              'workspace','sidebar','channel','conversation','message','thread','search',
+              'workspace','sidebar','channel','conversation','message','thread','search','texty','options',
               'notification','list','item','button','input','composer','header','panel',
               'dialog','modal','toolbar','menu','nav','content','scroll','container',
               'member','user','mention','attachment','reaction','unread','history',
@@ -308,6 +308,7 @@ internal object SlackUiInventorySnapshot {
               ariaCurrent: enumAttribute(element, 'aria-current', ['true','false','page','step','location','date','time']),
               ariaSelected: enumAttribute(element, 'aria-selected', ['true','false']),
               ariaPressed: enumAttribute(element, 'aria-pressed', ['true','false','mixed']),
+              ariaDisabled: enumAttribute(element, 'aria-disabled', ['true','false']),
               ariaHidden: enumAttribute(element, 'aria-hidden', ['true','false']),
               ariaLive: enumAttribute(element, 'aria-live', ['off','polite','assertive']),
               hrefPath: hrefPath,

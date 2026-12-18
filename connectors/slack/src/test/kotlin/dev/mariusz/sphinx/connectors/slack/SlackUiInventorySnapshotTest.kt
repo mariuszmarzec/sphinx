@@ -1,9 +1,15 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class SlackUiInventorySnapshotTest {
     @Test
@@ -319,6 +325,77 @@ class SlackUiInventorySnapshotTest {
         }
     }
 
+
+    @Test
+    fun `snapshot preserves thread Send selector ownership and disabled state without content`() {
+        val privateDraft = "PRIVATE_THREAD_DRAFT_4f19"
+        val privateTooltip = "Send the private thread draft now"
+        val conversationId = "C0CHU374G8P"
+        val rootTimestamp = "1795000000.000100"
+        val html = """
+            <html><body>
+              <main style="display:block;width:500px;height:400px">
+                <div role="listitem" data-qa="virtual-list-item" style="display:block;width:480px;height:260px">
+                  <div data-qa="reply_container" style="display:block;width:460px;height:220px">
+                    <div data-qa="message_input"
+                         data-channel-id="$conversationId"
+                         data-thread-ts="$rootTimestamp"
+                         style="display:block;width:420px;height:100px">
+                      <div role="textbox" contenteditable="true" aria-label="Message composer"
+                           style="display:block;width:400px;height:80px">$privateDraft</div>
+                    </div>
+                    <div data-qa="texty_composer_toolbar" style="display:block;width:420px;height:40px">
+                      <button type="button" data-qa="texty_send_button"
+                              aria-label="Send message" title="$privateTooltip" aria-disabled="true"
+                              style="display:block;width:40px;height:20px">Send</button>
+                      <button type="button" data-qa="texty_send_options_button"
+                              aria-label="Send options" aria-disabled="true"
+                              style="display:block;width:40px;height:20px">Options</button>
+                    </div>
+                  </div>
+                </div>
+              </main>
+            </body></html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+                val snapshot = SlackUiInventorySnapshot.capture(page, "T0CJ373PAR1")
+                val serialized = snapshot.toString()
+                val nodes = snapshot.getValue("nodes").jsonArray
+                val sendButton = nodes.single { node ->
+                    node.jsonObject["dataQa"]?.jsonPrimitive?.contentOrNull == "texty_send_button"
+                }.jsonObject
+
+                assertContains(serialized, "\"dataQa\":\"texty_send_button\"")
+                assertContains(serialized, "\"dataQa\":\"texty_send_options_button\"")
+                assertContains(serialized, "\"ariaLabelKind\":\"send-message\"")
+                assertContains(serialized, "\"ariaDisabled\":\"true\"")
+                assertContains(serialized, "\"data-channel-id\":\"$conversationId\"")
+                assertContains(serialized, "\"data-thread-ts\":\"$rootTimestamp\"")
+                assertFalse(serialized.contains(privateDraft))
+                assertFalse(serialized.contains(privateTooltip))
+                assertFalse(serialized.contains("Send message"))
+
+                var parentIndex = sendButton["parentIndex"]?.jsonPrimitive?.intOrNull
+                var insideReplyContainer = false
+                while (parentIndex != null) {
+                    val parent = nodes[parentIndex].jsonObject
+                    if (parent["dataQa"]?.jsonPrimitive?.contentOrNull == "reply_container") {
+                        insideReplyContainer = true
+                        break
+                    }
+                    parentIndex = parent["parentIndex"]?.jsonPrimitive?.intOrNull
+                }
+                assertTrue(insideReplyContainer, "The Send control must be structurally owned by the reply container.")
+            } finally {
+                browser.close()
+            }
+        }
+    }
 
     @Test
     fun snapshotExportsEmojiAliasesOnlyForReactionChipsAndPickerEntries() {

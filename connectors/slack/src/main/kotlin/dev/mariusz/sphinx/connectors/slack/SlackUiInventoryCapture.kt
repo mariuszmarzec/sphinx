@@ -93,7 +93,9 @@ object SlackUiInventoryCapture {
                             "Open the Sphinx Lab workspace and type READY again."
                     )
                 }
-                if (!confirm("The workspace is loaded. Inspect its current visible UI", "CAPTURE")) {
+                println("For thread-reply evidence, manually open the global Threads view and leave the target test thread's reply composer visible and empty.")
+                println("Do not type a draft, click Send, open a message action, or scroll history.")
+                if (!confirm("When the exact target view is visible and unchanged", "CAPTURE")) {
                     println("Capture cancelled.")
                     return
                 }
