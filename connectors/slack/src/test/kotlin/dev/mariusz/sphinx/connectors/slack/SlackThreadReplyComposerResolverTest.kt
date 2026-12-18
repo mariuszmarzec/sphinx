@@ -77,9 +77,12 @@ class SlackThreadReplyComposerResolverTest {
             try {
                 val page = browser.newPage()
                 val duplicateRoot = """
-                    <div role="listitem" data-qa="virtual-list-item">
-                      <a href="/archives/$conversationId/p1794935736924989">
-                        <span data-channel-id="$conversationId"></span>
+                    <div role="listitem" data-qa="virtual-list-item"
+                         style="display:block;min-height:2px;min-width:2px">
+                      <a href="/archives/$conversationId/p1794935736924989"
+                         style="display:block;min-height:2px;min-width:2px">
+                        <span data-channel-id="$conversationId"
+                              style="display:block;min-height:2px;min-width:2px"></span>
                       </a>
                     </div>
                 """.trimIndent()
