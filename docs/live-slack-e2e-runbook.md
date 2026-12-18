@@ -94,13 +94,29 @@ An ambiguous provider click/result is not retried. Inspect Slack and the durable
 
 The reaction proposal tool is conditional. It is available only when the complete live selector profile, exact message/conversation identity, positive READ-state evidence and outbound authorization are configured. The example config deliberately leaves the live read-state tuple unset and does not provide reaction selectors; offline mock selectors are not live Slack evidence.
 
-After capturing/validating the current Slack selectors and configuring a narrow Sphinx Lab allowlist:
+### Capture and configure the live safety gates
+
+Before the first mutation:
+
+1. Run `captureSlackUiInventory` against the dedicated Sphinx Lab profile with a synthetic test conversation and message visible. Capture the message container identity attributes, reaction region, chip structure, Add reaction control, picker root and emoji-entry structure. Share only the sanitized inventory JSON; never share the browser profile.
+2. Capture both the exact positive READ attribute/value and a distinct UNREAD value on known test conversations. Independently verify the states in Slack. A missing unread marker, boldness, font weight or generic badge is not positive READ evidence.
+3. Capture a positive operator-owned chip state, `button[aria-pressed="true"]`, on a synthetic test message. The earlier capture only showed `false`; this positive state is a required live acceptance gate.
+4. The captured Slack picker was a `role="dialog"` with emoji grid entries and did not expose message/conversation owner attributes. In that case configure `pickerOwnershipMode="CAUSAL_SINGLETON"` with both picker owner attributes null. The default `EXPLICIT_TARGET_ATTRIBUTES` mode still requires both exact owner attributes. Do not select the causal mode merely because it is convenient: its pre-click no-visible-picker and same-DOM-node checks must be verified by the live Sphinx Lab operation.
+5. Keep the outbound allowlist narrow to the exact synthetic test workspace and conversation. The example config remains deny-all.
+
+### ADD/REMOVE sequence
+
+After the evidence gates above pass and the dedicated profile is configured:
+
 1. Create a synthetic test message through the manual-send workflow above. Use its exact returned message ID/timestamp, conversation ID and conversation kind; do not guess an identity.
-2. Prepare an ADD with `sphinx_modify_emoji_reaction` and review the exact target/action in Desktop.
-3. Confirm once; verify the expected reaction chip and provider result.
-4. Prepare REMOVE for that same exact message/emoji and confirm once.
-5. Verify the operator-owned reaction is absent and the provider result/audit records the exact target.
-6. Check idempotent no-op behavior only after verifying the current reaction state. Never retry an ambiguous click or a durable `CONFIRMING` proposal.
+2. Confirm that the exact conversation has a positive READ state. Sphinx must not navigate to another conversation to find it.
+3. Prepare an ADD with `sphinx_modify_emoji_reaction` for one selected emoji that is not already owned by the operator. Review the exact target/action in Desktop.
+4. Confirm once. Verify the reaction chip appears on the exact message and exposes `aria-pressed="true"`; record the provider result and audit entry. This live post-state is also the positive operator-owned evidence for the action.
+5. Prepare REMOVE for the same exact message/emoji and confirm once.
+6. Verify the operator-owned reaction is absent (`aria-pressed="false"` or no matching chip in a uniquely observed reaction region) and the provider result/audit records the exact target.
+7. Check idempotent no-op behavior only after verifying the current reaction state. Never retry an ambiguous click or a durable `CONFIRMING` proposal.
+
+For `CAUSAL_SINGLETON`, verify the UI ownership sequence during the same run: no visible picker before the exact message's Add reaction click, exactly one visible picker after it, and the same picker DOM node immediately before the final emoji selection. A pre-existing/competing dialog or a replacement node must fail closed.
 
 Expected UI action counts are ADD=2 clicks (open picker + choose emoji), REMOVE=1 click (owned reaction chip), and already-satisfied no-op=0 clicks.
 
