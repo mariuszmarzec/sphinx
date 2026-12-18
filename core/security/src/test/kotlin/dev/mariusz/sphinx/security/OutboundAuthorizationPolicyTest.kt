@@ -55,6 +55,30 @@ class OutboundAuthorizationPolicyTest {
     private fun sendCmd(dest: MessagingDestination = userDest(), body: String = "hi", requestId: String = "req-1") =
         SendMessageCommand(dest, body, null, requestId)
 
+    @Test
+    fun validConfiguredRulesIsFalseForMissingOrInvalidPolicyAndTrueForEitherRuleType() {
+        assertTrue(!OutboundAuthorizationPolicy().hasValidConfiguredRules())
+
+        val canonical = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(rules = listOf("^slack://T123456/user/U123456$")),
+        )
+        assertTrue(canonical.hasValidConfiguredRules())
+
+        val named = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.USER, "^buildbot$"),
+                ),
+            ),
+        )
+        assertTrue(named.hasValidConfiguredRules())
+
+        val invalid = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(rules = listOf("[")),
+        )
+        assertTrue(!invalid.hasValidConfiguredRules())
+    }
+
     // ------------------------------------------------------------------------
     // Empty / missing rules
     // ------------------------------------------------------------------------

@@ -18,6 +18,7 @@ import dev.mariusz.sphinx.application.ManualSendConfirmationService
 import dev.mariusz.sphinx.application.EmojiReactionProposalService
 import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
 import dev.mariusz.sphinx.connectors.slack.SlackUiEmojiReactionSource
+import dev.mariusz.sphinx.connectors.slack.SlackUiMessageSender
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.EmojiReactionAction
@@ -25,6 +26,12 @@ import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.NormalizedMessage
+import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.UserId
+import dev.mariusz.sphinx.domain.UserReference
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.ScopedConversationReference
@@ -137,6 +144,9 @@ class SlackMcpProviderModuleTest {
             workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
             currentUserId = "U-OPERATOR",
             threadContextSupported = true,
+            outboundPolicy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/user/U-ALLOWED$")),
+            ),
         )
         val manualSendService = ManualSendConfirmationService(sender = connector)
         val module = SlackMcpProviderModule(
@@ -877,6 +887,109 @@ class SlackMcpProviderModuleTest {
     }
 
     @Test
+    fun `allowlisted Slack sends bypass Desktop review and unmatched destinations create proposals`() = runBlocking {
+        val source = FakeReader(
+            snapshots = listOf(
+                message(
+                    id = "300.1",
+                    sender = "U-ALEX-1",
+                    senderName = "Alex One",
+                    kind = ConversationKind.DIRECT_MESSAGE,
+                    conversation = "D-ALEX-1",
+                ),
+                message(
+                    id = "300.2",
+                    sender = "U-ALEX-2",
+                    senderName = "Alex Two",
+                    kind = ConversationKind.DIRECT_MESSAGE,
+                    conversation = "D-ALEX-2",
+                ),
+            ),
+            supportsManualSend = true,
+            messageSendHandler = { command -> ConnectorResult.Success(sentMessage(command)) },
+        )
+        val auditRecords = mutableListOf<OutboundAuditRecord>()
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/user/U-ALEX-1$")),
+        )
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            sendMessagesEnabled = true,
+            outboundPolicy = policy,
+            outboundAuditRecorder = OutboundAuditRecorder { auditRecords += it },
+            outboundDenialNotifier = OutboundDenialNotifier { },
+        )
+        val manualSendService = ManualSendConfirmationService(
+            sender = connector,
+            operatorApprovedSender = connector::sendAfterOperatorApproval,
+        )
+        val module = SlackMcpProviderModule(
+            connectorProvider = { connector },
+            manualSendConfirmationServiceProvider = { manualSendService },
+        )
+        val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0),
+            providerLifecycle = registry,
+            serverFactory = registry::create,
+        )
+        val httpClient = HttpClient(CIO)
+
+        try {
+            val diagnostics = host.start()
+            val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+            try {
+                val tools = client.listTools().tools
+                assertTrue(tools.any { it.name == "sphinx_send_message" })
+                assertTrue(tools.any { it.name == "sphinx_prepare_manual_send" })
+                val sent = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "USER",
+                        "destinationId" to "U-ALEX-1",
+                        "body" to "Allowed without review",
+                        "requestId" to "allowlisted-direct-send",
+                    ),
+                )
+                assertFalse(sent.isError == true)
+                val sentJson = Json.parseToJsonElement(assertIs<TextContent>(sent.content.single()).text).jsonObject
+                assertEquals("SENT", sentJson.getValue("status").jsonPrimitive.content)
+                assertEquals(1, source.sentCommands.size)
+                assertTrue(manualSendService.pendingProposals().isEmpty())
+                assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT), auditRecords.map { it.outcome })
+
+                val unmatched = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "USER",
+                        "destinationId" to "U-ALEX-2",
+                        "body" to "This needs operator review",
+                        "requestId" to "unmatched-approval-send",
+                    ),
+                )
+                assertFalse(unmatched.isError == true)
+                val unmatchedJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(unmatched.content.single()).text,
+                ).jsonObject
+                assertEquals("PENDING_REVIEW", unmatchedJson.getValue("status").jsonPrimitive.content)
+                assertEquals(1, source.sentCommands.size, "Unmatched destination must not invoke Slack before Desktop confirmation")
+                assertEquals(1, manualSendService.pendingProposals().size)
+            } finally {
+                (client.transport as StreamableHttpClientTransport).terminateSession()
+                client.close()
+            }
+        } finally {
+            httpClient.close()
+            host.close()
+        }
+    }
+
+    @Test
     fun `reports explicit unread conversations and filters unread messages through MCP`() = runBlocking {
         val unreadMessageId = "1794935736.924989"
         val reader = FakeReader(
@@ -990,6 +1103,10 @@ class SlackMcpProviderModuleTest {
         private val conversationStates: List<SlackConversationReadStateSnapshot> = emptyList(),
         private val explicitReadStateSupported: Boolean = false,
         override val supportsEmojiReactions: Boolean = false,
+        override val supportsManualSend: Boolean = false,
+        private val messageSendHandler: suspend (SendMessageCommand) -> ConnectorResult<SentMessage> = {
+            ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+        },
         private val reactionHandler: suspend (
             EmojiReactionCommand,
             suspend () -> ConnectorError?,
@@ -998,9 +1115,11 @@ class SlackMcpProviderModuleTest {
                 ConnectorError.UnsupportedCapability(dev.mariusz.sphinx.domain.ConnectorCapability.MODIFY_EMOJI_REACTIONS),
             )
         },
-    ) : SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiEmojiReactionSource {
+    ) : SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiEmojiReactionSource, SlackUiMessageSender {
         override val supportsConversationReadState: Boolean
             get() = explicitReadStateSupported
+
+        val sentCommands = mutableListOf<SendMessageCommand>()
 
         override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = snapshots
         override suspend fun readConversationReadStatesNow(): List<SlackConversationReadStateSnapshot> =
@@ -1013,6 +1132,47 @@ class SlackMcpProviderModuleTest {
             authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
         ): ConnectorResult<EmojiReactionResult> =
             reactionHandler(command, authorizeImmediatelyBeforeClick)
+
+        override suspend fun sendFromActiveConversation(
+            command: SendMessageCommand,
+            authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+        ): ConnectorResult<SentMessage> {
+            sentCommands += command
+            authorizeImmediatelyBeforeClick()?.let { return ConnectorResult.Failure(it) }
+            return messageSendHandler(command)
+        }
+    }
+
+    private fun sentMessage(command: SendMessageCommand): SentMessage {
+        val destination = command.destination
+        val conversationId = when (destination) {
+            is dev.mariusz.sphinx.domain.MessagingDestination.User -> "D-${destination.userId.value}"
+            is dev.mariusz.sphinx.domain.MessagingDestination.Channel -> destination.conversationId.value
+        }
+        val kind = when (destination) {
+            is dev.mariusz.sphinx.domain.MessagingDestination.User -> ConversationKind.DIRECT_MESSAGE
+            is dev.mariusz.sphinx.domain.MessagingDestination.Channel -> ConversationKind.PUBLIC_CHANNEL
+        }
+        val workspace = WorkspaceReference(
+            ProviderReference(ProviderId("slack"), "Slack"),
+            WorkspaceId("T-TEST"),
+            "Sphinx Test",
+        )
+        return SentMessage(
+            NormalizedMessage(
+                reference = MessageReference(
+                    ScopedConversationReference(
+                        workspace = workspace,
+                        id = ConversationId(conversationId),
+                        kind = kind,
+                    ),
+                    MessageId("400.1"),
+                ),
+                author = UserReference(workspace, UserId("U-OPERATOR"), "Operator"),
+                sentAt = Instant.parse("2026-11-19T10:06:00Z"),
+                body = command.body,
+            ),
+        )
     }
 
     private fun message(

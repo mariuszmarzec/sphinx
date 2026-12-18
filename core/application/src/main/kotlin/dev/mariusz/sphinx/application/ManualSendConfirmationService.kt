@@ -25,6 +25,9 @@ class ManualSendConfirmationService(
     private val clock: Clock = Clock.systemUTC(),
     private val idGenerator: () -> String = ::newConfirmationId,
     private val ttl: Duration = DEFAULT_TTL,
+    private val operatorApprovedSender: suspend (SendMessageCommand) -> ConnectorResult<SentMessage> = { command ->
+        sender.sendMessage(command)
+    },
 ) {
     private val mutex = Mutex()
     private val pending = linkedMapOf<String, PendingSend>()
@@ -92,7 +95,7 @@ class ManualSendConfirmationService(
         if (!clock.instant().isBefore(item.expiresAt)) {
             return ManualSendConfirmationResult.Rejected(ManualSendRejection.NOT_FOUND_OR_EXPIRED)
         }
-        return when (val result = sender.sendMessage(item.command)) {
+        return when (val result = operatorApprovedSender(item.command)) {
             is ConnectorResult.Success -> ManualSendConfirmationResult.Sent(result.value)
             is ConnectorResult.Failure -> ManualSendConfirmationResult.Failed(result.error)
         }

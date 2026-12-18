@@ -345,7 +345,10 @@ class SphinxDesktopRuntime private constructor(
                         diagnostics = diagnostics,
                     )
                 slackConnectorRef.set(slackConnector)
-                val manualSendConfirmationService = ManualSendConfirmationService(sender = slackConnector)
+                val manualSendConfirmationService = ManualSendConfirmationService(
+                    sender = slackConnector,
+                    operatorApprovedSender = slackConnector::sendAfterOperatorApproval,
+                )
                 manualSendServiceRef.set(manualSendConfirmationService)
 
                 val workspaceReference = slackConnector.workspaceReference

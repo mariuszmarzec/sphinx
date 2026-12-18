@@ -6,6 +6,7 @@ import dev.mariusz.sphinx.application.EmojiReactionProposalService
 import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
 import dev.mariusz.sphinx.application.ManualSendConfirmationService
 import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorResult
@@ -21,6 +22,8 @@ import dev.mariusz.sphinx.domain.PageDirection
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.security.OutboundDecision
+import dev.mariusz.sphinx.security.DenialReason
 import dev.mariusz.sphinx.mcp.McpProviderDiagnostics
 import dev.mariusz.sphinx.mcp.McpProviderModule
 import dev.mariusz.sphinx.mcp.McpProviderState
@@ -127,10 +130,19 @@ class SlackMcpProviderModule(
         ) { request -> callNavigateGlobalThreadsView(connector, request) }
 
         manualSendConfirmationServiceProvider()?.let { confirmationService ->
+            if (connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES)) {
+                server.addTool(
+                    name = SEND_MESSAGE_TOOL,
+                    title = "Send a Slack message or request one-time Desktop approval",
+                    description = "Send the exact message immediately when the resolved user/channel matches outbound.allowlistRegex or outbound.slackNameAllowlist. When the destination does not match but the allowlist is valid and non-empty, create a short-lived proposal in the Sphinx Desktop review panel; it is not sent until the operator explicitly confirms it. Empty or invalid allowlists always block sending. Only the verified active Slack conversation/composer can be used; Sphinx does not navigate to a different conversation to send. Thread replies are not supported and fail closed with THREAD_SEND_NOT_SUPPORTED. Destination resolution refreshes Slack through the browser and may navigate between conversations, which can affect read state; the same explicit READ-state and leave-unseen preference gate applies, and Slack's preference is best-effort.",
+                    inputSchema = prepareManualSendSchema(),
+                    toolAnnotations = LIVE_SCAN_ANNOTATIONS,
+                ) { request -> callSendMessage(connector, confirmationService, request) }
+            }
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
                 title = "Prepare a Slack message for operator review",
-                description = "Create a short-lived proposal showing the exact recipient, canonical destination and exact message body in the Sphinx desktop review panel. This does not send, schedule or confirm a message. Only the desktop operator UI can confirm or cancel the proposal; no MCP confirmation action exists. The current UI sender supports only a verified active conversation; thread replies are not supported and fail closed with THREAD_SEND_NOT_SUPPORTED. Destination resolution refreshes Slack through the browser and may navigate between conversations, which can affect read state; the same explicit READ-state and leave-unseen preference gate applies, and Slack's preference is best-effort.",
+                description = "Prepare a short-lived proposal only for a recipient/channel that does not match the configured outbound allowlist. The allowlist must be valid and non-empty. A destination already allowed by regex must use sphinx_send_message and is sent directly without Desktop confirmation. The proposal shows the exact recipient and message in the Sphinx Desktop panel; only the operator can confirm or cancel it. Empty or invalid allowlists block both direct sends and approval proposals. Thread replies are not supported and fail closed with THREAD_SEND_NOT_SUPPORTED.",
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(connector, confirmationService, request) }
@@ -452,6 +464,32 @@ class SlackMcpProviderModule(
         val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_REQUEST_ID")
 
+        val resolution = resolveExactSendDestination(connector, kind, destinationId)
+        val destination = resolution.destination ?: return resolution.error ?: toolError("DESTINATION_NOT_FOUND")
+        val command = SendMessageCommand(destination = destination, body = body, requestId = requestId)
+        val decision = connector.outboundDecision(command)
+        if (decision is OutboundDecision.Allowed) {
+            return toolError(
+                "DESTINATION_ALREADY_ALLOWLISTED",
+                "Use sphinx_send_message; matching allowlist rules send without Desktop confirmation.",
+            )
+        }
+        if (!connector.canPrepareManualApproval(command)) {
+            return toolError("OUTBOUND_DENIED", (decision as OutboundDecision.Denied).reason.code)
+        }
+        return prepareManualSendProposal(confirmationService, command)
+    }
+
+    private data class ExactDestinationResolution(
+        val destination: MessagingDestination? = null,
+        val error: CallToolResult? = null,
+    )
+
+    private suspend fun resolveExactSendDestination(
+        connector: SlackMessagingConnector,
+        kind: DestinationKind,
+        destinationId: String,
+    ): ExactDestinationResolution {
         val resolution = connector.resolveDestination(
             DestinationQuery(
                 workspace = connector.workspaceReference,
@@ -463,7 +501,7 @@ class SlackMcpProviderModule(
         )
         val candidates = when (resolution) {
             is ConnectorResult.Success -> resolution.value.candidates
-            is ConnectorResult.Failure -> return connectorError(resolution.error)
+            is ConnectorResult.Failure -> return ExactDestinationResolution(error = connectorError(resolution.error))
         }
         val exact = candidates.filter { candidate ->
             when {
@@ -475,19 +513,55 @@ class SlackMcpProviderModule(
                 else -> false
             }
         }
-        val destination = when (exact.size) {
-            0 -> return toolError("DESTINATION_NOT_FOUND")
-            1 -> exact.single()
-            else -> return toolError("AMBIGUOUS_DESTINATION")
+        return when (exact.size) {
+            0 -> ExactDestinationResolution(error = toolError("DESTINATION_NOT_FOUND"))
+            1 -> ExactDestinationResolution(destination = exact.single())
+            else -> ExactDestinationResolution(error = toolError("AMBIGUOUS_DESTINATION"))
         }
+    }
+
+    private suspend fun callSendMessage(
+        connector: SlackMessagingConnector,
+        confirmationService: ManualSendConfirmationService,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val kind = args.string("destinationKind")?.let {
+            enumValueOrNull<DestinationKind>(it) ?: return toolError("INVALID_DESTINATION_KIND")
+        } ?: return toolError("MISSING_DESTINATION_KIND")
+        val destinationId = args.string("destinationId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_DESTINATION_ID")
+        val body = args.string("body")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_MESSAGE_BODY")
+        val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_REQUEST_ID")
+
+        val resolution = resolveExactSendDestination(connector, kind, destinationId)
+        val destination = resolution.destination ?: return resolution.error ?: toolError("DESTINATION_NOT_FOUND")
+        val command = SendMessageCommand(destination = destination, body = body, requestId = requestId)
+        return when (val decision = connector.outboundDecision(command)) {
+            is OutboundDecision.Allowed -> when (val result = connector.sendMessage(command)) {
+                is ConnectorResult.Success -> sentMessageResult(command, result.value)
+                is ConnectorResult.Failure -> connectorError(result.error)
+            }
+            is OutboundDecision.Denied -> {
+                if (decision.reason == DenialReason.NO_MATCH && connector.canPrepareManualApproval(command)) {
+                    prepareManualSendProposal(confirmationService, command)
+                } else {
+                    toolError("OUTBOUND_DENIED", decision.reason.code)
+                }
+            }
+        }
+    }
+
+    private suspend fun prepareManualSendProposal(
+        confirmationService: ManualSendConfirmationService,
+        command: SendMessageCommand,
+    ): CallToolResult {
         val proposal = try {
-            confirmationService.prepare(
-                SendMessageCommand(
-                    destination = destination,
-                    body = body,
-                    requestId = requestId,
-                ),
-            )
+            confirmationService.prepare(command)
         } catch (_: IllegalStateException) {
             return toolError("REQUEST_ID_CONFLICT")
         } catch (_: IllegalArgumentException) {
@@ -503,6 +577,24 @@ class SlackMcpProviderModule(
                 put("body", proposal.body)
                 put("preparedAt", proposal.preparedAt.toString())
                 put("expiresAt", proposal.expiresAt.toString())
+            },
+        )
+    }
+
+    private fun sentMessageResult(command: SendMessageCommand, sent: SentMessage): CallToolResult {
+        val destination = command.destination
+        val (kind, id) = when (destination) {
+            is MessagingDestination.User -> "user" to destination.userId.value
+            is MessagingDestination.Channel -> "channel" to destination.conversationId.value
+        }
+        return success(
+            buildJsonObject {
+                put("status", "SENT")
+                put("requestId", command.requestId)
+                put("destinationLabel", destination.displayName ?: id)
+                put("canonicalDestination", "${destination.workspace.provider.id.value}://${destination.workspace.id.value}/$kind/$id")
+                put("messageId", sent.message.reference.id.value)
+                sent.message.permalink?.let { put("permalink", it) }
             },
         )
     }
@@ -893,7 +985,7 @@ class SlackMcpProviderModule(
         is ConnectorError.ProviderUnavailable -> toolError(error.detail ?: "PROVIDER_UNAVAILABLE")
         is ConnectorError.AuthenticationRequired -> toolError("AUTHENTICATION_REQUIRED")
         is ConnectorError.Failed -> toolError(error.code)
-        is ConnectorError.OutboundDenied -> toolError("UNEXPECTED_OUTBOUND_DENIAL")
+        is ConnectorError.OutboundDenied -> toolError("OUTBOUND_DENIED", error.reason)
         is ConnectorError.SlackReactionTargetNotConfirmed ->
             toolError("SLACK_REACTION_TARGET_NOT_CONFIRMED", error.reason)
         is ConnectorError.SlackReactionOutcomeUnknown ->
@@ -1097,6 +1189,7 @@ class SlackMcpProviderModule(
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
         const val NAVIGATE_GLOBAL_THREADS_VIEW_TOOL = "sphinx_navigate_threads_view"
         const val PREPARE_MANUAL_SEND_TOOL = "sphinx_prepare_manual_send"
+        const val SEND_MESSAGE_TOOL = "sphinx_send_message"
         const val MODIFY_EMOJI_REACTION_TOOL = "sphinx_modify_emoji_reaction"
 
         val READ_ONLY_ANNOTATIONS = ToolAnnotations(

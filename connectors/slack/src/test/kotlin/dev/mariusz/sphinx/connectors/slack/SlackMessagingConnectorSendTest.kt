@@ -24,6 +24,7 @@ import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOutcome
+import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.REDACTED_BODY_DIGEST
 import kotlinx.coroutines.runBlocking
 import java.time.Instant
@@ -187,6 +188,92 @@ class SlackMessagingConnectorSendTest {
             records.map { it.outcome },
         )
         assertTrue(records.all { it.bodyDigest == REDACTED_BODY_DIGEST && it.bodyLength == 0 })
+    }
+
+    @Test
+    fun `nonmatching destination can send once after operator approval with a valid allowlist`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val source = FakeSendSource { command ->
+            ConnectorResult.Success(sentMessage(command.body))
+        }
+        val connector = connector(
+            source = source,
+            sendMessagesEnabled = true,
+            policy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(listOf("^slack://T-TEST/user/U-OTHER$")),
+            ),
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { },
+        )
+
+        assertTrue(connector.canPrepareManualApproval(command()))
+        val result = connector.sendAfterOperatorApproval(command())
+
+        val sent = assertIs<ConnectorResult.Success<SentMessage>>(result)
+        assertEquals("Exact approved payload", sent.value.message.body)
+        assertEquals(1, source.sendCalls)
+        assertEquals(
+            listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT),
+            records.map { it.outcome },
+        )
+        assertTrue(records.all { it.operationType == OutboundOperationType.MANUAL_OPERATOR_APPROVAL })
+    }
+
+    @Test
+    fun `operator approval cannot bypass an empty allowlist`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val notifications = mutableListOf<OutboundAuditRecord>()
+        val source = FakeSendSource { command ->
+            ConnectorResult.Success(sentMessage(command.body))
+        }
+        val connector = connector(
+            source = source,
+            sendMessagesEnabled = true,
+            policy = OutboundAuthorizationPolicy(),
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { notifications += it },
+        )
+
+        assertFalse(connector.canPrepareManualApproval(command()))
+        val result = connector.sendAfterOperatorApproval(command())
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertEquals("NO_RULES_CONFIGURED", assertIs<ConnectorError.OutboundDenied>(failure.error).reason)
+        assertEquals(0, source.sendCalls)
+        assertEquals(listOf(OutboundOutcome.DENIED), records.map { it.outcome })
+        assertEquals(1, notifications.size)
+        assertEquals(OutboundOperationType.MANUAL_OPERATOR_APPROVAL, records.single().operationType)
+    }
+
+    @Test
+    fun `operator approval is rechecked at the final UI boundary after policy invalidation`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val notifications = mutableListOf<OutboundAuditRecord>()
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("^slack://T-TEST/user/U-OTHER$")),
+        )
+        val source = FakeSendSource(
+            beforeAuthorization = {
+                policy.reload(OutboundAllowlistConfig.missing())
+            },
+        ) { command ->
+            ConnectorResult.Success(sentMessage(command.body))
+        }
+        val connector = connector(
+            source = source,
+            sendMessagesEnabled = true,
+            policy = policy,
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { notifications += it },
+        )
+
+        val result = connector.sendAfterOperatorApproval(command())
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertEquals("NO_RULES_CONFIGURED", assertIs<ConnectorError.OutboundDenied>(failure.error).reason)
+        assertEquals(0, source.sendCalls)
+        assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.DENIED), records.map { it.outcome })
+        assertEquals(1, notifications.size)
     }
 
     @Test
