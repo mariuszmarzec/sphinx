@@ -2766,12 +2766,16 @@ class PlaywrightSlackMessageSource(
     ) {
         if (guardedPageContext === browserContext) return
         guardedPageContext = browserContext
-        browserContext.onPage { openedPage ->
-            val shouldClose = shouldCloseUnexpectedPage(
-                scanActive = scanInProgress,
-                isManagedPage = openedPage === page,
-            )
-            if (shouldClose && runCatching { !openedPage.isClosed }.getOrDefault(false)) {
+        // Page.onPopup is scoped to popups created by the Sphinx-managed Slack page.
+        // Do not subscribe to BrowserContext.onPage: that would also observe and possibly
+        // close unrelated pages opened manually by the operator in the same context.
+        managedPage.onPopup { popup ->
+            if (shouldCloseUnexpectedPopup(
+                    scanActive = scanInProgress,
+                    isManagedPopup = popup !== managedPage,
+                ) &&
+                runCatching { !popup.isClosed }.getOrDefault(false)
+            ) {
                 currentScanTraceId?.let { activeTraceId ->
                     emitDiagnostic(
                         traceId = activeTraceId,
@@ -2780,17 +2784,16 @@ class PlaywrightSlackMessageSource(
                         reasonCode = "UNEXPECTED_POPUP_CLOSED",
                     )
                 }
-                runCatching { openedPage.close() }
+                runCatching { popup.close() }
             }
         }
-        // Keep the selected page as the one managed by this source, even if a
-        // restored profile contains other tabs. Those pre-existing tabs are not
-        // closed because they may belong to the operator.
+        // Pre-existing pages are never closed; only popups emitted by this page
+        // during a watcher scan are eligible for cleanup.
         page = managedPage
     }
 
-    internal fun shouldCloseUnexpectedPage(scanActive: Boolean, isManagedPage: Boolean): Boolean =
-        scanActive && !isManagedPage
+    internal fun shouldCloseUnexpectedPopup(scanActive: Boolean, isManagedPopup: Boolean): Boolean =
+        scanActive && isManagedPopup
 
     private fun closeBrowserSession() {
         runCatching { context?.close() }
