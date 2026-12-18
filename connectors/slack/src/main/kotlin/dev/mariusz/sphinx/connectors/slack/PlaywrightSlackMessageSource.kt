@@ -1150,11 +1150,6 @@ class PlaywrightSlackMessageSource(
         return matchingMessages.singleOrNull()
     }
 
-    /**
-     * Reads whether the operator currently carries the exact emoji reaction on
-     * the message. Returns null when the state cannot be confirmed (ambiguous
-     * chips or indicators) instead of guessing.
-     */
     /** Read the emoji identity from the chip itself or its uniquely captured child element. */
     private fun reactionEmojiValue(chip: Locator, selectors: SlackReactionsDomSelectors): String? {
         val attribute = selectors.reactionEmojiAttribute ?: return null
@@ -1187,6 +1182,11 @@ class PlaywrightSlackMessageSource(
         }
     }
 
+    /**
+     * Reads whether the operator currently carries the exact emoji reaction on
+     * the message. Returns null when the state cannot be confirmed (ambiguous
+     * chips or indicators) instead of guessing.
+     */
     private fun readOperatorReactionState(message: Locator, emoji: String): Boolean? {
         val reactions = config.selectors.reactions ?: return null
         val containerSelector = reactions.containerSelector ?: return null
