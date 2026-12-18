@@ -27,7 +27,6 @@ import kotlin.test.assertNotNull
 class LocalMcpHostSessionExpiryTest {
     @Test
     fun `idle session expires and frees the only slot for a new client`() = runBlocking {
-        val secret = "sphinx-session-idle-" + "i".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(
                 port = 0,
@@ -73,7 +72,6 @@ class LocalMcpHostSessionExpiryTest {
 
     @Test
     fun `concurrent session initialization never exceeds max session capacity`() = runBlocking {
-        val secret = "sphinx-session-race-" + "r".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
             serverFactory = ::newTestServer,
