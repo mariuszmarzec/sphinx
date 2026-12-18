@@ -9,10 +9,6 @@ import io.ktor.server.application.call
 import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.application.install
 import io.ktor.server.application.isHandled
-import io.ktor.server.auth.Authentication
-import io.ktor.server.auth.UserIdPrincipal
-import io.ktor.server.auth.authenticate
-import io.ktor.server.auth.bearer
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
@@ -48,8 +44,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -58,7 +52,6 @@ import java.util.concurrent.atomic.AtomicReference
 
 private const val LOOPBACK_BIND_ADDRESS = "127.0.0.1"
 private const val MCP_SESSION_ID_HEADER = "mcp-session-id"
-private const val AUTH_REALM = "Sphinx local MCP"
 
 /** Runtime configuration. The bind address is deliberately not configurable. */
 data class McpHostConfig(
@@ -117,13 +110,12 @@ data class McpHostDiagnostics(
 /**
  * Stateful, loopback-only MCP Streamable HTTP host.
  *
- * The bearer secret is requested at start time and never appears in configuration,
- * diagnostics, exception messages or log output. A new SDK Server instance is created
- * per MCP session so handlers and notification subscriptions cannot leak between clients.
+ * The host deliberately has no application-level authentication: it binds only to
+ * IPv4 loopback and retains DNS-rebinding/Host/Origin checks. A new SDK Server instance
+ * is created per MCP session so handlers and notification subscriptions cannot leak.
  */
 class LocalMcpHost(
     private val config: McpHostConfig = McpHostConfig(),
-    private val tokenProvider: () -> String? = { System.getenv("SPHINX_MCP_AUTH_TOKEN") },
     private val providerLifecycle: McpProviderLifecycle = EmptyMcpProviderLifecycle,
     private val serverFactory: () -> Server,
 ) : AutoCloseable {
@@ -139,18 +131,12 @@ class LocalMcpHost(
     private var engine: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
     private var boundPort: Int? = null
     private var cleanupJob: Job? = null
-    @Volatile private var tokenBytes: ByteArray? = null
 
     suspend fun start(): McpHostDiagnostics = lifecycleMutex.withLock {
         if (state.get() == McpHostState.RUNNING) return@withLock diagnostics()
         state.set(McpHostState.STARTING)
         lastFailureCode.set(null)
         try {
-            val secret = tokenProvider()
-            require(isStrongLocalSecret(secret)) {
-                "MCP authentication is not configured with a valid local secret"
-            }
-            tokenBytes = requireNotNull(secret).toByteArray(StandardCharsets.UTF_8)
             providerLifecycle.start()
 
             val newEngine = embeddedServer(
@@ -209,7 +195,6 @@ class LocalMcpHost(
                 } finally {
                     engine = null
                     boundPort = null
-                    clearTokenBytes()
                     try {
                         providerLifecycle.stop()
                     } catch (error: Exception) {
@@ -231,24 +216,8 @@ class LocalMcpHost(
         install(ContentNegotiation) {
             json(McpJson)
         }
-        install(Authentication) {
-            bearer("mcp-local-bearer") {
-                realm = AUTH_REALM
-                authenticate { credential ->
-                    val expected = tokenBytes
-                    val presented = credential.token.toByteArray(StandardCharsets.UTF_8)
-                    if (expected != null && MessageDigest.isEqual(expected, presented)) {
-                        UserIdPrincipal("sphinx-local-client")
-                    } else {
-                        null
-                    }
-                }
-            }
-        }
-
         routing {
-            authenticate("mcp-local-bearer") {
-                route(config.endpointPath) {
+            route(config.endpointPath) {
                     install(DnsRebindingProtection) {
                         allowedHosts = listOf("127.0.0.1", "localhost", "[::1]")
                         allowedOrigins = listOf(
@@ -287,7 +256,6 @@ class LocalMcpHost(
                             closeEntry(entry)
                         }
                     }
-                }
             }
         }
     }
@@ -506,24 +474,13 @@ class LocalMcpHost(
                 } catch (_: Exception) {
                     // Provider cleanup failures are visible through provider diagnostics.
                 }
-                clearTokenBytes()
             }
         }
-    }
-
-    private fun clearTokenBytes() {
-        tokenBytes?.fill(0)
-        tokenBytes = null
     }
 
     private fun recordFailure(error: Throwable) {
         lastFailureCode.set(safeFailureCode(error))
     }
-
-    private fun isStrongLocalSecret(value: String?): Boolean =
-        value != null &&
-            value.length >= MIN_SECRET_LENGTH &&
-            value.all { it.code in 33..126 }
 
     private fun safeFailureCode(error: Throwable): String =
         error::class.simpleName?.takeIf { it.isNotBlank() }?.take(64) ?: "UNKNOWN_ERROR"
@@ -581,6 +538,5 @@ class LocalMcpHost(
     }
 
     private companion object {
-        const val MIN_SECRET_LENGTH = 32
     }
 }
