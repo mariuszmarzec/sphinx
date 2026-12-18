@@ -32,6 +32,8 @@ data class SlackThreadsDomSelectors(
     val replyComposerSelector: String = "[data-qa='reply_container'] [data-qa='message_input'][data-thread-ts]",
     val replyComposerChannelIdAttribute: String = "data-channel-id",
     val replyComposerRootTimestampAttribute: String = "data-thread-ts",
+    /** Editor inside the exact reply composer; observed as role=textbox in sanitized Sphinx Lab fixtures. */
+    val replyComposerEditorSelector: String = "[role='textbox']",
     val mentionTargetSelector: String = "[data-member-id]",
     val mentionTargetAttribute: String = "data-member-id",
     /** Global app-shell navigation tabs, distinct from workspace sidebar tree items. */
@@ -45,6 +47,7 @@ data class SlackThreadsDomSelectors(
             messageTextSelector, senderNameSelector, senderIdAttribute, timestampSelector,
             timestampAttribute, messagePermalinkSelector, replyComposerSelector,
             replyComposerChannelIdAttribute, replyComposerRootTimestampAttribute,
+            replyComposerEditorSelector,
             mentionTargetSelector, mentionTargetAttribute,
         )
         require(values.all(String::isNotBlank)) { "Global Slack Threads selectors must not be blank" }
@@ -96,6 +99,19 @@ data class SlackThreadsRootIdentityDiagnostics(
     val reasonCounts: Map<String, Int>,
 )
 
+/** Exact root identity observations before the read-only snapshot deduplicates entries. */
+data class SlackThreadsRootIdentityCount(
+    val conversationId: String,
+    val rootMessageTs: String,
+    val observationCount: Int,
+) {
+    init {
+        require(conversationId.isNotBlank())
+        require(rootMessageTs.isNotBlank())
+        require(observationCount > 0)
+    }
+}
+
 /** Structural-only diagnostics: never contains page text, message bodies, URLs or user labels. */
 data class SlackThreadsViewReadResult(
     val status: SlackThreadsViewReadStatus,
@@ -116,10 +132,15 @@ data class SlackThreadsViewReadResult(
     val usedSemanticListItems: Boolean? = null,
     val visibleDomShape: SlackThreadsVisibleDomShape? = null,
     val rootIdentityDiagnostics: SlackThreadsRootIdentityDiagnostics? = null,
+    /** Raw visible root-heading counts, retained before display snapshot de-duplication. */
+    val rootIdentityCounts: List<SlackThreadsRootIdentityCount> = emptyList(),
 ) {
     init {
         require((status == SlackThreadsViewReadStatus.AVAILABLE) == (snapshot != null)) {
             "Only an AVAILABLE Threads read result may contain a snapshot"
+        }
+        rootIdentityCounts.forEach { count ->
+            require(count.observationCount > 0) { "Root identity observation counts must be positive" }
         }
         listOf(
             viewMarkerCount,
@@ -414,6 +435,7 @@ internal object SlackThreadsViewDomReader {
         // The Unread divider may be a sibling/portal between virtual rows.
         val unreadMarkerScan = unreadListRowIndexes(rows)
         val entries = mutableListOf<SlackThreadListEntrySnapshot>()
+        val rootIdentityCounts = linkedMapOf<Pair<String, String>, Int>()
         var current: ThreadGroup? = null
 
         fun flush() {
@@ -447,6 +469,8 @@ internal object SlackThreadsViewDomReader {
             val row = rows.nth(index)
             val root = readRootIdentity(row, currentPageUrl, configuredWorkspaceUrl, selectors)
             if (root != null) {
+                val rootKey = root.conversationId to root.rootMessageTs
+                rootIdentityCounts[rootKey] = (rootIdentityCounts[rootKey] ?: 0) + 1
                 flush()
                 current = ThreadGroup(
                     conversationId = root.conversationId,
@@ -524,6 +548,13 @@ internal object SlackThreadsViewDomReader {
                 inspectedRows = inspectedRootRows,
                 reasonCounts = rootIdentityReasonCounts.toSortedMap(),
             ),
+            rootIdentityCounts = rootIdentityCounts.map { (identity, count) ->
+                SlackThreadsRootIdentityCount(
+                    conversationId = identity.first,
+                    rootMessageTs = identity.second,
+                    observationCount = count,
+                )
+            },
         )
     }
 

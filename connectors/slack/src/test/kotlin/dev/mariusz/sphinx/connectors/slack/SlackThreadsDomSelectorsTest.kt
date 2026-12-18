@@ -12,6 +12,7 @@ class SlackThreadsDomSelectorsTest {
         assertEquals("[role='tab']", selectors.sidebarTabs)
         assertEquals("[role='tree']", selectors.sidebarTree)
         assertEquals("[role='treeitem']", selectors.sidebarTreeItems)
+        assertEquals("[role='textbox']", selectors.replyComposerEditorSelector)
         selectors.validate()
     }
 }

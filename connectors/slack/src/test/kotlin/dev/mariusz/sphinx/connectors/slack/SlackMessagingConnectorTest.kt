@@ -27,6 +27,7 @@ import dev.mariusz.sphinx.domain.MessageReference
 import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.UserReference
@@ -44,6 +45,48 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SlackMessagingConnectorTest {
+    @Test
+    fun `generic connector send rejects a thread before invoking the UI adapter`() = runBlocking {
+        val source = AutomatedFakeSource()
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            sendMessagesEnabled = true,
+            outboundPolicy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(listOf("slack://T-TEST/channel/C-THREAD$")),
+            ),
+            outboundAuditRecorder = OutboundAuditRecorder { },
+            outboundDenialNotifier = OutboundDenialNotifier { },
+        )
+        val conversation = ScopedConversationReference(
+            workspace = connector.workspaceReference,
+            id = ConversationId("C-THREAD"),
+            kind = ConversationKind.PUBLIC_CHANNEL,
+        )
+        val command = SendMessageCommand(
+            destination = MessagingDestination.Channel(
+                workspace = connector.workspaceReference,
+                conversationId = ConversationId("C-THREAD"),
+                displayName = "thread target",
+            ),
+            body = "This must never reach the channel composer.",
+            thread = ThreadReference(
+                rootMessage = MessageReference(conversation, MessageId("1712345678.000099")),
+            ),
+            requestId = "thread-send-must-fail",
+        )
+
+        val result = connector.sendMessage(command)
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        val error = assertIs<ConnectorError.Failed>(failure.error)
+        assertEquals("THREAD_SEND_NOT_SUPPORTED", error.code)
+        assertFalse(error.retryable)
+        assertEquals(0, source.sendCount)
+    }
+
     @Test
     fun `automatic reply sends through the UI without enabling the manual MCP send capability`() = runBlocking {
         val source = AutomatedFakeSource()
