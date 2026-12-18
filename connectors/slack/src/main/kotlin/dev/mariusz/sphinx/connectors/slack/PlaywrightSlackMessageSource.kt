@@ -2087,19 +2087,10 @@ class PlaywrightSlackMessageSource(
             )
         }
 
-        val candidateLimit = minOf(navigationCount, config.maxConversationsPerCycle)
-        if (navigationCount > candidateLimit) {
-            emitDiagnostic(
-                traceId = traceId,
-                stage = "CONVERSATION_SCAN_LIMIT",
-                outcome = "PARTIAL",
-                conversationCount = navigationCount,
-                messageCount = candidateLimit,
-                reasonCode = "MAX_CONVERSATIONS_PER_CYCLE",
-            )
-        }
+        // Discover the visible sidebar rows before applying the per-cycle limit so
+        // explicitly starred rows can be prioritized even when they appear later in DOM order.
         val targets = buildList {
-            for (index in 0 until candidateLimit) {
+            for (index in 0 until navigationCount) {
                 val item = navigation.nth(index)
                 val href = item.getAttribute("href")?.takeIf(String::isNotBlank)
                 val id = item.getAttribute(selectors.conversationIdAttribute)
@@ -2171,8 +2162,19 @@ class PlaywrightSlackMessageSource(
                 isStarred = if (starredStates.size == 1) starredStates.single() else null,
             )
         }.sortedByDescending { it.isStarred == true }
+        val selectedTargets = uniqueTargets.take(config.maxConversationsPerCycle)
+        if (uniqueTargets.size > selectedTargets.size) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "CONVERSATION_SCAN_LIMIT",
+                outcome = "PARTIAL",
+                conversationCount = uniqueTargets.size,
+                messageCount = selectedTargets.size,
+                reasonCode = "MAX_CONVERSATIONS_PER_CYCLE",
+            )
+        }
 
-        for (target in uniqueTargets) {
+        for (target in selectedTargets) {
             val expectedRouteWorkspaceId = expectedWorkspaceId ?: expectedMockWorkspaceId
             emitDiagnostic(
                 traceId = traceId,
