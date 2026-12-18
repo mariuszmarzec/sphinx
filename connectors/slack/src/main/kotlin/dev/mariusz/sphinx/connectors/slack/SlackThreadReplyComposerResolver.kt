@@ -5,6 +5,7 @@ import com.microsoft.playwright.Page
 import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.WorkspaceReference
+import java.net.URI
 
 /**
  * Structural outcome of resolving a thread-specific reply editor.
@@ -47,6 +48,7 @@ internal data class SlackThreadReplyComposerResolution(
  */
 internal object SlackThreadReplyComposerResolver {
     private val slackConversationId = Regex("^[CDG][A-Z0-9]{4,30}$")
+    private val slackWorkspaceRoute = Regex("^/client/(T[A-Z0-9]{6,30})(?:/.*)?$")
     private val slackTimestamp = Regex("^\\d{10}\\.\\d{6}$")
 
     fun resolve(
@@ -70,6 +72,22 @@ internal object SlackThreadReplyComposerResolver {
             rootWorkspace.provider.id != expectedWorkspace.provider.id ||
             rootWorkspace.id != expectedWorkspace.id
         ) {
+            return SlackThreadReplyComposerResolution(
+                SlackThreadReplyComposerResolutionStatus.WORKSPACE_MISMATCH,
+            )
+        }
+
+        // Bind the provider reference to the active UI route as well. A matching
+        // ThreadReference alone is insufficient if the operator has switched workspaces.
+        val activeWorkspaceId = runCatching {
+            val uri = URI(currentPageUrl)
+            if (uri.scheme != "https" || uri.userInfo != null || (uri.port != -1 && uri.port != 443)) {
+                null
+            } else {
+                slackWorkspaceRoute.matchEntire(uri.path.orEmpty())?.groupValues?.get(1)
+            }
+        }.getOrNull()
+        if (activeWorkspaceId != expectedWorkspace.id.value) {
             return SlackThreadReplyComposerResolution(
                 SlackThreadReplyComposerResolutionStatus.WORKSPACE_MISMATCH,
             )
