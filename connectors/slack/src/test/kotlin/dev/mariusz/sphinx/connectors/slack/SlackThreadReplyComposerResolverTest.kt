@@ -83,7 +83,7 @@ class SlackThreadReplyComposerResolverTest {
                       </a>
                     </div>
                 """.trimIndent()
-                val html = fixtureHtml().replace("</div>\\n</body>", "$duplicateRoot</div>\\n</body>")
+                val html = fixtureHtml().replace("</div>\n</body>", "$duplicateRoot</div>\n</body>")
                 page.setContent(html)
 
                 val result = resolve(page, firstRootTimestamp)
