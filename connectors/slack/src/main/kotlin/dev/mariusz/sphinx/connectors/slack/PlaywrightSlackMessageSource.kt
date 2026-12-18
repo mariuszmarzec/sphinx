@@ -147,8 +147,12 @@ class PlaywrightSlackMessageSource(
             val chipFields = listOf(
                 reactions.reactionButtonSelector,
                 reactions.reactionEmojiAttribute,
-                reactions.operatorReactedIndicatorSelector,
             )
+            val hasOperatorStateStrategy =
+                !reactions.operatorReactedIndicatorSelector.isNullOrBlank() ||
+                    (!reactions.operatorReactedAttribute.isNullOrBlank() &&
+                        !reactions.operatorReactedValue.isNullOrBlank() &&
+                        !reactions.operatorNotReactedValue.isNullOrBlank())
             val pickerFields = listOf(
                 reactions.addReactionButtonSelector,
                 reactions.pickerRootSelector,
@@ -159,6 +163,7 @@ class PlaywrightSlackMessageSource(
             )
             return !reactions.containerSelector.isNullOrBlank() &&
                 chipFields.all { !it.isNullOrBlank() } &&
+                hasOperatorStateStrategy &&
                 pickerFields.all { !it.isNullOrBlank() } &&
                 !config.selectors.messageConversationIdAttribute.isNullOrBlank() &&
                 supportsConversationReadState
@@ -1150,36 +1155,60 @@ class PlaywrightSlackMessageSource(
      * the message. Returns null when the state cannot be confirmed (ambiguous
      * chips or indicators) instead of guessing.
      */
+    /** Read the emoji identity from the chip itself or its uniquely captured child element. */
+    private fun reactionEmojiValue(chip: Locator, selectors: SlackReactionsDomSelectors): String? {
+        val attribute = selectors.reactionEmojiAttribute ?: return null
+        val elementSelector = selectors.reactionEmojiElementSelector ?: return chip.getAttribute(attribute)
+        val elements = chip.locator(elementSelector)
+        if (elements.count() != 1) return null
+        val element = elements.first()
+        if (!runCatching { element.isVisible }.getOrDefault(false)) return null
+        return element.getAttribute(attribute)
+    }
+
+    /** Parse only exact captured operator-state values; missing or unfamiliar values stay unknown. */
+    private fun operatorReactedState(chip: Locator, selectors: SlackReactionsDomSelectors): Boolean? {
+        val stateAttribute = selectors.operatorReactedAttribute
+        if (!stateAttribute.isNullOrBlank()) {
+            val value = chip.getAttribute(stateAttribute) ?: return null
+            return when (value) {
+                selectors.operatorReactedValue -> true
+                selectors.operatorNotReactedValue -> false
+                else -> null
+            }
+        }
+
+        val indicatorSelector = selectors.operatorReactedIndicatorSelector ?: return null
+        val indicators = chip.locator(indicatorSelector)
+        if (indicators.count() > 1) return null
+        return when (indicators.count()) {
+            1 -> if (runCatching { indicators.first().isVisible }.getOrNull() == true) true else null
+            else -> false
+        }
+    }
+
     private fun readOperatorReactionState(message: Locator, emoji: String): Boolean? {
         val reactions = config.selectors.reactions ?: return null
         val containerSelector = reactions.containerSelector ?: return null
         val buttonSelector = reactions.reactionButtonSelector ?: return null
-        val emojiAttribute = reactions.reactionEmojiAttribute ?: return null
-        val indicatorSelector = reactions.operatorReactedIndicatorSelector ?: return null
 
         val containers = message.locator(containerSelector)
-        if (containers.count() == 0) return null
-        if (containers.count() > 1) return null
+        if (containers.count() != 1) return null
 
         val buttons = containers.first().locator(buttonSelector)
-        var matching = 0
         var matched: Locator? = null
+        var matching = 0
         for (index in 0 until buttons.count()) {
             val button = buttons.nth(index)
-            if (button.getAttribute(emojiAttribute) == emoji) {
+            val chipEmoji = reactionEmojiValue(button, reactions) ?: return null
+            if (chipEmoji == emoji) {
                 matching += 1
                 matched = button
             }
         }
         if (matching == 0) return false
         if (matching > 1) return null
-
-        val indicators = matched!!.locator(indicatorSelector)
-        if (indicators.count() > 1) return null
-        return when (indicators.count()) {
-            1 -> if (runCatching { indicators.first().isVisible }.getOrNull() == true) true else null
-            else -> false
-        }
+        return operatorReactedState(matched!!, reactions)
     }
 
     /**
@@ -1347,8 +1376,6 @@ class PlaywrightSlackMessageSource(
     ): ReactionStepResult {
         val reactions = config.selectors.reactions ?: return ReactionStepResult()
         val buttonSelector = reactions.reactionButtonSelector ?: return ReactionStepResult()
-        val emojiAttribute = reactions.reactionEmojiAttribute ?: return ReactionStepResult()
-        val indicatorSelector = reactions.operatorReactedIndicatorSelector ?: return ReactionStepResult()
         val containerSelector = reactions.containerSelector ?: return ReactionStepResult()
 
         val message = confirmedReactionMessage(page, target) ?: return ReactionStepResult()
@@ -1362,7 +1389,8 @@ class PlaywrightSlackMessageSource(
         var matches = 0
         for (index in 0 until buttons.count()) {
             val button = buttons.nth(index)
-            if (button.getAttribute(emojiAttribute) == emoji) {
+            val chipEmoji = reactionEmojiValue(button, reactions) ?: return ReactionStepResult()
+            if (chipEmoji == emoji) {
                 matches += 1
                 entry = button
             }
@@ -1372,10 +1400,7 @@ class PlaywrightSlackMessageSource(
         if (!runCatching { chip.isVisible }.getOrDefault(false) ||
             runCatching { chip.isDisabled() }.getOrDefault(true)
         ) return ReactionStepResult()
-        val indicators = chip.locator(indicatorSelector)
-        if (indicators.count() != 1 || !runCatching { indicators.first().isVisible }.getOrDefault(false)) {
-            return ReactionStepResult()
-        }
+        if (operatorReactedState(chip, reactions) != true) return ReactionStepResult()
 
         val refreshedMessage = confirmedReactionMessage(page, target) ?: return ReactionStepResult()
         val refreshedState = readOperatorReactionState(refreshedMessage, emoji) ?: return ReactionStepResult()
@@ -1399,7 +1424,8 @@ class PlaywrightSlackMessageSource(
         var finalMatches = 0
         for (index in 0 until finalButtons.count()) {
             val button = finalButtons.nth(index)
-            if (button.getAttribute(emojiAttribute) == emoji) {
+            val chipEmoji = reactionEmojiValue(button, reactions) ?: return ReactionStepResult()
+            if (chipEmoji == emoji) {
                 finalMatches += 1
                 finalChip = button
             }
@@ -1409,10 +1435,7 @@ class PlaywrightSlackMessageSource(
         if (!runCatching { confirmedChip.isVisible }.getOrDefault(false) ||
             runCatching { confirmedChip.isDisabled() }.getOrDefault(true)
         ) return ReactionStepResult()
-        val finalIndicators = confirmedChip.locator(indicatorSelector)
-        if (finalIndicators.count() != 1 ||
-            !runCatching { finalIndicators.first().isVisible }.getOrDefault(false)
-        ) return ReactionStepResult()
+        if (operatorReactedState(confirmedChip, reactions) != true) return ReactionStepResult()
 
         val clicked = runCatching { confirmedChip.click() }.isSuccess
         val postState = awaitReactionState(page, target, emoji, expectedState = false)
