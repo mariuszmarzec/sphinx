@@ -15,8 +15,8 @@ usage() {
   cat <<'USAGE'
 Usage: ./install.sh [--mock] [--skip-browser] [--no-mcp]
 
-Initializes Sphinx, installs the persistent MCP token, installs Playwright
-Chromium, and registers the 'sphinx' command in ~/.local/bin.
+Initializes Sphinx, installs Playwright Chromium, and registers the 'sphinx'
+command in ~/.local/bin.
 
 Options:
   --mock          Use config/sphinx.mock.json on a fresh install.
@@ -24,9 +24,9 @@ Options:
   --no-mcp        Keep the local MCP host disabled (enabled by default).
   -h, --help      Show this help.
 
-The installer is safe to re-run: non-MCP configuration values and existing
-tokens are preserved. On Linux/WSL it migrates the legacy config only when the
-new config does not already exist.
+The installer is safe to re-run: existing configuration values are preserved.
+On Linux/WSL it migrates the legacy config only when the new config does not
+already exist.
 USAGE
 }
 
@@ -60,7 +60,6 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 GRADLEW="${SPHINX_GRADLEW:-$SCRIPT_DIR/gradlew}"
 [[ -f "$SCRIPT_DIR/scripts/sphinx.sh" ]] || fail "Launcher not found: $SCRIPT_DIR/scripts/sphinx.sh"
 command -v python3 >/dev/null 2>&1 || fail "python3 is required to safely merge MCP settings into sphinx.json."
-command -v openssl >/dev/null 2>&1 || fail "openssl is required to generate the persistent MCP token."
 
 if [[ "$CONFIG_KIND" == "mock" ]]; then
   CONFIG_SOURCE="$SCRIPT_DIR/config/sphinx.mock.json"
@@ -92,7 +91,6 @@ case "$OS_NAME" in
 esac
 
 CONFIG_FILE="$CONFIG_DIR/sphinx.json"
-TOKEN_FILE="$CONFIG_DIR/mcp-token"
 
 mkdir -p "$CONFIG_DIR" "$APP_DATA_DIR"
 if [[ "$IS_WINDOWS" == false ]]; then
@@ -162,28 +160,6 @@ PY
 chmod 600 "$CONFIG_FILE"
 say "Local MCP host is $([[ "$ENABLE_MCP" == true ]] && printf enabled || printf disabled) in $CONFIG_FILE"
 
-if [[ -s "$TOKEN_FILE" ]]; then
-  if ! LC_ALL=C awk 'NR == 1 { valid = (length($0) >= 32 && $0 !~ /[^ -~]/) } END { exit !(NR == 1 && valid) }' "$TOKEN_FILE"; then
-    fail "Existing MCP token must contain at least 32 printable ASCII characters on one line: $TOKEN_FILE"
-  fi
-  if [[ "$IS_WINDOWS" == false ]]; then
-    chmod 600 "$TOKEN_FILE"
-  fi
-  say "Keeping existing MCP token: $TOKEN_FILE"
-else
-  TOKEN_TMP="$(mktemp "$TOKEN_FILE.tmp.XXXXXX")"
-  cleanup() {
-    if [[ -n "${TOKEN_TMP:-}" && -e "$TOKEN_TMP" ]]; then
-      rm -f -- "$TOKEN_TMP"
-    fi
-  }
-  trap cleanup EXIT
-  (umask 077; openssl rand -hex 32 > "$TOKEN_TMP")
-  chmod 600 "$TOKEN_TMP"
-  mv -f -- "$TOKEN_TMP" "$TOKEN_FILE"
-  TOKEN_TMP=""
-  say "Generated persistent MCP token at $TOKEN_FILE (the token value is never printed)."
-fi
 
 # Install a stable command that points at this checkout. Do not silently
 # replace an unrelated executable with the same name.
@@ -221,22 +197,6 @@ if [[ "$IS_WINDOWS" == false ]]; then
   esac
 
   if [[ -n "$SHELL_RC" ]]; then
-    if grep -Fq '# >>> Sphinx MCP token >>>' "$SHELL_RC" 2>/dev/null; then
-      say "Sphinx MCP token loading is already present in $SHELL_RC"
-    elif grep -Fq 'SPHINX_MCP_AUTH_TOKEN' "$SHELL_RC" 2>/dev/null; then
-      say "A custom SPHINX_MCP_AUTH_TOKEN setting already exists in $SHELL_RC; leaving it untouched."
-    else
-      cat >> "$SHELL_RC" <<'SPHINX_SHELL_CONFIG'
-
-# >>> Sphinx MCP token >>>
-if [[ -r "$HOME/.config/sphinx/mcp-token" ]]; then
-  export SPHINX_MCP_AUTH_TOKEN="$(< "$HOME/.config/sphinx/mcp-token")"
-fi
-# <<< Sphinx MCP token <<<
-SPHINX_SHELL_CONFIG
-      say "Added persistent MCP token loading to $SHELL_RC"
-    fi
-
     if ! grep -Fq '# >>> Sphinx CLI PATH >>>' "$SHELL_RC" 2>/dev/null; then
       cat >> "$SHELL_RC" <<'SPHINX_PATH_CONFIG'
 
