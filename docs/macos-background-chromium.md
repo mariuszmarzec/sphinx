@@ -47,7 +47,7 @@ Playwright documents CDP attachment as significantly lower fidelity than its nat
 
 ## Verification
 
-The hosted macOS workflow `.github/workflows/macos-background-browser.yml` (added in PR #284 and narrowed in PR #286) is a hard CI check for the CDP lifecycle test. It deliberately does not claim to verify foreground preservation:
+The hosted macOS workflow `.github/workflows/macos-background-browser.yml` (added in PR #284 and narrowed in PR #286) is a hard CI check for the CDP lifecycle and actual Launch Services `open -n -g` start. It deliberately does not claim to verify foreground preservation:
 
 ```sh
 ./gradlew :connectors:slack:installSlackBrowser --no-daemon --console=plain
