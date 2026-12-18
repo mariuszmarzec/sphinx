@@ -34,7 +34,6 @@ class LocalMcpHostSessionExpiryTest {
                 maxSessions = 1,
                 sessionIdleTimeoutMillis = 1_000,
             ),
-            tokenProvider = { secret },
             serverFactory = ::newTestServer,
         )
         val httpClient = HttpClient(CIO)
@@ -43,7 +42,6 @@ class LocalMcpHostSessionExpiryTest {
             val endpoint = requireNotNull(host.start().endpointUrl)
             val firstClient = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             try {
                 assertEquals(listOf("health"), firstClient.listTools().tools.map { it.name })
@@ -59,7 +57,6 @@ class LocalMcpHostSessionExpiryTest {
 
             val secondClient = httpClient.mcpStreamableHttp(
                 url = endpoint,
-                requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
             )
             try {
                 assertEquals(listOf("health"), secondClient.listTools().tools.map { it.name })
@@ -79,7 +76,6 @@ class LocalMcpHostSessionExpiryTest {
         val secret = "sphinx-session-race-" + "r".repeat(40)
         val host = LocalMcpHost(
             config = McpHostConfig(port = 0, maxSessions = 1),
-            tokenProvider = { secret },
             serverFactory = ::newTestServer,
         )
         val httpClient = HttpClient(CIO)
@@ -91,7 +87,6 @@ class LocalMcpHostSessionExpiryTest {
                 startTogether.await()
                 httpClient.mcpStreamableHttp(
                     url = endpoint,
-                    requestBuilder = { header(HttpHeaders.Authorization, "Bearer $secret") },
                 ).also { it.listTools() }
             }
 
