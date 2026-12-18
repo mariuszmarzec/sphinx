@@ -111,6 +111,51 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `causal singleton reaction picker ownership loads only when explicitly selected`() {
+        val settings = loadSettings(
+            null,
+            reactionProperties = """{
+                "containerSelector": "[data-reactions]",
+                "reactionButtonSelector": "button[data-emoji]",
+                "reactionEmojiAttribute": "data-emoji",
+                "operatorReactedIndicatorSelector": "[data-own-reaction]",
+                "addReactionButtonSelector": "button[data-add-reaction]",
+                "pickerRootSelector": "[role='dialog']",
+                "pickerEmojiSelector": "button[data-picker-emoji]",
+                "pickerEmojiAttribute": "data-picker-emoji",
+                "pickerOwnershipMode": "CAUSAL_SINGLETON"
+            }""".trimIndent(),
+        )
+        val selectors = requireNotNull(settings.browser.selectors.reactions)
+
+        assertEquals(SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON, selectors.pickerOwnershipMode)
+        assertEquals(null, selectors.pickerMessageIdAttribute)
+        assertEquals(null, selectors.pickerConversationIdAttribute)
+        settings.browser.selectors.validate()
+    }
+
+    @Test
+    fun `unknown reaction picker ownership mode is rejected`() {
+        val error = assertFailsWith<IllegalArgumentException> {
+            loadSettings(
+                null,
+                reactionProperties = """{
+                    "containerSelector": "[data-reactions]",
+                    "reactionButtonSelector": "button[data-emoji]",
+                    "reactionEmojiAttribute": "data-emoji",
+                    "operatorReactedIndicatorSelector": "[data-own-reaction]",
+                    "addReactionButtonSelector": "button[data-add-reaction]",
+                    "pickerRootSelector": "[role='dialog']",
+                    "pickerEmojiSelector": "button[data-picker-emoji]",
+                    "pickerEmojiAttribute": "data-picker-emoji",
+                    "pickerOwnershipMode": "BEST_GUESS"
+                }""".trimIndent(),
+            )
+        }
+        assertTrue(error.message.orEmpty().contains("pickerOwnershipMode"))
+    }
+
+    @Test
     fun `partial reaction selector profile is rejected instead of guessed`() {
         assertFailsWith<IllegalArgumentException> {
             loadSettings(

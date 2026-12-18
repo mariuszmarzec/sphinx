@@ -14,6 +14,7 @@ import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
@@ -61,6 +62,90 @@ class PlaywrightSlackUiEmojiReactionTest {
         }
     }
 
+
+    @Test
+    fun `causal singleton picker ownership supports Slack dialog without owner attributes`() = runBlocking {
+        val session = session(
+            causalPickerOwnership = true,
+            capturedReactionChipShape = true,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            assertTrue(session.source.supportsEmojiReactions)
+
+            var authorizationChecks = 0
+            val result = session.source.modifyReactionFromActiveConversation(command()) {
+                authorizationChecks += 1
+                null
+            }
+
+            val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(result)
+            assertEquals("thumbsup", success.value.emoji)
+            assertEquals("added", success.value.postActionState)
+            assertTrue(success.value.changed)
+            assertEquals(1, authorizationChecks)
+            val snapshot = session.source.readSnapshotsNow().single()
+            assertTrue(snapshot.text.contains("[reaction-ui-clicks:2]"))
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `causal singleton picker replacement during authorization is rejected`() = runBlocking {
+        val session = session(
+            causalPickerOwnership = true,
+            replacePickerAfterOpen = true,
+            capturedReactionChipShape = true,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            assertTrue(session.source.supportsEmojiReactions)
+
+            var authorizationChecks = 0
+            val result = session.source.modifyReactionFromActiveConversation(command()) {
+                authorizationChecks += 1
+                delay(1_000)
+                null
+            }
+
+            assertIs<ConnectorResult.Failure>(result)
+            assertEquals(1, authorizationChecks)
+            val snapshot = session.source.readSnapshotsNow().single()
+            assertTrue(
+                snapshot.text.contains("[reaction-ui-clicks:1]"),
+                "Opening the picker may occur, but a replacement dialog must not receive the authorized emoji click",
+            )
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `causal singleton picker ownership refuses a pre existing visible dialog`() = runBlocking {
+        val session = session(
+            causalPickerOwnership = true,
+            pickerInitiallyVisible = true,
+            capturedReactionChipShape = true,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            assertTrue(session.source.supportsEmojiReactions)
+
+            var authorizationChecks = 0
+            val result = session.source.modifyReactionFromActiveConversation(command()) {
+                authorizationChecks += 1
+                null
+            }
+
+            assertIs<ConnectorResult.Failure>(result)
+            assertEquals(0, authorizationChecks, "A pre-existing picker must not be attributed to this message")
+            val snapshot = session.source.readSnapshotsNow().single()
+            assertTrue(snapshot.text.contains("[reaction-ui-clicks:0]"), "No picker or emoji option may be clicked")
+        } finally {
+            session.close()
+        }
+    }
 
     @Test
     fun `adds reaction when captured Slack add button uses Add a reaction label`() = runBlocking {
@@ -708,6 +793,9 @@ class PlaywrightSlackUiEmojiReactionTest {
         addReactionButtonSelector: String = "[data-qa='add_reaction']",
         pickerMessageId: String = "1795560000.123456",
         pickerConversationId: String = conversationId,
+        causalPickerOwnership: Boolean = false,
+        pickerInitiallyVisible: Boolean = false,
+        replacePickerAfterOpen: Boolean = false,
         capturedReactionChipShape: Boolean = false,
         capturedUnknownPressedValue: Boolean = false,
         onScanStarted: () -> Unit = {},
@@ -728,6 +816,9 @@ class PlaywrightSlackUiEmojiReactionTest {
                 addReactionButtonLabel = addReactionButtonLabel,
                 pickerMessageId = pickerMessageId,
                 pickerConversationId = pickerConversationId,
+                causalPickerOwnership = causalPickerOwnership,
+                pickerInitiallyVisible = pickerInitiallyVisible,
+                replacePickerAfterOpen = replacePickerAfterOpen,
                 capturedReactionChipShape = capturedReactionChipShape,
                 capturedUnknownPressedValue = capturedUnknownPressedValue,
             ),
@@ -743,6 +834,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 selectors = selectors(
                     addReactionButtonSelector = addReactionButtonSelector,
                     capturedReactionChipShape = capturedReactionChipShape,
+                    causalPickerOwnership = causalPickerOwnership,
                 ),
                 mockFixturePath = fixture,
                 emitExistingMessagesOnFirstScan = true,
@@ -773,6 +865,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         withReadState: Boolean = true,
         addReactionButtonSelector: String = "[data-qa='add_reaction']",
         capturedReactionChipShape: Boolean = false,
+        causalPickerOwnership: Boolean = false,
     ) = SlackDomSelectors(
         conversationItems = "[data-qa='channel-sidebar-channel']",
         conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
@@ -793,12 +886,17 @@ class PlaywrightSlackUiEmojiReactionTest {
         conversationUnreadValue = if (withReadState) "unread" else null,
         mentionTargetSelector = "[data-member-id]",
         mentionTargetAttribute = "data-member-id",
-        reactions = if (withReactions) reactionSelectors(addReactionButtonSelector, capturedReactionChipShape) else null,
+        reactions = if (withReactions) {
+            reactionSelectors(addReactionButtonSelector, capturedReactionChipShape, causalPickerOwnership)
+        } else {
+            null
+        },
     )
 
     private fun reactionSelectors(
         addReactionButtonSelector: String,
         capturedReactionChipShape: Boolean = false,
+        causalPickerOwnership: Boolean = false,
     ) = SlackReactionsDomSelectors(
         containerSelector = "[data-qa='message_reactions']",
         reactionButtonSelector = "[data-qa='message_reaction_chip']",
@@ -813,8 +911,13 @@ class PlaywrightSlackUiEmojiReactionTest {
         pickerRootSelector = "[data-qa='emoji_picker']",
         pickerEmojiSelector = "[data-qa='emoji_entry']",
         pickerEmojiAttribute = "data-emoji-name",
-        pickerMessageIdAttribute = "data-message-id",
-        pickerConversationIdAttribute = "data-conversation-id",
+        pickerOwnershipMode = if (causalPickerOwnership) {
+            SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON
+        } else {
+            SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES
+        },
+        pickerMessageIdAttribute = if (causalPickerOwnership) null else "data-message-id",
+        pickerConversationIdAttribute = if (causalPickerOwnership) null else "data-conversation-id",
         pickerCloseSelector = "[data-qa='emoji_picker_close']",
     )
 
@@ -839,6 +942,9 @@ class PlaywrightSlackUiEmojiReactionTest {
         addReactionButtonLabel: String,
         pickerMessageId: String,
         pickerConversationId: String,
+        causalPickerOwnership: Boolean,
+        pickerInitiallyVisible: Boolean,
+        replacePickerAfterOpen: Boolean,
         capturedReactionChipShape: Boolean,
         capturedUnknownPressedValue: Boolean,
     ): String = """
@@ -868,9 +974,8 @@ class PlaywrightSlackUiEmojiReactionTest {
               $duplicateMessageHtml
             </div>
             <div data-qa="emoji_picker"
-                 data-message-id="$pickerMessageId"
-                 data-conversation-id="$pickerConversationId"
-                 hidden>
+                 ${if (causalPickerOwnership) "" else "data-message-id=\"$pickerMessageId\" data-conversation-id=\"$pickerConversationId\""}
+                 ${if (pickerInitiallyVisible) "" else "hidden"}>
               $pickerEntriesHtml
               <button type="button" data-qa="emoji_picker_close" aria-label="Close emoji picker">Close</button>
             </div>
@@ -935,6 +1040,17 @@ class PlaywrightSlackUiEmojiReactionTest {
                   button.addEventListener('click', function () {
                     noteReactionUiClick();
                     picker.hidden = false;
+                    if (${replacePickerAfterOpen}) {
+                      window.setTimeout(function () {
+                        const replacement = picker.cloneNode(true);
+                        replacement.addEventListener('click', function (event) {
+                          if (event.target.closest('[data-qa="emoji_entry"]')) {
+                            noteReactionUiClick();
+                          }
+                        });
+                        picker.replaceWith(replacement);
+                      }, 500);
+                    }
                   });
                 });
 

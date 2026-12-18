@@ -56,6 +56,15 @@ object SlackBrowserConfigLoader {
                 pickerRootSelector = optionalString(reactionJson, "pickerRootSelector"),
                 pickerEmojiSelector = optionalString(reactionJson, "pickerEmojiSelector"),
                 pickerEmojiAttribute = optionalString(reactionJson, "pickerEmojiAttribute"),
+                pickerOwnershipMode = optionalString(reactionJson, "pickerOwnershipMode")?.let { mode ->
+                    runCatching { SlackReactionPickerOwnershipMode.valueOf(mode.trim().uppercase()) }
+                        .getOrElse {
+                            throw IllegalArgumentException(
+                                "Slack reaction pickerOwnershipMode must be EXPLICIT_TARGET_ATTRIBUTES or CAUSAL_SINGLETON; got '$mode'",
+                                it,
+                            )
+                        }
+                } ?: SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES,
                 pickerMessageIdAttribute = optionalString(reactionJson, "pickerMessageIdAttribute"),
                 pickerConversationIdAttribute = optionalString(reactionJson, "pickerConversationIdAttribute"),
                 pickerCloseSelector = optionalString(reactionJson, "pickerCloseSelector"),

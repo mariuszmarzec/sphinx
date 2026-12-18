@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.BrowserContext
+import com.microsoft.playwright.ElementHandle
 import com.microsoft.playwright.Locator
 import com.microsoft.playwright.Page
 import com.microsoft.playwright.Playwright
@@ -158,13 +159,20 @@ class PlaywrightSlackMessageSource(
                 reactions.pickerRootSelector,
                 reactions.pickerEmojiSelector,
                 reactions.pickerEmojiAttribute,
-                reactions.pickerMessageIdAttribute,
-                reactions.pickerConversationIdAttribute,
             )
+            val hasPickerOwnershipProof = when (reactions.pickerOwnershipMode) {
+                SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES ->
+                    !reactions.pickerMessageIdAttribute.isNullOrBlank() &&
+                        !reactions.pickerConversationIdAttribute.isNullOrBlank()
+                SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON ->
+                    reactions.pickerMessageIdAttribute == null &&
+                        reactions.pickerConversationIdAttribute == null
+            }
             return !reactions.containerSelector.isNullOrBlank() &&
                 chipFields.all { !it.isNullOrBlank() } &&
                 hasOperatorStateStrategy &&
                 pickerFields.all { !it.isNullOrBlank() } &&
+                hasPickerOwnershipProof &&
                 !config.selectors.messageConversationIdAttribute.isNullOrBlank() &&
                 supportsConversationReadState
         }
@@ -1238,6 +1246,14 @@ class PlaywrightSlackMessageSource(
             runCatching { addControl.isDisabled() }.getOrDefault(true)
         ) return ReactionStepResult()
 
+        // A causal singleton is safe only when no picker is already visible before
+        // this exact message's add-reaction trigger is clicked.
+        val causalOwnership =
+            reactions.pickerOwnershipMode == SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON
+        if (causalOwnership && visibleReactionPickerRoots(page).isNotEmpty()) {
+            return ReactionStepResult()
+        }
+
         // Opening the picker reveals options; it does not add a reaction.
         try {
             addControl.click()
@@ -1246,101 +1262,180 @@ class PlaywrightSlackMessageSource(
             return ReactionStepResult()
         }
 
-        // Slack's picker is often rendered as a page-level overlay. Its root must carry
-        // captured message+conversation identity; a merely unique global picker is not
-        // proof that it belongs to this target.
-        val picker = findBoundReactionPicker(page, target)
+        // The binding is created only after the exact click above. In causal mode it
+        // retains the actual DOM node so a replacement dialog cannot inherit ownership.
+        val pickerBinding = awaitReactionPickerBinding(page, target)
             ?: run {
                 dismissReactionPicker(page)
                 return ReactionStepResult()
             }
-        if (findUniqueEnabledPickerEntry(picker, emoji) == null) {
-            dismissReactionPicker(page)
-            return ReactionStepResult()
-        }
-
-        // Reconfirm workspace route, exact visible message and positive READ state after
-        // opening the picker. Never navigate or restore a conversation to find the target.
-        val refreshedMessage = confirmedReactionMessage(page, target)
-        if (refreshedMessage == null) {
-            dismissReactionPicker(page)
-            return ReactionStepResult()
-        }
-        val refreshedState = readOperatorReactionState(refreshedMessage, emoji)
-            ?: run {
-                dismissReactionPicker(page)
-                return ReactionStepResult()
-            }
-        if (refreshedState) {
-            // Another actor reached the requested state while the picker was open.
-            dismissReactionPicker(page)
-            return ReactionStepResult(postState = true, changed = false)
-        }
-
-        authorizeImmediatelyBeforeClick()?.let { denial ->
-            dismissReactionPicker(page)
-            return ReactionStepResult(denial = denial)
-        }
-
-        // Authorization persists an audit record and suspends. During that gap Slack
-        // UI state can change, so do not click the old picker/entry locators. Reconfirm
-        // the exact visible READ message and re-resolve picker ownership + emoji entry
-        // immediately before the single provider-side click.
-        val finalMessage = confirmedReactionMessage(page, target)
-        if (finalMessage == null) {
-            dismissReactionPicker(page)
-            return ReactionStepResult()
-        }
-        val finalState = readOperatorReactionState(finalMessage, emoji)
-            ?: run {
-                dismissReactionPicker(page)
-                return ReactionStepResult()
-            }
-        if (finalState) {
-            dismissReactionPicker(page)
-            return ReactionStepResult(postState = true, changed = false)
-        }
-        val finalPicker = findBoundReactionPicker(page, target)
-            ?: run {
-                dismissReactionPicker(page)
-                return ReactionStepResult()
-            }
-        val finalEntry = findUniqueEnabledPickerEntry(finalPicker, emoji)
-            ?: run {
+        try {
+            val picker = resolveReactionPicker(page, target, pickerBinding)
+                ?: run {
+                    dismissReactionPicker(page)
+                    return ReactionStepResult()
+                }
+            if (findUniqueEnabledPickerEntry(picker, emoji) == null) {
                 dismissReactionPicker(page)
                 return ReactionStepResult()
             }
 
-        // A click exception can occur after the browser delivered the click. Observe the
-        // resulting state, but never retry: a duplicate click would toggle the reaction off.
-        val clicked = runCatching { finalEntry.click() }.isSuccess
-        val postState = awaitReactionState(page, target, emoji, expectedState = true)
-        return if (clicked && postState == true) {
-            ReactionStepResult(postState = true, changed = true)
-        } else {
-            // If Playwright reported a click failure, the state may have changed because
-            // another actor reacted. Never claim our operation succeeded or retry it.
-            ReactionStepResult()
+            // Reconfirm workspace route, exact visible message and positive READ state
+            // after opening the picker. Never navigate or restore a conversation to find it.
+            val refreshedMessage = confirmedReactionMessage(page, target)
+            if (refreshedMessage == null) {
+                dismissReactionPicker(page)
+                return ReactionStepResult()
+            }
+            val refreshedPicker = resolveReactionPicker(page, target, pickerBinding)
+            if (refreshedPicker == null || findUniqueEnabledPickerEntry(refreshedPicker, emoji) == null) {
+                dismissReactionPicker(page)
+                return ReactionStepResult()
+            }
+            val refreshedState = readOperatorReactionState(refreshedMessage, emoji)
+                ?: run {
+                    dismissReactionPicker(page)
+                    return ReactionStepResult()
+                }
+            if (refreshedState) {
+                // Another actor reached the requested state while the picker was open.
+                dismissReactionPicker(page)
+                return ReactionStepResult(postState = true, changed = false)
+            }
+
+            authorizeImmediatelyBeforeClick()?.let { denial ->
+                dismissReactionPicker(page)
+                return ReactionStepResult(denial = denial)
+            }
+
+            // Authorization persists an audit record and suspends. During that gap Slack
+            // UI state can change. Revalidate the route, exact message, READ signal, picker
+            // DOM identity and emoji entry immediately before the single provider-side click.
+            val finalMessage = confirmedReactionMessage(page, target)
+            if (finalMessage == null) {
+                dismissReactionPicker(page)
+                return ReactionStepResult()
+            }
+            val finalState = readOperatorReactionState(finalMessage, emoji)
+                ?: run {
+                    dismissReactionPicker(page)
+                    return ReactionStepResult()
+                }
+            if (finalState) {
+                dismissReactionPicker(page)
+                return ReactionStepResult(postState = true, changed = false)
+            }
+            val finalPicker = resolveReactionPicker(page, target, pickerBinding)
+                ?: run {
+                    dismissReactionPicker(page)
+                    return ReactionStepResult()
+                }
+            val finalEntry = findUniqueEnabledPickerEntry(finalPicker, emoji)
+                ?: run {
+                    dismissReactionPicker(page)
+                    return ReactionStepResult()
+                }
+
+            // A click exception can occur after the browser delivered the click. Observe the
+            // resulting state, but never retry: a duplicate click would toggle the reaction off.
+            val clicked = runCatching { finalEntry.click() }.isSuccess
+            val postState = awaitReactionState(page, target, emoji, expectedState = true)
+            return if (clicked && postState == true) {
+                ReactionStepResult(postState = true, changed = true)
+            } else {
+                // If Playwright reported a click failure, the state may have changed because
+                // another actor reacted. Never claim our operation succeeded or retry it.
+                ReactionStepResult()
+            }
+        } finally {
+            pickerBinding.dispose()
         }
     }
 
     /**
-     * Resolve exactly one visible picker and require that its captured owner attributes
-     * identify this exact message and conversation. Hidden/stale overlays are ignored;
-     * multiple visible overlays are always ambiguous.
+     * Return only visible picker roots. Hidden stale overlays are not ownership evidence.
      */
-    private fun findBoundReactionPicker(page: Page, target: ReactionTarget): Locator? {
-        val selectors = config.selectors.reactions ?: return null
-        val rootSelector = selectors.pickerRootSelector ?: return null
-        val messageIdAttribute = selectors.pickerMessageIdAttribute ?: return null
-        val conversationIdAttribute = selectors.pickerConversationIdAttribute ?: return null
+    private fun visibleReactionPickerRoots(page: Page): List<Locator> {
+        val selectors = config.selectors.reactions ?: return emptyList()
+        val rootSelector = selectors.pickerRootSelector ?: return emptyList()
         val roots = page.locator(rootSelector)
-        val visibleRoots = buildList {
+        return buildList {
             for (index in 0 until roots.count()) {
                 val root = roots.nth(index)
                 if (runCatching { root.isVisible }.getOrDefault(false)) add(root)
             }
         }
+    }
+
+    /**
+     * Resolve a picker only after the configured ownership proof is available.
+     * The causal mode retains an ElementHandle to the unique node created after the
+     * trigger click, then requires that exact node to remain the sole visible picker.
+     */
+    private fun awaitReactionPickerBinding(page: Page, target: ReactionTarget): ReactionPickerBinding? {
+        val reactions = config.selectors.reactions ?: return null
+        val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000.0).toLong()
+        while (true) {
+            when (reactions.pickerOwnershipMode) {
+                SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES -> {
+                    if (findBoundReactionPicker(page, target) != null) {
+                        return ReactionPickerBinding(reactions.pickerOwnershipMode)
+                    }
+                }
+                SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON -> {
+                    val visible = visibleReactionPickerRoots(page)
+                    if (visible.size > 1) return null
+                    if (visible.size == 1) {
+                        val handle = runCatching { visible.single().elementHandle() }.getOrNull() ?: return null
+                        return ReactionPickerBinding(reactions.pickerOwnershipMode, handle)
+                    }
+                }
+            }
+            if (System.nanoTime() >= deadline) return null
+            try {
+                page.waitForTimeout(50.0)
+            } catch (_: Exception) {
+                return null
+            }
+        }
+    }
+
+    /** Re-resolve the exact picker and, in causal mode, verify DOM-node identity. */
+    private fun resolveReactionPicker(
+        page: Page,
+        target: ReactionTarget,
+        binding: ReactionPickerBinding,
+    ): Locator? {
+        return when (binding.mode) {
+            SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES ->
+                findBoundReactionPicker(page, target)
+            SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON -> {
+                val original = binding.elementHandle ?: return null
+                val visible = visibleReactionPickerRoots(page)
+                if (visible.size != 1) return null
+                val current = runCatching { visible.single().elementHandle() }.getOrNull() ?: return null
+                val sameNode = try {
+                    (original.evaluate("(original, candidate) => original === candidate", current) as? Boolean) == true
+                } catch (_: Exception) {
+                    false
+                } finally {
+                    runCatching { current.dispose() }
+                }
+                if (sameNode) visible.single() else null
+            }
+        }
+    }
+
+    /**
+     * Resolve exactly one visible picker and require that its captured owner attributes
+     * identify this exact message and conversation. A merely unique global picker is
+     * not accepted in explicit-owner mode.
+     */
+    private fun findBoundReactionPicker(page: Page, target: ReactionTarget): Locator? {
+        val selectors = config.selectors.reactions ?: return null
+        val messageIdAttribute = selectors.pickerMessageIdAttribute ?: return null
+        val conversationIdAttribute = selectors.pickerConversationIdAttribute ?: return null
+        val visibleRoots = visibleReactionPickerRoots(page)
         if (visibleRoots.size != 1) return null
         val root = visibleRoots.single()
         if (root.getAttribute(messageIdAttribute) != target.messageId) return null
@@ -1519,11 +1614,21 @@ class PlaywrightSlackMessageSource(
         val messageId: String,
     )
 
+    private data class ReactionPickerBinding(
+        val mode: SlackReactionPickerOwnershipMode,
+        val elementHandle: ElementHandle? = null,
+    ) {
+        fun dispose() {
+            runCatching { elementHandle?.dispose() }
+        }
+    }
+
     private data class ReactionStepResult(
         val postState: Boolean? = null,
         val changed: Boolean = false,
         val denial: ConnectorError? = null,
     )
+
 
     private fun resolveSendTarget(
         page: Page,
