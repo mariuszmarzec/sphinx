@@ -182,6 +182,8 @@ class PlaywrightSlackMessageSource(
     private var playwright: Playwright? = null
     private var context: BrowserContext? = null
     private var page: Page? = null
+    private var guardedPageContext: BrowserContext? = null
+    @Volatile private var scanInProgress: Boolean = false
     // Keep an offline fixture's DOM state across observation scans. Reloading it on
     // every scan would erase simulated UI effects (and make post-click verification
     // inspect a freshly reset document instead of the page that received the click).
@@ -2052,9 +2054,11 @@ class PlaywrightSlackMessageSource(
     private fun scanOnce(traceId: String): SlackScanResult {
         val activePage = ensureBrowser(traceId)
         val originalPageUrl = runCatching { activePage.url() }.getOrDefault(config.workspaceUrl)
+        scanInProgress = true
         return try {
             scanOnceOnPage(traceId, activePage)
         } finally {
+            scanInProgress = false
             restoreOriginalWorkspacePage(activePage, originalPageUrl, traceId)
         }
     }
@@ -2569,6 +2573,7 @@ class PlaywrightSlackMessageSource(
                     activePage.navigate(config.workspaceUrl)
                 }
                 page = activePage
+                installUnexpectedPopupGuard(existingContext, activePage, traceId)
                 return activePage
             }
 
@@ -2593,9 +2598,10 @@ class PlaywrightSlackMessageSource(
         Files.createDirectories(config.profileDirectory)
         val pw = Playwright.create()
         try {
+            // Do not force a maximized window: it can steal screen space/focus on macOS.
+            // Routine scanning must reuse this page and never bring Chromium to the front.
             val options = com.microsoft.playwright.BrowserType.LaunchPersistentContextOptions()
                 .setHeadless(config.headless)
-                .setArgs(listOf("--start-maximized"))
             val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
             val openPages = browserContext.pages()
             val openPageUrls = openPages.map { candidate ->
@@ -2632,6 +2638,7 @@ class PlaywrightSlackMessageSource(
             playwright = pw
             context = browserContext
             page = activePage
+            installUnexpectedPopupGuard(browserContext, activePage, traceId)
             traceId?.let {
                 emitDiagnostic(
                     traceId = it,
@@ -2738,12 +2745,53 @@ class PlaywrightSlackMessageSource(
         }
     }
 
+    /**
+     * The Slack watcher owns one persistent page. Popups created while a scan is
+     * navigating the sidebar are not needed for read-only collection and otherwise
+     * accumulate as unbounded Chromium tabs. Only close pages created during a scan;
+     * manually opened pages outside a scan are left untouched.
+     */
+    private fun installUnexpectedPopupGuard(
+        browserContext: BrowserContext,
+        managedPage: Page,
+        traceId: String?,
+    ) {
+        if (guardedPageContext === browserContext) return
+        guardedPageContext = browserContext
+        browserContext.onPage { openedPage ->
+            val shouldClose = shouldCloseUnexpectedPage(
+                scanActive = scanInProgress,
+                isManagedPage = openedPage === page,
+            )
+            if (shouldClose && runCatching { !openedPage.isClosed }.getOrDefault(false)) {
+                traceId?.let {
+                    emitDiagnostic(
+                        traceId = it,
+                        stage = "BROWSER_POPUP",
+                        outcome = "BLOCKED",
+                        reasonCode = "UNEXPECTED_POPUP_CLOSED",
+                    )
+                }
+                runCatching { openedPage.close() }
+            }
+        }
+        // Keep the selected page as the one managed by this source, even if a
+        // restored profile contains other tabs. Those pre-existing tabs are not
+        // closed because they may belong to the operator.
+        page = managedPage
+    }
+
+    internal fun shouldCloseUnexpectedPage(scanActive: Boolean, isManagedPage: Boolean): Boolean =
+        scanActive && !isManagedPage
+
     private fun closeBrowserSession() {
         runCatching { context?.close() }
         runCatching { playwright?.close() }
         context = null
         playwright = null
         page = null
+        guardedPageContext = null
+        scanInProgress = false
         mockFixtureLoadedPage = null
     }
 
