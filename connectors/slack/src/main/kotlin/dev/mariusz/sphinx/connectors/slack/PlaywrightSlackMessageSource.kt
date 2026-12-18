@@ -1,6 +1,8 @@
 package dev.mariusz.sphinx.connectors.slack
 
+import com.microsoft.playwright.Browser
 import com.microsoft.playwright.BrowserContext
+import com.microsoft.playwright.CDPSession
 import com.microsoft.playwright.Locator
 import com.microsoft.playwright.Page
 import com.microsoft.playwright.Playwright
@@ -80,6 +82,11 @@ data class PlaywrightSlackConfig(
     val maxMessagesPerConversation: Int = 40,
     val navigationTimeoutMillis: Double = 12_000.0,
     val headless: Boolean = false,
+    /**
+     * On macOS, launch visible Chromium with Launch Services `open -g` and attach over CDP
+     * so the browser does not take foreground focus. Opt-in because CDP is lower-fidelity.
+     */
+    val macOsBackgroundLaunch: Boolean = false,
     /** Explicit team ID when workspaceUrl is a workspace slug/root without /client/{teamId}. */
     val workspaceId: String? = null,
 ) {
@@ -101,6 +108,12 @@ data class PlaywrightSlackConfig(
         require(maxConversationsPerCycle > 0)
         require(maxMessagesPerConversation > 0)
         require(maxTrackedMessageIdsPerConversation >= maxMessagesPerConversation)
+        require(!macOsBackgroundLaunch || !headless) {
+            "macOsBackgroundLaunch requires headless=false"
+        }
+        require(!macOsBackgroundLaunch || mockFixturePath == null) {
+            "macOsBackgroundLaunch is only supported for a live Slack profile, not a mock fixture"
+        }
         selectors.validate()
     }
 }
@@ -180,6 +193,8 @@ class PlaywrightSlackMessageSource(
         }.asCoroutineDispatcher()
 
     private var playwright: Playwright? = null
+    private var attachedBrowser: Browser? = null
+    private var browserCdpSession: CDPSession? = null
     private var context: BrowserContext? = null
     private var page: Page? = null
     private var guardedPopupPage: Page? = null
@@ -2603,12 +2618,41 @@ class PlaywrightSlackMessageSource(
 
         Files.createDirectories(config.profileDirectory)
         val pw = Playwright.create()
+        playwright = pw
         try {
-            // Do not force a maximized window: it can steal screen space/focus on macOS.
-            // Routine scanning must reuse this page and never bring Chromium to the front.
-            val options = com.microsoft.playwright.BrowserType.LaunchPersistentContextOptions()
-                .setHeadless(config.headless)
-            val browserContext = pw.chromium().launchPersistentContext(config.profileDirectory, options)
+            // The opt-in macOS path uses Launch Services with -g and attaches to the
+            // dedicated persistent profile over loopback CDP. Other platforms retain
+            // Playwright's native persistent-context connection.
+            val browserContext = if (config.macOsBackgroundLaunch) {
+                traceId?.let {
+                    emitDiagnostic(
+                        traceId = it,
+                        stage = "BROWSER_BACKGROUND_LAUNCH",
+                        outcome = "STARTED",
+                        reasonCode = "MACOS_LAUNCH_SERVICES",
+                    )
+                }
+                val session = MacOsBackgroundChromiumLauncher.launch(
+                    playwright = pw,
+                    profileDirectory = config.profileDirectory,
+                    timeoutMillis = config.navigationTimeoutMillis.toLong().coerceAtLeast(1L),
+                )
+                attachedBrowser = session.browser
+                browserCdpSession = session.browserCdpSession
+                traceId?.let {
+                    emitDiagnostic(
+                        traceId = it,
+                        stage = "BROWSER_BACKGROUND_LAUNCH",
+                        outcome = "SUCCEEDED",
+                        reasonCode = "MACOS_LAUNCH_SERVICES",
+                    )
+                }
+                session.context
+            } else {
+                val options = com.microsoft.playwright.BrowserType.LaunchPersistentContextOptions()
+                    .setHeadless(config.headless)
+                pw.chromium().launchPersistentContext(config.profileDirectory, options)
+            }
             val openPages = browserContext.pages()
             val openPageUrls = openPages.map { candidate ->
                 runCatching { if (candidate.isClosed) null else candidate.url() }.getOrNull()
@@ -2641,7 +2685,6 @@ class PlaywrightSlackMessageSource(
                 activePage.navigate(config.workspaceUrl)
             }
 
-            playwright = pw
             context = browserContext
             page = activePage
             installUnexpectedPopupGuard(activePage)
@@ -2655,7 +2698,7 @@ class PlaywrightSlackMessageSource(
             }
             return activePage
         } catch (error: Exception) {
-            runCatching { pw.close() }
+            closeBrowserSession()
             traceId?.let {
                 emitDiagnostic(
                     traceId = it,
@@ -2752,7 +2795,14 @@ class PlaywrightSlackMessageSource(
     suspend fun resetBrowserSession() {
         profileScanMutex.withLock {
             withContext(browserDispatcher) {
-                runCatching { context?.close() }
+                if (browserCdpSession != null) {
+                    // In CDP mode Playwright is attached to Chromium's default persistent
+                    // context, which cannot be closed independently. Close the browser
+                    // process that Sphinx launched, then reconnect on the next scan.
+                    closeBrowserSession()
+                } else {
+                    runCatching { context?.close() }
+                }
             }
         }
     }
@@ -2796,8 +2846,19 @@ class PlaywrightSlackMessageSource(
         scanActive && isManagedPopup
 
     private fun closeBrowserSession() {
-        runCatching { context?.close() }
+        if (browserCdpSession != null) {
+            // BrowserContext.close() cannot close the default persistent context exposed
+            // by connectOverCDP. Browser.close is sent through our browser-level session
+            // so the Sphinx-owned Chromium process exits while retaining its profile.
+            runCatching { browserCdpSession?.send("Browser.close") }
+            runCatching { browserCdpSession?.detach() }
+            runCatching { attachedBrowser?.close() }
+        } else {
+            runCatching { context?.close() }
+        }
         runCatching { playwright?.close() }
+        attachedBrowser = null
+        browserCdpSession = null
         context = null
         playwright = null
         page = null
