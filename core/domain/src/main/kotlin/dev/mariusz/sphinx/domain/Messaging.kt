@@ -50,6 +50,8 @@ data class ScopedConversationReference(
     val kind: ConversationKind,
     val displayName: String? = null,
     val permalink: String? = null,
+    /** Null when the provider did not expose a trustworthy sidebar star state. */
+    val isStarred: Boolean? = null,
 )
 
 data class MessageReference(
