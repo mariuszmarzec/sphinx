@@ -210,7 +210,7 @@ class SlackUiInventoryCaptureTest {
                 }.exceptionOrNull()
 
                 assertTrue(failure is IllegalStateException)
-                assertTrue(failure.message.orEmpty().contains("found 2"))
+                assertTrue(failure?.message.orEmpty().contains("found 2"))
             } finally {
                 browser.close()
             }
