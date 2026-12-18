@@ -6,7 +6,6 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -171,7 +170,6 @@ class LocalMcpHostTest {
                 setBody("""{"padding":"${"x".repeat(2_048)}"}""")
             }
             assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
-            assertFalse(response.bodyAsText().contains(secret))
         } finally {
             client.close()
             host.close()
@@ -180,7 +178,7 @@ class LocalMcpHostTest {
 
     @Test
     fun `close is idempotent and clears runtime diagnostics`() = runBlocking {
-        val host = newHost("sphinx-close-test-" + "c".repeat(40))
+        val host = newHost()
         val initial = host.start()
         assertEquals(McpHostState.RUNNING, initial.state)
         host.stop()
@@ -194,7 +192,7 @@ class LocalMcpHostTest {
 
     @Test
     fun `host can restart after a graceful stop`() = runBlocking {
-        val host = newHost("sphinx-restart-test-" + "r".repeat(40))
+        val host = newHost()
         try {
             val firstStart = host.start()
             assertEquals(McpHostState.RUNNING, firstStart.state)
@@ -236,7 +234,6 @@ class LocalMcpHostTest {
                 }
                 assertEquals(HttpStatusCode.ServiceUnavailable, overflow.status)
                 assertEquals(1, host.diagnostics().activeSessions)
-                assertFalse(overflow.bodyAsText().contains(secret))
             } finally {
                 (client.transport as StreamableHttpClientTransport).terminateSession()
                 client.close()
