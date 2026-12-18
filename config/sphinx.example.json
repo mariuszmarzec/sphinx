@@ -10,6 +10,7 @@
     "maxMessagesPerConversation": 40,
     "navigationTimeoutMillis": 12000,
     "headless": false,
+    "macOsBackgroundLaunch": false,
     "leaveUnseenMessagesUnreadPreferenceConfirmed": false,
     "sendMessagesEnabled": false,
     "includeDirectMessages": true,
