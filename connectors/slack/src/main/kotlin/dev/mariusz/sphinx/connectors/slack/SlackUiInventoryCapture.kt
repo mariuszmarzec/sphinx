@@ -20,14 +20,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 
-/**
- * Read-only structural inventory of the visible Slack web application.
- *
- * The collector deliberately does not export element text, form values, message
- * bodies, user-facing names, cookies, browser storage, network traffic or auth
- * material. It uses the visible UI only and requires a human to sign in.
- * It never clicks, hovers, opens conversations/notifications or scrolls history.
- */
 internal data class SlackThreadReplyDraftStateEvidence(
     val conversationId: String,
     val rootMessageTs: String,
@@ -46,6 +38,14 @@ internal data class SlackThreadReplyDraftStateEvidence(
     }
 }
 
+/**
+ * Read-only structural inventory of the visible Slack web application.
+ *
+ * The collector deliberately does not export element text, form values, message
+ * bodies, user-facing names, cookies, browser storage, network traffic or auth
+ * material. It uses the visible UI only and requires a human to sign in.
+ * It never clicks, hovers, opens conversations/notifications or scrolls history.
+ */
 object SlackUiInventoryCapture {
     private const val DEFAULT_WORKSPACE_URL = "https://sphinx-lab.slack.com"
     private const val EMPTY_THREAD_REPLY_PURPOSE = "empty-thread-reply"
