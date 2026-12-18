@@ -241,7 +241,8 @@ class SlackThreadReplyComposerResolverTest {
 
                 val result = resolve(
                     page = page,
-                    thread = thread(firstRootTimestamp, kind = ConversationKind.GROUP_DIRECT_MESSAGE),
+                    rootTimestamp = firstRootTimestamp,
+                    kind = ConversationKind.GROUP_DIRECT_MESSAGE,
                 )
 
                 assertEquals(SlackThreadReplyComposerResolutionStatus.INVALID_THREAD_REFERENCE, result.status)
@@ -384,10 +385,13 @@ class SlackThreadReplyComposerResolverTest {
         }
     }
 
-    private fun resolve(page: com.microsoft.playwright.Page, rootTimestamp: String) =
-        SlackThreadReplyComposerResolver.resolve(
+    private fun resolve(
+        page: com.microsoft.playwright.Page,
+        rootTimestamp: String,
+        kind: ConversationKind = ConversationKind.PUBLIC_CHANNEL,
+    ) = SlackThreadReplyComposerResolver.resolve(
             page = page,
-            thread = thread(rootTimestamp),
+            thread = thread(rootTimestamp, kind = kind),
             expectedWorkspace = workspace,
             expectedConversationId = conversationId,
             currentPageUrl = currentPageUrl,
