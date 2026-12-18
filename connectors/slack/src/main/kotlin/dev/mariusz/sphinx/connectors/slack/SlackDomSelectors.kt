@@ -197,6 +197,9 @@ data class SlackReactionsDomSelectors(
             operatorReactedValue,
             operatorNotReactedValue,
         )
+        require(optionalFields.all { it == null || !it.isNullOrBlank() }) {
+            "Optional emoji reaction selectors and attributes must not be blank"
+        }
         val isCompletelyUnconfigured = requiredFields.all { it == null } && optionalFields.all { it == null }
         require(
             isCompletelyUnconfigured ||
