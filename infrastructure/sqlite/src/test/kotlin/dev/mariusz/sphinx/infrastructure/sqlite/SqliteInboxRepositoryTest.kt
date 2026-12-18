@@ -11,10 +11,12 @@ import dev.mariusz.sphinx.domain.Person
 import dev.mariusz.sphinx.domain.PersonId
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
+import java.sql.DriverManager
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SqliteInboxRepositoryTest {
@@ -59,6 +61,92 @@ class SqliteInboxRepositoryTest {
             val item = restarted.getInboxItems().single()
             assertEquals(InboxStatus.DRAFTED, item.status)
             assertEquals("I will review this today.", item.suggestedReply)
+        } finally {
+            restarted.close()
+        }
+    }
+
+    @Test
+    fun `sidebar metadata migrates and survives inbox restart`() = runBlocking {
+        val database = Files.createTempDirectory("sphinx-inbox-sidebar-migration").resolve("inbox.db")
+        DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    """
+                    CREATE TABLE inbox_items (
+                        id TEXT PRIMARY KEY,
+                        source TEXT NOT NULL,
+                        source_message_id TEXT NOT NULL,
+                        conversation_id TEXT NOT NULL,
+                        conversation_name TEXT,
+                        conversation_kind TEXT NOT NULL,
+                        sender_id TEXT NOT NULL,
+                        sender_display_name TEXT NOT NULL,
+                        message_text TEXT NOT NULL,
+                        sent_at TEXT NOT NULL,
+                        collected_at TEXT NOT NULL,
+                        permalink TEXT,
+                        thread_root_message_id TEXT,
+                        mentioned_current_user INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL,
+                        priority TEXT NOT NULL,
+                        suggested_reply TEXT,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                statement.execute(
+                    """
+                    INSERT INTO inbox_items (
+                        id, source, source_message_id, conversation_id, conversation_name,
+                        conversation_kind, sender_id, sender_display_name, message_text,
+                        sent_at, collected_at, permalink, thread_root_message_id,
+                        mentioned_current_user, status, priority, suggested_reply, created_at, updated_at
+                    ) VALUES (
+                        'legacy-item', 'SLACK', '1712345678.000099', 'C-OPS-TEST', 'release',
+                        'PUBLIC_CHANNEL', 'U-OPS-TEST', 'Alex', 'Legacy inbox message',
+                        '2026-11-18T16:00:00Z', '2026-11-18T16:00:05Z',
+                        'https://example.invalid/message/1712345678.000099', NULL,
+                        0, 'NEW', 'NORMAL', NULL,
+                        '2026-11-18T16:00:05Z', '2026-11-18T16:00:05Z'
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val migrated = SqliteInboxRepository(database)
+        try {
+            val legacy = migrated.getInboxItems().single()
+            assertEquals("Legacy inbox message", legacy.message.text)
+            assertNull(legacy.message.conversation.isStarred)
+            assertNull(legacy.message.conversation.sectionId)
+
+            val template = message()
+            val taggedMessage = template.copy(
+                id = MessageId("1712345678.000101"),
+                conversation = template.conversation.copy(
+                    isStarred = true,
+                    sectionId = "SECTION-STARRED",
+                ),
+            )
+            assertTrue(migrated.addIncomingMessage(taggedMessage))
+        } finally {
+            migrated.close()
+        }
+
+        val restarted = SqliteInboxRepository(database)
+        try {
+            val messagesById = restarted.getInboxItems().associateBy { it.message.id.value }
+            val legacy = messagesById.getValue("1712345678.000099")
+            assertEquals("Legacy inbox message", legacy.message.text)
+            assertNull(legacy.message.conversation.isStarred)
+            assertNull(legacy.message.conversation.sectionId)
+
+            val tagged = messagesById.getValue("1712345678.000101")
+            assertEquals(true, tagged.message.conversation.isStarred)
+            assertEquals("SECTION-STARRED", tagged.message.conversation.sectionId)
         } finally {
             restarted.close()
         }

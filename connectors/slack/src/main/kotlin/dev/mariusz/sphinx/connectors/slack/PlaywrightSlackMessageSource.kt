@@ -1,5 +1,7 @@
 package dev.mariusz.sphinx.connectors.slack
 
+private val SECTION_ID_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
+
 import com.microsoft.playwright.Browser
 import com.microsoft.playwright.BrowserContext
 import com.microsoft.playwright.CDPSession
@@ -2289,6 +2291,7 @@ class PlaywrightSlackMessageSource(
                         hasHref = href != null,
                         readState = explicitConversationReadState(item, selectors),
                         isStarred = explicitConversationStarredState(item, selectors),
+                        sectionId = explicitConversationSectionId(item, selectors),
                     ),
                 )
             }
@@ -2310,10 +2313,12 @@ class PlaywrightSlackMessageSource(
         val uniqueTargets = targets.groupBy { it.id }.map { (_, matches) ->
             val states = matches.map { it.readState }.distinct()
             val starredStates = matches.map { it.isStarred }.distinct()
+            val sectionIds = matches.map { it.sectionId }.distinct()
             matches.first().copy(
                 hasHref = matches.any { it.hasHref },
                 readState = if (states.size == 1) states.single() else SlackConversationReadState.UNKNOWN,
                 isStarred = if (starredStates.size == 1) starredStates.single() else null,
+                sectionId = if (sectionIds.size == 1) sectionIds.single() else null,
             )
         }.sortedByDescending { it.isStarred == true }
         val selectedTargets = uniqueTargets.take(config.maxConversationsPerCycle)
@@ -2563,6 +2568,7 @@ class PlaywrightSlackMessageSource(
                     sourceMode = if (config.mockFixturePath != null) "MOCK" else "LIVE",
                     conversationReadState = target.readState,
                     conversationIsStarred = target.isStarred,
+                    conversationSectionId = target.sectionId,
                 )
                 collected += rootSnapshot
                 emitDiagnostic(
@@ -3019,6 +3025,7 @@ class PlaywrightSlackMessageSource(
         val hasHref: Boolean,
         val readState: SlackConversationReadState = SlackConversationReadState.UNKNOWN,
         val isStarred: Boolean? = null,
+        val sectionId: String? = null,
     )
 
     private data class ConversationItemLookup(
@@ -3139,6 +3146,19 @@ class PlaywrightSlackMessageSource(
             "false" -> false
             else -> null
         }
+    }
+
+    /**
+     * Preserve only a bounded, identifier-shaped value from the explicit Slack
+     * sidebar section attribute. Arbitrary DOM text is never persisted as metadata.
+     */
+    private fun explicitConversationSectionId(
+        item: Locator,
+        selectors: SlackDomSelectors,
+    ): String? {
+        val attribute = selectors.conversationSectionIdAttribute ?: return null
+        val value = runCatching { item.getAttribute(attribute) }.getOrNull()?.trim() ?: return null
+        return value.takeIf { SECTION_ID_PATTERN.matches(it) }
     }
 
     private fun explicitConversationReadState(

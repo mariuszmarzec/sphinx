@@ -21,6 +21,7 @@
       "conversationIdAttribute": "data-qa-channel-sidebar-channel-id",
       "conversationKindAttribute": "data-qa-channel-sidebar-channel-type",
       "conversationStarredAttribute": "data-qa-channel-sidebar-is-starred",
+      "conversationSectionIdAttribute": "data-qa-channel-sidebar-channel-section-id",
       "conversationReadStateAttribute": null,
       "conversationReadValue": null,
       "conversationUnreadValue": null,

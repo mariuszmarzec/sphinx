@@ -21,6 +21,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.sql.Connection
+import java.sql.Types
 import java.sql.DriverManager
 import java.sql.ResultSet
 import java.time.Instant
@@ -37,6 +38,8 @@ class SqliteInboxRepository(databasePath: Path) : InboxRepository, AutoCloseable
         initializeSqliteConnection(connection) { database ->
             database.createStatement().use { statement ->
                 statement.execute(CREATE_TABLE_SQL)
+                ensureColumn(database, "conversation_is_starred", "INTEGER")
+                ensureColumn(database, "conversation_section_id", "TEXT")
                 statement.execute(CREATE_UNIQUE_INDEX_SQL)
                 statement.execute(CREATE_STATUS_INDEX_SQL)
             }
@@ -53,8 +56,8 @@ class SqliteInboxRepository(databasePath: Path) : InboxRepository, AutoCloseable
                     sender_id, sender_display_name, message_text,
                     sent_at, collected_at, permalink, thread_root_message_id,
                     mentioned_current_user, status, priority, suggested_reply,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    conversation_is_starred, conversation_section_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent()
 
             connection.prepareStatement(sql).use { statement ->
@@ -76,8 +79,11 @@ class SqliteInboxRepository(databasePath: Path) : InboxRepository, AutoCloseable
                 statement.setString(15, InboxStatus.NEW.name)
                 statement.setString(16, MessagePriority.NORMAL.name)
                 statement.setString(17, null)
-                statement.setString(18, now)
-                statement.setString(19, now)
+                message.conversation.isStarred?.let { statement.setInt(18, if (it) 1 else 0) }
+                    ?: statement.setNull(18, Types.INTEGER)
+                statement.setString(19, message.conversation.sectionId)
+                statement.setString(20, now)
+                statement.setString(21, now)
                 statement.executeUpdate() == 1
             }
         }
@@ -134,6 +140,9 @@ class SqliteInboxRepository(databasePath: Path) : InboxRepository, AutoCloseable
     }
 
     private fun ResultSet.toInboxItem(): InboxItem {
+        val starredValue = getInt("conversation_is_starred")
+        val isStarred = if (wasNull()) null else starredValue == 1
+        val sectionId = getString("conversation_section_id")
         val message = IncomingMessage(
             id = MessageId(getString("source_message_id")),
             source = MessageSourceType.valueOf(getString("source")),
@@ -141,6 +150,8 @@ class SqliteInboxRepository(databasePath: Path) : InboxRepository, AutoCloseable
                 id = ConversationId(getString("conversation_id")),
                 name = getString("conversation_name"),
                 kind = ConversationKind.valueOf(getString("conversation_kind")),
+                isStarred = isStarred,
+                sectionId = sectionId,
             ),
             sender = Person(
                 id = PersonId(getString("sender_id")),
@@ -186,9 +197,27 @@ class SqliteInboxRepository(databasePath: Path) : InboxRepository, AutoCloseable
                 priority TEXT NOT NULL,
                 suggested_reply TEXT,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                conversation_is_starred INTEGER,
+                conversation_section_id TEXT
             )
         """
+
+        /** Add a nullable metadata column to existing inbox databases exactly once. */
+        private fun ensureColumn(connection: Connection, columnName: String, sqlType: String) {
+            val existingColumns = connection.createStatement().use { statement ->
+                statement.executeQuery("PRAGMA table_info(inbox_items)").use { result ->
+                    buildSet {
+                        while (result.next()) add(result.getString("name"))
+                    }
+                }
+            }
+            if (columnName !in existingColumns) {
+                connection.createStatement().use { statement ->
+                    statement.execute("ALTER TABLE inbox_items ADD COLUMN $columnName $sqlType")
+                }
+            }
+        }
 
         const val CREATE_UNIQUE_INDEX_SQL = """
             CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_source_message

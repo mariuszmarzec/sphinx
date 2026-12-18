@@ -7,6 +7,8 @@ data class SlackDomSelectors(
     val conversationKindAttribute: String,
     /** Explicit Slack sidebar flag; strict true/false values only, otherwise UNKNOWN. */
     val conversationStarredAttribute: String? = "data-qa-channel-sidebar-is-starred",
+    /** Explicit Slack sidebar section identity; null when the row exposes no safe section ID. */
+    val conversationSectionIdAttribute: String? = "data-qa-channel-sidebar-channel-section-id",
     val conversationTitle: String,
     val messageContainers: String,
     val messageIdAttribute: String,
@@ -123,6 +125,9 @@ data class SlackDomSelectors(
         }
         require(conversationStarredAttribute == null || conversationStarredAttribute.isNotBlank()) {
             "conversationStarredAttribute must be null or a non-blank attribute name"
+        }
+        require(conversationSectionIdAttribute == null || conversationSectionIdAttribute.isNotBlank()) {
+            "conversationSectionIdAttribute must be null or a non-blank attribute name"
         }
         threads?.validate()
         require(!mentionTargetSelector.isNullOrBlank() && !mentionTargetAttribute.isNullOrBlank()) {

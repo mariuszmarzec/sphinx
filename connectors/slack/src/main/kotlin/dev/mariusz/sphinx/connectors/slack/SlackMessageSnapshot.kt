@@ -55,6 +55,8 @@ data class SlackMessageSnapshot(
     val conversationReadState: SlackConversationReadState = SlackConversationReadState.UNKNOWN,
     /** Explicit Slack sidebar metadata; null means the DOM value was absent or unrecognized. */
     val conversationIsStarred: Boolean? = null,
+    /** Bounded explicit Slack sidebar section ID; null when absent or unrecognized. */
+    val conversationSectionId: String? = null,
 )
 
 class SlackMessageMapper(
@@ -69,6 +71,7 @@ class SlackMessageMapper(
             kind = snapshot.conversationKind,
             permalink = snapshot.permalink,
             isStarred = snapshot.conversationIsStarred,
+            sectionId = snapshot.conversationSectionId,
         ),
         sender = Person(
             id = PersonId(snapshot.senderId),
