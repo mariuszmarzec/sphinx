@@ -1262,6 +1262,57 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `managed page selection reuses a same-workspace conversation instead of requiring a new tab`() {
+        val directory = Files.createTempDirectory("sphinx-slack-managed-page-selection-test")
+        val config = PlaywrightSlackConfig(
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = "https://app.slack.com/client/T1234567",
+            currentUserId = "U-MARIUSZ",
+            profileDirectory = directory.resolve("browser-profile"),
+            selectors = fixtureSelectors(),
+            workspaceId = "T1234567",
+            headless = true,
+        )
+        val source = PlaywrightSlackMessageSource(config)
+        try {
+            val conversation = "https://app.slack.com/client/T1234567/C12345678"
+            val workspaceHome = "https://app.slack.com/client/T1234567"
+            val globalThreads = "https://app.slack.com/client/T1234567/threads"
+            val otherWorkspace = "https://app.slack.com/client/T7654321/C76543210"
+
+            assertEquals(0, source.selectManagedWorkspacePageIndex(listOf(conversation)))
+            assertEquals(1, source.selectManagedWorkspacePageIndex(listOf(otherWorkspace, conversation)))
+            assertEquals(2, source.selectManagedWorkspacePageIndex(listOf(conversation, workspaceHome, globalThreads)))
+            assertEquals(1, source.selectManagedWorkspacePageIndex(listOf(otherWorkspace, workspaceHome)))
+            assertEquals(null, source.selectManagedWorkspacePageIndex(listOf(otherWorkspace)))
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
+    fun `unexpected pages are closed only while the watcher is scanning`() {
+        val directory = Files.createTempDirectory("sphinx-slack-popup-policy-test")
+        val config = PlaywrightSlackConfig(
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = "https://app.slack.com/client/T1234567",
+            currentUserId = "U-MARIUSZ",
+            profileDirectory = directory.resolve("browser-profile"),
+            selectors = fixtureSelectors(),
+            workspaceId = "T1234567",
+            headless = true,
+        )
+        val source = PlaywrightSlackMessageSource(config)
+        try {
+            assertFalse(source.shouldCloseUnexpectedPage(scanActive = false, isManagedPage = false))
+            assertFalse(source.shouldCloseUnexpectedPage(scanActive = true, isManagedPage = true))
+            assertTrue(source.shouldCloseUnexpectedPage(scanActive = true, isManagedPage = false))
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
     fun `landing surface policy derives workspace identity from configured workspace URL`() {
         val directory = Files.createTempDirectory("sphinx-slack-derived-landing-policy-test")
         val config = PlaywrightSlackConfig(
