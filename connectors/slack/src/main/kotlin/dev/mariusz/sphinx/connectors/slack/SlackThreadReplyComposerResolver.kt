@@ -89,7 +89,8 @@ internal object SlackThreadReplyComposerResolver {
             SlackThreadReplyComposerResolutionStatus.THREADS_VIEW_NOT_CONFIRMED,
         )
 
-        val matchingRoots = snapshot.distinctEntries().filter { root ->
+        // Do not collapse repeated DOM root observations here: duplicate matches are ambiguous for writes.
+        val matchingRoots = snapshot.entries.filter { root ->
             root.conversationId == conversationId && root.rootMessageTs == rootTimestamp
         }
         val root = when (matchingRoots.size) {
