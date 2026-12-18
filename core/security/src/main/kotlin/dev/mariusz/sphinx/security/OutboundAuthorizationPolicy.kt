@@ -40,13 +40,39 @@ enum class DenialReason(val code: String) {
     NO_MATCH("NO_MATCH"),                           // no rule fully matched the destination
 }
 
+enum class SlackNameDestinationKind {
+    USER,
+    CHANNEL,
+}
+
+/**
+ * A Slack name selector scoped to one workspace and destination kind.
+ * USER selectors match a provider-resolved member username, never displayName.
+ * CHANNEL selectors match a provider-resolved channel name.
+ */
+data class SlackNameAllowlistRule(
+    val workspaceId: String,
+    val destinationKind: SlackNameDestinationKind,
+    val regex: String,
+) {
+    init {
+        require(workspaceId.matches(Regex("^T[A-Z0-9]{6,30}$"))) {
+            "Slack name allowlist workspaceId must be a canonical Slack workspace ID"
+        }
+        require(regex.isNotBlank()) { "Slack name allowlist regex must not be blank" }
+    }
+}
+
 /**
  * Configuration for the outbound allowlist.
  *
- * An empty list means "deny all" — this is the secure default.
+ * Legacy rules match canonical opaque-ID addresses. Slack name rules are
+ * additional typed selectors that still authorize the resolved canonical ID.
+ * Both lists empty means "deny all" — this is the secure default.
  */
 data class OutboundAllowlistConfig(
     val rules: List<String> = emptyList(),
+    val slackNameRules: List<SlackNameAllowlistRule> = emptyList(),
 ) {
     init {
         require(rules.all { it.isNotBlank() }) {
@@ -55,7 +81,7 @@ data class OutboundAllowlistConfig(
     }
 
     companion object {
-        fun missing() = OutboundAllowlistConfig(emptyList())
+        fun missing() = OutboundAllowlistConfig(emptyList(), emptyList())
     }
 }
 
@@ -119,7 +145,7 @@ class OutboundAuthorizationPolicy(
      * on the canonical address and is ReDoS-safe.
      */
     fun evaluate(destination: MessagingDestination): OutboundDecision =
-        evaluate(destination.toOutboundAddress())
+        evaluate(destination.toOutboundAddress(), destination)
 
     /**
      * Evaluate a complete send command against the current policy snapshot.
@@ -130,7 +156,39 @@ class OutboundAuthorizationPolicy(
      */
     fun evaluate(command: SendMessageCommand): OutboundDecision {
         require(command.body.isNotBlank()) { "SendMessageCommand body must not be blank" }
-        return evaluate(command.destination.toOutboundAddress())
+        return evaluate(command.destination)
+    }
+
+    /**
+     * True when an allow decision depends on a Slack name rule rather than a
+     * canonical-ID rule. Callers use this to require live UI name confirmation.
+     */
+    fun requiresSlackNameRevalidation(destination: MessagingDestination): Boolean {
+        val snapshot = state.get() as? PolicyState.Valid ?: return false
+        val address = destination.toOutboundAddress().value
+        if (snapshot.rules.any { it.pattern.matcher(address).matches() }) return false
+        return slackNameMatchIndex(destination, snapshot) >= 0
+    }
+
+    private fun slackNameMatchIndex(
+        destination: MessagingDestination,
+        snapshot: PolicyState.Valid,
+    ): Int {
+        val name = when (destination) {
+            is MessagingDestination.User -> destination.username
+            is MessagingDestination.Channel -> destination.channelName
+        }?.trim()?.takeIf(String::isNotEmpty) ?: return -1
+        val kind = when (destination) {
+            is MessagingDestination.User -> SlackNameDestinationKind.USER
+            is MessagingDestination.Channel -> SlackNameDestinationKind.CHANNEL
+        }
+        if (destination.workspace.provider.id.value != "slack") return -1
+        val workspaceId = destination.workspace.id.value
+        return snapshot.slackNameRules.indexOfFirst { rule ->
+            rule.workspaceId == workspaceId &&
+                rule.destinationKind == kind &&
+                rule.pattern.matcher(name).matches()
+        }
     }
 
     /**
@@ -144,19 +202,33 @@ class OutboundAuthorizationPolicy(
         return evaluate(command.message.conversation.toOutboundAddress())
     }
 
-    private fun evaluate(canonical: OutboundAddress): OutboundDecision {
+    private fun evaluate(canonical: OutboundAddress): OutboundDecision =
+        evaluate(canonical, destination = null)
+
+    private fun evaluate(
+        canonical: OutboundAddress,
+        destination: MessagingDestination?,
+    ): OutboundDecision {
         val address = canonical.value
         val snapshot = state.get()
         return when (snapshot) {
             is PolicyState.Invalid ->
                 OutboundDecision.Denied(address, snapshot.version, DenialReason.POLICY_INVALID)
             is PolicyState.Valid -> {
-                if (snapshot.rules.isEmpty()) {
+                if (snapshot.rules.isEmpty() && snapshot.slackNameRules.isEmpty()) {
                     OutboundDecision.Denied(address, snapshot.version, DenialReason.NO_RULES_CONFIGURED)
                 } else {
-                    val match = snapshot.rules.indexOfFirst { it.pattern.matcher(address).matches() }
-                    if (match >= 0) OutboundDecision.Allowed(address, snapshot.version, match)
-                    else OutboundDecision.Denied(address, snapshot.version, DenialReason.NO_MATCH)
+                    val canonicalMatch = snapshot.rules.indexOfFirst { it.pattern.matcher(address).matches() }
+                    if (canonicalMatch >= 0) {
+                        OutboundDecision.Allowed(address, snapshot.version, canonicalMatch)
+                    } else {
+                        val nameMatch = destination?.let { slackNameMatchIndex(it, snapshot) } ?: -1
+                        if (nameMatch >= 0) {
+                            OutboundDecision.Allowed(address, snapshot.version, snapshot.rules.size + nameMatch)
+                        } else {
+                            OutboundDecision.Denied(address, snapshot.version, DenialReason.NO_MATCH)
+                        }
+                    }
                 }
             }
         }
@@ -185,7 +257,10 @@ class OutboundAuthorizationPolicy(
         val candidate = compileRules(config.rules, newVersion)
         state.set(candidate)
         return when (candidate) {
-            is PolicyState.Valid -> ReloadResult.Applied(candidate.version, candidate.rules.size)
+            is PolicyState.Valid -> ReloadResult.Applied(
+                candidate.version,
+                candidate.rules.size + candidate.slackNameRules.size,
+            )
             is PolicyState.Invalid -> {
                 // Note: on invalid reload we transition to deny-all (Invalid) rather
                 // than keeping the previous valid snapshot. This enforces
@@ -210,6 +285,7 @@ class OutboundAuthorizationPolicy(
         data class Valid(
             override val version: Long,
             val rules: List<CompiledRule>,
+            val slackNameRules: List<CompiledSlackNameRule>,
         ) : PolicyState
 
         data class Invalid(
@@ -224,32 +300,53 @@ class OutboundAuthorizationPolicy(
         val source: String,
     )
 
+    private data class CompiledSlackNameRule(
+        val workspaceId: String,
+        val destinationKind: SlackNameDestinationKind,
+        val pattern: Pattern,
+        val source: String,
+    )
+
     private fun buildInitialState(config: OutboundAllowlistConfig): PolicyState {
         val version = versionCounter.incrementAndGet()
-        return compileRules(config.rules, version)
+        return compileRules(config, version)
     }
 
-    private fun compileRules(rules: List<String>, version: Long): PolicyState {
-        if (rules.isEmpty()) return PolicyState.Valid(version, emptyList())
-        for ((index, raw) in rules.withIndex()) {
+    private fun compileRules(config: OutboundAllowlistConfig, version: Long): PolicyState {
+        if (config.rules.isEmpty() && config.slackNameRules.isEmpty()) {
+            return PolicyState.Valid(version, emptyList(), emptyList())
+        }
+        val compiledCanonical = mutableListOf<CompiledRule>()
+        for ((index, raw) in config.rules.withIndex()) {
             if (raw.isBlank()) {
-                return PolicyState.Invalid(
-                    version,
-                    "Allowlist rule at index $index is blank",
-                    index,
-                )
+                return PolicyState.Invalid(version, "Allowlist rule at index $index is blank", index)
             }
             val pattern = try {
                 Pattern.compile(raw)
             } catch (e: PatternSyntaxException) {
-                return PolicyState.Invalid(
-                    version,
-                    "Allowlist rule at index $index is invalid: ${e.message}",
-                    index,
-                )
+                return PolicyState.Invalid(version, "Allowlist rule at index $index is invalid: ${e.message}", index)
             }
+            compiledCanonical += CompiledRule(pattern, raw)
         }
-        return PolicyState.Valid(version, rules.map { CompiledRule(Pattern.compile(it), it) })
+        val compiledNames = mutableListOf<CompiledSlackNameRule>()
+        for ((nameIndex, rule) in config.slackNameRules.withIndex()) {
+            val index = config.rules.size + nameIndex
+            if (rule.regex.isBlank()) {
+                return PolicyState.Invalid(version, "Slack name allowlist rule at index $index is blank", index)
+            }
+            val pattern = try {
+                Pattern.compile(rule.regex)
+            } catch (e: PatternSyntaxException) {
+                return PolicyState.Invalid(version, "Slack name allowlist rule at index $index is invalid: ${e.message}", index)
+            }
+            compiledNames += CompiledSlackNameRule(
+                workspaceId = rule.workspaceId,
+                destinationKind = rule.destinationKind,
+                pattern = pattern,
+                source = rule.regex,
+            )
+        }
+        return PolicyState.Valid(version, compiledCanonical, compiledNames)
     }
 }
 

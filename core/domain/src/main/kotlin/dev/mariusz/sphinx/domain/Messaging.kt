@@ -247,12 +247,16 @@ sealed interface MessagingDestination {
         override val workspace: WorkspaceReference,
         val userId: UserId,
         override val displayName: String? = null,
+        /** Provider-resolved Slack member handle; display names never authorize. */
+        val username: String? = null,
     ) : MessagingDestination
 
     data class Channel(
         override val workspace: WorkspaceReference,
         val conversationId: ConversationId,
         override val displayName: String? = null,
+        /** Provider-resolved Slack channel name; not the canonical destination identity. */
+        val channelName: String? = null,
     ) : MessagingDestination
 }
 

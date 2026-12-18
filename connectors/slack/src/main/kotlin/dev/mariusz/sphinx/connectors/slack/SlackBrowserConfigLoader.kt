@@ -122,6 +122,8 @@ object SlackBrowserConfigLoader {
             directMessagePeerRowSelector = optionalString(selectorsJson, "directMessagePeerRowSelector"),
             directMessagePeerMemberSelector = optionalString(selectorsJson, "directMessagePeerMemberSelector"),
             directMessagePeerMemberIdAttribute = optionalString(selectorsJson, "directMessagePeerMemberIdAttribute"),
+            senderUsernameSelector = optionalString(selectorsJson, "senderUsernameSelector"),
+            directMessagePeerUsernameSelector = optionalString(selectorsJson, "directMessagePeerUsernameSelector"),
             reactions = reactionSelectors,
         )
 

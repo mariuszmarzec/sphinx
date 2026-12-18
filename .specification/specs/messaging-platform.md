@@ -1,6 +1,6 @@
 # Messaging platform requirements
 
-**Status:** Proposed; approval required before implementation.  
+**Status:** Approved amendment requested by operator 2026-12-18; implementation tracked in issue #288.  
 **Baseline SHA:** `0d1859df54e7897d790b7f1d2c49b64f747bebd0`  
 **Source issue:** #6 · **Tracker:** #3
 
@@ -138,6 +138,40 @@ Examples:
 - Callers see either previous valid policy or new valid policy, never partially loaded rules.
 
 **Verification:** malformed/empty/mixed rules, reload behavior and pathological input tests.
+
+## REQ-SEC-004 — Workspace- and kind-scoped Slack name selectors
+
+**Requirement:** In addition to canonical-ID rules under REQ-SEC-001, Sphinx MAY support opt-in Slack name selectors so an operator can allow a set of channels or users without enumerating every opaque ID. Name rules MUST be explicitly typed, workspace-scoped and resolved to a canonical destination before any outbound operation.
+
+Configuration contract:
+
+```json
+{
+  "outbound": {
+    "allowlistRegex": [],
+    "slackNameAllowlist": [
+      {
+        "workspaceId": "T0123456789",
+        "destinationKind": "CHANNEL",
+        "regex": "^ventures-engineer-.*$"
+      }
+    ]
+  }
+}
+```
+
+**Acceptance criteria**
+- `slackNameAllowlist` is separate from the legacy canonical-address `allowlistRegex`; existing ID rules and their semantics remain unchanged.
+- Every name rule contains one exact Slack `workspaceId`, one `destinationKind` (`CHANNEL` or `USER`) and a non-blank RE2/J regex.
+- Channel rules full-match the provider-resolved Slack channel name, normalized without a leading `#`. User rules full-match the provider-resolved Slack username/handle; a display name MUST NOT be used as a fallback.
+- A rule cannot authorize another workspace, destination kind, provider or non-Slack connector.
+- Both rule collections are compiled as one fail-closed policy snapshot. Any malformed rule invalidates the whole policy; empty/missing collections deny all.
+- A matching name is a discovery selector only. The send proposal, authorization result, audit record and provider call remain bound to the resolved opaque workspace and destination IDs.
+- The active UI revalidates the exact conversation ID and the name/handle used for authorization after suspending audit work and immediately before the single send click. Renamed or ambiguous destinations fail closed.
+- User-name rules require configured, evidence-backed DOM selectors for the member username in a message snapshot and for the exact active DM peer. Missing selectors or missing/ambiguous values deny.
+- Manual UI confirmation, independent automation switches, audit/notification sinks, rate limits, idempotency, loop prevention and emergency disable remain mandatory and are not bypassed by name rules.
+
+**Verification:** tests for channel prefixes (including `^ventures-engineer-.*$`), full match, user handle vs display-name spoofing, workspace/kind/provider isolation, missing name evidence, renamed destinations, malformed/mixed rules, atomic reload and final UI revalidation after the audit suspension. No live Slack send is required for offline acceptance.
 
 ## REQ-SEC-003 — Denial notifications and outbound audit
 

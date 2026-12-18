@@ -581,6 +581,7 @@ class SlackIntakeService(
                     workspace = workspaceReference,
                     userId = dev.mariusz.sphinx.domain.UserId(message.senderId),
                     displayName = message.senderDisplayName,
+                    username = message.senderUsername,
                 )
             ConversationKind.PUBLIC_CHANNEL,
             ConversationKind.PRIVATE_CHANNEL ->
@@ -588,6 +589,7 @@ class SlackIntakeService(
                     workspace = workspaceReference,
                     conversationId = dev.mariusz.sphinx.domain.ConversationId(message.conversationId),
                     displayName = message.conversationName,
+                    channelName = message.conversationName.trim().removePrefix("#").trim(),
                 )
         }
     }

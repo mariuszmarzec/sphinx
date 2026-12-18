@@ -59,7 +59,9 @@
       "sendButtonExactLabels": ["Send", "Send message", "Send now"],
       "directMessagePeerRowSelector": "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
       "directMessagePeerMemberSelector": "[data-member-id]",
-      "directMessagePeerMemberIdAttribute": "data-member-id"
+      "directMessagePeerMemberIdAttribute": "data-member-id",
+      "senderUsernameSelector": null,
+      "directMessagePeerUsernameSelector": null
     }
   },
   "manul": {
@@ -77,6 +79,7 @@
   },
   "outbound": {
     "allowlistRegex": [],
+    "slackNameAllowlist": [],
     "automation": {
       "automaticMessages": {
         "enabled": false

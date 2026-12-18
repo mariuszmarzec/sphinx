@@ -71,20 +71,46 @@ Group DMs and thread sends are not supported. `slack.sendMessagesEnabled` is a s
 
 `sphinx_prepare_manual_send` creates a short-lived `PENDING_REVIEW` proposal only. It never sends or exposes the UI-only confirmation ID; only the Sphinx desktop Inbox Confirm action can consume that single-use approval. Manual sending requires `slack.sendMessagesEnabled=true`, the shared non-empty allowlist and the complete capture-backed selector profile. It is limited to the already-open exact channel or 1:1 DM; group DMs and thread replies are rejected. The automatic-send switches do not enable this manual path.
 
-### Canonical allowlist addresses
+### Canonical-ID and Slack name allowlists
 
-The shared policy matches the full canonical address, not a display name: `slack://<workspace-id>/user/<user-id>` or `slack://<workspace-id>/channel/<channel-id>`. Rules use RE2/J regular expressions and must match the entire address. These examples use **illustrative IDs only**; replace them with exact IDs from the approved test workspace:
+The shared policy always authorizes the resolved canonical destination ID:
+
+```text
+slack://<workspace-id>/user/<user-id>
+slack://<workspace-id>/channel/<channel-id>
+```
+
+The existing `outbound.allowlistRegex` remains a RE2/J full-match list over those canonical addresses. It continues to support exact-ID authorization unchanged.
+
+For convenient Slack groups, `outbound.slackNameAllowlist` adds typed, workspace-scoped selectors. It does not replace the canonical ID in proposals, audit records or provider calls:
 
 ```json
 {
-  "allowlistRegex": [
-    "^slack://T0123456789/user/U0123456789$",
-    "^slack://T0123456789/channel/C0123456789$"
-  ]
+  "outbound": {
+    "allowlistRegex": [],
+    "slackNameAllowlist": [
+      {
+        "workspaceId": "T0123456789",
+        "destinationKind": "CHANNEL",
+        "regex": "^ventures-engineer-.*$"
+      },
+      {
+        "workspaceId": "T0123456789",
+        "destinationKind": "USER",
+        "regex": "^buildbot-.*$"
+      }
+    ]
+  }
 }
 ```
 
-Prefer exact recipient/channel rules. An empty or invalid ruleset denies every send. Do not use a broad workspace-wide expression for production. The checked-in `config/sphinx.example.json` intentionally keeps `allowlistRegex` empty; the illustrative rules above are not a recommended production configuration.
+- `destinationKind` must be `CHANNEL` or `USER`; a rule never crosses kinds or workspaces.
+- Channel patterns match the provider-resolved channel name (without a leading `#`). User patterns match the provider-resolved Slack username/handle, never the display name.
+- Both rule lists use RE2/J full-match semantics. Any malformed name rule invalidates the complete outbound policy; no valid subset is kept.
+- When a name rule is the reason a destination is allowed, Sphinx checks that the currently open conversation still has the same channel name or exact DM peer ID and username immediately before sending. Missing or ambiguous DOM evidence denies the send.
+- Name matching is only a way to select allowed destinations. The resulting authorization, proposal, audit and Playwright action remain bound to the opaque workspace and destination IDs.
+
+Both lists empty means deny all. Exact-ID rules remain independent and continue to work without name selectors. User-name rules require evidence-backed `senderUsernameSelector` and `directMessagePeerUsernameSelector` values in `slack.selectors`; leave them unset rather than guessing when the live Slack DOM has not been inspected. The checked-in example keeps both allowlists empty and all send switches disabled.
 
 ### Verification boundary
 
