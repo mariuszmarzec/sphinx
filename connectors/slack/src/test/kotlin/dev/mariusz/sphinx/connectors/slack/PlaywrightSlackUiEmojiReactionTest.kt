@@ -112,6 +112,62 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
     @Test
+    fun `reads nested captured emoji image and aria pressed state when removing an operator reaction`() = runBlocking {
+        val session = session(
+            capturedReactionChipShape = true,
+            initialReactionsJson = """[{"emoji":"thumbsup","count":2,"operatorReacted":true}]""",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            assertTrue(session.source.supportsEmojiReactions)
+
+            var authorizationChecks = 0
+            val result = session.source.modifyReactionFromActiveConversation(
+                command(action = EmojiReactionAction.REMOVE),
+            ) {
+                authorizationChecks += 1
+                null
+            }
+
+            val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(result)
+            assertTrue(success.value.changed)
+            assertEquals("thumbsup", success.value.emoji)
+            assertEquals("removed", success.value.postActionState)
+            assertEquals(1, authorizationChecks)
+            val clicks = session.source.readSnapshotsNow().single().text
+            assertTrue(clicks.contains("[reaction-ui-clicks:1]"), "REMOVE must click exactly one chip using captured aria-pressed state")
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `unknown aria pressed values fail closed without clicking`() = runBlocking {
+        val session = session(
+            capturedReactionChipShape = true,
+            capturedUnknownPressedValue = true,
+            initialReactionsJson = """[{"emoji":"thumbsup","count":2,"operatorReacted":true}]""",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            var authorizationChecks = 0
+            val result = session.source.modifyReactionFromActiveConversation(
+                command(action = EmojiReactionAction.REMOVE),
+            ) {
+                authorizationChecks += 1
+                null
+            }
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            assertIs<ConnectorError.SlackReactionOutcomeUnknown>(failure.error)
+            assertEquals(0, authorizationChecks)
+            val clicks = session.source.readSnapshotsNow().single().text
+            assertTrue(clicks.contains("[reaction-ui-clicks:0]"), "Unknown operator state must not click")
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `removes the operator reaction by clicking the chip and reports removed`() = runBlocking {
         val session = session(initialReactionsJson = """[{"emoji":"thumbsup","count":2,"operatorReacted":true}]""")
         try {
@@ -652,6 +708,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         addReactionButtonSelector: String = "[data-qa='add_reaction']",
         pickerMessageId: String = "1795560000.123456",
         pickerConversationId: String = conversationId,
+        capturedReactionChipShape: Boolean = false,
+        capturedUnknownPressedValue: Boolean = false,
         onScanStarted: () -> Unit = {},
         onScanSucceeded: (Boolean) -> Unit = {},
     ): Session {
@@ -670,6 +728,8 @@ class PlaywrightSlackUiEmojiReactionTest {
                 addReactionButtonLabel = addReactionButtonLabel,
                 pickerMessageId = pickerMessageId,
                 pickerConversationId = pickerConversationId,
+                capturedReactionChipShape = capturedReactionChipShape,
+                capturedUnknownPressedValue = capturedUnknownPressedValue,
             ),
         )
         val source = PlaywrightSlackMessageSource(
@@ -680,7 +740,10 @@ class PlaywrightSlackUiEmojiReactionTest {
                 currentUserId = "UMARIUSZ",
                 profileDirectory = directory.resolve("profile"),
                 cursorFile = directory.resolve("cursor.json"),
-                selectors = selectors(addReactionButtonSelector = addReactionButtonSelector),
+                selectors = selectors(
+                    addReactionButtonSelector = addReactionButtonSelector,
+                    capturedReactionChipShape = capturedReactionChipShape,
+                ),
                 mockFixturePath = fixture,
                 emitExistingMessagesOnFirstScan = true,
                 headless = true,
@@ -709,6 +772,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         withReactions: Boolean = true,
         withReadState: Boolean = true,
         addReactionButtonSelector: String = "[data-qa='add_reaction']",
+        capturedReactionChipShape: Boolean = false,
     ) = SlackDomSelectors(
         conversationItems = "[data-qa='channel-sidebar-channel']",
         conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
@@ -729,15 +793,22 @@ class PlaywrightSlackUiEmojiReactionTest {
         conversationUnreadValue = if (withReadState) "unread" else null,
         mentionTargetSelector = "[data-member-id]",
         mentionTargetAttribute = "data-member-id",
-        reactions = if (withReactions) reactionSelectors(addReactionButtonSelector) else null,
+        reactions = if (withReactions) reactionSelectors(addReactionButtonSelector, capturedReactionChipShape) else null,
     )
 
-    private fun reactionSelectors(addReactionButtonSelector: String) = SlackReactionsDomSelectors(
+    private fun reactionSelectors(
+        addReactionButtonSelector: String,
+        capturedReactionChipShape: Boolean = false,
+    ) = SlackReactionsDomSelectors(
         containerSelector = "[data-qa='message_reactions']",
         reactionButtonSelector = "[data-qa='message_reaction_chip']",
-        reactionEmojiAttribute = "data-emoji-name",
+        reactionEmojiAttribute = if (capturedReactionChipShape) "data-stringify-emoji" else "data-emoji-name",
+        reactionEmojiElementSelector = if (capturedReactionChipShape) "img[data-qa='emoji']" else null,
         reactionCountAttribute = "data-reaction-count",
-        operatorReactedIndicatorSelector = "[data-qa='operator_reacted']",
+        operatorReactedIndicatorSelector = if (capturedReactionChipShape) null else "[data-qa='operator_reacted']",
+        operatorReactedAttribute = if (capturedReactionChipShape) "aria-pressed" else null,
+        operatorReactedValue = if (capturedReactionChipShape) "true" else null,
+        operatorNotReactedValue = if (capturedReactionChipShape) "false" else null,
         addReactionButtonSelector = addReactionButtonSelector,
         pickerRootSelector = "[data-qa='emoji_picker']",
         pickerEmojiSelector = "[data-qa='emoji_entry']",
@@ -768,6 +839,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         addReactionButtonLabel: String,
         pickerMessageId: String,
         pickerConversationId: String,
+        capturedReactionChipShape: Boolean,
+        capturedUnknownPressedValue: Boolean,
     ): String = """
         <!doctype html>
         <html lang="en">
@@ -826,15 +899,26 @@ class PlaywrightSlackUiEmojiReactionTest {
                     const chip = document.createElement('button');
                     chip.type = 'button';
                     chip.setAttribute('data-qa', 'message_reaction_chip');
-                    chip.setAttribute('data-emoji-name', reaction.emoji);
                     chip.setAttribute('data-reaction-count', String(reaction.count));
-                    if (reaction.operatorReacted) {
-                      const indicator = document.createElement('span');
-                      indicator.setAttribute('data-qa', 'operator_reacted');
-                      indicator.setAttribute('data-sphinx-you', 'true');
-                      if (reaction.indicatorVisible === false) { indicator.hidden = true; }
-                      indicator.textContent = 'You';
-                      chip.appendChild(indicator);
+                    if (${capturedReactionChipShape}) {
+                      chip.setAttribute('aria-pressed', ${capturedUnknownPressedValue} ? 'mixed' : (reaction.operatorReacted ? 'true' : 'false'));
+                      const emojiImage = document.createElement('img');
+                      emojiImage.setAttribute('data-qa', 'emoji');
+                      emojiImage.setAttribute('data-stringify-type', 'emoji');
+                      emojiImage.setAttribute('data-stringify-emoji', reaction.emoji);
+                      emojiImage.setAttribute('width', '16');
+                      emojiImage.setAttribute('height', '16');
+                      chip.appendChild(emojiImage);
+                    } else {
+                      chip.setAttribute('data-emoji-name', reaction.emoji);
+                      if (reaction.operatorReacted) {
+                        const indicator = document.createElement('span');
+                        indicator.setAttribute('data-qa', 'operator_reacted');
+                        indicator.setAttribute('data-sphinx-you', 'true');
+                        if (reaction.indicatorVisible === false) { indicator.hidden = true; }
+                        indicator.textContent = 'You';
+                        chip.appendChild(indicator);
+                      }
                     }
                     chip.addEventListener('click', function () {
                       noteReactionUiClick();

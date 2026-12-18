@@ -142,12 +142,20 @@ data class SlackReactionsDomSelectors(
     val containerSelector: String? = null,
     /** Each existing reaction chip inside the container. */
     val reactionButtonSelector: String? = null,
-    /** Attribute on a chip identifying the emoji (for example a data-emoji-name attribute). */
+    /** Attribute identifying the emoji; read from the chip or [reactionEmojiElementSelector]. */
     val reactionEmojiAttribute: String? = null,
+    /** Optional child element that carries [reactionEmojiAttribute], e.g. the captured Slack emoji img. */
+    val reactionEmojiElementSelector: String? = null,
     /** Attribute on a chip carrying the reaction count. */
     val reactionCountAttribute: String? = null,
-    /** Sub-element of a chip confirming the operator has already reacted with that emoji. */
+    /** Legacy child indicator for the operator-owned state; mutually exclusive with operatorReactedAttribute. */
     val operatorReactedIndicatorSelector: String? = null,
+    /** Optional state attribute on the chip itself, e.g. aria-pressed. */
+    val operatorReactedAttribute: String? = null,
+    /** Exact attribute value meaning the operator owns this reaction, e.g. true. */
+    val operatorReactedValue: String? = null,
+    /** Exact attribute value meaning the operator does not own this reaction, e.g. false. */
+    val operatorNotReactedValue: String? = null,
     /** The add-reaction trigger that opens the emoji picker. */
     val addReactionButtonSelector: String? = null,
     /** Root of the open emoji picker overlay. */
@@ -167,7 +175,6 @@ data class SlackReactionsDomSelectors(
             containerSelector,
             reactionButtonSelector,
             reactionEmojiAttribute,
-            operatorReactedIndicatorSelector,
             addReactionButtonSelector,
             pickerRootSelector,
             pickerEmojiSelector,
@@ -175,13 +182,38 @@ data class SlackReactionsDomSelectors(
             pickerMessageIdAttribute,
             pickerConversationIdAttribute,
         )
-        // Either reactions are completely absent (safe default) or the complete
-        // evidence-backed read/add/remove selector profile is supplied. The picker root
-        // must also identify the exact message and conversation that opened it.
-        require(requiredFields.all { it == null } || requiredFields.all { !it.isNullOrBlank() }) {
-            "Emoji reaction selectors must be absent or configured as a complete set"
+        val operatorStateFields = listOf(
+            operatorReactedAttribute,
+            operatorReactedValue,
+            operatorNotReactedValue,
+        )
+        val hasLegacyOperatorIndicator = !operatorReactedIndicatorSelector.isNullOrBlank()
+        val hasOperatorStateAttribute = operatorStateFields.all { !it.isNullOrBlank() }
+        val hasAnyOperatorStateAttribute = operatorStateFields.any { !it.isNullOrBlank() }
+        val optionalFields = listOf(
+            reactionEmojiElementSelector,
+            operatorReactedIndicatorSelector,
+            operatorReactedAttribute,
+            operatorReactedValue,
+            operatorNotReactedValue,
+        )
+        require(optionalFields.all { it == null || !it.isNullOrBlank() }) {
+            "Optional emoji reaction selectors and attributes must not be blank"
         }
-        require(requiredFields.filterNotNull().none {
+        val isCompletelyUnconfigured = requiredFields.all { it == null } && optionalFields.all { it == null }
+        require(
+            isCompletelyUnconfigured ||
+                (requiredFields.all { !it.isNullOrBlank() } &&
+                    (hasLegacyOperatorIndicator xor hasOperatorStateAttribute) &&
+                    (!hasAnyOperatorStateAttribute || hasOperatorStateAttribute)),
+        ) {
+            "Emoji reaction selectors must be absent or configured as a complete set with exactly one operator-state strategy"
+        }
+        require(operatorReactedValue == null || operatorReactedValue != operatorNotReactedValue) {
+            "Operator-reacted and not-reacted values must be different"
+        }
+        val configuredFields = requiredFields + optionalFields
+        require(configuredFields.filterNotNull().none {
             it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__")
         }) {
             "Emoji reaction selectors must be captured from the real Slack DOM; placeholders are not valid"
