@@ -71,6 +71,8 @@ object SlackBrowserConfigLoader {
             conversationItems = requiredString(selectorsJson, "conversationItems"),
             conversationIdAttribute = requiredString(selectorsJson, "conversationIdAttribute"),
             conversationKindAttribute = requiredString(selectorsJson, "conversationKindAttribute"),
+            conversationStarredAttribute = optionalString(selectorsJson, "conversationStarredAttribute")
+                ?: "data-qa-channel-sidebar-is-starred",
             conversationTitle = requiredString(selectorsJson, "conversationTitle"),
             messageContainers = requiredString(selectorsJson, "messageContainers"),
             messageIdAttribute = requiredString(selectorsJson, "messageIdAttribute"),
