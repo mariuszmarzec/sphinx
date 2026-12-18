@@ -14,11 +14,12 @@
 
 ## Manual MCP sends
 
-- MCP prepares a pending message without provider side effect.
-- Sphinx shows exact destination, thread and body to the operator.
-- Only explicit confirmation in Sphinx UI authorizes send.
-- Confirmation is single-use, expires after five minutes and is bound to exact destination/body.
-- Re-check allowlist immediately before send.
+- The allowlist is the default authorization boundary for manual sends.
+- When a resolved destination matches a canonical-address regex or a workspace/kind-scoped Slack name regex, `sphinx_send_message` sends it through the already-open, verified composer without a Desktop confirmation dialog. Durable audit and the final policy check remain mandatory.
+- When the destination does not match (`NO_MATCH`), a valid and non-empty allowlist may route the exact destination/body to a short-lived Sphinx Desktop review proposal. Empty or invalid policy never creates an approval proposal and always denies sending.
+- Only explicit confirmation in Sphinx UI authorizes the non-matching one-time exception. The token is single-use, expires after five minutes and is bound to exact destination/body; it is never exposed to MCP.
+- A manual exception is audited as `MANUAL_OPERATOR_APPROVAL`. The policy must still be valid and non-empty at confirmation and immediately before the send click.
+- The provider still sends only through the already-open exact conversation and validated composer; approval does not grant navigation, retry or thread-reply capability.
 
 ## Autonomous messages/replies
 

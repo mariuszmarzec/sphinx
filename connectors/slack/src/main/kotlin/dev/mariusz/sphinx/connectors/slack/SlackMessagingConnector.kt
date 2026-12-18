@@ -16,6 +16,7 @@ import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDecision
+import dev.mariusz.sphinx.security.DenialReason
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOutcome
@@ -699,39 +700,198 @@ class SlackMessagingConnector(
         }
     }
 
-    override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
-        val sender = uiMessageSender
-        // The descriptor captures the initial capability; re-check the adapter before every invocation.
-        if (sender?.supportsManualSend != true) {
-            return ConnectorResult.Failure(
-                ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
+    /** Current shared allowlist decision for one exact resolved destination. */
+    fun outboundDecision(command: SendMessageCommand): OutboundDecision = outboundPolicy.evaluate(command)
+
+    /** Offer Desktop approval only for NO_MATCH with a valid, non-empty allowlist. */
+    fun canPrepareManualApproval(command: SendMessageCommand): Boolean {
+        if (command.destination.workspace != workspace || command.body.isBlank() || command.thread != null) return false
+        val decision = outboundPolicy.evaluate(command)
+        return decision is OutboundDecision.Denied &&
+            decision.reason == DenialReason.NO_MATCH &&
+            outboundPolicy.hasValidConfiguredRules()
+    }
+
+    /**
+     * Called only after Desktop consumes the one-time token bound to this exact destination/body.
+     * A valid, non-empty allowlist remains mandatory; only NO_MATCH is overridden for this send.
+     */
+    suspend fun sendAfterOperatorApproval(command: SendMessageCommand): ConnectorResult<SentMessage> {
+        if (!descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES)) {
+            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+        }
+        if (command.destination.workspace != workspace) {
+            return sendFailure("WORKSPACE_MISMATCH", "Operator-approved sends must target the configured Slack workspace.")
+        }
+        if (command.body.isBlank()) return sendFailure("EMPTY_MESSAGE", "Message body must not be blank.")
+        if (command.requestId.isBlank()) return sendFailure("INVALID_REQUEST_ID", "Request ID must not be blank.")
+        if (command.thread != null) {
+            return sendFailure("THREAD_SEND_NOT_SUPPORTED", "The active Slack UI sender cannot safely target a thread composer.")
+        }
+        val sender = uiMessageSender?.takeIf { it.supportsManualSend }
+            ?: return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+        if (outboundAuditRecorder === OutboundAuditRecorder.NoOp ||
+            outboundDenialNotifier === OutboundDenialNotifier.NoOp
+        ) {
+            return sendFailure("OUTBOUND_AUDIT_UNAVAILABLE", "Operator-approved sending requires durable audit and denial notification sinks.")
+        }
+
+        val initialDecision = operatorApprovalDecision(command)
+        if (initialDecision is OutboundDecision.Denied) return recordOperatorApprovalDenial(command, initialDecision)
+        val initialRecord = OutboundAuditRecord.build(
+            command = command,
+            decision = initialDecision,
+            operationType = OutboundOperationType.MANUAL_OPERATOR_APPROVAL,
+        )
+        try {
+            outboundAuditRecorder.record(initialRecord)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw OutboundAuditUnavailableException(OutboundOutcome.ALLOWED, error)
+        }
+
+        // Audit persistence suspends; re-check config before entering the UI send path.
+        val currentDecision = operatorApprovalDecision(command)
+        if (currentDecision is OutboundDecision.Denied) return recordOperatorApprovalDenial(command, currentDecision)
+
+        val uiCommand = commandForUi(command)
+        val result = sender.sendFromActiveConversation(uiCommand) {
+            authorizeImmediatelyBeforeClick(uiCommand, operatorApproval = true)
+        }
+        if (result is ConnectorResult.Failure && result.error is ConnectorError.OutboundDenied) {
+            // The final UI-boundary callback already persisted and notified this denial.
+            return result
+        }
+
+        val outcomeRecord = OutboundAuditRecord.build(
+            command = command,
+            decision = currentDecision,
+            operationType = OutboundOperationType.MANUAL_OPERATOR_APPROVAL,
+        )
+        val terminalRecord = when (result) {
+            is ConnectorResult.Success -> outcomeRecord.copy(
+                outcome = OutboundOutcome.SENT,
+                providerMessageId = result.value.message.reference.id.value,
+                providerPermalink = result.value.message.permalink,
+            )
+            is ConnectorResult.Failure -> outcomeRecord.copy(
+                outcome = OutboundOutcome.FAILURE,
+                error = result.error.toSafeSlackAuditCode(),
+                errorRetryable = result.error.toSafeSlackAuditRetryable(),
             )
         }
-        val uiCommand = when (val destination = command.destination) {
-            is MessagingDestination.User -> {
-                if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
-                else command.copy(destination = destination.copy(username = null))
-            }
-            is MessagingDestination.Channel -> {
-                if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
-                else command.copy(destination = destination.copy(channelName = null))
-            }
+        try {
+            outboundAuditRecorder.record(terminalRecord)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw OutboundAuditUnavailableException(
+                if (result is ConnectorResult.Success) OutboundOutcome.SENT else OutboundOutcome.FAILURE,
+                error,
+            )
         }
+        return result
+    }
+
+    override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
+        val sender = uiMessageSender
+        if (sender?.supportsManualSend != true) {
+            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+        }
+        val uiCommand = commandForUi(command)
         return sender.sendFromActiveConversation(uiCommand) {
             authorizeImmediatelyBeforeClick(uiCommand)
         }
     }
 
+    private fun commandForUi(command: SendMessageCommand): SendMessageCommand =
+        when (val destination = command.destination) {
+            is MessagingDestination.User ->
+                if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
+                else command.copy(destination = destination.copy(username = null))
+            is MessagingDestination.Channel ->
+                if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
+                else command.copy(destination = destination.copy(channelName = null))
+        }
+
+    private fun operatorApprovalDecision(command: SendMessageCommand): OutboundDecision =
+        when (val decision = outboundPolicy.evaluate(command)) {
+            is OutboundDecision.Allowed -> decision
+            is OutboundDecision.Denied ->
+                if (decision.reason == DenialReason.NO_MATCH && outboundPolicy.hasValidConfiguredRules()) {
+                    OutboundDecision.Allowed(decision.canonicalAddress, decision.policyVersion)
+                } else decision
+        }
+
+    private suspend fun recordOperatorApprovalDenial(
+        command: SendMessageCommand,
+        decision: OutboundDecision.Denied,
+    ): ConnectorResult<SentMessage> {
+        val record = OutboundAuditRecord.build(
+            command = command,
+            decision = decision,
+            operationType = OutboundOperationType.MANUAL_OPERATOR_APPROVAL,
+        )
+        try {
+            outboundAuditRecorder.record(record)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            try {
+                outboundDenialNotifier.notify(record)
+            } catch (notificationError: CancellationException) {
+                throw notificationError
+            } catch (notificationError: Exception) {
+                error.addSuppressed(notificationError)
+            }
+            throw OutboundAuditUnavailableException(OutboundOutcome.DENIED, error)
+        }
+        try {
+            outboundDenialNotifier.notify(record)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw OutboundAuditUnavailableException(OutboundOutcome.DENIED, error)
+        }
+        return ConnectorResult.Failure(
+            ConnectorError.OutboundDenied(decision.canonicalAddress, decision.reason.code, decision.policyVersion),
+        )
+    }
+
+    private fun sendFailure(code: String, detail: String): ConnectorResult.Failure =
+        ConnectorResult.Failure(ConnectorError.Failed(code = code, detail = detail, retryable = false))
+
+    private fun ConnectorError.toSafeSlackAuditCode(): String = when (this) {
+        is ConnectorError.AuthenticationRequired -> "AUTHENTICATION_REQUIRED"
+        is ConnectorError.ProviderUnavailable -> "PROVIDER_UNAVAILABLE"
+        is ConnectorError.Failed -> code.take(128)
+        is ConnectorError.UnsupportedCapability -> "UNSUPPORTED_CAPABILITY"
+        is ConnectorError.OutboundDenied -> "OUTBOUND_DENIED"
+        is ConnectorError.SlackReactionTargetNotConfirmed -> "SLACK_REACTION_TARGET_NOT_CONFIRMED"
+        is ConnectorError.SlackReactionOutcomeUnknown -> "SLACK_REACTION_OUTCOME_UNKNOWN"
+    }
+
+    private fun ConnectorError.toSafeSlackAuditRetryable(): Boolean? = when (this) {
+        is ConnectorError.ProviderUnavailable -> retryable
+        is ConnectorError.Failed -> retryable
+        else -> null
+    }
+
     /**
-     * The base connector checks and audits authorization before entering the UI adapter.
-     * Playwright then fills and validates the draft. Re-check once more immediately before
-     * the send click so a policy reload during UI preparation cannot authorize a stale send.
+     * Re-check immediately before the send click so a policy reload during UI preparation
+     * cannot authorize a stale send. The one-time Desktop approval only overrides NO_MATCH.
      */
-    private suspend fun authorizeImmediatelyBeforeClick(command: SendMessageCommand): ConnectorError? {
-        return when (val decision = outboundPolicy.evaluate(command)) {
+    private suspend fun authorizeImmediatelyBeforeClick(
+        command: SendMessageCommand,
+        operatorApproval: Boolean = false,
+    ): ConnectorError? {
+        val decision = if (operatorApproval) operatorApprovalDecision(command) else outboundPolicy.evaluate(command)
+        return when (decision) {
             is OutboundDecision.Allowed -> null
             is OutboundDecision.Denied -> {
-                val record = OutboundAuditRecord.build(command, decision)
+                val operationType = if (operatorApproval) OutboundOperationType.MANUAL_OPERATOR_APPROVAL else OutboundOperationType.MANUAL
+                val record = OutboundAuditRecord.build(command, decision, operationType = operationType)
                 try {
                     outboundAuditRecorder.record(record)
                 } catch (error: CancellationException) {

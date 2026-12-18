@@ -138,6 +138,10 @@ class OutboundAuthorizationPolicy(
     /** Current policy version (monotonically increasing). */
     fun currentVersion(): Long = state.get().version
 
+    /** True only when the current snapshot is valid and contains at least one usable rule. */
+    fun hasValidConfiguredRules(): Boolean =
+        (state.get() as? PolicyState.Valid)?.let { it.rules.isNotEmpty() || it.slackNameRules.isNotEmpty() } == true
+
     /**
      * Evaluate a destination against the current policy snapshot.
      *
@@ -485,6 +489,7 @@ data class OutboundAuditRecord(
 /** Type of outbound operation for audit. */
 enum class OutboundOperationType {
     MANUAL,
+    MANUAL_OPERATOR_APPROVAL,
     AUTOMATIC_MESSAGE,
     AUTOMATIC_REPLY,
     EMOJI_REACTION_ADD,

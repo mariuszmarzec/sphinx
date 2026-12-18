@@ -103,6 +103,30 @@ class ManualSendConfirmationServiceTest {
     }
 
     @Test
+    fun `operator confirmation invokes the dedicated approved-send path exactly once`() = runBlocking {
+        var regularSends = 0
+        val approvedCommands = mutableListOf<SendMessageCommand>()
+        val service = ManualSendConfirmationService(
+            sender = MessageSender {
+                regularSends++
+                ConnectorResult.Success(sentMessage())
+            },
+            operatorApprovedSender = { approvedCommand ->
+                approvedCommands += approvedCommand
+                ConnectorResult.Success(sentMessage())
+            },
+        )
+        val exactCommand = command()
+        val proposal = service.prepare(exactCommand)
+
+        assertIs<ManualSendConfirmationResult.Sent>(service.confirmFromOperatorUi(proposal.confirmationId))
+        assertEquals(0, regularSends)
+        assertEquals(listOf(exactCommand), approvedCommands)
+        assertIs<ManualSendConfirmationResult.Rejected>(service.confirmFromOperatorUi(proposal.confirmationId))
+        assertEquals(1, approvedCommands.size)
+    }
+
+    @Test
     fun `expired proposal is removed and cannot send`() = runBlocking {
         var sends = 0
         val clock = MutableClock(Instant.parse("2026-11-20T12:00:00Z"))
