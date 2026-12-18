@@ -1304,9 +1304,9 @@ class PlaywrightSlackDomFixtureTest {
         )
         val source = PlaywrightSlackMessageSource(config)
         try {
-            assertFalse(source.shouldCloseUnexpectedPage(scanActive = false, isManagedPage = false))
-            assertFalse(source.shouldCloseUnexpectedPage(scanActive = true, isManagedPage = true))
-            assertTrue(source.shouldCloseUnexpectedPage(scanActive = true, isManagedPage = false))
+            assertFalse(source.shouldCloseUnexpectedPopup(scanActive = false, isManagedPopup = true))
+            assertFalse(source.shouldCloseUnexpectedPopup(scanActive = true, isManagedPopup = false))
+            assertTrue(source.shouldCloseUnexpectedPopup(scanActive = true, isManagedPopup = true))
         } finally {
             source.close()
         }
