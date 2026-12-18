@@ -61,7 +61,14 @@ internal object SlackThreadReplyComposerResolver {
 
         val rootReference = thread.rootMessage
         val rootConversation = rootReference.conversation
-        if (rootConversation.workspace != expectedWorkspace) {
+        val rootWorkspace = rootConversation.workspace
+        // Workspace display names are descriptive metadata, not identity. Compare
+        // the immutable provider/workspace IDs and reject non-Slack references.
+        if (rootWorkspace.provider.id.value != "slack" ||
+            expectedWorkspace.provider.id.value != "slack" ||
+            rootWorkspace.provider.id != expectedWorkspace.provider.id ||
+            rootWorkspace.id != expectedWorkspace.id
+        ) {
             return SlackThreadReplyComposerResolution(
                 SlackThreadReplyComposerResolutionStatus.WORKSPACE_MISMATCH,
             )
