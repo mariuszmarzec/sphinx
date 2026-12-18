@@ -132,6 +132,14 @@ class SqliteInboxRepositoryTest {
                 ),
             )
             assertTrue(migrated.addIncomingMessage(taggedMessage))
+            val unstarredMessage = template.copy(
+                id = MessageId("1712345678.000102"),
+                conversation = template.conversation.copy(
+                    isStarred = false,
+                    sectionId = "SECTION-CHANNELS",
+                ),
+            )
+            assertTrue(migrated.addIncomingMessage(unstarredMessage))
         } finally {
             migrated.close()
         }
@@ -147,6 +155,10 @@ class SqliteInboxRepositoryTest {
             val tagged = messagesById.getValue("1712345678.000101")
             assertEquals(true, tagged.message.conversation.isStarred)
             assertEquals("SECTION-STARRED", tagged.message.conversation.sectionId)
+
+            val unstarred = messagesById.getValue("1712345678.000102")
+            assertEquals(false, unstarred.message.conversation.isStarred)
+            assertEquals("SECTION-CHANNELS", unstarred.message.conversation.sectionId)
         } finally {
             restarted.close()
         }
