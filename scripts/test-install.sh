@@ -77,6 +77,9 @@ if [[ "${1:-}" == "--version" ]]; then
   printf 'Gradle 9.7.0\n'
   exit 0
 fi
+if [[ -n "${SPHINX_EXPECT_TOKEN:-}" ]]; then
+  [[ "${SPHINX_MCP_AUTH_TOKEN:-}" == "$SPHINX_EXPECT_TOKEN" ]] || exit 92
+fi
 printf '%s\n' "$*" >> "$SPHINX_GRADLE_LOG"
 FAKE_GRADLEW
 chmod +x "$FAKE_BIN/gradle" "$FAKE_BIN/gradlew"
