@@ -795,120 +795,30 @@ class SlackMessagingConnector(
 
     override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
         val sender = uiMessageSender
-        if (command.thread != null) {
-            if (sender?.supportsThreadSend != true) {
-                return sendFailure(
+            ?: return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+        val capabilityAvailable = if (command.thread != null) {
+            sender.supportsThreadSend
+        } else {
+            sender.supportsManualSend
+        }
+        if (!capabilityAvailable) {
+            return if (command.thread != null) {
+                sendFailure(
                     "THREAD_SEND_NOT_SUPPORTED",
                     "Verified Slack thread replies are not enabled for this sender.",
                 )
+            } else {
+                ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
             }
-            return sendThreadWithDurableAudit(command, sender)
         }
-        if (sender?.supportsManualSend != true) {
-            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
-        }
+
+        // CapabilityAwareMessagingConnector owns the shared initial/final authorization and
+        // durable ALLOWED/SENT/FAILURE audit lifecycle. This provider boundary only selects the
+        // evidence-backed sender path; it must not duplicate those audit records.
         val uiCommand = commandForUi(command)
         return sender.sendFromActiveConversation(uiCommand) {
             authorizeImmediatelyBeforeClick(uiCommand)
         }
-    }
-
-    /**
-     * Thread replies use the same allowlist and immediately-before-click policy as ordinary sends,
-     * but also require durable start and terminal audit records. A failed/uncertain provider result
-     * is recorded and never retried here.
-     */
-    private suspend fun sendThreadWithDurableAudit(
-        command: SendMessageCommand,
-        sender: SlackUiMessageSender,
-    ): ConnectorResult<SentMessage> {
-        if (outboundAuditRecorder === OutboundAuditRecorder.NoOp ||
-            outboundDenialNotifier === OutboundDenialNotifier.NoOp
-        ) {
-            return sendFailure(
-                "OUTBOUND_AUDIT_UNAVAILABLE",
-                "Thread replies require durable outbound audit and denial notification sinks.",
-            )
-        }
-
-        val initialDecision = outboundPolicy.evaluate(command)
-        if (initialDecision is OutboundDecision.Denied) {
-            val denialRecord = OutboundAuditRecord.build(
-                command = command,
-                decision = initialDecision,
-                operationType = OutboundOperationType.MANUAL,
-            )
-            try {
-                outboundAuditRecorder.record(denialRecord)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                return sendFailure(
-                    "OUTBOUND_AUDIT_UNAVAILABLE",
-                    "The denied thread reply could not be durably audited.",
-                )
-            }
-            try {
-                outboundDenialNotifier.notify(denialRecord)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // A failed denial notification does not change the deny decision.
-            }
-            return ConnectorResult.Failure(
-                ConnectorError.OutboundDenied(
-                    initialDecision.canonicalAddress,
-                    initialDecision.reason.code,
-                    initialDecision.policyVersion,
-                ),
-            )
-        }
-
-        val allowedRecord = OutboundAuditRecord.build(
-            command = command,
-            decision = initialDecision,
-            operationType = OutboundOperationType.MANUAL,
-        )
-        try {
-            outboundAuditRecorder.record(allowedRecord)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            throw OutboundAuditUnavailableException(OutboundOutcome.ALLOWED, error)
-        }
-
-        val uiCommand = commandForUi(command)
-        val result = sender.sendFromActiveConversation(uiCommand) {
-            authorizeImmediatelyBeforeClick(uiCommand)
-        }
-        if (result is ConnectorResult.Failure && result.error is ConnectorError.OutboundDenied) {
-            // The final UI-boundary callback already persisted and notified this denial.
-            return result
-        }
-
-        val terminalRecord = when (result) {
-            is ConnectorResult.Success -> allowedRecord.copy(
-                outcome = OutboundOutcome.SENT,
-                providerMessageId = result.value.message.reference.id.value,
-                providerPermalink = result.value.message.permalink,
-            )
-            is ConnectorResult.Failure -> allowedRecord.copy(
-                outcome = OutboundOutcome.FAILURE,
-                error = result.error.toSafeSlackAuditCode(),
-                errorRetryable = result.error.toSafeSlackAuditRetryable(),
-            )
-        }
-        try {
-            outboundAuditRecorder.record(terminalRecord)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            throw OutboundAuditUnavailableException(
-                if (result is ConnectorResult.Success) OutboundOutcome.SENT else OutboundOutcome.FAILURE,
-                error,
-            )
-        }
-        return result
     }
 
     private fun commandForUi(command: SendMessageCommand): SendMessageCommand =
