@@ -224,7 +224,13 @@ internal object SlackThreadReplyComposerResolver {
                 SlackThreadReplyComposerResolutionStatus.ROOT_AMBIGUOUS,
                 root,
             )
-            val canonicalRendering = listRootCount == 1
+            val listIsCanonical = runCatching {
+                (listAncestors.first().evaluate(
+                    "(element, canonicalList) => element === canonicalList",
+                    canonicalList,
+                ) as? Boolean) == true
+            }.getOrDefault(false)
+            val canonicalRendering = listRootCount == 1 && listIsCanonical
 
             val containers = candidate.locator("xpath=ancestor::*[@data-qa='reply_container'][1]")
             if (containers.count() == 0) return failure(
