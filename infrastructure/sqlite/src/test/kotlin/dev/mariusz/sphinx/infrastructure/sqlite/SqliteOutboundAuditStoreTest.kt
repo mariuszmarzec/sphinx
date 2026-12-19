@@ -53,6 +53,7 @@ class SqliteOutboundAuditStoreTest {
             occurredAt = Instant.parse("2026-11-18T18:00:01Z"),
             outcome = OutboundOutcome.SENT,
             providerMessageId = "1712345678.000100",
+            threadRootMessageId = "1794935682.674949",
         )
         val denied = record(
             occurredAt = Instant.parse("2026-11-18T18:00:02Z"),
@@ -88,6 +89,10 @@ class SqliteOutboundAuditStoreTest {
         val restarted = SqliteOutboundAuditStore(database)
         try {
             assertEquals(3, restarted.listAuditRecords().size)
+            assertEquals(
+                "1794935682.674949",
+                restarted.listAuditRecords().single { it.providerMessageId == "1712345678.000100" }.threadRootMessageId,
+            )
             assertTrue(restarted.listNotifications(unreadOnly = true).isEmpty())
             val notification = restarted.listNotifications(unreadOnly = false).single()
             assertEquals(DenialReason.NO_MATCH, notification.record.reason)
@@ -248,6 +253,7 @@ class SqliteOutboundAuditStoreTest {
             val storedRecords = store.listAuditRecords()
             assertEquals(2, storedRecords.size)
             val legacyRecord = storedRecords.single { it.destinationId == "C-LEGACY" }
+            assertNull(legacyRecord.threadRootMessageId)
             assertEquals(REDACTED_BODY_DIGEST, legacyRecord.bodyDigest)
             assertEquals(0, legacyRecord.bodyLength)
             assertEquals("OUTBOUND_DENIED", legacyRecord.error)
@@ -335,6 +341,7 @@ class SqliteOutboundAuditStoreTest {
             assertFalse(columns.contains("body"), "No raw message-body column may exist")
             assertTrue(columns.contains("body_digest"))
             assertTrue(columns.contains("body_length"))
+            assertTrue(columns.contains("thread_root_message_id"))
             val persistedMetadata = DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
                 connection.createStatement().use { statement ->
                     statement.executeQuery("SELECT body_digest, body_length FROM outbound_audit_records").use { rows ->
