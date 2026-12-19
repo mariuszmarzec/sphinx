@@ -48,6 +48,7 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                 // Migration: add trigger_rule_id and trigger_rule_version columns if they don't exist
                 migrateTriggerRuleColumns(database)
                 migrateAutomationDenialReasonColumn(database)
+                migrateThreadRootMessageIdColumn(database)
                 redactLegacyBodyMetadata(database)
                 statement.execute(CREATE_AUDIT_INDEX_SQL)
                 statement.execute(CREATE_NOTIFICATION_INDEX_SQL)
@@ -73,6 +74,21 @@ class SqliteOutboundAuditStore(databasePath: Path) :
         }
         if (!hasTriggerRuleVersion) {
             connection.createStatement().execute("ALTER TABLE outbound_audit_records ADD COLUMN trigger_rule_version TEXT")
+        }
+    }
+
+    private fun migrateThreadRootMessageIdColumn(connection: Connection) {
+        val columns = connection.createStatement().executeQuery("PRAGMA table_info(outbound_audit_records)")
+        var hasColumn = false
+        while (columns.next()) {
+            if (columns.getString("name") == "thread_root_message_id") hasColumn = true
+        }
+        columns.close()
+
+        if (!hasColumn) {
+            connection.createStatement().execute(
+                "ALTER TABLE outbound_audit_records ADD COLUMN thread_root_message_id TEXT",
+            )
         }
     }
 
@@ -223,9 +239,9 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                 id, occurred_at, correlation_id_hash, provider, workspace_id,
                 destination_kind, destination_id, operation_type, policy_version,
                 outcome, reason, matched_rule_index, body_digest, body_length,
-                provider_message_id, provider_permalink, error_code, error_retryable,
+                provider_message_id, provider_permalink, thread_root_message_id, error_code, error_retryable,
                 trigger_rule_id, trigger_rule_version, automation_denial_reason
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
         ).use { statement ->
             statement.setString(1, id)
@@ -246,13 +262,14 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             statement.setInt(14, record.bodyLength)
             statement.setString(15, record.providerMessageId)
             statement.setString(16, record.providerPermalink)
-            statement.setString(17, record.error)
+            statement.setString(17, record.threadRootMessageId)
+            statement.setString(18, record.error)
             val errorRetryable = record.errorRetryable
-            if (errorRetryable == null) statement.setNull(18, java.sql.Types.INTEGER)
-            else statement.setInt(18, if (errorRetryable) 1 else 0)
-            statement.setString(19, record.triggerRuleId)
-            statement.setString(20, record.triggerRuleVersion)
-            statement.setString(21, record.automationDenialReason)
+            if (errorRetryable == null) statement.setNull(19, java.sql.Types.INTEGER)
+            else statement.setInt(19, if (errorRetryable) 1 else 0)
+            statement.setString(20, record.triggerRuleId)
+            statement.setString(21, record.triggerRuleVersion)
+            statement.setString(22, record.automationDenialReason)
             statement.executeUpdate()
         }
     }
@@ -273,6 +290,7 @@ class SqliteOutboundAuditStore(databasePath: Path) :
         bodyLength = getInt("body_length"),
         providerMessageId = getString("provider_message_id"),
         providerPermalink = getString("provider_permalink"),
+        threadRootMessageId = getString("thread_root_message_id"),
         error = getString("error_code"),
         errorRetryable = getInt("error_retryable").let { if (wasNull()) null else it == 1 },
         triggerRuleId = getString("trigger_rule_id"),
@@ -305,6 +323,7 @@ class SqliteOutboundAuditStore(databasePath: Path) :
             bodyLength = 0,
             providerMessageId = providerMessageId?.takeIf { SAFE_OPAQUE_ID.matches(it) },
             providerPermalink = providerPermalink?.let(::safePermalink),
+            threadRootMessageId = threadRootMessageId?.takeIf { SAFE_OPAQUE_ID.matches(it) },
             error = error?.let { if (it in SAFE_ERROR_CODES) it else "PROVIDER_ERROR" },
             triggerRuleId = triggerRuleId?.takeIf { it.isNotBlank() && it.length <= 256 },
             triggerRuleVersion = triggerRuleVersion?.takeIf { it.isNotBlank() && it.length <= 256 },
@@ -327,6 +346,7 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                 reason,
                 matchedRuleIndex,
                 providerMessageId,
+                threadRootMessageId,
                 error,
                 triggerRuleId,
                 triggerRuleVersion,
@@ -402,6 +422,7 @@ class SqliteOutboundAuditStore(databasePath: Path) :
                 body_length INTEGER NOT NULL CHECK(body_length >= 0),
                 provider_message_id TEXT,
                 provider_permalink TEXT,
+                thread_root_message_id TEXT,
                 error_code TEXT CHECK(error_code IS NULL OR error_code IN (
                     'AUTHENTICATION_REQUIRED',
                     'PROVIDER_UNAVAILABLE',

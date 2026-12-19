@@ -53,6 +53,29 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `thread replies are disabled by default and require explicit opt in`() {
+        val disabled = PlaywrightSlackMessageSource(loadSettings(null, includeSendSelectors = true).browser)
+        assertEquals(false, disabled.supportsThreadSend)
+
+        val enabledSettings = loadSettings(
+            pollInterval = null,
+            includeSendSelectors = true,
+            threadRepliesEnabled = true,
+        )
+        val enabled = PlaywrightSlackMessageSource(enabledSettings.browser)
+        assertEquals(true, enabled.supportsThreadSend)
+    }
+
+    @Test
+    fun `thread reply opt in is independent from ordinary channel and DM sender selectors`() {
+        val source = PlaywrightSlackMessageSource(
+            loadSettings(pollInterval = null, threadRepliesEnabled = true).browser,
+        )
+        assertEquals(false, source.supportsManualSend)
+        assertEquals(true, source.supportsThreadSend)
+    }
+
+    @Test
     fun `conversation navigation safety confirmation defaults to false`() {
         assertEquals(false, loadSettings(null).browser.leaveUnseenMessagesUnreadPreferenceConfirmed)
     }
@@ -174,10 +197,12 @@ class SlackBrowserConfigLoaderTest {
         nameSelectorProperties: String = "",
         reactionProperties: String? = null,
         macOsBackgroundLaunch: Boolean = false,
+        threadRepliesEnabled: Boolean = false,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
         val macOsBackgroundLaunchProperty = if (macOsBackgroundLaunch) "\"macOsBackgroundLaunch\": true," else ""
+        val threadRepliesEnabledProperty = if (threadRepliesEnabled) "\"threadRepliesEnabled\": true," else ""
         val sendSelectorProperties = if (includeSendSelectors) {
             ",\n" + """
                   "sendComposerRootSelector": "[role='group']",
@@ -203,6 +228,7 @@ class SlackBrowserConfigLoaderTest {
                 "currentUserId": "U-TEST",
                 $pollProperty
                 $macOsBackgroundLaunchProperty
+                $threadRepliesEnabledProperty
                 "selectors": {
                   "conversationItems": "a",
                   "conversationIdAttribute": "data-id",

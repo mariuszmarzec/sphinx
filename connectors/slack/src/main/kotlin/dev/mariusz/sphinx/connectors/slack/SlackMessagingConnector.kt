@@ -110,7 +110,7 @@ class SlackMessagingConnector(
         globalThreadsViewSupported = source is SlackThreadsViewReader,
         globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
         sendMessagesSupported = sendMessagesEnabled &&
-            (source as? SlackUiMessageSender)?.supportsManualSend == true,
+            (source as? SlackUiMessageSender)?.let { it.supportsManualSend || it.supportsThreadSend } == true,
         conversationReadStateSupported = source.supportsConversationReadState &&
             source is SlackConversationReadStateReader,
         emojiReactionsSupported = (source as? SlackUiEmojiReactionSource)?.supportsEmojiReactions == true,
@@ -486,21 +486,15 @@ class SlackMessagingConnector(
                 ),
             )
         }
-        if (command.thread != null) {
-            return ConnectorResult.Failure(
-                ConnectorError.Failed(
-                    code = "THREAD_SEND_NOT_SUPPORTED",
-                    detail = "The active Slack UI sender cannot safely target a thread composer.",
-                    retryable = false,
-                ),
-            )
+        // Thread replies require their own explicit, default-off adapter capability. Ordinary
+        // sends retain the existing composer capability and automation feature gates.
+        val uiSender = uiMessageSender?.takeIf {
+            if (command.thread != null) it.supportsThreadSend else it.supportsManualSend
+        } ?: return if (command.thread != null) {
+            sendFailure("THREAD_SEND_NOT_SUPPORTED", "Verified Slack thread replies are not enabled for this sender.")
+        } else {
+            ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
         }
-        // This property means the captured composer/peer selectors are complete; it does not
-        // enable or advertise manual MCP SEND. The automatic feature switch is checked below.
-        val uiSender = uiMessageSender?.takeIf { it.supportsManualSend }
-            ?: return ConnectorResult.Failure(
-                ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
-            )
         if (outboundAuditRecorder === OutboundAuditRecorder.NoOp ||
             outboundDenialNotifier === OutboundDenialNotifier.NoOp
         ) {
@@ -705,7 +699,10 @@ class SlackMessagingConnector(
 
     /** Offer Desktop approval only for NO_MATCH with a valid, non-empty allowlist. */
     fun canPrepareManualApproval(command: SendMessageCommand): Boolean {
-        if (command.destination.workspace != workspace || command.body.isBlank() || command.thread != null) return false
+        if (command.destination.workspace != workspace || command.body.isBlank()) return false
+        val sender = uiMessageSender ?: return false
+        if (command.thread != null && !sender.supportsThreadSend) return false
+        if (command.thread == null && !sender.supportsManualSend) return false
         val decision = outboundPolicy.evaluate(command)
         return decision is OutboundDecision.Denied &&
             decision.reason == DenialReason.NO_MATCH &&
@@ -725,11 +722,13 @@ class SlackMessagingConnector(
         }
         if (command.body.isBlank()) return sendFailure("EMPTY_MESSAGE", "Message body must not be blank.")
         if (command.requestId.isBlank()) return sendFailure("INVALID_REQUEST_ID", "Request ID must not be blank.")
-        if (command.thread != null) {
-            return sendFailure("THREAD_SEND_NOT_SUPPORTED", "The active Slack UI sender cannot safely target a thread composer.")
+        val sender = uiMessageSender?.takeIf {
+            if (command.thread != null) it.supportsThreadSend else it.supportsManualSend
+        } ?: return if (command.thread != null) {
+            sendFailure("THREAD_SEND_NOT_SUPPORTED", "Verified Slack thread replies are not enabled for this sender.")
+        } else {
+            ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
         }
-        val sender = uiMessageSender?.takeIf { it.supportsManualSend }
-            ?: return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
         if (outboundAuditRecorder === OutboundAuditRecorder.NoOp ||
             outboundDenialNotifier === OutboundDenialNotifier.NoOp
         ) {
@@ -795,21 +794,27 @@ class SlackMessagingConnector(
     }
 
     override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
-        // Keep thread sends fail-closed at the connector boundary, even when a
-        // provider adapter is permissive or replaced by another implementation.
-        if (command.thread != null) {
-            return ConnectorResult.Failure(
-                ConnectorError.Failed(
-                    code = "THREAD_SEND_NOT_SUPPORTED",
-                    detail = "The active Slack UI sender cannot safely target a thread composer.",
-                    retryable = false,
-                ),
-            )
-        }
         val sender = uiMessageSender
-        if (sender?.supportsManualSend != true) {
-            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+            ?: return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+        val capabilityAvailable = if (command.thread != null) {
+            sender.supportsThreadSend
+        } else {
+            sender.supportsManualSend
         }
+        if (!capabilityAvailable) {
+            return if (command.thread != null) {
+                sendFailure(
+                    "THREAD_SEND_NOT_SUPPORTED",
+                    "Verified Slack thread replies are not enabled for this sender.",
+                )
+            } else {
+                ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+            }
+        }
+
+        // CapabilityAwareMessagingConnector owns the shared initial/final authorization and
+        // durable ALLOWED/SENT/FAILURE audit lifecycle. This provider boundary only selects the
+        // evidence-backed sender path; it must not duplicate those audit records.
         val uiCommand = commandForUi(command)
         return sender.sendFromActiveConversation(uiCommand) {
             authorizeImmediatelyBeforeClick(uiCommand)

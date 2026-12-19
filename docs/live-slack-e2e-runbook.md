@@ -78,7 +78,8 @@ The baseline example config defaults to `sendMessagesEnabled=false` and an empty
 - use a dedicated Sphinx browser profile;
 - enable manual sending only for the test profile;
 - configure a narrow outbound allowlist for the exact synthetic test destination (not all workspaces/channels);
-- keep automatic messages and automatic replies disabled.
+- keep automatic messages and automatic replies disabled;
+- leave `threadRepliesEnabled=false` unless you are executing the separate, explicitly authorized thread-reply acceptance below.
 
 Test sequence:
 1. Resolve the exact test destination with `sphinx_resolve_destination`.
@@ -89,6 +90,19 @@ Test sequence:
 6. Verify replay/idempotency through the proposal/request path without generating a second message.
 
 An ambiguous provider click/result is not retried. Inspect Slack and the durable proposal/audit state before any further action.
+
+## 3.1 Live thread-reply acceptance (separate authorization required)
+
+Thread replies use the explicit `ThreadReference` path and the dedicated `slack.threadRepliesEnabled` opt-in. The example config keeps it false. Enabling this setting alone does not grant authorization: the shared outbound allowlist, durable audit and final policy recheck still apply.
+
+Before enabling it for the dedicated Sphinx Lab test profile:
+1. Use only a synthetic test channel/thread and obtain explicit operator authorization for one exact test reply.
+2. Keep the active UI on the global Threads view. The root must be present exactly once and the baseline must expose a known latest-reply timestamp; otherwise sending fails closed.
+3. Confirm the capture-backed reply composer is present for the exact channel/root. Slack renders two composer copies (Threads card and detail pane); both must agree on the exact draft and Send state. Sphinx clicks only the Send control inside the canonical Threads card.
+4. Send one unique marker once. The sender takes a fresh Threads snapshot under the same browser-profile lock and returns success only when the exact body, operator author, newer reply timestamp and exact root are verified.
+5. If the click or verification result is ambiguous, do not retry. Inspect Slack and the durable audit first; a second attempt could duplicate a reply.
+
+The current implementation is restricted to channel threads. DM/group-DM thread replies remain unsupported pending explicit peer-identity evidence. After acceptance, disable the test-only setting again; do not enable it for a personal/production Slack workspace.
 
 ## 4. Live emoji reaction ADD/REMOVE test
 
@@ -122,7 +136,7 @@ Expected UI action counts are ADD=2 clicks (open picker + choose emoji), REMOVE=
 
 ## 5. Explicit product-scope boundary
 
-The current MCP surface includes reading messages/history/permalinks/Threads, destination resolution, manual-send preparation and emoji-reaction preparation. It does **not** expose general-purpose edit/delete-message tools, explicit mark-read/mark-unread tools, or a thread-reply send tool. Do not report those as Sphinx capabilities passing E2E. Native Slack edit/delete actions may be used in Sphinx Lab to prepare or clean up synthetic fixtures, but they are Slack UI actions, not Sphinx feature verification.
+The current MCP surface includes reading messages/history/permalinks/Threads, destination resolution, manual-send preparation and emoji-reaction preparation. The verified thread-reply sender is a separately gated connector path; do not report the thread-reply capability as live-accepted until the authorized Sphinx Lab test above has passed. The product still does **not** expose general-purpose edit/delete-message tools or explicit mark-read/mark-unread tools. Native Slack edit/delete actions may be used in Sphinx Lab to prepare or clean up synthetic fixtures, but they are Slack UI actions, not Sphinx feature verification.
 
 ## 6. Evidence and completion criteria
 

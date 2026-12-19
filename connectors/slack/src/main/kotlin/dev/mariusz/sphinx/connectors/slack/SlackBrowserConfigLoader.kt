@@ -140,6 +140,7 @@ object SlackBrowserConfigLoader {
                 macOsBackgroundLaunch = optionalBoolean(slack, "macOsBackgroundLaunch", false),
                 workspaceId = optionalString(slack, "workspaceId")
                     ?.takeUnless { it.startsWith("YOUR_") },
+                threadRepliesEnabled = optionalBoolean(slack, "threadRepliesEnabled", false),
             ),
             intake = SlackIntakeSettings(
                 currentUserId = currentUserId,

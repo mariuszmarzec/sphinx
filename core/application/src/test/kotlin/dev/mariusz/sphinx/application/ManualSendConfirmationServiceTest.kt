@@ -11,6 +11,7 @@ import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.UserId
@@ -78,6 +79,35 @@ class ManualSendConfirmationServiceTest {
         assertEquals("Channel C-ROOM", proposal.destinationLabel)
         assertEquals("slack://T-TEST/channel/C-ROOM", proposal.destinationAddress)
         assertEquals(1, service.pendingProposals().size)
+    }
+
+    @Test
+    fun `thread reply proposal preserves the exact root identity for Desktop review`() = runBlocking {
+        val service = service(sender = MessageSender {
+            error("Preparing a proposal must never invoke the provider")
+        })
+        val conversation = ScopedConversationReference(
+            workspace = workspace,
+            id = ConversationId("C-ROOM"),
+            kind = ConversationKind.PUBLIC_CHANNEL,
+            displayName = "general",
+        )
+        val command = SendMessageCommand(
+            destination = MessagingDestination.Channel(workspace, ConversationId("C-ROOM"), "general"),
+            body = "Thread proposal",
+            thread = ThreadReference(
+                rootMessage = MessageReference(
+                    conversation = conversation,
+                    id = MessageId("1794935682.674949"),
+                ),
+            ),
+            requestId = "request-thread-1",
+        )
+
+        val proposal = service.prepare(command)
+
+        assertEquals("1794935682.674949", proposal.threadRootMessageId)
+        assertEquals(proposal, service.pendingProposals().single())
     }
 
     @Test

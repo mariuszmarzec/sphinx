@@ -15,6 +15,7 @@ import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
+import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.MessagePageRequest
 import dev.mariusz.sphinx.domain.MessagingDestination
@@ -22,6 +23,7 @@ import dev.mariusz.sphinx.domain.PageDirection
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.DenialReason
 import dev.mariusz.sphinx.mcp.McpProviderDiagnostics
@@ -134,7 +136,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = SEND_MESSAGE_TOOL,
                     title = "Send a Slack message or request one-time Desktop approval",
-                    description = "Send the exact message immediately when the resolved user/channel matches outbound.allowlistRegex or outbound.slackNameAllowlist. When the destination does not match but the allowlist is valid and non-empty, create a short-lived proposal in the Sphinx Desktop review panel; it is not sent until the operator explicitly confirms it. Empty or invalid allowlists always block sending. Only the verified active Slack conversation/composer can be used; Sphinx does not navigate to a different conversation to send. Thread replies are not supported and fail closed with THREAD_SEND_NOT_SUPPORTED. Destination resolution refreshes Slack through the browser and may navigate between conversations, which can affect read state; the same explicit READ-state and leave-unseen preference gate applies, and Slack's preference is best-effort.",
+                    description = "Send the exact message immediately when the resolved user/channel matches outbound.allowlistRegex or outbound.slackNameAllowlist. When the destination does not match but the allowlist is valid and non-empty, create a short-lived proposal in the Sphinx Desktop review panel; it is not sent until the operator explicitly confirms it. Empty or invalid allowlists always block sending. Ordinary messages resolve the exact destination through Slack. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; Sphinx does not refresh or navigate and uses only the already-open global Threads view. This path requires slack.threadRepliesEnabled=true, sendMessagesEnabled=true, a unique exact root and a known latest-reply baseline. The canonical Threads-card composer is used and the detail-pane rendering must agree; success requires exact post-send verification. Ambiguous click or verification outcomes are not retried. The same workspace-scoped allowlist and durable audit gates apply.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(connector, confirmationService, request) }
@@ -142,7 +144,7 @@ class SlackMcpProviderModule(
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
                 title = "Prepare a Slack message for operator review",
-                description = "Prepare a short-lived proposal only for a recipient/channel that does not match the configured outbound allowlist. The allowlist must be valid and non-empty. A destination already allowed by regex must use sphinx_send_message and is sent directly without Desktop confirmation. The proposal shows the exact recipient and message in the Sphinx Desktop panel; only the operator can confirm or cancel it. Empty or invalid allowlists block both direct sends and approval proposals. Thread replies are not supported and fail closed with THREAD_SEND_NOT_SUPPORTED.",
+                description = "Prepare a short-lived proposal only for a recipient/channel that does not match the configured outbound allowlist. The allowlist must be valid and non-empty. A destination already allowed by regex must use sphinx_send_message and is sent directly without Desktop confirmation. The proposal shows the exact recipient, message and (for a thread reply) root timestamp in the Sphinx Desktop panel; only the operator can confirm or cancel it. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; this uses the already-open global Threads view without refreshing or navigating and requires slack.threadRepliesEnabled=true plus sendMessagesEnabled=true. Empty or invalid allowlists block both direct sends and approval proposals. The same exact-root, synchronized-composer, post-send-verification and no-blind-retry rules apply.",
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(connector, confirmationService, request) }
@@ -454,19 +456,8 @@ class SlackMcpProviderModule(
         val args = request.arguments
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
-        val kind = args.string("destinationKind")?.let {
-            enumValueOrNull<DestinationKind>(it) ?: return toolError("INVALID_DESTINATION_KIND")
-        } ?: return toolError("MISSING_DESTINATION_KIND")
-        val destinationId = args.string("destinationId")?.takeIf(String::isNotBlank)
-            ?: return toolError("MISSING_DESTINATION_ID")
-        val body = args.string("body")?.takeIf(String::isNotBlank)
-            ?: return toolError("MISSING_MESSAGE_BODY")
-        val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
-            ?: return toolError("MISSING_REQUEST_ID")
-
-        val resolution = resolveExactSendDestination(connector, kind, destinationId)
-        val destination = resolution.destination ?: return resolution.error ?: toolError("DESTINATION_NOT_FOUND")
-        val command = SendMessageCommand(destination = destination, body = body, requestId = requestId)
+        val commandResolution = resolveManualSendCommand(connector, args)
+        val command = commandResolution.command ?: return commandResolution.error ?: toolError("INVALID_SEND_TARGET")
         val decision = connector.outboundDecision(command)
         if (decision is OutboundDecision.Allowed) {
             return toolError(
@@ -478,6 +469,89 @@ class SlackMcpProviderModule(
             return toolError("OUTBOUND_DENIED", (decision as OutboundDecision.Denied).reason.code)
         }
         return prepareManualSendProposal(confirmationService, command)
+    }
+
+    private data class ManualSendCommandResolution(
+        val command: SendMessageCommand? = null,
+        val error: CallToolResult? = null,
+    )
+
+    /**
+     * Thread targets are explicit and use the currently open global Threads view. They must not
+     * trigger destination refresh/navigation, since that could move Slack away from the verified
+     * root or alter read state before the sender's own exact-root preflight.
+     */
+    private suspend fun resolveManualSendCommand(
+        connector: SlackMessagingConnector,
+        args: JsonObject,
+    ): ManualSendCommandResolution {
+        val kind = args.string("destinationKind")?.let {
+            enumValueOrNull<DestinationKind>(it) ?: return ManualSendCommandResolution(error = toolError("INVALID_DESTINATION_KIND"))
+        } ?: return ManualSendCommandResolution(error = toolError("MISSING_DESTINATION_KIND"))
+        val destinationId = args.string("destinationId")?.takeIf(String::isNotBlank)
+            ?: return ManualSendCommandResolution(error = toolError("MISSING_DESTINATION_ID"))
+        val body = args.string("body")?.takeIf(String::isNotBlank)
+            ?: return ManualSendCommandResolution(error = toolError("MISSING_MESSAGE_BODY"))
+        val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
+            ?: return ManualSendCommandResolution(error = toolError("MISSING_REQUEST_ID"))
+
+        val threadSpecified = args.containsKey("threadRootTimestamp") ||
+            args.containsKey("threadConversationKind")
+        if (threadSpecified) {
+            val threadRootTimestamp = args.string("threadRootTimestamp")?.takeIf(String::isNotBlank)
+            val threadConversationKindValue = args.string("threadConversationKind")?.takeIf(String::isNotBlank)
+            if (kind != DestinationKind.CHANNEL ||
+                threadRootTimestamp == null ||
+                threadConversationKindValue == null
+            ) {
+                return ManualSendCommandResolution(error = toolError(
+                    "INVALID_THREAD_TARGET",
+                    "Thread replies require CHANNEL, threadRootTimestamp and threadConversationKind together.",
+                ))
+            }
+            if (!SLACK_CHANNEL_ID.matches(destinationId) || !SLACK_THREAD_TIMESTAMP.matches(threadRootTimestamp)) {
+                return ManualSendCommandResolution(error = toolError("INVALID_THREAD_TARGET"))
+            }
+            val conversationKind = enumValueOrNull<ConversationKind>(threadConversationKindValue)
+                ?.takeIf { it == ConversationKind.PUBLIC_CHANNEL || it == ConversationKind.PRIVATE_CHANNEL }
+                ?: return ManualSendCommandResolution(error = toolError(
+                    "INVALID_THREAD_CONVERSATION_KIND",
+                    "threadConversationKind must be PUBLIC_CHANNEL or PRIVATE_CHANNEL.",
+                ))
+
+            val workspace = connector.workspaceReference
+            val conversation = ScopedConversationReference(
+                workspace = workspace,
+                id = ConversationId(destinationId),
+                kind = conversationKind,
+                displayName = destinationId,
+            )
+            val destination = MessagingDestination.Channel(
+                workspace = workspace,
+                conversationId = ConversationId(destinationId),
+                displayName = destinationId,
+            )
+            return ManualSendCommandResolution(
+                command = SendMessageCommand(
+                    destination = destination,
+                    body = body,
+                    thread = ThreadReference(
+                        rootMessage = MessageReference(
+                            conversation = conversation,
+                            id = MessageId(threadRootTimestamp),
+                        ),
+                    ),
+                    requestId = requestId,
+                ),
+            )
+        }
+
+        val resolution = resolveExactSendDestination(connector, kind, destinationId)
+        val destination = resolution.destination
+            ?: return ManualSendCommandResolution(error = resolution.error ?: toolError("DESTINATION_NOT_FOUND"))
+        return ManualSendCommandResolution(
+            command = SendMessageCommand(destination = destination, body = body, requestId = requestId),
+        )
     }
 
     private data class ExactDestinationResolution(
@@ -528,19 +602,8 @@ class SlackMcpProviderModule(
         val args = request.arguments
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
-        val kind = args.string("destinationKind")?.let {
-            enumValueOrNull<DestinationKind>(it) ?: return toolError("INVALID_DESTINATION_KIND")
-        } ?: return toolError("MISSING_DESTINATION_KIND")
-        val destinationId = args.string("destinationId")?.takeIf(String::isNotBlank)
-            ?: return toolError("MISSING_DESTINATION_ID")
-        val body = args.string("body")?.takeIf(String::isNotBlank)
-            ?: return toolError("MISSING_MESSAGE_BODY")
-        val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
-            ?: return toolError("MISSING_REQUEST_ID")
-
-        val resolution = resolveExactSendDestination(connector, kind, destinationId)
-        val destination = resolution.destination ?: return resolution.error ?: toolError("DESTINATION_NOT_FOUND")
-        val command = SendMessageCommand(destination = destination, body = body, requestId = requestId)
+        val commandResolution = resolveManualSendCommand(connector, args)
+        val command = commandResolution.command ?: return commandResolution.error ?: toolError("INVALID_SEND_TARGET")
         return when (val decision = connector.outboundDecision(command)) {
             is OutboundDecision.Allowed -> when (val result = connector.sendMessage(command)) {
                 is ConnectorResult.Success -> sentMessageResult(command, result.value)
@@ -577,6 +640,7 @@ class SlackMcpProviderModule(
                 put("body", proposal.body)
                 put("preparedAt", proposal.preparedAt.toString())
                 put("expiresAt", proposal.expiresAt.toString())
+                proposal.threadRootMessageId?.let { put("threadRootTimestamp", it) }
             },
         )
     }
@@ -594,6 +658,7 @@ class SlackMcpProviderModule(
                 put("destinationLabel", destination.displayName ?: id)
                 put("canonicalDestination", "${destination.workspace.provider.id.value}://${destination.workspace.id.value}/$kind/$id")
                 put("messageId", sent.message.reference.id.value)
+                command.thread?.rootMessage?.id?.value?.let { put("threadRootTimestamp", it) }
                 sent.message.permalink?.let { put("permalink", it) }
             },
         )
@@ -1065,6 +1130,8 @@ class SlackMcpProviderModule(
             put("destinationId", stringSchema("Exact Slack user or channel ID; display-name resolution is not accepted for sending"))
             put("body", stringSchema("Exact message text to be reviewed by the operator"))
             put("requestId", stringSchema("Caller-generated idempotency key; a key cannot be reused for different content or after cancellation/confirmation"))
+            put("threadRootTimestamp", stringSchema("Optional exact Slack root-message timestamp for a thread reply; requires threadConversationKind and CHANNEL destinationKind"))
+            put("threadConversationKind", enumSchema(listOf(ConversationKind.PUBLIC_CHANNEL.name, ConversationKind.PRIVATE_CHANNEL.name), "Optional exact kind of the channel containing the thread root; required together with threadRootTimestamp"))
         },
         required = listOf("destinationKind", "destinationId", "body", "requestId"),
     )
@@ -1186,6 +1253,9 @@ class SlackMcpProviderModule(
         const val CONVERSATION_HISTORY_TOOL = "sphinx_conversation_history"
         const val MESSAGE_BY_PERMALINK_TOOL = "sphinx_message_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
+        val SLACK_CHANNEL_ID = Regex("^C[A-Z0-9]{4,30}$")
+        val SLACK_THREAD_TIMESTAMP = Regex("^\\d{10}\\.\\d{6}$")
+
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
         const val NAVIGATE_GLOBAL_THREADS_VIEW_TOOL = "sphinx_navigate_threads_view"
         const val PREPARE_MANUAL_SEND_TOOL = "sphinx_prepare_manual_send"
