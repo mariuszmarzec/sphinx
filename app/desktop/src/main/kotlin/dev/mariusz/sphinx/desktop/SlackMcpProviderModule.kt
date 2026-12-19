@@ -495,10 +495,11 @@ class SlackMcpProviderModule(
         val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
             ?: return ManualSendCommandResolution(error = toolError("MISSING_REQUEST_ID"))
 
-        val threadRootTimestamp = args.string("threadRootTimestamp")?.takeIf(String::isNotBlank)
-        val threadConversationKindValue = args.string("threadConversationKind")?.takeIf(String::isNotBlank)
-        val threadSpecified = threadRootTimestamp != null || threadConversationKindValue != null
+        val threadSpecified = args.containsKey("threadRootTimestamp") ||
+            args.containsKey("threadConversationKind")
         if (threadSpecified) {
+            val threadRootTimestamp = args.string("threadRootTimestamp")?.takeIf(String::isNotBlank)
+            val threadConversationKindValue = args.string("threadConversationKind")?.takeIf(String::isNotBlank)
             if (kind != DestinationKind.CHANNEL ||
                 threadRootTimestamp == null ||
                 threadConversationKindValue == null
