@@ -224,7 +224,7 @@ internal object SlackThreadReplyComposerResolver {
             )
             // Exactly one visible list may contain the requested root; a rendering is
             // canonical only when its nearest list is that unique root-bearing list.
-            val canonicalRendering = listRootCount == 1 && listIsCanonical
+            val canonicalRendering = listRootCount == 1
 
             val containers = candidate.locator("xpath=ancestor::*[@data-qa='reply_container'][1]")
             if (containers.count() == 0) return failure(
