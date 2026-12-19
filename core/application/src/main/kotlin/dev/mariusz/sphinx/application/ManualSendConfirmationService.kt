@@ -141,6 +141,7 @@ class ManualSendConfirmationService(
             preparedAt = preparedAt,
             expiresAt = expiresAt,
             requestId = command.requestId,
+            threadRootMessageId = command.thread?.rootMessage?.id?.value,
         )
     }
 
@@ -165,6 +166,8 @@ data class ManualSendProposal(
     val preparedAt: Instant,
     val expiresAt: Instant,
     val requestId: String,
+    /** Explicit root identity shown in Desktop review for thread replies. */
+    val threadRootMessageId: String? = null,
 )
 
 sealed interface ManualSendConfirmationResult {
