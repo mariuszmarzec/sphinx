@@ -382,6 +382,8 @@ data class OutboundAuditRecord(
     /** Provider message associated with the operation; for reactions this is the target message ID. */
     val providerMessageId: String? = null,
     val providerPermalink: String? = null,
+    /** Exact Slack thread root for a reply operation; never contains message content. */
+    val threadRootMessageId: String? = null,
     /** Stable safe category only; never a provider exception/detail string. */
     val error: String? = null,
     /** Retryability is retained only when the domain error defines it. */
@@ -426,6 +428,7 @@ data class OutboundAuditRecord(
                 bodyLength = 0,
                 providerMessageId = providerMessageId,
                 providerPermalink = providerPermalink,
+                threadRootMessageId = command.thread?.rootMessage?.id?.value,
                 error = error,
             )
         }
