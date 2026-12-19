@@ -331,28 +331,35 @@ class SqliteOutboundAuditStore(databasePath: Path) :
         )
     }
 
-    private fun OutboundAuditRecord.eventId(): String =
-        sha256(
-            listOf(
-                correlationId,
-                occurredAt,
-                provider,
-                workspaceId,
-                destinationKind,
-                destinationId,
-                operationType,
-                policyVersion,
-                outcome,
-                reason,
-                matchedRuleIndex,
-                providerMessageId,
-                threadRootMessageId,
-                error,
-                triggerRuleId,
-                triggerRuleVersion,
-                automationDenialReason,
-            ).joinToString("|"),
+    private fun OutboundAuditRecord.eventId(): String {
+        // Preserve the pre-thread event identity for every legacy/non-thread record. Only
+        // thread replies append their exact root ID to the identity material, preventing
+        // distinct thread targets from colliding without changing old null-root hashes.
+        val identityFields = listOf(
+            correlationId,
+            occurredAt,
+            provider,
+            workspaceId,
+            destinationKind,
+            destinationId,
+            operationType,
+            policyVersion,
+            outcome,
+            reason,
+            matchedRuleIndex,
+            providerMessageId,
+            error,
+            triggerRuleId,
+            triggerRuleVersion,
+            automationDenialReason,
         )
+        val eventIdentity = if (threadRootMessageId == null) {
+            identityFields
+        } else {
+            identityFields + threadRootMessageId
+        }
+        return sha256(eventIdentity.joinToString("|"))
+    }
 
     private fun safePermalink(value: String): String? {
         val uri = runCatching { URI(value) }.getOrNull() ?: return null
