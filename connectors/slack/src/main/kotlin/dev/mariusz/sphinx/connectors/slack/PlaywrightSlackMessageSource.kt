@@ -151,7 +151,7 @@ class PlaywrightSlackMessageSource(
             config.selectors.directMessagePeerMemberIdAttribute != null
 
     override val supportsThreadSend: Boolean
-        get() = config.threadRepliesEnabled && supportsManualSend
+        get() = config.threadRepliesEnabled && runCatching { config.selectors.threads.validate() }.isSuccess
 
     override val supportsConversationReadState: Boolean
         get() = config.selectors.conversationReadStateAttribute != null &&
