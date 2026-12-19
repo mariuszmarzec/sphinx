@@ -67,12 +67,12 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
-    fun `thread reply opt in alone does not bypass incomplete ordinary send selectors`() {
+    fun `thread reply opt in is independent from ordinary channel and DM sender selectors`() {
         val source = PlaywrightSlackMessageSource(
             loadSettings(pollInterval = null, threadRepliesEnabled = true).browser,
         )
         assertEquals(false, source.supportsManualSend)
-        assertEquals(false, source.supportsThreadSend)
+        assertEquals(true, source.supportsThreadSend)
     }
 
     @Test
