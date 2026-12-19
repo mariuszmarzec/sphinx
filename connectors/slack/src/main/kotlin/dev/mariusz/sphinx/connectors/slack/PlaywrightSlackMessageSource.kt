@@ -26,6 +26,7 @@ import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.UserId
@@ -92,6 +93,8 @@ data class PlaywrightSlackConfig(
     val macOsBackgroundLaunch: Boolean = false,
     /** Explicit team ID when workspaceUrl is a workspace slug/root without /client/{teamId}. */
     val workspaceId: String? = null,
+    /** Explicit opt-in; remains false until synthetic-workspace live acceptance is complete. */
+    val threadRepliesEnabled: Boolean = false,
 ) {
     init {
         require(workspaceName.isNotBlank())
@@ -146,6 +149,9 @@ class PlaywrightSlackMessageSource(
             config.selectors.directMessagePeerRowSelector != null &&
             config.selectors.directMessagePeerMemberSelector != null &&
             config.selectors.directMessagePeerMemberIdAttribute != null
+
+    override val supportsThreadSend: Boolean
+        get() = config.threadRepliesEnabled && supportsManualSend
 
     override val supportsConversationReadState: Boolean
         get() = config.selectors.conversationReadStateAttribute != null &&
