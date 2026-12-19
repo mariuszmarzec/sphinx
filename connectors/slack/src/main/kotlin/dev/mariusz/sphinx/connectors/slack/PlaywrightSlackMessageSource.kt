@@ -151,7 +151,8 @@ class PlaywrightSlackMessageSource(
             config.selectors.directMessagePeerMemberIdAttribute != null
 
     override val supportsThreadSend: Boolean
-        get() = config.threadRepliesEnabled && runCatching { config.selectors.threads.validate() }.isSuccess
+        get() = config.threadRepliesEnabled &&
+            config.selectors.threads?.let { runCatching { it.validate() }.isSuccess } == true
 
     override val supportsConversationReadState: Boolean
         get() = config.selectors.conversationReadStateAttribute != null &&
@@ -1014,6 +1015,7 @@ class PlaywrightSlackMessageSource(
                     ) ?: return@withContext sendFailure("THREAD_DESTINATION_NOT_CONFIRMED")
 
                     val threadSelectors = config.selectors.threads
+                        ?: return@withContext sendFailure("THREAD_REPLY_SELECTORS_NOT_CONFIGURED")
                     val baselineRead = SlackThreadsViewDomReader.inspect(
                         page = activePage,
                         currentPageUrl = currentPageUrl,
@@ -1326,6 +1328,7 @@ class PlaywrightSlackMessageSource(
         val thread = command.thread ?: return
         val currentUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
         if (resolveThreadSendTarget(command, thread, expectedWorkspaceId) != target) return
+        val threadSelectors = config.selectors.threads ?: return
         val resolution = SlackThreadReplyComposerResolver.resolve(
             page = page,
             thread = thread,
@@ -1333,7 +1336,7 @@ class PlaywrightSlackMessageSource(
             expectedConversationId = target.conversationId,
             currentPageUrl = currentUrl,
             configuredWorkspaceUrl = config.workspaceUrl,
-            selectors = config.selectors.threads,
+            selectors = threadSelectors,
         )
         if (resolution.status != SlackThreadReplyComposerResolutionStatus.RESOLVED) return
         val editor = resolution.editor ?: return
