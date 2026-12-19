@@ -228,6 +228,52 @@ class SlackUiInventoryCaptureTest {
     }
 
     @Test
+    fun `uses the Threads list composer instead of its duplicate detail pane composer`() {
+        val privateDraft = "LIST_CARD_DRAFT_ONLY"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTimestamp = "1794935682.674949"
+        fun composer(draft: String) = """
+            <div data-qa="reply_container" style="display:block;width:500px;height:100px">
+              <div data-qa="message_input" data-channel-id="$conversationId"
+                   data-thread-ts="$rootTimestamp" style="display:block;width:400px;height:60px">
+                <div contenteditable="true" style="display:block;width:380px;height:40px">$draft</div>
+              </div>
+              <button type="button" data-qa="texty_send_button" aria-disabled="false"
+                      style="display:block;width:40px;height:20px"></button>
+            </div>
+        """.trimIndent()
+
+        val html = """
+            <html><body>
+              <div role="list">
+                <div role="listitem" data-qa="virtual-list-item">${composer(privateDraft)}</div>
+              </div>
+              <aside>${composer("")}</aside>
+            </body></html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+
+                val evidence = SlackUiInventoryCapture.inspectThreadReplyDraftState(
+                    page = page,
+                    conversationId = conversationId,
+                    rootMessageTs = rootTimestamp,
+                    expectedDraftPresent = true,
+                )
+
+                assertTrue(evidence.draftPresent)
+                assertFalse(evidence.toJson().toString().contains(privateDraft))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `rejects duplicate composers for the same target thread`() {
         val conversationId = "C0CK3QVB8AC"
         val rootTimestamp = "1794935682.674949"
