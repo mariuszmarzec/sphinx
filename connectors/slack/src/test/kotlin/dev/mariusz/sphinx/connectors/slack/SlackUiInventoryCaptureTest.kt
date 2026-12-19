@@ -180,6 +180,54 @@ class SlackUiInventoryCaptureTest {
     }
 
     @Test
+    fun `reads draft from editable surface when role textbox is only a wrapper`() {
+        val privateDraft = "NESTED_EDITOR_DRAFT_MUST_NOT_BE_RETAINED"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTimestamp = "1794935682.674949"
+        val html = """
+            <html><body>
+              <div data-qa="reply_container" style="display:block;width:500px;height:200px">
+                <div data-qa="message_input"
+                     data-channel-id="$conversationId"
+                     data-thread-ts="$rootTimestamp"
+                     style="display:block;width:400px;height:100px">
+                  <div role="textbox" aria-label="Reply" style="display:block;width:380px;height:30px"></div>
+                  <div data-qa="editor-shell" style="display:block;width:380px;height:60px">
+                    <div contenteditable="true" data-lexical-editor="true"
+                         style="display:block;width:370px;height:50px">$privateDraft</div>
+                  </div>
+                </div>
+                <div data-qa="texty_composer_toolbar" style="display:block;width:400px;height:40px">
+                  <button type="button" data-qa="texty_send_button"
+                          aria-disabled="false"
+                          style="display:block;width:40px;height:20px">Send</button>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+
+                val evidence = SlackUiInventoryCapture.inspectThreadReplyDraftState(
+                    page = page,
+                    conversationId = conversationId,
+                    rootMessageTs = rootTimestamp,
+                    expectedDraftPresent = true,
+                )
+
+                assertTrue(evidence.draftPresent)
+                assertFalse(evidence.toJson().toString().contains(privateDraft))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `rejects duplicate composers for the same target thread`() {
         val conversationId = "C0CK3QVB8AC"
         val rootTimestamp = "1794935682.674949"
