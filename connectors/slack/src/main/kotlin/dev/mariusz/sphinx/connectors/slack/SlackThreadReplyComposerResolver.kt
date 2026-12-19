@@ -295,7 +295,7 @@ internal object SlackThreadReplyComposerResolver {
             replyContainer = canonical.replyContainer,
             sendButton = canonical.sendButton,
             renderings = renderings.map {
-                it.copy(canonicalThreadsListRendering = it.composer == canonical.composer)
+                it.copy(canonicalThreadsListRendering = it.listComposerRootCount == largestListComposerRootCount)
             },
         )
     }
