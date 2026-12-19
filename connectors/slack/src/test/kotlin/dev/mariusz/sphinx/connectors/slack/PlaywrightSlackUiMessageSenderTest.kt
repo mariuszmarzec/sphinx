@@ -3,10 +3,15 @@ package dev.mariusz.sphinx.connectors.slack
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
 import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
+import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
@@ -49,6 +54,76 @@ class PlaywrightSlackUiMessageSenderTest {
                 "https://sphinx-lab.slack.com/archives/DMOCK123/p1795560000123456",
                 success.value.message.permalink,
             )
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `sends a thread reply through the canonical Threads card and verifies it under the exact root`() = runBlocking {
+        val session = threadSession()
+        try {
+            // Boot the dedicated fixture-backed browser, then prove the baseline root is readable.
+            session.source.readSnapshotsNow()
+            val rootTimestamp = "1794935682.674949"
+            val baseline = session.source.readThreadsViewNow()
+            assertEquals(
+                rootTimestamp,
+                baseline?.entries?.single { it.conversationId == "C0CK3QVB8AC" && it.rootMessageTs == rootTimestamp }
+                    ?.rootMessageTs,
+            )
+
+            val body = "Verified thread reply — exact text & punctuation."
+            val conversation = ScopedConversationReference(
+                workspace = threadWorkspace,
+                id = ConversationId("C0CK3QVB8AC"),
+                kind = ConversationKind.PUBLIC_CHANNEL,
+                displayName = "#ventures-engineering",
+            )
+            val command = SendMessageCommand(
+                destination = MessagingDestination.Channel(
+                    workspace = threadWorkspace,
+                    conversationId = ConversationId("C0CK3QVB8AC"),
+                    displayName = "#ventures-engineering",
+                ),
+                body = body,
+                thread = ThreadReference(
+                    rootMessage = MessageReference(
+                        conversation = conversation,
+                        id = MessageId(rootTimestamp),
+                    ),
+                ),
+                requestId = "thread-reply-playwright-1",
+            )
+            var authorizationChecks = 0
+            var confirmedCallbacks = 0
+
+            val result = session.source.sendFromActiveConversation(
+                command = command,
+                authorizeImmediatelyBeforeClick = {
+                    authorizationChecks++
+                    null
+                },
+                onMessageConfirmed = {
+                    confirmedCallbacks++
+                },
+            )
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("1794935800.123456", sent.value.message.reference.id.value)
+            assertEquals("C0CK3QVB8AC", sent.value.message.reference.conversation.id.value)
+            assertEquals("UMARIUSZ", sent.value.message.author.id.value)
+            assertEquals(1, authorizationChecks)
+            assertEquals(1, confirmedCallbacks)
+
+            val after = session.source.readThreadsViewNow()
+            val afterRoot = after?.entries?.single {
+                it.conversationId == "C0CK3QVB8AC" && it.rootMessageTs == rootTimestamp
+            }
+            assertEquals("1794935800.123456", afterRoot?.latestReply?.messageId)
+            assertEquals("UMARIUSZ", afterRoot?.latestReply?.senderId)
+            assertEquals(body, afterRoot?.latestReply?.text)
         } finally {
             session.close()
         }
@@ -258,6 +333,168 @@ class PlaywrightSlackUiMessageSenderTest {
         } finally {
             session.close()
         }
+    }
+
+    private val threadWorkspace = WorkspaceReference(
+        provider = ProviderReference(ProviderId("slack"), "Slack"),
+        id = WorkspaceId("T0CJ373PAR1"),
+        displayName = "Sphinx Lab",
+    )
+
+    private fun threadSession(): Session {
+        val directory = Files.createTempDirectory("sphinx-slack-thread-send-test")
+        val fixture = directory.resolve("threads.html")
+        var html = Files.readString(
+            Path.of(
+                requireNotNull(
+                    javaClass.getResource("/slack/fixtures/sphinx-lab-global-threads-app-host.html"),
+                ).toURI(),
+            ),
+        ).replace("\r\n", "\n")
+
+        // The live capture has the composer/editor but the passive source fixture omits the Send control.
+        // Add the exact observed control to each reply_container and make the editable surface explicit.
+        html = html.replace(
+            """<div role="textbox" data-team-id="T0CJ373PAR1"></div>""",
+            """<div role="textbox" contenteditable="true" data-team-id="T0CJ373PAR1"></div>""",
+        )
+        val composerEnd = """      </div>
+    </div>
+  </div>"""
+        val composerEndWithSend = """      </div>
+      <button type="button" data-qa="texty_send_button" aria-label="Send message"
+              aria-disabled="true">Send</button>
+    </div>
+  </div>"""
+        html = html.replace(composerEnd, composerEndWithSend)
+
+        // Slack mirrors the selected composer in a separate, one-thread detail list.
+        val detailPane = """
+            <aside id="thread-detail-pane">
+              <div role="list" style="min-height:2px">
+                <div role="listitem" data-qa="virtual-list-item" style="min-height:2px">
+                  <div data-qa="reply_container">
+                    <div data-qa="message_input" data-channel-id="C0CK3QVB8AC"
+                         data-thread-ts="1794935682.674949">
+                      <div role="textbox" contenteditable="true" data-team-id="T0CJ373PAR1"></div>
+                    </div>
+                    <button type="button" data-qa="texty_send_button" aria-label="Send message"
+                            aria-disabled="true">Send</button>
+                  </div>
+                </div>
+              </div>
+            </aside>
+        """.trimIndent()
+        val styleAndBehavior = """
+            <style>
+              [role='list'], [role='listitem'], [data-qa='reply_container'],
+              [data-qa='message_input'], [data-qa='message_input'] [contenteditable='true'],
+              button[data-qa='texty_send_button'] {
+                display: block;
+                min-height: 2px;
+                min-width: 2px;
+              }
+            </style>
+            <script>
+              const inputs = Array.from(document.querySelectorAll("[data-qa='message_input']"));
+              for (const input of inputs) {
+                const editor = input.querySelector("[contenteditable='true']");
+                editor.addEventListener("input", () => {
+                  const rootTs = input.getAttribute("data-thread-ts");
+                  const body = editor.innerText;
+                  for (const mirror of inputs) {
+                    if (mirror.getAttribute("data-thread-ts") !== rootTs) continue;
+                    const mirrorEditor = mirror.querySelector("[contenteditable='true']");
+                    if (mirrorEditor !== editor) mirrorEditor.textContent = body;
+                    const send = mirror.closest("[data-qa='reply_container']")
+                      .querySelector("button[data-qa='texty_send_button']");
+                    send.setAttribute("aria-disabled", body.length > 0 ? "false" : "true");
+                  }
+                });
+              }
+              document.querySelectorAll("button[data-qa='texty_send_button']").forEach(button => {
+                button.addEventListener("click", () => {
+                  const replyContainer = button.closest("[data-qa='reply_container']");
+                  const input = replyContainer.querySelector("[data-qa='message_input']");
+                  const rootTs = input.getAttribute("data-thread-ts");
+                  const body = input.querySelector("[contenteditable='true']").innerText;
+                  if (!body) return;
+
+                  const row = document.createElement("div");
+                  row.setAttribute("role", "listitem");
+                  row.setAttribute("data-qa", "virtual-list-item");
+                  const message = document.createElement("div");
+                  message.setAttribute("role", "presentation");
+                  message.setAttribute("data-qa", "message_container");
+                  message.setAttribute("data-msg-ts", "1794935800.123456");
+                  message.setAttribute("data-msg-channel-id", "C0CK3QVB8AC");
+                  const author = document.createElement("button");
+                  author.setAttribute("data-qa", "message_sender_name");
+                  author.setAttribute("data-message-sender", "UMARIUSZ");
+                  author.textContent = "Operator";
+                  const content = document.createElement("div");
+                  content.setAttribute("data-qa", "message_content");
+                  content.textContent = body;
+                  const time = document.createElement("a");
+                  time.setAttribute("data-ts", "1794935800.123456");
+                  time.setAttribute("href", "/archives/C0CK3QVB8AC/p1794935800123456");
+                  time.textContent = "time";
+                  message.append(author, content, time);
+                  row.append(message);
+                  const composerRow = button.closest("[role='listitem']");
+                  composerRow.parentElement.insertBefore(row, composerRow);
+
+                  for (const mirror of inputs) {
+                    if (mirror.getAttribute("data-thread-ts") !== rootTs) continue;
+                    mirror.querySelector("[contenteditable='true']").textContent = "";
+                    mirror.closest("[data-qa='reply_container']")
+                      .querySelector("button[data-qa='texty_send_button']")
+                      .setAttribute("aria-disabled", "true");
+                  }
+                });
+              });
+            </script>
+        """.trimIndent()
+        html = html.replace(
+            "</body>",
+            "$detailPane\n$styleAndBehavior\n</body>",
+        )
+        Files.writeString(fixture, html)
+
+        val selectors = SlackDomSelectors(
+            conversationItems = "[data-qa='channel-sidebar-channel']",
+            conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
+            conversationKindAttribute = "data-qa-channel-sidebar-channel-type",
+            conversationTitle = "[data-sphinx='conversation-title']",
+            messageContainers = "[data-qa='message_container']",
+            messageIdAttribute = "data-msg-ts",
+            messageConversationIdAttribute = "data-msg-channel-id",
+            messageText = "[data-qa='message_content']",
+            senderName = "[data-qa='message_sender_name']",
+            senderIdSelector = "[data-qa='message_sender_name']",
+            senderIdAttribute = "data-message-sender",
+            timestampSelector = "[data-ts]",
+            timestampAttribute = "data-ts",
+            permalinkSelector = "a[data-ts][href*='/archives/']",
+            threads = SlackThreadsDomSelectors(),
+        )
+        val source = PlaywrightSlackMessageSource(
+            config = PlaywrightSlackConfig(
+                workspaceName = "Sphinx Lab",
+                workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+                workspaceId = "T0CJ373PAR1",
+                currentUserId = "UMARIUSZ",
+                profileDirectory = directory.resolve("profile"),
+                cursorFile = directory.resolve("cursor.json"),
+                selectors = selectors,
+                mockFixturePath = fixture,
+                emitExistingMessagesOnFirstScan = true,
+                headless = true,
+                navigationTimeoutMillis = 2_000.0,
+                threadRepliesEnabled = true,
+            ),
+        )
+        return Session(source, directory)
     }
 
     private fun command() = SendMessageCommand(
