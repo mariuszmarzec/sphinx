@@ -236,14 +236,24 @@ internal object SlackThreadReplyComposerResolver {
                     }
                 }
             }
-            if (visibleEditors.isEmpty()) return failure(
-                SlackThreadReplyComposerResolutionStatus.EDITOR_NOT_FOUND,
-                root,
-            )
-            if (visibleEditors.size != 1) return failure(
-                SlackThreadReplyComposerResolutionStatus.EDITOR_AMBIGUOUS,
-                root,
-            )
+            if (visibleEditors.isEmpty()) {
+                return SlackThreadReplyComposerResolution(
+                    status = SlackThreadReplyComposerResolutionStatus.EDITOR_NOT_FOUND,
+                    root = root,
+                    composer = candidate,
+                    replyContainer = replyContainer,
+                )
+            }
+            if (visibleEditors.size != 1) {
+                // Preserve safe structural evidence for diagnostics and callers, but do not
+                // expose an editor or Send control when the editable surface is ambiguous.
+                return SlackThreadReplyComposerResolution(
+                    status = SlackThreadReplyComposerResolutionStatus.EDITOR_AMBIGUOUS,
+                    root = root,
+                    composer = candidate,
+                    replyContainer = replyContainer,
+                )
+            }
 
             val sendButtons = replyContainer.locator(selectors.replyComposerSendButtonSelector)
             val visibleSendButtons = buildList {
