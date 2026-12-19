@@ -664,6 +664,14 @@ internal fun ManualSendProposalPanel(
                         ) {
                             Text(proposal.destinationLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text(proposal.destinationAddress, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            proposal.threadRootMessageId?.let { rootTimestamp ->
+                                Text(
+                                    "Reply in thread — root timestamp: $rootTimestamp",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                             Text("Exact message body", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
                             Text(proposal.body, style = MaterialTheme.typography.bodyMedium)
                             Text("Expires: ${proposal.expiresAt}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
