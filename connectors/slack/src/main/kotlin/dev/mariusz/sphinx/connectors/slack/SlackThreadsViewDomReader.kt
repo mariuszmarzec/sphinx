@@ -32,7 +32,13 @@ data class SlackThreadsDomSelectors(
     val replyComposerSelector: String = "[data-qa='reply_container'] [data-qa='message_input'][data-thread-ts]",
     val replyComposerChannelIdAttribute: String = "data-channel-id",
     val replyComposerRootTimestampAttribute: String = "data-thread-ts",
-    /** Editor inside the exact reply composer; observed as role=textbox in sanitized Sphinx Lab fixtures. */
+    /** Actual editable surface preferred over the accessibility textbox wrapper. */
+    val replyComposerEditableSelector: String = "textarea, input, [contenteditable='true'], [contenteditable='']",
+    /** Accessibility wrapper fallback used only when no explicit editable surface exists. */
+    val replyComposerFallbackEditorSelector: String = "[role='textbox']",
+    /** Exact Send control observed inside each reply_container in the 2026-12-19 live capture. */
+    val replyComposerSendButtonSelector: String = "button[data-qa='texty_send_button']",
+    /** Editor inside the exact reply composer; retained for legacy callers. */
     val replyComposerEditorSelector: String = "[role='textbox']",
     val mentionTargetSelector: String = "[data-member-id]",
     val mentionTargetAttribute: String = "data-member-id",
@@ -47,7 +53,8 @@ data class SlackThreadsDomSelectors(
             messageTextSelector, senderNameSelector, senderIdAttribute, timestampSelector,
             timestampAttribute, messagePermalinkSelector, replyComposerSelector,
             replyComposerChannelIdAttribute, replyComposerRootTimestampAttribute,
-            replyComposerEditorSelector,
+            replyComposerEditableSelector, replyComposerFallbackEditorSelector,
+            replyComposerSendButtonSelector, replyComposerEditorSelector,
             mentionTargetSelector, mentionTargetAttribute,
         )
         require(values.all(String::isNotBlank)) { "Global Slack Threads selectors must not be blank" }
@@ -194,6 +201,34 @@ fun interface SlackThreadsViewReader {
 internal object SlackThreadsViewDomReader {
     private val slackConversationId = Regex("^[CDG][A-Z0-9]{4,30}$")
     private val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
+
+    /**
+     * Counts exact root-heading observations inside one visible list. Thread-reply writes use
+     * this to distinguish the canonical global Threads list (which contains the root heading)
+     * from Slack's duplicate right-hand detail-pane list (which may mirror the same composer).
+     */
+    internal fun rootIdentityObservationCountInList(
+        list: Locator,
+        currentPageUrl: String,
+        configuredWorkspaceUrl: String?,
+        selectors: SlackThreadsDomSelectors,
+        conversationId: String,
+        rootMessageTs: String,
+    ): Int {
+        val semanticRows = list.locator("[role='listitem']")
+        val configuredRows = list.locator(selectors.listItems)
+        val rows = if (semanticRows.count() > 0) semanticRows else configuredRows
+        var count = 0
+        for (index in 0 until rows.count()) {
+            val row = rows.nth(index)
+            if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+            val root = readRootIdentity(row, currentPageUrl, configuredWorkspaceUrl, selectors)
+            if (root?.conversationId == conversationId && root.rootMessageTs == rootMessageTs) {
+                count++
+            }
+        }
+        return count
+    }
 
     fun capture(
         page: Page,
