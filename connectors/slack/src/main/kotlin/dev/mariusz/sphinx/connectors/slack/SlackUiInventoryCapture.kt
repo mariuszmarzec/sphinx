@@ -27,6 +27,7 @@ internal data class SlackThreadReplyDraftStateEvidence(
     val ariaDisabled: String?,
     val nativeDisabled: Boolean,
     val playwrightEnabled: Boolean,
+    val composerRenderingCount: Int = 1,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("conversationId", conversationId)
@@ -35,6 +36,7 @@ internal data class SlackThreadReplyDraftStateEvidence(
         if (ariaDisabled == null) put("ariaDisabled", JsonNull) else put("ariaDisabled", ariaDisabled)
         put("nativeDisabled", nativeDisabled)
         put("playwrightEnabled", playwrightEnabled)
+        put("composerRenderingCount", composerRenderingCount)
     }
 }
 
@@ -286,99 +288,113 @@ object SlackUiInventoryCapture {
             }
         }
 
-        // Slack renders the same reply draft in two places on the global Threads
-        // page: the thread card in the main list and the detail pane on the right.
-        // Capture the composer belonging to the accepted virtual-list-item card;
-        // the detail pane is a synchronized duplicate, not a second thread.
-        val listScopedComposers = allMatchingComposers.filter { candidate ->
-            runCatching {
-                candidate.evaluate(
-                    "(element, selector) => Boolean(element.closest(selector))",
-                    threadSelectors.listItems,
-                ) as Boolean
-            }.getOrDefault(false)
-        }
-        val matchingComposers = if (listScopedComposers.isNotEmpty()) {
-            listScopedComposers
-        } else {
-            allMatchingComposers
-        }
-        check(matchingComposers.size == 1) {
-            "Expected exactly one target composer in the Threads list (or one unique visible fallback); " +
-                "found ${matchingComposers.size} list-scoped and ${allMatchingComposers.size} total."
-        }
-        val composer = matchingComposers.single()
-        val replyContainers = composer.locator("xpath=ancestor::*[@data-qa='reply_container'][1]")
-        check(replyContainers.count() == 1) { "The exact target composer has no unique reply_container owner." }
-        val replyContainer = replyContainers.first()
-        check(runCatching { replyContainer.isVisible }.getOrDefault(false)) {
-            "The exact target reply_container is not visible."
+        // Slack renders the same logical reply composer in multiple visible places
+        // on the global Threads page (typically its center card and right detail pane).
+        // Inspect every exact channel/root rendering. We may treat them as one logical
+        // target only when every rendering independently proves the same draft and
+        // Send state; disagreement remains a hard failure.
+        check(allMatchingComposers.isNotEmpty()) {
+            "Expected at least one visible composer for the exact target channel/root; found none."
         }
 
-        // Slack may expose a role=textbox wrapper separately from the actual
-        // editable surface. Prefer the real contenteditable/input element and
-        // fall back to role=textbox only when no explicit editable surface exists.
-        val editableCandidates = composer.locator("textarea, input, [contenteditable='true'], [contenteditable='']")
-        val visibleEditableCandidates = buildList {
-            for (index in 0 until editableCandidates.count()) {
-                val candidate = editableCandidates.nth(index)
-                if (runCatching { candidate.isVisible }.getOrDefault(false)) add(candidate)
+        val renderingEvidence = allMatchingComposers.mapIndexed { index, composer ->
+            val replyContainers = composer.locator("xpath=ancestor::*[@data-qa='reply_container'][1]")
+            check(replyContainers.count() == 1) {
+                "Target composer rendering $index has no unique reply_container owner."
             }
-        }
-        val visibleEditors = if (visibleEditableCandidates.isNotEmpty()) {
-            visibleEditableCandidates
-        } else {
-            val textboxes = composer.locator("[role='textbox']")
-            buildList {
-                for (index in 0 until textboxes.count()) {
-                    val textbox = textboxes.nth(index)
-                    if (runCatching { textbox.isVisible }.getOrDefault(false)) add(textbox)
+            val replyContainer = replyContainers.first()
+            check(runCatching { replyContainer.isVisible }.getOrDefault(false)) {
+                "Target composer rendering $index has a non-visible reply_container."
+            }
+
+            // Slack may expose a role=textbox wrapper separately from the actual
+            // editable surface. Prefer the real contenteditable/input element and
+            // fall back to role=textbox only when no explicit editable surface exists.
+            val editableCandidates = composer.locator("textarea, input, [contenteditable='true'], [contenteditable='']")
+            val visibleEditableCandidates = buildList {
+                for (editorIndex in 0 until editableCandidates.count()) {
+                    val candidate = editableCandidates.nth(editorIndex)
+                    if (runCatching { candidate.isVisible }.getOrDefault(false)) add(candidate)
                 }
             }
-        }
-        check(visibleEditors.size == 1) {
-            "Expected exactly one visible editable surface in the target composer; found ${visibleEditors.size}."
-        }
-        val draftPresent = visibleEditors.single().evaluate(
-            """
-            element => {
-              const values = [];
-              if (typeof element.value === "string") values.push(element.value);
-              if (typeof element.innerText === "string") values.push(element.innerText);
-              if (typeof element.textContent === "string") values.push(element.textContent);
-              if (typeof element.getAttribute === "function") {
-                values.push(element.getAttribute("data-value"));
-                values.push(element.getAttribute("aria-valuetext"));
-              }
-              return values.some(value => typeof value === "string" && value.trim().length > 0);
+            val visibleEditors = if (visibleEditableCandidates.isNotEmpty()) {
+                visibleEditableCandidates
+            } else {
+                val textboxes = composer.locator("[role='textbox']")
+                buildList {
+                    for (editorIndex in 0 until textboxes.count()) {
+                        val textbox = textboxes.nth(editorIndex)
+                        if (runCatching { textbox.isVisible }.getOrDefault(false)) add(textbox)
+                    }
+                }
             }
-            """.trimIndent(),
-        ) as? Boolean ?: false
-        check(draftPresent == expectedDraftPresent) {
-            if (expectedDraftPresent) "The exact target composer does not contain a non-empty draft."
-            else "The exact target composer is not empty after draft cleanup."
+            check(visibleEditors.size == 1) {
+                "Expected exactly one visible editable surface in target composer rendering $index; " +
+                    "found ${visibleEditors.size}."
+            }
+            val draftPresent = visibleEditors.single().evaluate(
+                """
+                element => {
+                  const values = [];
+                  if (typeof element.value === "string") values.push(element.value);
+                  if (typeof element.innerText === "string") values.push(element.innerText);
+                  if (typeof element.textContent === "string") values.push(element.textContent);
+                  if (typeof element.getAttribute === "function") {
+                    values.push(element.getAttribute("data-value"));
+                    values.push(element.getAttribute("aria-valuetext"));
+                  }
+                  return values.some(value => typeof value === "string" && value.trim().length > 0);
+                }
+                """.trimIndent(),
+            ) as? Boolean ?: false
+            check(draftPresent == expectedDraftPresent) {
+                "Target composer rendering $index draft-presence mismatch; expected " +
+                    "$expectedDraftPresent but found $draftPresent."
+            }
+
+            val sendButtons = replyContainer.locator("button[data-qa='texty_send_button']")
+            check(sendButtons.count() == 1) {
+                "Expected exactly one thread Send control inside target composer rendering $index; " +
+                    "found ${sendButtons.count()}."
+            }
+            val sendButton = sendButtons.first()
+            check(runCatching { sendButton.isVisible }.getOrDefault(false)) {
+                "The Send control for target composer rendering $index is not visible."
+            }
+
+            SlackThreadReplyDraftStateEvidence(
+                conversationId = conversationId,
+                rootMessageTs = rootMessageTs,
+                draftPresent = draftPresent,
+                ariaDisabled = sendButton.getAttribute("aria-disabled"),
+                nativeDisabled = sendButton.evaluate("(element) => Boolean(element.disabled)") as? Boolean ?: false,
+                playwrightEnabled = sendButton.isEnabled,
+            )
         }
 
-        val sendButtons = replyContainer.locator("button[data-qa='texty_send_button']")
-        check(sendButtons.count() == 1) {
-            "Expected exactly one thread Send control inside the target reply_container; found ${sendButtons.count()}."
+        val distinctRenderingStates = renderingEvidence
+            .map { evidence ->
+                listOf(
+                    evidence.draftPresent.toString(),
+                    evidence.ariaDisabled ?: "<null>",
+                    evidence.nativeDisabled.toString(),
+                    evidence.playwrightEnabled.toString(),
+                )
+            }
+            .distinct()
+        check(distinctRenderingStates.size == 1) {
+            "Visible renderings of the exact target thread disagree on draft/Send state: " +
+                renderingEvidence.joinToString(
+                    prefix = "[",
+                    postfix = "]",
+                    separator = ", ",
+                ) { evidence ->
+                    "(draftPresent=${evidence.draftPresent}, ariaDisabled=${evidence.ariaDisabled}, " +
+                        "nativeDisabled=${evidence.nativeDisabled}, playwrightEnabled=${evidence.playwrightEnabled})"
+                }
         }
-        val sendButton = sendButtons.first()
-        check(runCatching { sendButton.isVisible }.getOrDefault(false)) {
-            "The exact target Send control is not visible."
-        }
-        val ariaDisabled = sendButton.getAttribute("aria-disabled")
-        val nativeDisabled = sendButton.evaluate("(element) => Boolean(element.disabled)") as? Boolean ?: false
-        val playwrightEnabled = sendButton.isEnabled
 
-        return SlackThreadReplyDraftStateEvidence(
-            conversationId = conversationId,
-            rootMessageTs = rootMessageTs,
-            draftPresent = draftPresent,
-            ariaDisabled = ariaDisabled,
-            nativeDisabled = nativeDisabled,
-            playwrightEnabled = playwrightEnabled,
-        )
+        return renderingEvidence.first().copy(composerRenderingCount = renderingEvidence.size)
     }
 
     /**
