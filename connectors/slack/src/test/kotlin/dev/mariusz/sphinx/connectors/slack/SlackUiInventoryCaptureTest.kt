@@ -228,7 +228,7 @@ class SlackUiInventoryCaptureTest {
     }
 
     @Test
-    fun `uses the Threads list composer instead of its duplicate detail pane composer`() {
+    fun `accepts synchronized renderings of the same exact target thread composer`() {
         val privateDraft = "LIST_CARD_DRAFT_ONLY"
         val conversationId = "C0CK3QVB8AC"
         val rootTimestamp = "1794935682.674949"
@@ -248,7 +248,7 @@ class SlackUiInventoryCaptureTest {
               <div role="list">
                 <div role="listitem" data-qa="virtual-list-item">${composer(privateDraft)}</div>
               </div>
-              <aside>${composer("")}</aside>
+              <aside>${composer(privateDraft)}</aside>
             </body></html>
         """.trimIndent()
 
@@ -266,6 +266,8 @@ class SlackUiInventoryCaptureTest {
                 )
 
                 assertTrue(evidence.draftPresent)
+                assertEquals(2, evidence.composerRenderingCount)
+                assertEquals(2, evidence.toJson()["composerRenderingCount"]?.toString()?.toInt())
                 assertFalse(evidence.toJson().toString().contains(privateDraft))
             } finally {
                 browser.close()
@@ -274,7 +276,7 @@ class SlackUiInventoryCaptureTest {
     }
 
     @Test
-    fun `rejects duplicate composers for the same target thread`() {
+    fun `rejects duplicate target composer renderings with divergent draft state`() {
         val conversationId = "C0CK3QVB8AC"
         val rootTimestamp = "1794935682.674949"
         val composer = """
@@ -292,7 +294,8 @@ class SlackUiInventoryCaptureTest {
             val browser = playwright.chromium().launch()
             try {
                 val page = browser.newPage()
-                page.setContent("<html><body>$composer$composer</body></html>")
+                val divergent = composer.replace(">draft</div>", "></div>")
+                page.setContent("<html><body>$composer$divergent</body></html>")
 
                 val failure = runCatching {
                     SlackUiInventoryCapture.inspectThreadReplyDraftState(
@@ -304,7 +307,7 @@ class SlackUiInventoryCaptureTest {
                 }.exceptionOrNull()
 
                 assertTrue(failure is IllegalStateException)
-                assertTrue(failure?.message.orEmpty().contains("found 2"))
+                assertTrue(failure?.message.orEmpty().contains("draft-presence mismatch"))
             } finally {
                 browser.close()
             }
