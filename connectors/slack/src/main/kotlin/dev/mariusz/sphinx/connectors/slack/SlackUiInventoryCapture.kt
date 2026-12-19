@@ -133,7 +133,12 @@ object SlackUiInventoryCapture {
                         configuredWorkspaceUrl = options.workspaceUrl,
                     )
                     require(viewRead.status == SlackThreadsViewReadStatus.AVAILABLE) {
-                        "The active global Threads view could not be verified; draft-state capture aborted."
+                        "The active global Threads view could not be verified " +
+                            "(status=${viewRead.status}, markers=${viewRead.visibleViewMarkerCount}, " +
+                            "navigationMarkers=${viewRead.navigationViewMarkerCount}, " +
+                            "contentMarkers=${viewRead.visibleContentViewMarkerCount}, " +
+                            "lists=${viewRead.visibleListCount}, roots=${viewRead.validRootIdentityCount}); " +
+                            "draft-state capture aborted."
                     }
                     val matchingRootCount = viewRead.rootIdentityCounts
                         .firstOrNull {
@@ -263,25 +268,44 @@ object SlackUiInventoryCapture {
         require(SLACK_CONVERSATION_ID.matches(conversationId)) { "Invalid target Slack conversation ID." }
         require(SLACK_ROOT_TIMESTAMP.matches(rootMessageTs)) { "Invalid target Slack root timestamp." }
 
-        val selector = SlackThreadsDomSelectors().replyComposerSelector
-        val candidates = page.locator(selector)
-        val matchingComposers = buildList {
+        val threadSelectors = SlackThreadsDomSelectors()
+        val candidates = page.locator(threadSelectors.replyComposerSelector)
+        val allMatchingComposers = buildList {
             for (index in 0 until candidates.count()) {
                 val candidate = candidates.nth(index)
                 if (!runCatching { candidate.isVisible }.getOrDefault(false)) continue
                 val candidateConversationId = runCatching {
-                    candidate.getAttribute("data-channel-id")
+                    candidate.getAttribute(threadSelectors.replyComposerChannelIdAttribute)
                 }.getOrNull()
                 val candidateRootTimestamp = runCatching {
-                    candidate.getAttribute("data-thread-ts")
+                    candidate.getAttribute(threadSelectors.replyComposerRootTimestampAttribute)
                 }.getOrNull()
                 if (candidateConversationId == conversationId && candidateRootTimestamp == rootMessageTs) {
                     add(candidate)
                 }
             }
         }
+
+        // Slack renders the same reply draft in two places on the global Threads
+        // page: the thread card in the main list and the detail pane on the right.
+        // Capture the composer belonging to the accepted virtual-list-item card;
+        // the detail pane is a synchronized duplicate, not a second thread.
+        val listScopedComposers = allMatchingComposers.filter { candidate ->
+            runCatching {
+                candidate.evaluate(
+                    "(element, selector) => Boolean(element.closest(selector))",
+                    threadSelectors.listItems,
+                ) as Boolean
+            }.getOrDefault(false)
+        }
+        val matchingComposers = if (listScopedComposers.isNotEmpty()) {
+            listScopedComposers
+        } else {
+            allMatchingComposers
+        }
         check(matchingComposers.size == 1) {
-            "Expected exactly one visible composer for the target channel/root; found ${matchingComposers.size}."
+            "Expected exactly one target composer in the Threads list (or one unique visible fallback); " +
+                "found ${matchingComposers.size} list-scoped and ${allMatchingComposers.size} total."
         }
         val composer = matchingComposers.single()
         val replyContainers = composer.locator("xpath=ancestor::*[@data-qa='reply_container'][1]")

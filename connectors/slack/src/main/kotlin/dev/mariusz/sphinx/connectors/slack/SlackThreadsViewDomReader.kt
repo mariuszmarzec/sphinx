@@ -262,7 +262,37 @@ internal object SlackThreadsViewDomReader {
             }.getOrDefault(false)
         }
         val contentMarkers = visibleViewMarkers - navigationMarkers.toSet()
-        val activeMarkers = contentMarkers + activeNavigationMarkers
+        val baseActiveMarkers = contentMarkers + activeNavigationMarkers
+
+        // Current Slack's real global Threads page can expose a visible page heading
+        // ("Threads") without the normalized [role=group][aria-label=Threads] hook
+        // used by older sanitized fixtures. Only use this fallback when no captured
+        // marker is active, and only accept a visible semantic heading outside nav.
+        val headingFallbackMarkers = if (baseActiveMarkers.isEmpty()) {
+            val headings = page.locator("h1, h2, h3, [role='heading']")
+            buildList {
+                for (index in 0 until headings.count()) {
+                    val candidate = headings.nth(index)
+                    if (!runCatching { candidate.isVisible }.getOrDefault(false)) continue
+                    val isInNavigation = runCatching {
+                        candidate.evaluate(
+                            "(element, selector) => Boolean(element.closest(selector))",
+                            navigationSelector,
+                        ) as Boolean
+                    }.getOrDefault(true)
+                    if (isInNavigation) continue
+                    val exactThreadsHeading = runCatching {
+                        candidate.evaluate(
+                            """element => String(element.innerText || element.textContent || "").replace(/\s+/g, " ").trim() === "Threads" """.trim(),
+                        ) as Boolean
+                    }.getOrDefault(false)
+                    if (exactThreadsHeading) add(candidate)
+                }
+            }
+        } else {
+            emptyList()
+        }
+        val activeMarkers = if (baseActiveMarkers.isEmpty()) headingFallbackMarkers else baseActiveMarkers
         if (activeMarkers.isEmpty()) {
             return SlackThreadsViewReadResult(
                 status = if (navigationMarkers.isNotEmpty()) {
@@ -274,7 +304,7 @@ internal object SlackThreadsViewDomReader {
                 visibleViewMarkerCount = visibleViewMarkers.size,
                 navigationViewMarkerCount = navigationMarkers.size,
                 activeNavigationViewMarkerCount = 0,
-                visibleContentViewMarkerCount = contentMarkers.size,
+                visibleContentViewMarkerCount = contentMarkers.size + headingFallbackMarkers.size,
             )
         }
         if (activeMarkers.size != 1) {
@@ -284,7 +314,7 @@ internal object SlackThreadsViewDomReader {
                 visibleViewMarkerCount = visibleViewMarkers.size,
                 navigationViewMarkerCount = navigationMarkers.size,
                 activeNavigationViewMarkerCount = activeNavigationMarkers.size,
-                visibleContentViewMarkerCount = contentMarkers.size,
+                visibleContentViewMarkerCount = contentMarkers.size + headingFallbackMarkers.size,
             )
         }
 
@@ -395,7 +425,7 @@ internal object SlackThreadsViewDomReader {
                 matchingListCount = 0,
                 navigationViewMarkerCount = navigationMarkers.size,
                 activeNavigationViewMarkerCount = activeNavigationMarkers.size,
-                visibleContentViewMarkerCount = contentMarkers.size,
+                visibleContentViewMarkerCount = contentMarkers.size + headingFallbackMarkers.size,
                 configuredListItemCount = configuredListItemCount,
                 semanticListItemCount = semanticListItemCount,
                 archiveLinkCount = archiveLinkCount,
@@ -417,7 +447,7 @@ internal object SlackThreadsViewDomReader {
                 matchingListCount = matchingLists.size,
                 navigationViewMarkerCount = navigationMarkers.size,
                 activeNavigationViewMarkerCount = activeNavigationMarkers.size,
-                visibleContentViewMarkerCount = contentMarkers.size,
+                visibleContentViewMarkerCount = contentMarkers.size + headingFallbackMarkers.size,
                 configuredListItemCount = configuredListItemCount,
                 semanticListItemCount = semanticListItemCount,
                 archiveLinkCount = archiveLinkCount,
@@ -537,7 +567,7 @@ internal object SlackThreadsViewDomReader {
             visibleThreadRowCount = rows.count(),
             navigationViewMarkerCount = navigationMarkers.size,
             activeNavigationViewMarkerCount = activeNavigationMarkers.size,
-            visibleContentViewMarkerCount = contentMarkers.size,
+            visibleContentViewMarkerCount = contentMarkers.size + headingFallbackMarkers.size,
             configuredListItemCount = configuredListItemCount,
             semanticListItemCount = semanticListItemCount,
             archiveLinkCount = archiveLinkCount,

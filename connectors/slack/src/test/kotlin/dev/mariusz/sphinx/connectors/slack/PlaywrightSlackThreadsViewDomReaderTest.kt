@@ -1753,6 +1753,67 @@ class PlaywrightSlackThreadsViewDomReaderGlobalAppHostTest {
     }
 
     @Test
+    fun `global Threads page is recognized from its visible heading without normalized aria group marker`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                    <nav>
+                      <div role="tree">
+                        <div role="treeitem" aria-label="Threads">Threads</div>
+                      </div>
+                    </nav>
+                    <main>
+                      <header><h1>Threads</h1></header>
+                      <div role="list">
+                        <div role="listitem" data-qa="virtual-list-item">
+                          <a href="https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949">
+                            <span data-channel-id="C0CK3QVB8AC">#all-sphinx-lab</span>
+                          </a>
+                        </div>
+                        <div role="listitem" data-qa="virtual-list-item">
+                          <div data-qa="message_container"
+                               data-msg-ts="1794935683.674949"
+                               data-msg-channel-id="C0CK3QVB8AC">
+                            <div data-qa="message_content"></div>
+                            <button data-qa="message_sender_name" data-message-sender="U0CJD7XMS12"></button>
+                            <a data-ts="1794935683.674949"
+                               href="https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935683674949"></a>
+                          </div>
+                        </div>
+                        <div role="listitem" data-qa="virtual-list-item">
+                          <div data-qa="reply_container">
+                            <div data-qa="message_input"
+                                 data-channel-id="C0CK3QVB8AC"
+                                 data-thread-ts="1794935682.674949"></div>
+                          </div>
+                        </div>
+                      </div>
+                    </main>
+                    <aside><h2>Thread</h2></aside>
+                    """.trimIndent(),
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+                    selectors = SlackThreadsDomSelectors(),
+                    configuredWorkspaceUrl = "https://sphinx-lab.slack.com",
+                )
+
+                assertEquals(SlackThreadsViewReadStatus.AVAILABLE, result.status)
+                assertEquals(1, result.validRootIdentityCount)
+                assertEquals("1794935682.674949", result.snapshot?.entries?.single()?.rootMessageTs)
+                assertEquals(1, result.rootIdentityCounts.single().observationCount)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `global Threads list on the shared app host rejects CID mismatch in archive link`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
