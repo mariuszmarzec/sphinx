@@ -61,10 +61,11 @@ internal data class SlackThreadReplyComposerResolution(
  * Resolves the reply editor for an explicit Slack ThreadReference from the
  * currently open, evidence-backed global Threads view.
  *
- * The canonical composer must be in the one visible list that contains the exact root
- * heading. Slack also mirrors the same composer in a separate detail-pane list; at most
- * one such mirror is accepted, and every rendering must have its own reply_container and
- * editor. The sender separately verifies that their draft and Send states stay synchronized.
+ * Slack mirrors the selected composer in the right-hand Thread detail pane. The main
+ * global Threads feed is identified structurally by containing more distinct channel/root
+ * composer identities than the detail list. This must be a strict, unique difference; when
+ * the visible UI cannot distinguish the two lists, resolution fails closed. Every rendering
+ * must have its own reply_container and editor. The sender verifies draft/Send-state agreement.
  */
 internal object SlackThreadReplyComposerResolver {
     private val slackConversationId = Regex("^[CDG][A-Z0-9]{4,30}$")
