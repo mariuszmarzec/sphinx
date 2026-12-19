@@ -1095,6 +1095,109 @@ class SlackMcpProviderModuleTest {
         registry.stop()
     }
 
+    @Test
+    fun `thread send passes an exact ThreadReference without refreshing Slack destinations`() = runBlocking {
+        val auditRecords = mutableListOf<OutboundAuditRecord>()
+        val reader = FakeReader(
+            snapshots = emptyList(),
+            supportsThreadSend = true,
+            messageSendHandler = { command ->
+                ConnectorResult.Success(sentMessage(command))
+            },
+        )
+        val connector = SlackMessagingConnector(
+            source = reader,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            sendMessagesEnabled = true,
+            outboundPolicy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/channel/C1234567$")),
+            ),
+            outboundAuditRecorder = OutboundAuditRecorder { auditRecords += it },
+            outboundDenialNotifier = OutboundDenialNotifier { },
+        )
+        val manualSendService = ManualSendConfirmationService(sender = connector)
+        val module = SlackMcpProviderModule(
+            connectorProvider = { connector },
+            manualSendConfirmationServiceProvider = { manualSendService },
+        )
+        val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0),
+            providerLifecycle = registry,
+            serverFactory = registry::create,
+        )
+        val httpClient = HttpClient(CIO)
+
+        try {
+            val diagnostics = host.start()
+            val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+            try {
+                val tool = client.listTools().tools.single { it.name == "sphinx_send_message" }
+                assertEquals(
+                    setOf(
+                        "providerId", "workspaceId", "destinationKind", "destinationId",
+                        "body", "requestId", "threadRootTimestamp", "threadConversationKind",
+                    ),
+                    tool.inputSchema.properties?.keys.orEmpty(),
+                )
+
+                val incomplete = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "CHANNEL",
+                        "destinationId" to "C1234567",
+                        "body" to "Exact thread reply",
+                        "requestId" to "thread-reply-invalid",
+                        "threadRootTimestamp" to "1794935682.674949",
+                    ),
+                )
+                assertTrue(incomplete.isError == true)
+                assertEquals(
+                    "INVALID_THREAD_TARGET",
+                    Json.parseToJsonElement(assertIs<TextContent>(incomplete.content.single()).text)
+                        .jsonObject.getValue("error").jsonPrimitive.content,
+                )
+                assertEquals(0, reader.snapshotReadCount)
+                assertTrue(reader.sentCommands.isEmpty())
+
+                val sent = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "CHANNEL",
+                        "destinationId" to "C1234567",
+                        "body" to "Exact thread reply",
+                        "requestId" to "thread-reply-request-1",
+                        "threadRootTimestamp" to "1794935682.674949",
+                        "threadConversationKind" to "PUBLIC_CHANNEL",
+                    ),
+                )
+                assertFalse(sent.isError == true)
+                val sentJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(sent.content.single()).text,
+                ).jsonObject
+                assertEquals("SENT", sentJson.getValue("status").jsonPrimitive.content)
+                val command = reader.sentCommands.single()
+                assertEquals("C1234567", (command.destination as dev.mariusz.sphinx.domain.MessagingDestination.Channel).conversationId.value)
+                assertEquals("1794935682.674949", command.thread?.rootMessage?.id?.value)
+                assertEquals("C1234567", command.thread?.rootMessage?.conversation?.id?.value)
+                assertEquals(0, reader.snapshotReadCount, "Thread sends must not refresh/navigate the active Slack workspace.")
+                assertEquals(2, auditRecords.size)
+                assertTrue(auditRecords.all { it.threadRootMessageId == "1794935682.674949" })
+                assertEquals(OutboundOutcome.ALLOWED, auditRecords.first().outcome)
+                assertEquals(OutboundOutcome.SENT, auditRecords.last().outcome)
+            } finally {
+                client.close()
+            }
+        } finally {
+            httpClient.close()
+            registry.stop()
+        }
+    }
+
     private class FakeReader(
         private val snapshots: List<SlackMessageSnapshot>,
         private val threadsView: SlackThreadsViewSnapshot? = null,
@@ -1105,6 +1208,7 @@ class SlackMcpProviderModuleTest {
         private val explicitReadStateSupported: Boolean = false,
         override val supportsEmojiReactions: Boolean = false,
         override val supportsManualSend: Boolean = false,
+        override val supportsThreadSend: Boolean = false,
         private val messageSendHandler: suspend (SendMessageCommand) -> ConnectorResult<SentMessage> = {
             ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
         },
@@ -1121,8 +1225,13 @@ class SlackMcpProviderModuleTest {
             get() = explicitReadStateSupported
 
         val sentCommands = mutableListOf<SendMessageCommand>()
+        var snapshotReadCount: Int = 0
+            private set
 
-        override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = snapshots
+        override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> {
+            snapshotReadCount += 1
+            return snapshots
+        }
         override suspend fun readConversationReadStatesNow(): List<SlackConversationReadStateSnapshot> =
             conversationStates
         override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? = threadsView
