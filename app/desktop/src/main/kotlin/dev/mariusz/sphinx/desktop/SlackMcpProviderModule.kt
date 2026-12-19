@@ -16,6 +16,7 @@ import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
 import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.MessagePageRequest
 import dev.mariusz.sphinx.domain.MessagingDestination
@@ -483,7 +484,7 @@ class SlackMcpProviderModule(
      */
     private suspend fun resolveManualSendCommand(
         connector: SlackMessagingConnector,
-        args: JsonObject,
+        args: JsonObject?,
     ): ManualSendCommandResolution {
         val kind = args.string("destinationKind")?.let {
             enumValueOrNull<DestinationKind>(it) ?: return ManualSendCommandResolution(error = toolError("INVALID_DESTINATION_KIND"))
@@ -495,8 +496,8 @@ class SlackMcpProviderModule(
         val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
             ?: return ManualSendCommandResolution(error = toolError("MISSING_REQUEST_ID"))
 
-        val threadSpecified = args.containsKey("threadRootTimestamp") ||
-            args.containsKey("threadConversationKind")
+        val threadSpecified = args?.containsKey("threadRootTimestamp") == true ||
+            args?.containsKey("threadConversationKind") == true
         if (threadSpecified) {
             val threadRootTimestamp = args.string("threadRootTimestamp")?.takeIf(String::isNotBlank)
             val threadConversationKindValue = args.string("threadConversationKind")?.takeIf(String::isNotBlank)
