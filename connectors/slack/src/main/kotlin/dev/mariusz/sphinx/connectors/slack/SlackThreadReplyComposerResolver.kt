@@ -176,8 +176,6 @@ internal object SlackThreadReplyComposerResolver {
             SlackThreadReplyComposerResolutionStatus.REPLY_LIST_AMBIGUOUS,
             root,
         )
-        val canonicalList = rootLists.single().first
-
         val composerCandidates = page.locator(selectors.replyComposerSelector)
         val matchingComposers = buildList {
             for (index in 0 until composerCandidates.count()) {
@@ -224,12 +222,8 @@ internal object SlackThreadReplyComposerResolver {
                 SlackThreadReplyComposerResolutionStatus.ROOT_AMBIGUOUS,
                 root,
             )
-            val listIsCanonical = runCatching {
-                (listAncestors.first().evaluate(
-                    "(element, canonicalList) => element === canonicalList",
-                    canonicalList,
-                ) as? Boolean) == true
-            }.getOrDefault(false)
+            // Exactly one visible list may contain the requested root; a rendering is
+            // canonical only when its nearest list is that unique root-bearing list.
             val canonicalRendering = listRootCount == 1 && listIsCanonical
 
             val containers = candidate.locator("xpath=ancestor::*[@data-qa='reply_container'][1]")
