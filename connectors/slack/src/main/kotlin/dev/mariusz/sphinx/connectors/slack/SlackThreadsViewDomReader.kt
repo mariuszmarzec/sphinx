@@ -202,34 +202,6 @@ internal object SlackThreadsViewDomReader {
     private val slackConversationId = Regex("^[CDG][A-Z0-9]{4,30}$")
     private val HERE_MENTION = Regex("(?i)(?:^|\\s)@here\\b")
 
-    /**
-     * Counts exact root-heading observations inside one visible list. Thread-reply writes use
-     * this to distinguish the canonical global Threads list (which contains the root heading)
-     * from Slack's duplicate right-hand detail-pane list (which may mirror the same composer).
-     */
-    internal fun rootIdentityObservationCountInList(
-        list: Locator,
-        currentPageUrl: String,
-        configuredWorkspaceUrl: String?,
-        selectors: SlackThreadsDomSelectors,
-        conversationId: String,
-        rootMessageTs: String,
-    ): Int {
-        val semanticRows = list.locator("[role='listitem']")
-        val configuredRows = list.locator(selectors.listItems)
-        val rows = if (semanticRows.count() > 0) semanticRows else configuredRows
-        var count = 0
-        for (index in 0 until rows.count()) {
-            val row = rows.nth(index)
-            if (!runCatching { row.isVisible }.getOrDefault(false)) continue
-            val root = readRootIdentity(row, currentPageUrl, configuredWorkspaceUrl, selectors)
-            if (root?.conversationId == conversationId && root.rootMessageTs == rootMessageTs) {
-                count++
-            }
-        }
-        return count
-    }
-
     fun capture(
         page: Page,
         currentPageUrl: String,
