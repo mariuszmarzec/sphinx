@@ -133,7 +133,12 @@ object SlackUiInventoryCapture {
                         configuredWorkspaceUrl = options.workspaceUrl,
                     )
                     require(viewRead.status == SlackThreadsViewReadStatus.AVAILABLE) {
-                        "The active global Threads view could not be verified; draft-state capture aborted."
+                        "The active global Threads view could not be verified " +
+                            "(status=${viewRead.status}, markers=${viewRead.visibleViewMarkerCount}, " +
+                            "navigationMarkers=${viewRead.navigationViewMarkerCount}, " +
+                            "contentMarkers=${viewRead.visibleContentViewMarkerCount}, " +
+                            "lists=${viewRead.visibleListCount}, roots=${viewRead.validRootIdentityCount}); " +
+                            "draft-state capture aborted."
                     }
                     val matchingRootCount = viewRead.rootIdentityCounts
                         .firstOrNull {
