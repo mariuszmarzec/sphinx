@@ -40,7 +40,9 @@ internal data class SlackThreadReplyComposerRendering(
     val replyContainer: Locator,
     val editor: Locator,
     val sendButton: Locator?,
-    /** True only for the rendering nested in the list containing the exact root heading. */
+    /** Distinct thread composers in this list; the global Threads feed has multiple cards. */
+    val listComposerRootCount: Int,
+    /** True only for the rendering nested in the uniquely most diverse global Threads list. */
     val canonicalThreadsListRendering: Boolean,
 )
 
@@ -150,32 +152,10 @@ internal object SlackThreadReplyComposerResolver {
             entry.conversationId == conversationId && entry.rootMessageTs == rootTimestamp
         } ?: return failure(SlackThreadReplyComposerResolutionStatus.ROOT_NOT_FOUND)
 
-        // The global Threads card is the only visible list containing the exact root
-        // heading. The detail pane mirrors the composer but does not contain that heading.
-        val visibleLists = page.locator(selectors.list)
-        val rootLists = buildList {
-            for (index in 0 until visibleLists.count()) {
-                val candidate = visibleLists.nth(index)
-                if (!runCatching { candidate.isVisible }.getOrDefault(false)) continue
-                val count = SlackThreadsViewDomReader.rootIdentityObservationCountInList(
-                    list = candidate,
-                    currentPageUrl = currentPageUrl,
-                    configuredWorkspaceUrl = configuredWorkspaceUrl,
-                    selectors = selectors,
-                    conversationId = conversationId,
-                    rootMessageTs = rootTimestamp,
-                )
-                if (count > 0) add(candidate to count)
-            }
-        }
-        if (rootLists.isEmpty()) return failure(
-            SlackThreadReplyComposerResolutionStatus.REPLY_LIST_NOT_FOUND,
-            root,
-        )
-        if (rootLists.size != 1 || rootLists.single().second != 1) return failure(
-            SlackThreadReplyComposerResolutionStatus.REPLY_LIST_AMBIGUOUS,
-            root,
-        )
+        // Slack mirrors the target composer in two places: the main global Threads feed and
+        // the selected-thread detail pane. The feed contains several independent thread cards;
+        // the detail pane contains only the selected thread. Resolve both renderings below and
+        // identify the feed by its strictly larger count of distinct channel/root composers.
         val composerCandidates = page.locator(selectors.replyComposerSelector)
         val matchingComposers = buildList {
             for (index in 0 until composerCandidates.count()) {
@@ -210,21 +190,21 @@ internal object SlackThreadReplyComposerResolver {
             ) {
                 return failure(SlackThreadReplyComposerResolutionStatus.COMPOSER_AMBIGUOUS, root)
             }
-            val listRootCount = SlackThreadsViewDomReader.rootIdentityObservationCountInList(
-                list = listAncestors.first(),
-                currentPageUrl = currentPageUrl,
-                configuredWorkspaceUrl = configuredWorkspaceUrl,
-                selectors = selectors,
-                conversationId = conversationId,
-                rootMessageTs = rootTimestamp,
-            )
-            if (listRootCount > 1) return failure(
-                SlackThreadReplyComposerResolutionStatus.ROOT_AMBIGUOUS,
-                root,
-            )
-            // Exactly one visible list may contain the requested root; a rendering is
-            // canonical only when its nearest list is that unique root-bearing list.
-            val canonicalRendering = listRootCount == 1
+            val owningList = listAncestors.first()
+            val listComposers = owningList.locator(selectors.replyComposerSelector)
+            val listComposerRoots = buildSet {
+                for (composerIndex in 0 until listComposers.count()) {
+                    val listComposer = listComposers.nth(composerIndex)
+                    if (!runCatching { listComposer.isVisible }.getOrDefault(false)) continue
+                    val listChannel = runCatching {
+                        listComposer.getAttribute(selectors.replyComposerChannelIdAttribute)
+                    }.getOrNull()
+                    val listRoot = runCatching {
+                        listComposer.getAttribute(selectors.replyComposerRootTimestampAttribute)
+                    }.getOrNull()
+                    if (listChannel != null && listRoot != null) add(listChannel to listRoot)
+                }
+            }
 
             val containers = candidate.locator("xpath=ancestor::*[@data-qa='reply_container'][1]")
             if (containers.count() == 0) return failure(
@@ -281,19 +261,31 @@ internal object SlackThreadReplyComposerResolver {
                 replyContainer = replyContainer,
                 editor = visibleEditors.single(),
                 sendButton = visibleSendButtons.singleOrNull(),
-                canonicalThreadsListRendering = canonicalRendering,
+                listComposerRootCount = listComposerRoots.size,
+                canonicalThreadsListRendering = false,
             )
         }
 
-        val canonicalRenderings = renderings.filter { it.canonicalThreadsListRendering }
-        if (canonicalRenderings.size != 1) return failure(
-            SlackThreadReplyComposerResolutionStatus.COMPOSER_AMBIGUOUS,
+        val largestListComposerRootCount = renderings.maxOf { it.listComposerRootCount }
+        // A single-thread-only list cannot prove whether it is the feed or the detail pane.
+        // Require at least two distinct thread roots and one uniquely dominant owning list.
+        if (largestListComposerRootCount < 2) return failure(
+            SlackThreadReplyComposerResolutionStatus.REPLY_LIST_NOT_FOUND,
             root,
         )
-        if (renderings.size == 2 && renderings.count { !it.canonicalThreadsListRendering } != 1) {
-            return failure(SlackThreadReplyComposerResolutionStatus.COMPOSER_AMBIGUOUS, root)
+        val canonicalRenderings = renderings.filter {
+            it.listComposerRootCount == largestListComposerRootCount
         }
-        val canonical = canonicalRenderings.single()
+        if (canonicalRenderings.size != 1) return failure(
+            SlackThreadReplyComposerResolutionStatus.REPLY_LIST_AMBIGUOUS,
+            root,
+        )
+        if (renderings.size == 2 && renderings.count {
+                it.listComposerRootCount < largestListComposerRootCount
+            } != 1
+        ) return failure(SlackThreadReplyComposerResolutionStatus.COMPOSER_AMBIGUOUS, root)
+
+        val canonical = canonicalRenderings.single().copy(canonicalThreadsListRendering = true)
 
         return SlackThreadReplyComposerResolution(
             status = SlackThreadReplyComposerResolutionStatus.RESOLVED,
@@ -302,7 +294,9 @@ internal object SlackThreadReplyComposerResolver {
             editor = canonical.editor,
             replyContainer = canonical.replyContainer,
             sendButton = canonical.sendButton,
-            renderings = renderings,
+            renderings = renderings.map {
+                it.copy(canonicalThreadsListRendering = it.composer == canonical.composer)
+            },
         )
     }
 
