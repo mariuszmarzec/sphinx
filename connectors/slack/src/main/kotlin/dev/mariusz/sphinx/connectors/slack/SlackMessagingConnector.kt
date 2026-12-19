@@ -110,7 +110,7 @@ class SlackMessagingConnector(
         globalThreadsViewSupported = source is SlackThreadsViewReader,
         globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
         sendMessagesSupported = sendMessagesEnabled &&
-            (source as? SlackUiMessageSender)?.supportsManualSend == true,
+            (source as? SlackUiMessageSender)?.let { it.supportsManualSend || it.supportsThreadSend } == true,
         conversationReadStateSupported = source.supportsConversationReadState &&
             source is SlackConversationReadStateReader,
         emojiReactionsSupported = (source as? SlackUiEmojiReactionSource)?.supportsEmojiReactions == true,
