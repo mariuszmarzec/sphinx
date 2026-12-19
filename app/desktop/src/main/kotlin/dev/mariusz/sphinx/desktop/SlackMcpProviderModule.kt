@@ -640,6 +640,7 @@ class SlackMcpProviderModule(
                 put("body", proposal.body)
                 put("preparedAt", proposal.preparedAt.toString())
                 put("expiresAt", proposal.expiresAt.toString())
+                proposal.threadRootMessageId?.let { put("threadRootTimestamp", it) }
             },
         )
     }
@@ -657,6 +658,7 @@ class SlackMcpProviderModule(
                 put("destinationLabel", destination.displayName ?: id)
                 put("canonicalDestination", "${destination.workspace.provider.id.value}://${destination.workspace.id.value}/$kind/$id")
                 put("messageId", sent.message.reference.id.value)
+                command.thread?.rootMessage?.id?.value?.let { put("threadRootTimestamp", it) }
                 sent.message.permalink?.let { put("permalink", it) }
             },
         )
