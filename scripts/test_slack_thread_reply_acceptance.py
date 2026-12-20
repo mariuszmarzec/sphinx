@@ -5,6 +5,7 @@ Uses a local fake MCP endpoint and SQLite database; never contacts Slack.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -133,6 +134,11 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="sphinx-thread-acceptance-test-")
         self.root_dir = Path(self.temp.name)
+        self.home = self.root_dir / "home"
+        self.home.mkdir()
+        self.env = os.environ.copy()
+        self.env["HOME"] = str(self.home)
+        self.env["LOCALAPPDATA"] = str(self.root_dir / "localappdata")
         self.database = self.root_dir / "inbox.db"
         with sqlite3.connect(self.database) as connection:
             connection.execute("""CREATE TABLE outbound_audit_records (
@@ -174,7 +180,7 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--config", str(self.config),
              "--audit-db", str(self.database), "--output-dir", str(self.output), *extra],
-            text=True, capture_output=True, timeout=30, check=False,
+            text=True, capture_output=True, timeout=30, check=False, env=self.env,
         )
 
     def evidence_files(self) -> list[Path]:
@@ -203,10 +209,11 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         self.assertEqual("SENT", record["audit"]["outcome"])
         self.assertEqual(ROOT, record["audit"]["thread_root_message_id"])
 
-        duplicate = self.run_runner("--execute")
+        alternate_output = self.root_dir / "alternate-evidence"
+        duplicate = self.run_runner("--execute", "--output-dir", str(alternate_output))
         self.assertEqual(2, duplicate.returncode)
-        self.assertIn("prior send attempt", duplicate.stderr)
-        self.assertEqual(1, self.state.send_calls, "A second send must never be attempted")
+        self.assertIn("one-shot acceptance lock already exists", duplicate.stderr)
+        self.assertEqual(1, self.state.send_calls, "A second send must never be attempted, even with another evidence directory")
 
     def test_lost_send_response_is_verified_read_only_without_retry(self):
         self.state.lose_send_response = True
@@ -238,8 +245,9 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         self.assertEqual(1, self.state.send_calls)
 
     def test_existing_one_shot_lock_refuses_before_any_mcp_call(self):
-        self.output.mkdir(parents=True, exist_ok=True)
-        (self.output / "thread-reply-acceptance-one-shot.lock").write_text(
+        state_dir = self.home / ".local" / "share" / "sphinx" / "thread-reply-acceptance"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / "thread-reply-acceptance-one-shot.lock").write_text(
             json.dumps({"requestId": "previous-attempt"}), encoding="utf-8"
         )
         result = self.run_runner("--execute")
