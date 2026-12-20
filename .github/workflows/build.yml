@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# Keep one authoritative build per branch/ref. A newer commit supersedes stale
+# queued or running builds so the self-hosted runner validates the latest HEAD.
+concurrency:
+  group: sphinx-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: self-hosted
