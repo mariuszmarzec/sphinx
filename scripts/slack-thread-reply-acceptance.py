@@ -286,13 +286,14 @@ def audit_record(database: Path, message_id: str) -> dict | None:
 
 def refuse_previous_send(output_dir: Path) -> None:
     """Prevent a second acceptance send after a verified or ambiguous first attempt."""
-    if not output_dir.is_dir():
-        return
-    if (output_dir / "thread-reply-acceptance-one-shot.lock").exists():
+    lock_path = default_app_dir() / "thread-reply-acceptance" / "thread-reply-acceptance-one-shot.lock"
+    if lock_path.exists():
         raise AcceptanceError(
             "The one-shot acceptance lock already exists for this exact thread; "
             "inspect Slack and the audit before any further action. No retry is supported."
         )
+    if not output_dir.is_dir():
+        return
     terminal_send_states = {
         "PASS", "SEND_UNVERIFIED_NO_RETRY", "SEND_UNCERTAIN",
         "AUDIT_RECORD_MISSING", "SEND_RESULT_MISMATCH",
@@ -315,8 +316,9 @@ def refuse_previous_send(output_dir: Path) -> None:
 
 def claim_one_shot_lock(output_dir: Path, request_id: str) -> Path:
     """Atomically reserve the only live-send attempt for this fixed target."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    path = output_dir / "thread-reply-acceptance-one-shot.lock"
+    lock_directory = default_app_dir() / "thread-reply-acceptance"
+    lock_directory.mkdir(parents=True, exist_ok=True)
+    path = lock_directory / "thread-reply-acceptance-one-shot.lock"
     payload = {
         "workspaceId": WORKSPACE_ID,
         "channelId": CHANNEL_ID,
