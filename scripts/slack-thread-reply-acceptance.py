@@ -392,6 +392,12 @@ def main() -> int:
 
         send_attempted = True
         evidence["sendAttempted"] = True
+        evidence["status"] = "SEND_IN_FLIGHT"
+        # Persist a one-shot lock before the provider call. If this process is killed
+        # between the click and post-send verification, a later invocation still
+        # refuses to send again until an operator inspects Slack and the audit.
+        lock_path = write_evidence(args.output_dir.expanduser(), evidence)
+        print(f"One-shot send lock recorded: {lock_path}")
         try:
             send_result = client.call_tool(
                 "sphinx_send_message",
