@@ -1,0 +1,72 @@
+# One-shot Slack thread-reply acceptance
+
+This runner completes the remaining live acceptance for issue #293 through the already-running Sphinx Desktop MCP host. It is pinned to the synthetic Sphinx Lab target used by the implementation work:
+
+- Workspace: `T0CJ373PAR1`
+- Channel: `C0CK3QVB8AC`
+- Thread root: `1794935682.674949`
+
+It does not navigate Slack, inspect or reuse a personal browser profile, or call Slack APIs directly. Sphinx Desktop must already be running with its dedicated Sphinx Lab browser profile signed in and the exact target thread visible in the global Threads view.
+
+## Test-only config gates
+
+Use the active Sphinx config at `~/.config/sphinx/sphinx.json` (macOS/Linux) or `%LOCALAPPDATA%\Sphinx\sphinx.json` (Windows). This must be a dedicated Sphinx Lab test setup, never a personal or production Slack configuration. The `slack` section must contain:
+
+```json
+{
+  "workspaceId": "T0CJ373PAR1",
+  "workspaceUrl": "https://sphinx-lab.slack.com",
+  "currentUserId": "REPLACE_WITH_THE_REAL_SYNTHETIC_TEST_USER_ID",
+  "sendMessagesEnabled": true,
+  "threadRepliesEnabled": true
+}
+```
+
+Replace the example `currentUserId` value with the actual Sphinx Lab test-user ID already configured for this dedicated profile. Keep the full capture-backed `slack.selectors` profile. The outbound policy must authorize only the one test channel:
+
+```json
+{
+  "outbound": {
+    "allowlistRegex": [
+      "^slack://T0CJ373PAR1/channel/C0CK3QVB8AC$"
+    ],
+    "slackNameAllowlist": []
+  }
+}
+```
+
+Keep `mcp.enabled=true`. The runner reads the configured MCP port/path and test-user ID from the same config. Before it sends anything, it validates the exact Sphinx Lab workspace, feature flags, the one-channel allowlist, required captured composer selectors, and the local audit database.
+
+## Run
+
+From the Sphinx repository root, with Sphinx Desktop running and the exact root open in the global Threads view:
+
+```bash
+# Read-only preflight; confirms the exact root and latest-reply baseline.
+python3 scripts/slack-thread-reply-acceptance.py
+
+# One live synthetic reply, then exact post-send and SQLite audit verification.
+python3 scripts/slack-thread-reply-acceptance.py --execute
+```
+
+The second command is the explicit one-shot mutating invocation. It generates a unique `Sphinx thread-reply acceptance <UTC timestamp>` body and request ID, calls `sphinx_send_message` once, and checks that the exact body appears as the current user's newer reply beneath the same root. It then verifies that the durable `outbound_audit_records` row contains the returned provider message ID and exact thread-root ID with outcome `SENT`.
+
+The runner never retries a send. A lost MCP response is treated as potentially sent; the runner performs read-only verification only. It also refuses another run after any send attempt for this exact thread, including a successful or ambiguous prior attempt. A response of `PENDING_REVIEW`, an absent audit row, a changed root, a missing baseline or an ambiguous post-send state is not acceptance PASS.
+
+## Evidence and cleanup
+
+The JSON evidence artifact is written under `~/.local/share/sphinx/thread-reply-acceptance/` (or `%LOCALAPPDATA%\Sphinx\thread-reply-acceptance`) with owner-only permissions. It contains the synthetic test marker, before/after thread identity, provider message ID and redacted audit metadata; it never includes credentials, cookies, browser storage or message-body data from the audit database.
+
+A successful run prints `PASS` and the evidence path. Share that JSON artifact for review; do not share the browser profile or config file. After PASS, turn `slack.threadRepliesEnabled` and `slack.sendMessagesEnabled` back off, remove the test-channel allowlist rule, and restart Sphinx. The feature remains default-off in the shipped example config.
+
+If the runner reports `SEND_UNVERIFIED_NO_RETRY`, `SEND_UNCERTAIN`, `AUDIT_RECORD_MISSING` or `SEND_RESULT_MISMATCH`, do not execute it again. Inspect the exact Slack thread and local audit record first.
+
+## Local automated tests
+
+The runner has standard-library-only integration tests using a local fake MCP server and temporary SQLite database. They cover read-only dry-run, a successful exact reply plus matching audit row, duplicate-run refusal, pending-review refusal and wrong-workspace blocking:
+
+```bash
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
+```
+
+These tests do not contact Slack and do not send real messages.
