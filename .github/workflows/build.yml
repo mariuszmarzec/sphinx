@@ -24,10 +24,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.7.0'
-      - name: Test installer
+      - name: Test installer and Slack acceptance runner
         run: |
           bash -n install.sh scripts/sphinx.sh scripts/test-install.sh
           bash scripts/test-install.sh
+          python3 -m py_compile scripts/slack-thread-reply-acceptance.py scripts/test_slack_thread_reply_acceptance.py
+          python3 -m unittest discover -s scripts -p 'test_*.py' -v
       - name: Install Playwright Chromium
         run: ./gradlew :connectors:slack:installSlackBrowser
       - name: Build and test
