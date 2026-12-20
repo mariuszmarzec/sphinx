@@ -1273,6 +1273,9 @@ class PlaywrightSlackMessageSource(
 
     private data class ThreadReplyRenderingState(
         val draft: String,
+        val ariaDisabled: String?,
+        val nativeDisabled: Boolean,
+        val playwrightEnabled: Boolean,
         val sendReady: Boolean,
     )
 
@@ -1280,9 +1283,8 @@ class PlaywrightSlackMessageSource(
      * Reads each mirrored editor transiently. Only the exact command body is compared in memory;
      * no composer value is logged, returned, persisted or added to audit diagnostics.
      *
-     * Playwright's isEnabled reflects native disabled state, not aria-disabled. Use the same
-     * effective readiness predicate for every rendering so Slack's accessibility-only disabled
-     * controls are handled correctly without weakening the final click gate.
+     * All raw Send-state signals must agree across renderings, while sendReady applies the
+     * provider's effective gate (including aria-disabled on the button and its ancestors).
      */
     private fun threadReplyRenderingsAgree(
         resolution: SlackThreadReplyComposerResolution,
@@ -1297,13 +1299,27 @@ class PlaywrightSlackMessageSource(
         val states = resolution.renderings.map { rendering ->
             val draft = readEditorValue(rendering.editor) ?: return false
             val button = rendering.sendButton ?: return false
+            val nativeDisabled = runCatching {
+                button.evaluate("(element) => Boolean(element.disabled)") as? Boolean
+            }.getOrNull() ?: return false
             ThreadReplyRenderingState(
                 draft = draft,
+                ariaDisabled = button.getAttribute("aria-disabled"),
+                nativeDisabled = nativeDisabled,
+                playwrightEnabled = button.isEnabled,
                 sendReady = isSendButtonReady(button),
             )
         }
         if (states.any { it.draft != expectedBody }) return false
-        if (states.map { it.sendReady }.distinct().size != 1) return false
+        if (states.map {
+                listOf(
+                    it.ariaDisabled ?: "<null>",
+                    it.nativeDisabled.toString(),
+                    it.playwrightEnabled.toString(),
+                    it.sendReady.toString(),
+                )
+            }.distinct().size != 1
+        ) return false
 
         return if (expectSendEnabled) {
             states.all { it.sendReady } &&
