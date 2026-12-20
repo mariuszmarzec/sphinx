@@ -217,20 +217,12 @@ class SlackBrowserConfigLoaderTest {
         assertEquals(null, selectors.pickerMessageIdAttribute)
         assertEquals(null, selectors.pickerConversationIdAttribute)
         selectors.validate()
-        assertTrue(PlaywrightSlackMessageSource(loadSettings(null, reactionProperties = """{
-            "containerSelector": "[data-qa='message_container'] [role='group']",
-            "reactionButtonSelector": "button[aria-pressed]",
-            "reactionEmojiAttribute": "data-stringify-emoji",
-            "reactionEmojiElementSelector": "[data-qa='emoji']",
-            "operatorReactedAttribute": "aria-pressed",
-            "operatorReactedValue": "true",
-            "operatorNotReactedValue": "false",
-            "addReactionButtonSelector": "[data-qa='add_reaction_button']",
-            "pickerRootSelector": "[data-qa='emoji-picker']",
-            "pickerEmojiSelector": "button[role='gridcell'][data-qa='emoji_list_item'][data-name]",
-            "pickerEmojiAttribute": "data-name",
-            "pickerOwnershipMode": "CAUSAL_SINGLETON"
-        }""".trimIndent()).browser).supportsEmojiReactions)
+
+        // Reaction support also requires the exact message-to-conversation identity selector.
+        val reactionReadyBrowser = settings.browser.copy(
+            selectors = selectors.copy(messageConversationIdAttribute = "data-message-channel-id"),
+        )
+        assertTrue(PlaywrightSlackMessageSource(reactionReadyBrowser).supportsEmojiReactions)
     }
 
     @Test
