@@ -29,6 +29,9 @@ class FakeMcpState:
         self.latest = {"messageId": BASELINE, "senderId": OPERATOR, "text": "existing test reply"}
         self.send_calls = 0
         self.send_status = "SENT"
+        self.lose_send_response = False
+        self.send_lock_seen = False
+        self.output_dir: Path | None = None
         self.tools_calls: list[str] = []
 
 
@@ -80,6 +83,12 @@ class AcceptanceMcpHandler(BaseHTTPRequestHandler):
                 }]}
             elif name == "sphinx_send_message":
                 self.state.send_calls += 1
+                lock_files = list(self.state.output_dir.glob("thread-reply-acceptance-*.json")) if self.state.output_dir else []
+                self.state.send_lock_seen = any(
+                    json.loads(path.read_text(encoding="utf-8")).get("status") == "SEND_IN_FLIGHT"
+                    and json.loads(path.read_text(encoding="utf-8")).get("sendAttempted") is True
+                    for path in lock_files
+                )
                 if self.state.send_status == "PENDING_REVIEW":
                     data = {"status": "PENDING_REVIEW", "requestId": arguments["requestId"]}
                 else:
@@ -97,6 +106,10 @@ class AcceptanceMcpHandler(BaseHTTPRequestHandler):
                             ("2026-12-20T14:00:00Z", "slack", WORKSPACE, "CHANNEL", CHANNEL,
                              "MANUAL", "SENT", SENT_ID, ROOT, 0, "audit-1"),
                         )
+                    if self.state.lose_send_response:
+                        # Simulate the provider mutation succeeding while the HTTP response is lost.
+                        self.close_connection = True
+                        return
             else:
                 raise AssertionError(f"Unexpected MCP tool: {name}")
             result = {"content": [{"type": "text", "text": json.dumps(data)}],
@@ -144,6 +157,7 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
                          "slackNameAllowlist": []},
         }), encoding="utf-8")
         self.output = self.root_dir / "evidence"
+        self.state.output_dir = self.output
 
     def tearDown(self):
         self.server.shutdown()
@@ -175,6 +189,7 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("PASS", result.stdout)
         self.assertEqual(1, self.state.send_calls)
+        self.assertTrue(self.state.send_lock_seen, "The durable send lock must exist before MCP receives the send call")
         record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
         self.assertEqual("PASS", record["status"])
         self.assertTrue(record["sendAttempted"])
@@ -187,6 +202,22 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         self.assertEqual(2, duplicate.returncode)
         self.assertIn("prior send attempt", duplicate.stderr)
         self.assertEqual(1, self.state.send_calls, "A second send must never be attempted")
+
+    def test_lost_send_response_is_verified_read_only_without_retry(self):
+        self.state.lose_send_response = True
+        result = self.run_runner("--execute")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("PASS", result.stdout)
+        self.assertEqual(1, self.state.send_calls)
+        self.assertTrue(self.state.send_lock_seen)
+        record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
+        self.assertEqual("PASS", record["status"])
+        self.assertIn("sendResponseError", record)
+        self.assertEqual(SENT_ID, record["after"]["replyMessageId"])
+
+        duplicate = self.run_runner("--execute")
+        self.assertEqual(2, duplicate.returncode)
+        self.assertEqual(1, self.state.send_calls, "A lost send response must never trigger another send")
 
     def test_pending_review_is_terminal_for_this_one_shot_runner(self):
         self.state.send_status = "PENDING_REVIEW"
