@@ -30,6 +30,7 @@ class FakeMcpState:
         self.send_calls = 0
         self.send_status = "SENT"
         self.lose_send_response = False
+        self.verification_text_override: str | None = None
         self.send_lock_seen = False
         self.output_dir: Path | None = None
         self.tools_calls: list[str] = []
@@ -95,7 +96,11 @@ class AcceptanceMcpHandler(BaseHTTPRequestHandler):
                     body = arguments["body"]
                     data = {"status": "SENT", "messageId": SENT_ID,
                             "threadRootTimestamp": ROOT, "requestId": arguments["requestId"]}
-                    self.state.latest = {"messageId": SENT_ID, "senderId": OPERATOR, "text": body}
+                    self.state.latest = {
+                        "messageId": SENT_ID,
+                        "senderId": OPERATOR,
+                        "text": self.state.verification_text_override or body,
+                    }
                     with sqlite3.connect(self.state.database) as connection:
                         connection.execute(
                             """INSERT INTO outbound_audit_records (
@@ -231,6 +236,28 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         duplicate = self.run_runner("--execute")
         self.assertEqual(2, duplicate.returncode)
         self.assertEqual(1, self.state.send_calls)
+
+    def test_existing_one_shot_lock_refuses_before_any_mcp_call(self):
+        self.output.mkdir(parents=True, exist_ok=True)
+        (self.output / "thread-reply-acceptance-one-shot.lock").write_text(
+            json.dumps({"requestId": "previous-attempt"}), encoding="utf-8"
+        )
+        result = self.run_runner("--execute")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("one-shot acceptance lock already exists", result.stderr)
+        self.assertEqual(0, self.state.send_calls)
+        self.assertEqual([], self.state.tools_calls)
+
+    def test_failed_verification_artifact_does_not_leak_threads_text(self):
+        self.state.verification_text_override = "PRIVATE_UNRELATED_THREAD_TEXT"
+        result = self.run_runner("--execute")
+        self.assertEqual(4, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(1, self.state.send_calls)
+        record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
+        self.assertEqual("SEND_UNVERIFIED_NO_RETRY", record["status"])
+        self.assertFalse(record["afterVerification"]["latestReplyMatchesExpectedBody"])
+        self.assertNotIn("afterSnapshot", record)
+        self.assertNotIn("PRIVATE_UNRELATED_THREAD_TEXT", json.dumps(record))
 
     def test_wrong_workspace_config_is_rejected_before_mcp(self):
         config = json.loads(self.config.read_text(encoding="utf-8"))
