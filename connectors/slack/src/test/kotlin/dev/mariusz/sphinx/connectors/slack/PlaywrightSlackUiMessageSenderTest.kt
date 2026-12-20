@@ -476,6 +476,8 @@ class PlaywrightSlackUiMessageSenderTest {
             timestampSelector = "[data-ts]",
             timestampAttribute = "data-ts",
             permalinkSelector = "a[data-ts][href*='/archives/']",
+            mentionTargetSelector = "[data-member-id]",
+            mentionTargetAttribute = "data-member-id",
             threads = SlackThreadsDomSelectors(),
         )
         val source = PlaywrightSlackMessageSource(
