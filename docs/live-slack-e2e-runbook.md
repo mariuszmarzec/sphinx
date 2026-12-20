@@ -91,9 +91,11 @@ Test sequence:
 
 An ambiguous provider click/result is not retried. Inspect Slack and the durable proposal/audit state before any further action.
 
-## 3.1 Live thread-reply acceptance (separate authorization required)
+## 3.1 Live thread-reply acceptance (synthetic Sphinx Lab only)
 
 Thread replies use the explicit `ThreadReference` path and the dedicated `slack.threadRepliesEnabled` opt-in. The example config keeps it false. Enabling this setting alone does not grant authorization: the shared outbound allowlist, durable audit and final policy recheck still apply.
+
+The remaining live acceptance is automated by [`scripts/slack-thread-reply-acceptance.py`](../scripts/slack-thread-reply-acceptance.py); see [the one-shot runner instructions](slack-thread-reply-acceptance.md). Run it first without `--execute` for a read-only preflight, then once with `--execute` for the one authorized synthetic reply. It verifies the exact before/after Threads entry and the matching durable SQLite audit row. It refuses to send again after any prior send attempt and never retries an ambiguous operation. The repository's Sphinx Lab authorization above covers this synthetic test only; it does not authorize personal or production Slack mutations.
 
 Before enabling it for the dedicated Sphinx Lab test profile:
 1. Use only a synthetic test channel/thread and obtain explicit operator authorization for one exact test reply.
