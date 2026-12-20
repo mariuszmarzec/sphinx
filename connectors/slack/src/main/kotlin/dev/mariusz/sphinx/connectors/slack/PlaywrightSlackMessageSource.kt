@@ -1351,9 +1351,13 @@ class PlaywrightSlackMessageSource(
             selectors = threadSelectors,
         )
         if (resolution.status != SlackThreadReplyComposerResolutionStatus.RESOLVED) return
-        val editor = resolution.editor ?: return
-        if (readEditorValue(editor) == exactBody) {
-            runCatching { editor.fill("") }
+        // Slack mirrors the composer in the Threads card and the detail pane. Clear every
+        // rendering that still contains this exact attempted body; never overwrite a draft
+        // that differs (it may belong to another actor or a concurrent UI update).
+        resolution.renderings.forEach { rendering ->
+            if (readEditorValue(rendering.editor) == exactBody) {
+                runCatching { rendering.editor.fill("") }
+            }
         }
     }
 
