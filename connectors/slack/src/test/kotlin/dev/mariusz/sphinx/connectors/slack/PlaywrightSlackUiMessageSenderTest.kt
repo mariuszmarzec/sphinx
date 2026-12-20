@@ -402,6 +402,23 @@ class PlaywrightSlackUiMessageSenderTest {
             ),
         ).replace("\r\n", "\n")
 
+        // The global Threads capture intentionally has no workspace sidebar. The
+        // source's shared browser bootstrap performs an ordinary observation scan,
+        // so add one inert, read-state-confirmed channel row outside every Threads
+        // role=list. This boots the fixture without changing the Threads DOM evidence
+        // used by the reply resolver.
+        html = html.replace(
+            "<body>",
+            """<body>
+              <nav aria-label="Workspace conversations">
+                <a data-qa="channel-sidebar-channel"
+                   data-qa-channel-sidebar-channel-id="C0CK3QVB8AC"
+                   data-qa-channel-sidebar-channel-type="channel"
+                   data-read-state="read"
+                   href="/client/T0CJ373PAR1/C0CK3QVB8AC">#ventures-engineering</a>
+              </nav>""",
+        )
+
         // The live capture has the composer/editor but the passive source fixture omits the Send control.
         // Add the exact observed control to each reply_container and make the editable surface explicit.
         html = html.replace(
