@@ -1,0 +1,215 @@
+"""Integration tests for the one-shot Slack thread acceptance runner.
+
+Uses a local fake MCP endpoint and SQLite database; never contacts Slack.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("slack-thread-reply-acceptance.py")
+WORKSPACE = "T0CJ373PAR1"
+CHANNEL = "C0CK3QVB8AC"
+ROOT = "1794935682.674949"
+OPERATOR = "U0TEST12345"
+BASELINE = "1794935694.518399"
+SENT_ID = "1794935800.123456"
+
+
+class FakeMcpState:
+    def __init__(self, database: Path):
+        self.database = database
+        self.latest = {"messageId": BASELINE, "senderId": OPERATOR, "text": "existing test reply"}
+        self.send_calls = 0
+        self.send_status = "SENT"
+        self.tools_calls: list[str] = []
+
+
+class AcceptanceMcpHandler(BaseHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+    @property
+    def state(self) -> FakeMcpState:
+        return self.server.state  # type: ignore[attr-defined]
+
+    def _respond(self, payload: dict, *, session: bool = False, status: int = 200):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        if session:
+            self.send_header("Mcp-Session-Id", "fake-session")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length", "0"))
+        request = json.loads(self.rfile.read(size) or b"{}")
+        method = request.get("method")
+        request_id = request.get("id")
+        if method == "initialize":
+            self._respond({"jsonrpc": "2.0", "id": request_id, "result": {
+                "protocolVersion": "2025-03-26", "capabilities": {},
+                "serverInfo": {"name": "acceptance-test-mcp", "version": "1"},
+            }}, session=True)
+            return
+        if method == "notifications/initialized":
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if method == "tools/list":
+            result = {"tools": [{"name": "sphinx_threads_view"}, {"name": "sphinx_send_message"}]}
+        elif method == "tools/call":
+            name = request["params"]["name"]
+            arguments = request["params"]["arguments"]
+            self.state.tools_calls.append(name)
+            if name == "sphinx_threads_view":
+                data = {"capturedAt": "2026-12-20T14:00:00Z", "entries": [{
+                    "conversationId": CHANNEL,
+                    "rootMessageTs": ROOT,
+                    "latestReply": dict(self.state.latest),
+                }]}
+            elif name == "sphinx_send_message":
+                self.state.send_calls += 1
+                if self.state.send_status == "PENDING_REVIEW":
+                    data = {"status": "PENDING_REVIEW", "requestId": arguments["requestId"]}
+                else:
+                    body = arguments["body"]
+                    data = {"status": "SENT", "messageId": SENT_ID,
+                            "threadRootTimestamp": ROOT, "requestId": arguments["requestId"]}
+                    self.state.latest = {"messageId": SENT_ID, "senderId": OPERATOR, "text": body}
+                    with sqlite3.connect(self.state.database) as connection:
+                        connection.execute(
+                            """INSERT INTO outbound_audit_records (
+                                occurred_at, provider, workspace_id, destination_kind, destination_id,
+                                operation_type, outcome, provider_message_id, thread_root_message_id,
+                                matched_rule_index, id
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            ("2026-12-20T14:00:00Z", "slack", WORKSPACE, "CHANNEL", CHANNEL,
+                             "MANUAL", "SENT", SENT_ID, ROOT, 0, "audit-1"),
+                        )
+            else:
+                raise AssertionError(f"Unexpected MCP tool: {name}")
+            result = {"content": [{"type": "text", "text": json.dumps(data)}],
+                      "structuredContent": data, "isError": False}
+        else:
+            raise AssertionError(f"Unexpected MCP method: {method}")
+        self._respond({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+    def do_DELETE(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="sphinx-thread-acceptance-test-")
+        self.root_dir = Path(self.temp.name)
+        self.database = self.root_dir / "inbox.db"
+        with sqlite3.connect(self.database) as connection:
+            connection.execute("""CREATE TABLE outbound_audit_records (
+                occurred_at TEXT, provider TEXT, workspace_id TEXT, destination_kind TEXT,
+                destination_id TEXT, operation_type TEXT, outcome TEXT, provider_message_id TEXT,
+                thread_root_message_id TEXT, matched_rule_index INTEGER, id TEXT
+            )""")
+        self.state = FakeMcpState(self.database)
+        self.server = HTTPServer(("127.0.0.1", 0), AcceptanceMcpHandler)
+        self.server.state = self.state  # type: ignore[attr-defined]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        selectors = {key: "captured-selector" for key in (
+            "sendComposerRootSelector", "sendComposerSelector", "sendComposerConversationIdAttribute",
+            "sendComposerEditorSelector", "sendButtonSelector", "sendButtonLabelAttribute",
+            "directMessagePeerRowSelector", "directMessagePeerMemberSelector",
+            "directMessagePeerMemberIdAttribute",
+        )}
+        selectors["sendButtonExactLabels"] = ["Send message"]
+        self.config = self.root_dir / "sphinx.json"
+        self.config.write_text(json.dumps({
+            "slack": {"workspaceId": WORKSPACE, "workspaceUrl": "https://sphinx-lab.slack.com",
+                      "currentUserId": OPERATOR, "sendMessagesEnabled": True,
+                      "threadRepliesEnabled": True, "selectors": selectors},
+            "mcp": {"enabled": True, "port": self.server.server_port, "endpointPath": "/mcp"},
+            "outbound": {"allowlistRegex": [f"^slack://{WORKSPACE}/channel/{CHANNEL}$"],
+                         "slackNameAllowlist": []},
+        }), encoding="utf-8")
+        self.output = self.root_dir / "evidence"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.temp.cleanup()
+
+    def run_runner(self, *extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--config", str(self.config),
+             "--audit-db", str(self.database), "--output-dir", str(self.output), *extra],
+            text=True, capture_output=True, timeout=30, check=False,
+        )
+
+    def evidence_files(self) -> list[Path]:
+        return sorted(self.output.glob("thread-reply-acceptance-*.json"))
+
+    def test_dry_run_checks_target_without_sending(self):
+        result = self.run_runner()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("DRY RUN READY", result.stdout)
+        self.assertEqual(0, self.state.send_calls)
+        record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
+        self.assertEqual("DRY_RUN_READY", record["status"])
+        self.assertFalse(record.get("sendAttempted", False))
+
+    def test_execute_verifies_exact_reply_and_audit_and_refuses_duplicate(self):
+        result = self.run_runner("--execute")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("PASS", result.stdout)
+        self.assertEqual(1, self.state.send_calls)
+        record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
+        self.assertEqual("PASS", record["status"])
+        self.assertTrue(record["sendAttempted"])
+        self.assertEqual(ROOT, record["after"]["rootMessageTimestamp"])
+        self.assertEqual(SENT_ID, record["after"]["replyMessageId"])
+        self.assertEqual("SENT", record["audit"]["outcome"])
+        self.assertEqual(ROOT, record["audit"]["thread_root_message_id"])
+
+        duplicate = self.run_runner("--execute")
+        self.assertEqual(2, duplicate.returncode)
+        self.assertIn("prior send attempt", duplicate.stderr)
+        self.assertEqual(1, self.state.send_calls, "A second send must never be attempted")
+
+    def test_pending_review_is_terminal_for_this_one_shot_runner(self):
+        self.state.send_status = "PENDING_REVIEW"
+        result = self.run_runner("--execute")
+        self.assertEqual(3, result.returncode)
+        self.assertEqual(1, self.state.send_calls)
+        record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
+        self.assertEqual("PENDING_REVIEW", record["status"])
+        self.assertTrue(record["sendAttempted"])
+
+        duplicate = self.run_runner("--execute")
+        self.assertEqual(2, duplicate.returncode)
+        self.assertEqual(1, self.state.send_calls)
+
+    def test_wrong_workspace_config_is_rejected_before_mcp(self):
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config["slack"]["workspaceId"] = "TNOTSPHINX"
+        self.config.write_text(json.dumps(config), encoding="utf-8")
+        result = self.run_runner("--execute")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("Refusing non-Sphinx-Lab workspace", result.stderr)
+        self.assertEqual([], self.state.tools_calls)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
