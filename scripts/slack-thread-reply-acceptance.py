@@ -334,7 +334,7 @@ def claim_one_shot_lock(output_dir: Path, request_id: str) -> Path:
             "inspect Slack and the audit before any further action. No retry is supported."
         ) from exc
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps(payload, indent=2) + "\\n")
+        handle.write(json.dumps(payload, indent=2) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
     return path
