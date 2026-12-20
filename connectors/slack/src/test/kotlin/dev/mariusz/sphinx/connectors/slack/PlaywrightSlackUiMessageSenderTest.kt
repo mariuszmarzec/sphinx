@@ -74,27 +74,7 @@ class PlaywrightSlackUiMessageSenderTest {
             )
 
             val body = "Verified thread reply — exact text & punctuation."
-            val conversation = ScopedConversationReference(
-                workspace = threadWorkspace,
-                id = ConversationId("C0CK3QVB8AC"),
-                kind = ConversationKind.PUBLIC_CHANNEL,
-                displayName = "#ventures-engineering",
-            )
-            val command = SendMessageCommand(
-                destination = MessagingDestination.Channel(
-                    workspace = threadWorkspace,
-                    conversationId = ConversationId("C0CK3QVB8AC"),
-                    displayName = "#ventures-engineering",
-                ),
-                body = body,
-                thread = ThreadReference(
-                    rootMessage = MessageReference(
-                        conversation = conversation,
-                        id = MessageId(rootTimestamp),
-                    ),
-                ),
-                requestId = "thread-reply-playwright-1",
-            )
+            val command = threadCommand(body, "thread-reply-playwright-1")
             var authorizationChecks = 0
             var confirmedCallbacks = 0
 
@@ -335,11 +315,81 @@ class PlaywrightSlackUiMessageSenderTest {
         }
     }
 
+    @Test
+    fun `final outbound denial prevents a thread reply click and leaves no new reply`() = runBlocking {
+        val session = threadSession()
+        try {
+            session.source.readSnapshotsNow()
+            val rootTimestamp = "1794935682.674949"
+            val baseline = session.source.readThreadsViewNow()
+            val baselineReplyId = baseline?.entries?.single {
+                it.conversationId == "C0CK3QVB8AC" && it.rootMessageTs == rootTimestamp
+            }?.latestReply?.messageId
+            assertEquals("1794935694.518399", baselineReplyId)
+
+            var authorizationChecks = 0
+            var confirmedCallbacks = 0
+            val result = session.source.sendFromActiveConversation(
+                command = threadCommand("This must not be sent", "thread-reply-denied-1"),
+                authorizeImmediatelyBeforeClick = {
+                    authorizationChecks++
+                    ConnectorError.OutboundDenied(
+                        canonicalAddress = "slack://T0CJ373PAR1/channel/C0CK3QVB8AC",
+                        reason = "NO_MATCH",
+                        policyVersion = 2,
+                    )
+                },
+                onMessageConfirmed = { confirmedCallbacks++ },
+            )
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            assertIs<ConnectorError.OutboundDenied>(failure.error)
+            assertEquals(1, authorizationChecks)
+            assertEquals(0, confirmedCallbacks)
+
+            val after = session.source.readThreadsViewNow()
+            val afterReplyId = after?.entries?.single {
+                it.conversationId == "C0CK3QVB8AC" && it.rootMessageTs == rootTimestamp
+            }?.latestReply?.messageId
+            assertEquals(baselineReplyId, afterReplyId, "A final authorization denial must not create a thread reply.")
+        } finally {
+            session.close()
+        }
+    }
+
     private val threadWorkspace = WorkspaceReference(
         provider = ProviderReference(ProviderId("slack"), "Slack"),
         id = WorkspaceId("T0CJ373PAR1"),
         displayName = "Sphinx Lab",
     )
+
+    private fun threadCommand(
+        body: String,
+        requestId: String,
+    ): SendMessageCommand {
+        val rootTimestamp = "1794935682.674949"
+        val conversation = ScopedConversationReference(
+            workspace = threadWorkspace,
+            id = ConversationId("C0CK3QVB8AC"),
+            kind = ConversationKind.PUBLIC_CHANNEL,
+            displayName = "#ventures-engineering",
+        )
+        return SendMessageCommand(
+            destination = MessagingDestination.Channel(
+                workspace = threadWorkspace,
+                conversationId = ConversationId("C0CK3QVB8AC"),
+                displayName = "#ventures-engineering",
+            ),
+            body = body,
+            thread = ThreadReference(
+                rootMessage = MessageReference(
+                    conversation = conversation,
+                    id = MessageId(rootTimestamp),
+                ),
+            ),
+            requestId = requestId,
+        )
+    }
 
     private fun threadSession(): Session {
         val directory = Files.createTempDirectory("sphinx-slack-thread-send-test")
