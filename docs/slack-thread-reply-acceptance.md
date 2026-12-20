@@ -51,7 +51,7 @@ python3 scripts/slack-thread-reply-acceptance.py --execute
 
 The second command is the explicit one-shot mutating invocation. It generates a unique `Sphinx thread-reply acceptance <UTC timestamp>` body and request ID, calls `sphinx_send_message` once, and checks that the exact body appears as the current user's newer reply beneath the same root. It then verifies that the durable `outbound_audit_records` row contains the returned provider message ID and exact thread-root ID with outcome `SENT`.
 
-The runner never retries a send. A lost MCP response is treated as potentially sent; the runner performs read-only verification only. It also refuses another run after any send attempt for this exact thread, including a successful or ambiguous prior attempt. A response of `PENDING_REVIEW`, an absent audit row, a changed root, a missing baseline or an ambiguous post-send state is not acceptance PASS.
+The runner never retries a send. Immediately before the provider call it persists a one-shot lock artifact; even if the process is killed mid-request, another run is blocked. A lost MCP response is treated as potentially sent; the runner performs read-only verification only. It also refuses another run after any send attempt for this exact thread, including a successful or ambiguous prior attempt. A response of `PENDING_REVIEW`, an absent audit row, a changed root, a missing baseline or an ambiguous post-send state is not acceptance PASS.
 
 ## Evidence and cleanup
 
