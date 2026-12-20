@@ -1038,9 +1038,11 @@ class PlaywrightSlackMessageSource(
                         it.conversationId == target.conversationId &&
                             it.rootMessageTs == thread.rootMessage.id.value
                     } ?: return@withContext sendFailure("THREAD_ROOT_NOT_FOUND")
-                    // The verifier requires a known latest-reply timestamp floor. If the
-                    // currently visible Threads snapshot cannot establish it, do not send.
-                    if (baselineRoot.latestReply?.messageId.isNullOrBlank()) {
+                    // The verifier requires a known, well-formed latest-reply timestamp floor.
+                    // Validate its exact Slack format before any composer is filled or clicked;
+                    // a malformed baseline must never turn a sent reply into an unverified outcome.
+                    val baselineLatestReplyId = baselineRoot.latestReply?.messageId
+                    if (baselineLatestReplyId == null || !SLACK_MESSAGE_ID.matches(baselineLatestReplyId)) {
                         return@withContext sendFailure("THREAD_BASELINE_LATEST_REPLY_UNAVAILABLE")
                     }
 
