@@ -220,7 +220,7 @@ class SlackBrowserConfigLoaderTest {
 
         // Reaction support also requires the exact message-to-conversation identity selector.
         val reactionReadyBrowser = settings.browser.copy(
-            selectors = selectors.copy(messageConversationIdAttribute = "data-message-channel-id"),
+            selectors = settings.browser.selectors.copy(messageConversationIdAttribute = "data-message-channel-id"),
         )
         assertTrue(PlaywrightSlackMessageSource(reactionReadyBrowser).supportsEmojiReactions)
     }
