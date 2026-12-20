@@ -18,7 +18,7 @@ Open the global Threads view and show the intended test thread's reply composer 
 
 ## Non-empty draft-state capture (never sends)
 
-Use this mode only on a synthetic/test thread. It validates the exact channel/root pair, requires exactly one visible composer and exactly one Send control inside its owning `reply_container`, and records only draft presence plus Send state. Draft text is read transiently only to compute a boolean; it is never serialized.
+Use this mode only on a synthetic/test thread. It validates the exact channel/root pair and every visible rendering of the matching composer. Slack can mirror the same composer in the Threads card and the right-hand detail pane; the capture accepts these as one logical thread only when each has its own `reply_container` and Send control and all renderings agree on draft presence and Send state. Draft text is read transiently only to compute a boolean; it is never serialized.
 
 For the currently captured unambiguous target:
 
@@ -41,10 +41,10 @@ Run:
 
 When prompted, manually open that exact root in the global Threads view and type a harmless marker such as `Sphinx draft-state check` into its reply composer. **Do not click Send.** Type `CAPTURE` only after the text is present. The task aborts unless the exact root occurs once, the exact composer occurs once, the editor contains a non-empty draft, and there is exactly one visible `texty_send_button` in the same `reply_container`.
 
-The task prints and records `aria-disabled`, native `disabled`, and Playwright's enabled state. It then asks you to delete the draft text and type `CLEARED`; it verifies that the same composer is empty before it exits. This avoids leaving an accidental unsent draft behind. Do not send the draft.
+The task prints and records `aria-disabled`, native `disabled`, Playwright's enabled state, and the number of synchronized composer renderings. It then asks you to delete the draft text and type `CLEARED`; it verifies that the composer renderings are empty before it exits. This avoids leaving an accidental unsent draft behind. Do not send the draft.
 
 ## Privacy and safety
 
 The inventory does not export message bodies, draft text, user-facing names, form values, screenshots, cookies, browser storage, or network traffic. It records only structural DOM metadata, allowlisted channel/root identifiers, a boolean draft-presence signal, and Send enabled/disabled metadata. Do not share the browser profile.
 
-Sphinx continues returning `THREAD_SEND_NOT_SUPPORTED` for every non-null thread target. A draft-state capture does not authorize or enable sending. The final acceptance still requires a separately authorized test reply in the synthetic workspace and a fresh post-send structural capture proving the exact body, operator author and exact root. Ambiguous outcomes must not be retried.
+Thread-reply sending is implemented behind the separate `slack.threadRepliesEnabled` setting, which defaults to `false`; absent explicit opt-in, the connector continues returning `THREAD_SEND_NOT_SUPPORTED`. The current sender supports channel threads only and requires a known baseline latest-reply timestamp. It clicks only the composer inside the canonical global Threads card, after checking that the detail-pane rendering has the same draft and Send state. Success is returned only after a fresh Threads snapshot proves the exact new reply, author and root. Click or verification ambiguity is terminal and must never be retried. A passive draft-state capture is not authorization: live acceptance still requires an explicitly authorized test reply in the synthetic workspace and before/after evidence. Keep the setting disabled until that separate acceptance is complete.

@@ -32,7 +32,13 @@ data class SlackThreadsDomSelectors(
     val replyComposerSelector: String = "[data-qa='reply_container'] [data-qa='message_input'][data-thread-ts]",
     val replyComposerChannelIdAttribute: String = "data-channel-id",
     val replyComposerRootTimestampAttribute: String = "data-thread-ts",
-    /** Editor inside the exact reply composer; observed as role=textbox in sanitized Sphinx Lab fixtures. */
+    /** Actual editable surface preferred over the accessibility textbox wrapper. */
+    val replyComposerEditableSelector: String = "textarea, input, [contenteditable='true'], [contenteditable='']",
+    /** Accessibility wrapper fallback used only when no explicit editable surface exists. */
+    val replyComposerFallbackEditorSelector: String = "[role='textbox']",
+    /** Exact Send control observed inside each reply_container in the 2026-12-19 live capture. */
+    val replyComposerSendButtonSelector: String = "button[data-qa='texty_send_button']",
+    /** Editor inside the exact reply composer; retained for legacy callers. */
     val replyComposerEditorSelector: String = "[role='textbox']",
     val mentionTargetSelector: String = "[data-member-id]",
     val mentionTargetAttribute: String = "data-member-id",
@@ -47,7 +53,8 @@ data class SlackThreadsDomSelectors(
             messageTextSelector, senderNameSelector, senderIdAttribute, timestampSelector,
             timestampAttribute, messagePermalinkSelector, replyComposerSelector,
             replyComposerChannelIdAttribute, replyComposerRootTimestampAttribute,
-            replyComposerEditorSelector,
+            replyComposerEditableSelector, replyComposerFallbackEditorSelector,
+            replyComposerSendButtonSelector, replyComposerEditorSelector,
             mentionTargetSelector, mentionTargetAttribute,
         )
         require(values.all(String::isNotBlank)) { "Global Slack Threads selectors must not be blank" }

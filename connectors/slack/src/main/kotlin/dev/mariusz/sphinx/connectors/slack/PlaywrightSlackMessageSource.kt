@@ -26,6 +26,7 @@ import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.UserId
@@ -92,6 +93,8 @@ data class PlaywrightSlackConfig(
     val macOsBackgroundLaunch: Boolean = false,
     /** Explicit team ID when workspaceUrl is a workspace slug/root without /client/{teamId}. */
     val workspaceId: String? = null,
+    /** Explicit opt-in; remains false until synthetic-workspace live acceptance is complete. */
+    val threadRepliesEnabled: Boolean = false,
 ) {
     init {
         require(workspaceName.isNotBlank())
@@ -146,6 +149,10 @@ class PlaywrightSlackMessageSource(
             config.selectors.directMessagePeerRowSelector != null &&
             config.selectors.directMessagePeerMemberSelector != null &&
             config.selectors.directMessagePeerMemberIdAttribute != null
+
+    override val supportsThreadSend: Boolean
+        get() = config.threadRepliesEnabled &&
+            config.selectors.threads?.let { runCatching { it.validate() }.isSuccess } == true
 
     override val supportsConversationReadState: Boolean
         get() = config.selectors.conversationReadStateAttribute != null &&
@@ -728,8 +735,15 @@ class PlaywrightSlackMessageSource(
         onMessageConfirmed: suspend (SentMessage) -> Unit,
     ): ConnectorResult<SentMessage> {
         if (command.body.isBlank()) return sendFailure("EMPTY_MESSAGE")
-        if (command.thread != null) return sendFailure("THREAD_SEND_NOT_SUPPORTED")
         if (command.requestId.isBlank()) return sendFailure("INVALID_REQUEST_ID")
+        if (command.thread != null) {
+            if (!supportsThreadSend) return sendFailure("THREAD_SEND_NOT_SUPPORTED")
+            return sendThreadReplyFromActiveThreadsView(
+                command = command,
+                authorizeImmediatelyBeforeClick = authorizeImmediatelyBeforeClick,
+                onMessageConfirmed = onMessageConfirmed,
+            )
+        }
 
         return try {
             profileScanMutex.withLock {
@@ -961,6 +975,392 @@ class PlaywrightSlackMessageSource(
             sendFailure("SLACK_SEND_FAILED")
         }
     }
+
+
+
+    /**
+     * Sends only through the composer resolved from the explicit ThreadReference in the
+     * currently visible global Threads view. This path is independently opt-in and performs
+     * a baseline + post-send verification while retaining the browser-profile lock.
+     *
+     * The canonical center-card Send control is clicked; Slack's right-hand mirrored composer
+     * is observed for synchronized draft/disabled state but is never clicked. An ambiguous click
+     * or unverified postcondition is terminal and is never retried.
+     */
+    private suspend fun sendThreadReplyFromActiveThreadsView(
+        command: SendMessageCommand,
+        authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+        onMessageConfirmed: suspend (SentMessage) -> Unit,
+    ): ConnectorResult<SentMessage> {
+        val thread = command.thread ?: return sendFailure("THREAD_REPLY_REFERENCE_MISSING")
+        return try {
+            profileScanMutex.withLock {
+                withContext(browserDispatcher) {
+                    val activePage = page?.takeIf {
+                        runCatching { !it.isClosed }.getOrDefault(false)
+                    } ?: return@withContext sendFailure("SLACK_BROWSER_NOT_OPEN")
+
+                    val expectedWorkspaceId = config.workspaceId
+                        ?: extractSlackWorkspaceId(config.workspaceUrl)
+                        ?: return@withContext sendFailure("SLACK_WORKSPACE_NOT_CONFIRMED")
+                    val currentPageUrl = if (config.mockFixturePath != null) {
+                        config.workspaceUrl
+                    } else {
+                        activePage.url()
+                    }
+                    val target = resolveThreadSendTarget(
+                        command = command,
+                        thread = thread,
+                        expectedWorkspaceId = expectedWorkspaceId,
+                    ) ?: return@withContext sendFailure("THREAD_DESTINATION_NOT_CONFIRMED")
+
+                    val threadSelectors = config.selectors.threads
+                        ?: return@withContext sendFailure("THREAD_REPLY_SELECTORS_NOT_CONFIGURED")
+                    val baselineRead = SlackThreadsViewDomReader.inspect(
+                        page = activePage,
+                        currentPageUrl = currentPageUrl,
+                        configuredWorkspaceUrl = config.workspaceUrl,
+                        selectors = threadSelectors,
+                    )
+                    val baseline = baselineRead.snapshot
+                        ?: return@withContext sendFailure("THREADS_VIEW_NOT_CONFIRMED")
+                    val baselineRootCount = baselineRead.rootIdentityCounts
+                        .firstOrNull {
+                            it.conversationId == target.conversationId &&
+                                it.rootMessageTs == thread.rootMessage.id.value
+                        }?.observationCount ?: 0
+                    if (baselineRootCount != 1) {
+                        return@withContext sendFailure(
+                            if (baselineRootCount == 0) "THREAD_ROOT_NOT_FOUND" else "THREAD_ROOT_AMBIGUOUS",
+                        )
+                    }
+                    val baselineRoot = baseline.entries.singleOrNull {
+                        it.conversationId == target.conversationId &&
+                            it.rootMessageTs == thread.rootMessage.id.value
+                    } ?: return@withContext sendFailure("THREAD_ROOT_NOT_FOUND")
+                    // The verifier requires a known, well-formed latest-reply timestamp floor.
+                    // Validate its exact Slack format before any composer is filled or clicked;
+                    // a malformed baseline must never turn a sent reply into an unverified outcome.
+                    val baselineLatestReplyId = baselineRoot.latestReply?.messageId
+                    if (baselineLatestReplyId == null || !SLACK_MESSAGE_ID.matches(baselineLatestReplyId)) {
+                        return@withContext sendFailure("THREAD_BASELINE_LATEST_REPLY_UNAVAILABLE")
+                    }
+
+                    fun resolveComposer(): SlackThreadReplyComposerResolution =
+                        SlackThreadReplyComposerResolver.resolve(
+                            page = activePage,
+                            thread = thread,
+                            expectedWorkspace = command.destination.workspace,
+                            expectedConversationId = target.conversationId,
+                            currentPageUrl = if (config.mockFixturePath != null) {
+                                config.workspaceUrl
+                            } else {
+                                activePage.url()
+                            },
+                            configuredWorkspaceUrl = config.workspaceUrl,
+                            selectors = threadSelectors,
+                        )
+
+                    var resolution = resolveComposer()
+                    if (resolution.status != SlackThreadReplyComposerResolutionStatus.RESOLVED) {
+                        return@withContext sendFailure("THREAD_REPLY_TARGET_NOT_CONFIRMED")
+                    }
+                    if (resolution.sendButton == null || resolution.renderings.any { it.sendButton == null }) {
+                        return@withContext sendFailure("THREAD_SEND_CONTROL_NOT_CONFIRMED")
+                    }
+                    if (!threadReplyRenderingsAgree(resolution, expectedBody = "", expectSendEnabled = false)) {
+                        return@withContext sendFailure("THREAD_COMPOSER_NOT_EMPTY_OR_UNSYNCHRONIZED")
+                    }
+
+                    val targetEditor = resolution.editor
+                        ?: return@withContext sendFailure("THREAD_REPLY_EDITOR_NOT_CONFIRMED")
+                    try {
+                        targetEditor.fill(command.body)
+                    } catch (_: Exception) {
+                        clearThreadReplyDraftIfStillTarget(activePage, command, expectedWorkspaceId, target, command.body)
+                        return@withContext sendFailure("THREAD_COMPOSER_FILL_FAILED")
+                    }
+
+                    // Wait for Slack's duplicate DOM rendering to reflect the same draft.
+                    val fillDeadline = System.nanoTime() +
+                        (config.navigationTimeoutMillis * 1_000_000.0).toLong()
+                    var draftSynchronized = false
+                    while (System.nanoTime() < fillDeadline) {
+                        resolution = resolveComposer()
+                        if (resolution.status == SlackThreadReplyComposerResolutionStatus.RESOLVED &&
+                            threadReplyRenderingsAgree(
+                                resolution,
+                                expectedBody = command.body,
+                                expectSendEnabled = true,
+                            )
+                        ) {
+                            draftSynchronized = true
+                            break
+                        }
+                        activePage.waitForTimeout(50.0)
+                    }
+                    if (!draftSynchronized) {
+                        clearThreadReplyDraftIfStillTarget(activePage, command, expectedWorkspaceId, target, command.body)
+                        return@withContext sendFailure("THREAD_COMPOSER_DRAFT_NOT_SYNCHRONIZED")
+                    }
+
+                    // Re-resolve the exact root/composer after filling; do not retain a stale
+                    // locator across Slack's rerender.
+                    resolution = resolveComposer()
+                    if (resolution.status != SlackThreadReplyComposerResolutionStatus.RESOLVED ||
+                        !threadReplyRenderingsAgree(
+                            resolution,
+                            expectedBody = command.body,
+                            expectSendEnabled = true,
+                        )
+                    ) {
+                        clearThreadReplyDraftIfStillTarget(activePage, command, expectedWorkspaceId, target, command.body)
+                        return@withContext sendFailure("THREAD_REPLY_TARGET_CHANGED")
+                    }
+
+                    // Authorization includes the same workspace-scoped allowlist and durable
+                    // denial audit used by ordinary sends. The opt-in is not an authorization bypass.
+                    val authorizationError = authorizeImmediatelyBeforeClick()
+                    if (authorizationError != null) {
+                        clearThreadReplyDraftIfStillTarget(activePage, command, expectedWorkspaceId, target, command.body)
+                        return@withContext ConnectorResult.Failure(authorizationError)
+                    }
+
+                    // Final identity/editor/button validation after authorization and immediately
+                    // before the one permitted click.
+                    val finalTarget = resolveThreadSendTarget(
+                        command = command,
+                        thread = thread,
+                        expectedWorkspaceId = expectedWorkspaceId,
+                    )
+                    if (finalTarget != target) {
+                        clearThreadReplyDraftIfStillTarget(activePage, command, expectedWorkspaceId, target, command.body)
+                        return@withContext sendFailure("THREAD_DESTINATION_CHANGED")
+                    }
+                    resolution = resolveComposer()
+                    if (resolution.status != SlackThreadReplyComposerResolutionStatus.RESOLVED ||
+                        !threadReplyRenderingsAgree(
+                            resolution,
+                            expectedBody = command.body,
+                            expectSendEnabled = true,
+                        )
+                    ) {
+                        clearThreadReplyDraftIfStillTarget(activePage, command, expectedWorkspaceId, target, command.body)
+                        return@withContext sendFailure("THREAD_REPLY_TARGET_CHANGED")
+                    }
+                    val canonicalSendButton = resolution.sendButton
+                        ?: return@withContext sendFailure("THREAD_SEND_CONTROL_NOT_CONFIRMED")
+                    if (!isSendButtonReady(canonicalSendButton)) {
+                        clearThreadReplyDraftIfStillTarget(activePage, command, expectedWorkspaceId, target, command.body)
+                        return@withContext sendFailure("THREAD_SEND_CONTROL_DISABLED")
+                    }
+
+                    // Never retry after click: Playwright can report an exception after Slack
+                    // has already accepted the event.
+                    try {
+                        canonicalSendButton.click(
+                            Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis),
+                        )
+                    } catch (_: Exception) {
+                        return@withContext sendFailure("THREAD_REPLY_SEND_OUTCOME_UNKNOWN")
+                    }
+
+                    val verifyDeadline = System.nanoTime() +
+                        (config.navigationTimeoutMillis * 1_000_000.0).toLong()
+                    var verified: SlackThreadReplyPostSendVerification? = null
+                    while (System.nanoTime() < verifyDeadline) {
+                        val afterUrl = if (config.mockFixturePath != null) {
+                            config.workspaceUrl
+                        } else {
+                            activePage.url()
+                        }
+                        val afterRead = SlackThreadsViewDomReader.inspect(
+                            page = activePage,
+                            currentPageUrl = afterUrl,
+                            configuredWorkspaceUrl = config.workspaceUrl,
+                            selectors = threadSelectors,
+                        )
+                        val afterSnapshot = afterRead.snapshot
+                        if (afterSnapshot != null) {
+                            val afterRootCount = afterRead.rootIdentityCounts
+                                .firstOrNull {
+                                    it.conversationId == target.conversationId &&
+                                        it.rootMessageTs == thread.rootMessage.id.value
+                                }?.observationCount ?: 0
+                            val attempt = SlackThreadReplyPostSendVerifier.verify(
+                                conversationId = target.conversationId,
+                                rootMessageTs = thread.rootMessage.id.value,
+                                operatorUserId = config.currentUserId,
+                                exactBody = command.body,
+                                baseline = baseline,
+                                baselineRootObservationCount = baselineRootCount,
+                                after = afterSnapshot,
+                                afterRootObservationCount = afterRootCount,
+                            )
+                            if (attempt.isVerified) {
+                                verified = attempt
+                                break
+                            }
+                        }
+                        activePage.waitForTimeout(100.0)
+                    }
+
+                    val verifiedReply = verified
+                        ?: return@withContext sendFailure("THREAD_REPLY_POST_SEND_UNVERIFIED")
+                    val replyMessageId = verifiedReply.verifiedReplyMessageId
+                        ?: return@withContext sendFailure("THREAD_REPLY_POST_SEND_UNVERIFIED")
+                    val replyPermalink = verifiedReply.verifiedReplyPermalink
+                    val conversation = ScopedConversationReference(
+                        workspace = command.destination.workspace,
+                        id = ConversationId(target.conversationId),
+                        kind = target.kind,
+                        displayName = command.destination.displayName,
+                        permalink = replyPermalink,
+                    )
+                    val sentMessage = SentMessage(
+                        NormalizedMessage(
+                            reference = MessageReference(conversation, MessageId(replyMessageId)),
+                            author = UserReference(command.destination.workspace, UserId(config.currentUserId)),
+                            sentAt = parseSlackTimestamp(replyMessageId) ?: Instant.now(),
+                            body = command.body,
+                            permalink = replyPermalink,
+                        ),
+                    )
+                    // Keep the watcher from consuming the reply echo before correlation persistence.
+                    onMessageConfirmed(sentMessage)
+                    ConnectorResult.Success(sentMessage)
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Provider details and message contents must not leak into logs or error diagnostics.
+            sendFailure("THREAD_REPLY_SEND_FAILED")
+        }
+    }
+
+    private fun resolveThreadSendTarget(
+        command: SendMessageCommand,
+        thread: ThreadReference,
+        expectedWorkspaceId: String,
+    ): SendTarget? {
+        val destination = command.destination
+        val rootConversation = thread.rootMessage.conversation
+        if (destination.workspace.provider.id.value != "slack" ||
+            destination.workspace.id.value != expectedWorkspaceId ||
+            rootConversation.workspace.provider.id.value != "slack" ||
+            rootConversation.workspace.id.value != expectedWorkspaceId
+        ) return null
+
+        // Channel identity is explicit and stable in SendMessageCommand. DM thread replies
+        // remain disabled until a thread-root-to-peer identity mapping is captured as evidence.
+        return when (destination) {
+            is MessagingDestination.Channel -> {
+                if (destination.conversationId.value != rootConversation.id.value ||
+                    rootConversation.kind !in setOf(
+                        ConversationKind.PUBLIC_CHANNEL,
+                        ConversationKind.PRIVATE_CHANNEL,
+                    )
+                ) {
+                    null
+                } else {
+                    SendTarget(rootConversation.id.value, rootConversation.kind)
+                }
+            }
+            is MessagingDestination.User -> null
+        }
+    }
+
+    private data class ThreadReplyRenderingState(
+        val draft: String,
+        val ariaDisabled: String?,
+        val nativeDisabled: Boolean,
+        val playwrightEnabled: Boolean,
+        val sendReady: Boolean,
+    )
+
+    /**
+     * Reads each mirrored editor transiently. Only the exact command body is compared in memory;
+     * no composer value is logged, returned, persisted or added to audit diagnostics.
+     *
+     * All raw Send-state signals must agree across renderings, while sendReady applies the
+     * provider's effective gate (including aria-disabled on the button and its ancestors).
+     */
+    private fun threadReplyRenderingsAgree(
+        resolution: SlackThreadReplyComposerResolution,
+        expectedBody: String,
+        expectSendEnabled: Boolean,
+    ): Boolean {
+        if (resolution.status != SlackThreadReplyComposerResolutionStatus.RESOLVED ||
+            resolution.renderings.isEmpty() ||
+            resolution.renderings.any { it.sendButton == null }
+        ) return false
+
+        val states = resolution.renderings.map { rendering ->
+            val draft = readEditorValue(rendering.editor) ?: return false
+            val button = rendering.sendButton ?: return false
+            val nativeDisabled = runCatching {
+                button.evaluate("(element) => Boolean(element.disabled)") as? Boolean
+            }.getOrNull() ?: return false
+            ThreadReplyRenderingState(
+                draft = draft,
+                ariaDisabled = button.getAttribute("aria-disabled"),
+                nativeDisabled = nativeDisabled,
+                playwrightEnabled = button.isEnabled,
+                sendReady = isSendButtonReady(button),
+            )
+        }
+        if (states.any { it.draft != expectedBody }) return false
+        if (states.map {
+                listOf(
+                    it.ariaDisabled ?: "<null>",
+                    it.nativeDisabled.toString(),
+                    it.playwrightEnabled.toString(),
+                    it.sendReady.toString(),
+                )
+            }.distinct().size != 1
+        ) return false
+
+        return if (expectSendEnabled) {
+            states.all { it.sendReady } &&
+                resolution.sendButton?.let(::isSendButtonReady) == true
+        } else {
+            states.all { !it.sendReady }
+        }
+    }
+
+    /** Clears only when the explicit thread identity is still current and the editor still has this exact draft. */
+    private fun clearThreadReplyDraftIfStillTarget(
+        page: Page,
+        command: SendMessageCommand,
+        expectedWorkspaceId: String,
+        target: SendTarget,
+        exactBody: String,
+    ) {
+        val thread = command.thread ?: return
+        val currentUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
+        if (resolveThreadSendTarget(command, thread, expectedWorkspaceId) != target) return
+        val threadSelectors = config.selectors.threads ?: return
+        val resolution = SlackThreadReplyComposerResolver.resolve(
+            page = page,
+            thread = thread,
+            expectedWorkspace = command.destination.workspace,
+            expectedConversationId = target.conversationId,
+            currentPageUrl = currentUrl,
+            configuredWorkspaceUrl = config.workspaceUrl,
+            selectors = threadSelectors,
+        )
+        if (resolution.status != SlackThreadReplyComposerResolutionStatus.RESOLVED) return
+        // Slack mirrors the composer in the Threads card and the detail pane. Clear every
+        // rendering that still contains this exact attempted body; never overwrite a draft
+        // that differs (it may belong to another actor or a concurrent UI update).
+        resolution.renderings.forEach { rendering ->
+            if (readEditorValue(rendering.editor) == exactBody) {
+                runCatching { rendering.editor.fill("") }
+            }
+        }
+    }
+
 
     /**
      * Modifies the operator's emoji reaction on the exact message already open

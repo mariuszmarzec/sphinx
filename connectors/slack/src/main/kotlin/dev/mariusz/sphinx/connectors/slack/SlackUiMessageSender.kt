@@ -12,8 +12,15 @@ import dev.mariusz.sphinx.domain.SentMessage
  * an ambiguous click outcome, or bypass the application outbound policy.
  */
 fun interface SlackUiMessageSender {
-    /** True only when the complete evidence-backed composer, send and peer selectors are configured. */
+    /** True only when the complete evidence-backed channel/DM composer and peer selectors are configured. */
     val supportsManualSend: Boolean
+        get() = false
+
+    /**
+     * Thread replies use a separately verified composer and post-send verifier. Keep this
+     * independent from ordinary message sending and default it off for every adapter.
+     */
+    val supportsThreadSend: Boolean
         get() = false
 
     suspend fun sendFromActiveConversation(

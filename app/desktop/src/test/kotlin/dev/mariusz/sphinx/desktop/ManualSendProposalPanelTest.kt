@@ -36,7 +36,8 @@ class ManualSendProposalPanelTest {
         }
 
         onNodeWithText("Sphinx Tester").assertExists()
-        onNodeWithText("slack://T0CJ373PAR1/user/U0CJ98TCXPC").assertExists()
+        onNodeWithText("slack://T0CJ373PAR1/channel/C0CK3QVB8AC").assertExists()
+        onNodeWithText("Reply in thread — root timestamp: 1794935682.674949").assertExists()
         onNodeWithText("Exact message body").assertExists()
         onNodeWithText(proposal.body).assertExists()
         onNodeWithText("Expires: ${proposal.expiresAt}").assertExists()
@@ -102,10 +103,11 @@ class ManualSendProposalPanelTest {
     private fun proposal() = ManualSendProposal(
         confirmationId = "opaque-test-confirmation-id",
         destinationLabel = "Sphinx Tester",
-        destinationAddress = "slack://T0CJ373PAR1/user/U0CJ98TCXPC",
+        destinationAddress = "slack://T0CJ373PAR1/channel/C0CK3QVB8AC",
         body = "Exact test body — preserve & review this text.",
         preparedAt = Instant.parse("2026-11-29T12:00:00Z"),
         expiresAt = Instant.parse("2026-11-29T12:05:00Z"),
         requestId = "manual-send-ui-test",
+        threadRootMessageId = "1794935682.674949",
     )
 }

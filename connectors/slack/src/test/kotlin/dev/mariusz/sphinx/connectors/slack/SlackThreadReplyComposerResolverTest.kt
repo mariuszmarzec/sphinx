@@ -72,6 +72,111 @@ class SlackThreadReplyComposerResolverTest {
     }
 
     @Test
+    fun `resolves the canonical Threads card and its mirrored detail composer separately`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                val base = fixtureHtml()
+                val mainComposerWithSend = """
+                    <div data-qa="reply_container">
+                      <div data-qa="message_input" data-channel-id="$conversationId"
+                           data-thread-ts="$secondRootTimestamp">
+                        <div role="textbox" data-team-id="T0CJ373PAR1"></div>
+                      </div>
+                      <button data-qa="texty_send_button" aria-disabled="true"
+                              style="display:block;min-height:2px;min-width:2px"></button>
+                    </div>
+                """.trimIndent()
+                val updatedBase = base.replace(
+                    Regex("""<div data-qa="reply_container">\s*<div data-qa="message_input" data-channel-id="$conversationId" data-thread-ts="$secondRootTimestamp">\s*<div role="textbox" data-team-id="T0CJ373PAR1"></div>\s*</div>\s*</div>"""),
+                    mainComposerWithSend,
+                )
+                assertTrue(updatedBase != base, "The fixture target composer must be replaced.")
+                val detailMirror = """
+                    <div role="list" style="min-height:2px">
+                      <div role="listitem" style="min-height:2px">
+                        <div data-qa="reply_container">
+                          <div data-qa="message_input" data-channel-id="$conversationId"
+                               data-thread-ts="$secondRootTimestamp">
+                            <div role="textbox" data-team-id="T0CJ373PAR1"></div>
+                          </div>
+                          <button data-qa="texty_send_button" aria-disabled="true"
+                                  style="display:block;min-height:2px;min-width:2px"></button>
+                        </div>
+                      </div>
+                    </div>
+                """.trimIndent()
+                page.setContent(
+                    updatedBase.replace("</body>", "$detailMirror</body>"),
+                )
+
+                val result = resolve(page, secondRootTimestamp)
+
+                assertEquals(SlackThreadReplyComposerResolutionStatus.RESOLVED, result.status)
+                assertEquals(2, result.renderings.size)
+                assertEquals(1, result.renderings.count { it.canonicalThreadsListRendering })
+                assertEquals(1, result.renderings.count { !it.canonicalThreadsListRendering })
+                assertTrue(result.sendButton != null)
+                assertEquals(
+                    listOf(2, 1),
+                    result.renderings.map { it.listComposerRootCount },
+                )
+                assertEquals(
+                    listOf(true, false),
+                    result.renderings.map { it.canonicalThreadsListRendering },
+                )
+                assertTrue(result.renderings.all { it.sendButton?.getAttribute("data-qa") == "texty_send_button" })
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun `fails closed when the global Threads list is not uniquely distinguishable from the detail list`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                val base = fixtureHtml()
+                val detailWithTwoThreadComposers = """
+                    <div role="list" style="min-height:2px">
+                      <div role="listitem" style="min-height:2px">
+                        <div data-qa="reply_container">
+                          <div data-qa="message_input" data-channel-id="$conversationId"
+                               data-thread-ts="$secondRootTimestamp">
+                            <div role="textbox" data-team-id="T0CJ373PAR1"></div>
+                          </div>
+                          <button data-qa="texty_send_button" aria-disabled="true"
+                                  style="display:block;min-height:2px;min-width:2px"></button>
+                        </div>
+                      </div>
+                      <div role="listitem" style="min-height:2px">
+                        <div data-qa="reply_container">
+                          <div data-qa="message_input" data-channel-id="$conversationId"
+                               data-thread-ts="1794935651.840789">
+                            <div role="textbox" data-team-id="T0CJ373PAR1"></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                """.trimIndent()
+                page.setContent(
+                    base.replace("</body>", "$detailWithTwoThreadComposers</body>"),
+                )
+
+                val result = resolve(page, secondRootTimestamp)
+
+                assertEquals(SlackThreadReplyComposerResolutionStatus.REPLY_LIST_AMBIGUOUS, result.status)
+                assertNull(result.sendButton)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `rejects duplicate observations of the exact root as ambiguous`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()

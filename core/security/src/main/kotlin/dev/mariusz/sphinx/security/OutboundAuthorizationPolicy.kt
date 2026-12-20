@@ -392,6 +392,8 @@ data class OutboundAuditRecord(
     val triggerRuleVersion: String? = null,
     /** Stable automation-specific denial code; never contains provider text or message content. */
     val automationDenialReason: String? = null,
+    /** Exact Slack thread root for a reply operation; never contains message content. */
+    val threadRootMessageId: String? = null,
 ) {
     companion object {
         fun build(
@@ -426,6 +428,7 @@ data class OutboundAuditRecord(
                 bodyLength = 0,
                 providerMessageId = providerMessageId,
                 providerPermalink = providerPermalink,
+                threadRootMessageId = command.thread?.rootMessage?.id?.value,
                 error = error,
             )
         }

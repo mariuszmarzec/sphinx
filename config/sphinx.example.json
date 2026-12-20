@@ -13,6 +13,7 @@
     "macOsBackgroundLaunch": false,
     "leaveUnseenMessagesUnreadPreferenceConfirmed": false,
     "sendMessagesEnabled": false,
+    "threadRepliesEnabled": false,
     "includeDirectMessages": true,
     "includeGroupDirectMessages": true,
     "includeHereMentions": true,
