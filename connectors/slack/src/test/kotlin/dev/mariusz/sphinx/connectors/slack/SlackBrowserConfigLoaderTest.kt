@@ -182,6 +182,79 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `reaction selector loader restores nested emoji operator state and causal picker ownership`() {
+        val settings = loadSettings(
+            null,
+            reactionProperties = """{
+                "containerSelector": "[data-qa='message_container'] [role='group']",
+                "reactionButtonSelector": "button[aria-pressed]",
+                "reactionEmojiAttribute": "data-stringify-emoji",
+                "reactionEmojiElementSelector": "[data-qa='emoji']",
+                "operatorReactedAttribute": "aria-pressed",
+                "operatorReactedValue": "true",
+                "operatorNotReactedValue": "false",
+                "addReactionButtonSelector": "[data-qa='add_reaction_button']",
+                "pickerRootSelector": "[data-qa='emoji-picker']",
+                "pickerEmojiSelector": "button[role='gridcell'][data-qa='emoji_list_item'][data-name]",
+                "pickerEmojiAttribute": "data-name",
+                "pickerOwnershipMode": "CAUSAL_SINGLETON"
+            }""".trimIndent(),
+        )
+        val selectors = requireNotNull(settings.browser.selectors.reactions)
+
+        assertEquals("[data-qa='message_container'] [role='group']", selectors.containerSelector)
+        assertEquals("button[aria-pressed]", selectors.reactionButtonSelector)
+        assertEquals("data-stringify-emoji", selectors.reactionEmojiAttribute)
+        assertEquals("[data-qa='emoji']", selectors.reactionEmojiElementSelector)
+        assertEquals("aria-pressed", selectors.operatorReactedAttribute)
+        assertEquals("true", selectors.operatorReactedValue)
+        assertEquals("false", selectors.operatorNotReactedValue)
+        assertEquals("[data-qa='add_reaction_button']", selectors.addReactionButtonSelector)
+        assertEquals("[data-qa='emoji-picker']", selectors.pickerRootSelector)
+        assertEquals("button[role='gridcell'][data-qa='emoji_list_item'][data-name]", selectors.pickerEmojiSelector)
+        assertEquals("data-name", selectors.pickerEmojiAttribute)
+        assertEquals(SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON, selectors.pickerOwnershipMode)
+        assertEquals(null, selectors.pickerMessageIdAttribute)
+        assertEquals(null, selectors.pickerConversationIdAttribute)
+        selectors.validate()
+        assertTrue(PlaywrightSlackMessageSource(loadSettings(null, reactionProperties = """{
+            "containerSelector": "[data-qa='message_container'] [role='group']",
+            "reactionButtonSelector": "button[aria-pressed]",
+            "reactionEmojiAttribute": "data-stringify-emoji",
+            "reactionEmojiElementSelector": "[data-qa='emoji']",
+            "operatorReactedAttribute": "aria-pressed",
+            "operatorReactedValue": "true",
+            "operatorNotReactedValue": "false",
+            "addReactionButtonSelector": "[data-qa='add_reaction_button']",
+            "pickerRootSelector": "[data-qa='emoji-picker']",
+            "pickerEmojiSelector": "button[role='gridcell'][data-qa='emoji_list_item'][data-name]",
+            "pickerEmojiAttribute": "data-name",
+            "pickerOwnershipMode": "CAUSAL_SINGLETON"
+        }""".trimIndent()).browser).supportsEmojiReactions)
+    }
+
+    @Test
+    fun `unknown reaction picker ownership mode is rejected`() {
+        val error = assertFailsWith<IllegalArgumentException> {
+            loadSettings(
+                null,
+                reactionProperties = """{
+                    "containerSelector": "[data-reactions]",
+                    "reactionButtonSelector": "button[data-emoji]",
+                    "reactionEmojiAttribute": "data-emoji",
+                    "operatorReactedIndicatorSelector": "[data-own-reaction]",
+                    "addReactionButtonSelector": "button[data-add-reaction]",
+                    "pickerRootSelector": "[data-emoji-picker]",
+                    "pickerEmojiSelector": "button[data-picker-emoji]",
+                    "pickerEmojiAttribute": "data-picker-emoji",
+                    "pickerOwnershipMode": "CAUSAL_GUESS"
+                }""".trimIndent(),
+            )
+        }
+        assertTrue(error.message.orEmpty().contains("pickerOwnershipMode"))
+    }
+
+    @Test
     fun `partial reaction selector profile is rejected instead of guessed`() {
         assertFailsWith<IllegalArgumentException> {
             loadSettings(
