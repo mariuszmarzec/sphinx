@@ -288,6 +288,11 @@ def refuse_previous_send(output_dir: Path) -> None:
     """Prevent a second acceptance send after a verified or ambiguous first attempt."""
     if not output_dir.is_dir():
         return
+    if (output_dir / "thread-reply-acceptance-one-shot.lock").exists():
+        raise AcceptanceError(
+            "The one-shot acceptance lock already exists for this exact thread; "
+            "inspect Slack and the audit before any further action. No retry is supported."
+        )
     terminal_send_states = {
         "PASS", "SEND_UNVERIFIED_NO_RETRY", "SEND_UNCERTAIN",
         "AUDIT_RECORD_MISSING", "SEND_RESULT_MISMATCH",
@@ -306,6 +311,31 @@ def refuse_previous_send(output_dir: Path) -> None:
                 f"({artifact.name}); inspect Slack and the audit before any further action. "
                 "This runner deliberately does not support a force/retry option."
             )
+
+
+def claim_one_shot_lock(output_dir: Path, request_id: str) -> Path:
+    """Atomically reserve the only live-send attempt for this fixed target."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path = output_dir / "thread-reply-acceptance-one-shot.lock"
+    payload = {
+        "workspaceId": WORKSPACE_ID,
+        "channelId": CHANNEL_ID,
+        "rootMessageTimestamp": ROOT_TIMESTAMP,
+        "requestId": request_id,
+        "claimedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError as exc:
+        raise AcceptanceError(
+            "The one-shot acceptance lock already exists for this exact thread; "
+            "inspect Slack and the audit before any further action. No retry is supported."
+        ) from exc
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, indent=2) + "\\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    return path
 
 
 def write_evidence(output_dir: Path, evidence: dict) -> Path:
@@ -390,14 +420,17 @@ def main() -> int:
         print(f"  body:      {body}")
         print("No navigation or send retry will be performed.")
 
+        # Claim the fixed-target lock with O_EXCL before any provider request.
+        # This also closes the race where two runner processes start together.
+        one_shot_lock = claim_one_shot_lock(args.output_dir.expanduser(), request_id)
         send_attempted = True
         evidence["sendAttempted"] = True
         evidence["status"] = "SEND_IN_FLIGHT"
-        # Persist a one-shot lock before the provider call. If this process is killed
-        # between the click and post-send verification, a later invocation still
-        # refuses to send again until an operator inspects Slack and the audit.
+        # Persist a separate evidence record after claiming the atomic lock. If the
+        # process is killed mid-request, the lock still prevents any second send.
         lock_path = write_evidence(args.output_dir.expanduser(), evidence)
-        print(f"One-shot send lock recorded: {lock_path}")
+        print(f"Atomic one-shot lock recorded: {one_shot_lock}")
+        print(f"Send-attempt evidence recorded: {lock_path}")
         try:
             send_result = client.call_tool(
                 "sphinx_send_message",
@@ -453,7 +486,28 @@ def main() -> int:
 
         if verified_reply is None:
             evidence["status"] = "SEND_UNVERIFIED_NO_RETRY"
-            evidence["afterSnapshot"] = after_snapshot
+            # Never persist the complete global Threads snapshot here: it can include
+            # text from unrelated conversations. Keep only the exact target metadata.
+            failed_latest = after_entry.get("latestReply") if isinstance(after_entry, dict) else None
+            evidence["afterVerification"] = {
+                "capturedAt": after_snapshot.get("capturedAt") if isinstance(after_snapshot, dict) else None,
+                "targetRootVisible": isinstance(after_entry, dict),
+                "latestReplyMessageId": failed_latest.get("messageId") if isinstance(failed_latest, dict) else None,
+                "latestReplySenderId": failed_latest.get("senderId") if isinstance(failed_latest, dict) else None,
+                "latestReplyMatchesExpectedBody": (
+                    isinstance(failed_latest, dict) and failed_latest.get("text") == body
+                ),
+                "latestReplyNewerThanBaseline": (
+                    isinstance(failed_latest, dict)
+                    and isinstance(failed_latest.get("messageId"), str)
+                    and SLACK_TS_RE.fullmatch(failed_latest["messageId"]) is not None
+                    and failed_latest["messageId"] > baseline_id
+                ),
+                "returnedMessageIdMatches": (
+                    returned_message_id is None
+                    or (isinstance(failed_latest, dict) and failed_latest.get("messageId") == returned_message_id)
+                ),
+            }
             path = write_evidence(args.output_dir.expanduser(), evidence)
             print(f"SEND OUTCOME UNVERIFIED — inspect Slack and the audit; do not resend.\nEvidence: {path}")
             return 4
