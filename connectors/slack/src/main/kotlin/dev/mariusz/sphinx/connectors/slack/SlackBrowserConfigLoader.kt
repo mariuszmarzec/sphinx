@@ -50,12 +50,24 @@ object SlackBrowserConfigLoader {
                 containerSelector = optionalString(reactionJson, "containerSelector"),
                 reactionButtonSelector = optionalString(reactionJson, "reactionButtonSelector"),
                 reactionEmojiAttribute = optionalString(reactionJson, "reactionEmojiAttribute"),
+                reactionEmojiElementSelector = optionalString(reactionJson, "reactionEmojiElementSelector"),
                 reactionCountAttribute = optionalString(reactionJson, "reactionCountAttribute"),
                 operatorReactedIndicatorSelector = optionalString(reactionJson, "operatorReactedIndicatorSelector"),
+                operatorReactedAttribute = optionalString(reactionJson, "operatorReactedAttribute"),
+                operatorReactedValue = optionalString(reactionJson, "operatorReactedValue"),
+                operatorNotReactedValue = optionalString(reactionJson, "operatorNotReactedValue"),
                 addReactionButtonSelector = optionalString(reactionJson, "addReactionButtonSelector"),
                 pickerRootSelector = optionalString(reactionJson, "pickerRootSelector"),
                 pickerEmojiSelector = optionalString(reactionJson, "pickerEmojiSelector"),
                 pickerEmojiAttribute = optionalString(reactionJson, "pickerEmojiAttribute"),
+                pickerOwnershipMode = optionalString(reactionJson, "pickerOwnershipMode")?.let { configured ->
+                    SlackReactionPickerOwnershipMode.values().firstOrNull { it.name == configured }
+                        ?: throw IllegalArgumentException(
+                            "Slack config 'pickerOwnershipMode' must be one of " +
+                                SlackReactionPickerOwnershipMode.values().joinToString { it.name } +
+                                "; got '$configured'",
+                        )
+                } ?: SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES,
                 pickerMessageIdAttribute = optionalString(reactionJson, "pickerMessageIdAttribute"),
                 pickerConversationIdAttribute = optionalString(reactionJson, "pickerConversationIdAttribute"),
                 pickerCloseSelector = optionalString(reactionJson, "pickerCloseSelector"),
