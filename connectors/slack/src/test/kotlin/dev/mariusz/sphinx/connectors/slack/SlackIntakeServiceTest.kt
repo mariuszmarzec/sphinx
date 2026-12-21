@@ -564,11 +564,10 @@ class SlackIntakeServiceTest {
     }
 
     @Test
-    fun `group DM automatic outputs fail as unsupported instead of being addressed to the inbound author`() = runBlocking {
+    fun `group DM automatic reply is eligible but proactive messaging stays disabled`() = runBlocking {
         var receivedPayload: String? = null
         var senderCalls = 0
         val replyUnsupported = CompletableDeferred<IntakeLogRecord>()
-        val messageUnsupported = CompletableDeferred<IntakeLogRecord>()
         val inboxRepository = RecordingInboxRepository()
         val service = SlackIntakeService(
             settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
@@ -580,14 +579,11 @@ class SlackIntakeServiceTest {
                     rootTaskId = 41,
                     replyTaskId = 42,
                     suggestedReply = "A group reply draft.",
-                    suggestedMessage = "A group proactive draft.",
+                    suggestedMessage = "A group proactive draft that must be ignored.",
                 )
             },
             eventLogger = IntakeEventLogger { record ->
-                when (record.stage) {
-                    "AUTOMATIC_REPLY_UNSUPPORTED" -> replyUnsupported.complete(record)
-                    "AUTOMATIC_MESSAGE_UNSUPPORTED" -> messageUnsupported.complete(record)
-                }
+                if (record.stage == "AUTOMATIC_REPLY_UNSUPPORTED") replyUnsupported.complete(record)
             },
             automationService = enabledAutomation(
                 AutomationType.AUTOMATIC_REPLY,
@@ -596,7 +592,7 @@ class SlackIntakeServiceTest {
             automaticMessageSender = { _, _, _ ->
                 senderCalls++
                 ConnectorResult.Failure(
-                    ConnectorError.Failed("UNEXPECTED_SEND", "Group DM must not be routed as a user DM.", false),
+                    ConnectorError.Failed("UNEXPECTED_SEND", "Group DM must not be sent.", false),
                 )
             },
             workspaceReference = workspaceRef,
@@ -610,21 +606,16 @@ class SlackIntakeServiceTest {
             ),
         )
 
-        val records = listOf(
-            withTimeout(2_000) { replyUnsupported.await() },
-            withTimeout(2_000) { messageUnsupported.await() },
-        )
-        records.forEach { record ->
-            val result = Json.parseToJsonElement(requireNotNull(record.resultJson)).jsonObject
-            assertEquals("UNSUPPORTED", result.getValue("outcome").jsonPrimitive.content)
-            assertEquals("UnsupportedCapability", result.getValue("errorType").jsonPrimitive.content)
-            assertEquals("SEND_MESSAGES", result.getValue("capability").jsonPrimitive.content)
-            assertEquals("UNSUPPORTED_CAPABILITY", result.getValue("reason").jsonPrimitive.content)
-        }
+        val record = withTimeout(2_000) { replyUnsupported.await() }
+        val result = Json.parseToJsonElement(requireNotNull(record.resultJson)).jsonObject
+        assertEquals("UNSUPPORTED", result.getValue("outcome").jsonPrimitive.content)
+        assertEquals("UnsupportedCapability", result.getValue("errorType").jsonPrimitive.content)
+        assertEquals("SEND_MESSAGES", result.getValue("capability").jsonPrimitive.content)
+        assertEquals("UNSUPPORTED_CAPABILITY", result.getValue("reason").jsonPrimitive.content)
         val automation = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
             .getValue("automation").jsonObject
         assertTrue(automation.getValue("automaticReplyEligibleForThisEvent").jsonPrimitive.content.toBoolean())
-        assertTrue(automation.getValue("automaticMessageEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+        assertFalse(automation.getValue("automaticMessageEligibleForThisEvent").jsonPrimitive.content.toBoolean())
         assertEquals(0, senderCalls)
         assertEquals(
             "A group reply draft.",
@@ -632,7 +623,6 @@ class SlackIntakeServiceTest {
             "Unsupported group-DM reply must remain available as an editable Inbox draft",
         )
     }
-
     @Test
     fun `enabled autonomous message schedules only explicit Manul message for current channel`() = runBlocking {
         val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
@@ -672,25 +662,28 @@ class SlackIntakeServiceTest {
     }
 
     @Test
-    fun `enabled proactive message preserves an existing channel thread root`() = runBlocking {
-        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
-        val root = "1712345600.000100"
+    fun `proactive message suggestion in a channel thread stays ineligible and is not sent`() = runBlocking {
+        var receivedPayload: String? = null
+        var senderCalls = 0
         val service = SlackIntakeService(
             settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
             inboxRepository = RecordingInboxRepository(),
-            taskProcessor = SlackEventTaskProcessor {
+            taskProcessor = SlackEventTaskProcessor { payload ->
+                receivedPayload = payload
+                // Simulate an over-eager model returning a proactive body even though
+                // the event is explicitly marked ineligible by the application.
                 SlackIntakeResult(
                     outcome = SlackIntakeOutcome.TASK_CREATED,
                     rootTaskId = 41,
-                    suggestedMessage = "A proactive update for this thread.",
+                    suggestedMessage = "This thread proactive draft must not be sent.",
                 )
             },
             eventLogger = RecordingIntakeLogger(),
             automationService = enabledAutomation(AutomationType.AUTOMATIC_MESSAGE),
-            automaticMessageSender = { command, type, trigger ->
-                send.complete(Triple(command, type, trigger))
+            automaticMessageSender = { _, _, _ ->
+                senderCalls++
                 ConnectorResult.Failure(
-                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                    ConnectorError.Failed("UNEXPECTED_SEND", "Thread proactive message must remain ineligible.", false),
                 )
             },
             workspaceReference = workspaceRef,
@@ -700,18 +693,15 @@ class SlackIntakeServiceTest {
         service.process(
             snapshot(
                 conversationKind = ConversationKind.PRIVATE_CHANNEL,
-                threadRootTs = root,
+                threadRootTs = "1712345600.000100",
             ),
         )
 
-        val (command, type, trigger) = withTimeout(2_000) { send.await() }
-        assertEquals(AutomationType.AUTOMATIC_MESSAGE, type)
-        assertEquals("A proactive update for this thread.", command.body)
-        assertTrue(command.destination is MessagingDestination.Channel)
-        assertEquals(root, command.thread?.rootMessage?.id?.value)
-        assertEquals(root, trigger.threadRootMessageId)
+        val automation = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
+            .getValue("automation").jsonObject
+        assertFalse(automation.getValue("automaticMessageEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+        assertEquals(0, senderCalls, "The application must enforce the proactive scope even if the model returns a body")
     }
-
     @Test
     fun `default-off automatic reply never invokes the sender even when Manul returns a draft`() = runBlocking {
         var sendCount = 0
