@@ -203,9 +203,141 @@ class SlackIntakeServiceTest {
         assertEquals(AutomationType.AUTOMATIC_REPLY, type)
         assertEquals("Thanks, I will review this.", command.body)
         assertTrue(command.destination is MessagingDestination.User)
+        assertNull(command.thread)
         assertTrue(trigger.eventId.endsWith(":automatic-reply"))
         assertEquals("1712345678.000100", trigger.messageId)
         assertEquals("U-CURRENT", trigger.operatorUserId)
+    }
+
+    @Test
+    fun `enabled automatic reply for a top-level channel message targets that exact message as a thread root`() = runBlocking {
+        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        var receivedPayload: String? = null
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { payload ->
+                receivedPayload = payload
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "I will take a look.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { command, type, trigger ->
+                send.complete(Triple(command, type, trigger))
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.PUBLIC_CHANNEL,
+                threadRootTs = null,
+            ),
+        )
+
+        val (command, type, trigger) = withTimeout(2_000) { send.await() }
+        assertEquals(AutomationType.AUTOMATIC_REPLY, type)
+        assertTrue(command.destination is MessagingDestination.Channel)
+        val thread = requireNotNull(command.thread)
+        assertEquals("C024BE91L", thread.rootMessage.conversation.id.value)
+        assertEquals(ConversationKind.PUBLIC_CHANNEL, thread.rootMessage.conversation.kind)
+        assertEquals("1712345678.000100", thread.rootMessage.id.value)
+        assertEquals("1712345678.000100", trigger.threadRootMessageId)
+        val automation = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
+            .getValue("automation").jsonObject
+        assertTrue(automation.getValue("automaticReplyEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
+    fun `enabled automatic reply in an existing channel thread preserves its captured root`() = runBlocking {
+        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "Following up in this thread.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { command, type, trigger ->
+                send.complete(Triple(command, type, trigger))
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.PRIVATE_CHANNEL,
+                threadRootTs = "1712345600.000100",
+            ),
+        )
+
+        val (command, type, trigger) = withTimeout(2_000) { send.await() }
+        assertEquals(AutomationType.AUTOMATIC_REPLY, type)
+        val thread = requireNotNull(command.thread)
+        assertEquals("C024BE91L", thread.rootMessage.conversation.id.value)
+        assertEquals("1712345600.000100", thread.rootMessage.id.value)
+        assertEquals("1712345600.000100", trigger.threadRootMessageId)
+    }
+
+    @Test
+    fun `group DM automatic reply fails as unsupported instead of being addressed to the inbound author`() = runBlocking {
+        var senderCalls = 0
+        val unsupported = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "A group reply draft.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_UNSUPPORTED") unsupported.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                senderCalls++
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("UNEXPECTED_SEND", "Group DM must not be routed as a user DM.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.GROUP_DIRECT_MESSAGE,
+                threadRootTs = null,
+            ),
+        )
+
+        val record = withTimeout(2_000) { unsupported.await() }
+        val result = Json.parseToJsonElement(requireNotNull(record.resultJson)).jsonObject
+        assertEquals("UNSUPPORTED", result.getValue("outcome").jsonPrimitive.content)
+        assertEquals("UnsupportedCapability", result.getValue("errorType").jsonPrimitive.content)
+        assertEquals("SEND_MESSAGES", result.getValue("capability").jsonPrimitive.content)
+        assertEquals("UNSUPPORTED_CAPABILITY", result.getValue("reason").jsonPrimitive.content)
+        assertEquals(0, senderCalls)
     }
 
     @Test
