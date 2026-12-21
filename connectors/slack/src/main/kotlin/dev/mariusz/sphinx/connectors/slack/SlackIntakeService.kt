@@ -301,6 +301,7 @@ class SlackIntakeService(
                     messageId = message.messageTs,
                     authorId = message.senderId,
                     operatorUserId = settings.currentUserId,
+                    threadRootMessageId = message.threadRootTs,
                     conversationId = message.conversationId,
                     ruleId = ruleId,
                     ruleVersion = "1",
@@ -453,6 +454,7 @@ class SlackIntakeService(
                         eventJson = buildJsonObject {
                             put("sourceEventId", eventId)
                             put("providerMessageId", message.messageTs)
+                            put("threadRootMessageId", threadRootMessageId?.let(::JsonPrimitive) ?: JsonNull)
                             put("operation", operation)
                         }.toString(),
                         resultJson = resultJson,
