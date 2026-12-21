@@ -529,10 +529,11 @@ class SlackIntakeService(
     }
 
     /**
-     * Preserve an automatic reply only when Sphinx knows it could not send because
-     * the destination/thread capability is unsupported or outbound policy denied it.
-     * Ambiguous provider outcomes are deliberately not turned into drafts: a hidden
-     * successful send must never invite an operator to send the same text again.
+     * Preserve an automatic reply only for explicitly classified no-send outcomes:
+     * unsupported capability, policy/guardrail denial, validation failure, or a
+     * composer/thread preflight failure before the provider Send click. Ambiguous
+     * provider or post-send verification outcomes are deliberately excluded because
+     * Slack may already have accepted the original message.
      */
     private suspend fun preserveAutomaticReplyDraft(
         inboxItemId: InboxItemId?,
@@ -624,6 +625,8 @@ class SlackIntakeService(
     }
 
     private val SAFE_PRE_PROVIDER_SLACK_SEND_FAILURES = setOf(
+        // Message validation runs before the UI sender or provider click.
+        "AUTOMATION_MESSAGE_TOO_LONG",
         // Channel/1:1-DM composer preflight and final pre-click checks.
         "SLACK_BROWSER_NOT_OPEN",
         "SLACK_WORKSPACE_NOT_CONFIRMED",
