@@ -1,5 +1,9 @@
 package dev.mariusz.sphinx.connectors.slack
 
+import dev.mariusz.sphinx.automation.AutomationDecision
+import dev.mariusz.sphinx.automation.AutomationService
+import dev.mariusz.sphinx.automation.AutomationTriggerContext
+import dev.mariusz.sphinx.automation.AutomationType
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
@@ -14,6 +18,7 @@ import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
+import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.UserReference
 import dev.mariusz.sphinx.domain.WorkspaceId
@@ -98,6 +103,73 @@ class SlackMessagingConnectorSendTest {
         assertIs<ConnectorError.UnsupportedCapability>(failure.error)
         assertEquals(0, source.uiSendCalls, "UI sender must not be invoked after manual-send support is withdrawn")
         assertEquals(0, source.sendCalls, "Provider send must not be invoked")
+    }
+
+    @Test
+    fun `automatic thread send without verified thread capability returns typed unsupported before UI`() = runBlocking {
+        val source = FakeSendSource { command ->
+            ConnectorResult.Success(sentChannelMessage(command.body))
+        }
+        val connector = connector(source, sendMessagesEnabled = true)
+        val rootMessageId = "1795560000.123456"
+        val command = SendMessageCommand(
+            destination = MessagingDestination.Channel(
+                workspace = workspace,
+                conversationId = ConversationId("C-TEST"),
+                displayName = "#general",
+            ),
+            body = "Automatic thread reply",
+            thread = ThreadReference(
+                rootMessage = MessageReference(
+                    ScopedConversationReference(
+                        workspace = workspace,
+                        id = ConversationId("C-TEST"),
+                        kind = ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                    MessageId(rootMessageId),
+                ),
+            ),
+            requestId = "automatic-thread-unsupported-test",
+        )
+        val trigger = AutomationTriggerContext(
+            eventId = command.requestId,
+            messageId = "1795560001.123456",
+            authorId = "U-OTHER",
+            operatorUserId = "U-OPERATOR",
+            conversationId = "C-TEST",
+            ruleId = "test",
+            ruleVersion = "1",
+            threadRootMessageId = rootMessageId,
+        )
+        val automation = object : AutomationService {
+            override suspend fun evaluate(
+                type: AutomationType,
+                destination: MessagingDestination,
+                messageBody: String,
+                trigger: AutomationTriggerContext,
+            ): AutomationDecision = error("Unsupported capability must be checked before reservations")
+
+            override suspend fun recordSend(
+                reservationId: String,
+                outboundMessageId: String,
+                outboundAuthorId: String,
+            ) = error("No send should be recorded")
+
+            override fun isEnabled(type: AutomationType): Boolean = true
+        }
+
+        val result = connector.sendAutomatedMessage(
+            command = command,
+            type = AutomationType.AUTOMATIC_REPLY,
+            trigger = trigger,
+            automationService = automation,
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertIs<ConnectorError.UnsupportedCapability>(failure.error)
+        assertEquals(ConnectorCapability.SEND_MESSAGES, (failure.error as ConnectorError.UnsupportedCapability).capability)
+        assertEquals(0, source.uiSendCalls)
+        assertEquals(0, source.sendCalls)
     }
 
     @Test
