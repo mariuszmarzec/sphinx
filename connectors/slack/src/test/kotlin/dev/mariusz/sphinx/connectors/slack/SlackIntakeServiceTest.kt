@@ -526,7 +526,50 @@ class SlackIntakeServiceTest {
         assertEquals(AutomationType.AUTOMATIC_MESSAGE, type)
         assertEquals("The review is complete.", command.body)
         assertTrue(command.destination is MessagingDestination.Channel)
+        assertNull(command.thread, "A top-level proactive message must not become a thread reply")
+        assertNull(trigger.threadRootMessageId)
         assertTrue(trigger.eventId.endsWith(":automatic-message"))
+    }
+
+    @Test
+    fun `enabled proactive message preserves an existing channel thread root`() = runBlocking {
+        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        val root = "1712345600.000100"
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
+                    suggestedMessage = "A proactive update for this thread.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_MESSAGE),
+            automaticMessageSender = { command, type, trigger ->
+                send.complete(Triple(command, type, trigger))
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.PRIVATE_CHANNEL,
+                threadRootTs = root,
+            ),
+        )
+
+        val (command, type, trigger) = withTimeout(2_000) { send.await() }
+        assertEquals(AutomationType.AUTOMATIC_MESSAGE, type)
+        assertEquals("A proactive update for this thread.", command.body)
+        assertTrue(command.destination is MessagingDestination.Channel)
+        assertEquals(root, command.thread?.rootMessage?.id?.value)
+        assertEquals(root, trigger.threadRootMessageId)
     }
 
     @Test
