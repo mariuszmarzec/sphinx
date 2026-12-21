@@ -474,10 +474,19 @@ class SlackIntakeService(
                             }.toString()
                             is ConnectorResult.Failure -> {
                                 val sendError = result.error
+                                val automationDenialReason =
+                                    (sendError as? dev.mariusz.sphinx.domain.ConnectorError.Failed)
+                                        ?.takeIf { it.code == "AUTOMATION_DENIED" }
+                                        ?.detail
                                 preserveReplyDraft = type == AutomationType.AUTOMATIC_REPLY &&
                                     (sendError is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability ||
                                         sendError is dev.mariusz.sphinx.domain.ConnectorError.OutboundDenied ||
-                                        (sendError as? dev.mariusz.sphinx.domain.ConnectorError.Failed)?.code == "AUTOMATION_DENIED")
+                                        automationDenialReason in setOf(
+                                            "AUTOMATION_DISABLED",
+                                            "RATE_LIMIT_EXCEEDED",
+                                            "EMERGENCY_DISABLED",
+                                            "GUARDRAIL_STATE_CORRUPT",
+                                        ))
                                 operation + "_FAILED" to buildJsonObject {
                                     put("outcome", "FAILED")
                                     put("reason", safeSendErrorCode(sendError))
