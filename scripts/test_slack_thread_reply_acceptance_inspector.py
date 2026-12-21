@@ -118,12 +118,17 @@ class ThreadReplyAcceptanceInspectorTest(unittest.TestCase):
         self.write_evidence(
             "thread-reply-acceptance-failure.json",
             mode="EXECUTE",
-            status="SEND_UNCERTAIN",
+            status="SEND_UNVERIFIED_NO_RETRY",
             sendAttempted=True,
             requestId=REQUEST,
             replyBody=REPLY_BODY,
-            sendResult={"status": "SENT", "messageId": MESSAGE_ID},
-            sendResponseError="MCP transport failed",
+            afterVerification={
+                "targetRootVisible": True,
+                "latestReplyMessageId": MESSAGE_ID,
+                "latestReplyMatchesExpectedBody": False,
+                "latestReplyNewerThanBaseline": True,
+                "returnedMessageIdMatches": True,
+            },
             startedAt="2026-12-20T19:45:00Z",
         )
         self.write_evidence(
@@ -165,7 +170,7 @@ class ThreadReplyAcceptanceInspectorTest(unittest.TestCase):
         self.assertEqual(REPLY_BODY, next(
             item["replyMarker"]
             for item in report["evidence"]["validArtifacts"]
-            if item["status"] == "SEND_UNCERTAIN"
+            if item["status"] == "SEND_UNVERIFIED_NO_RETRY"
         ))
 
         self.assertEqual(database_before, hashlib.sha256(self.database.read_bytes()).hexdigest())
