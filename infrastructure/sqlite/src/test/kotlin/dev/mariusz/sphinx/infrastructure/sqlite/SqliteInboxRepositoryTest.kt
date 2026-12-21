@@ -49,9 +49,11 @@ class SqliteInboxRepositoryTest {
         val firstRun = SqliteInboxRepository(database)
         try {
             assertTrue(firstRun.addIncomingMessage(message()))
+            val itemId = requireNotNull(firstRun.findInboxItemId(message()))
             val item = firstRun.getInboxItems().single()
-            firstRun.updateStatus(item.id, InboxStatus.NEEDS_REPLY)
-            firstRun.saveSuggestedReply(item.id, "I will review this today.")
+            assertEquals(item.id, itemId)
+            firstRun.updateStatus(itemId, InboxStatus.NEEDS_REPLY)
+            firstRun.saveSuggestedReply(itemId, "I will review this today.")
         } finally {
             firstRun.close()
         }
