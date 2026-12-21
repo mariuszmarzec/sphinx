@@ -212,10 +212,12 @@ class SlackIntakeServiceTest {
     @Test
     fun `enabled automatic reply for a top-level channel message targets that exact message as a thread root`() = runBlocking {
         val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
         var receivedPayload: String? = null
         val service = SlackIntakeService(
             settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
-            inboxRepository = RecordingInboxRepository(),
+            inboxRepository = inboxRepository,
             taskProcessor = SlackEventTaskProcessor { payload ->
                 receivedPayload = payload
                 SlackIntakeResult(
@@ -224,12 +226,18 @@ class SlackIntakeServiceTest {
                     suggestedReply = "I will take a look.",
                 )
             },
-            eventLogger = RecordingIntakeLogger(),
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
             automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
             automaticMessageSender = { command, type, trigger ->
                 send.complete(Triple(command, type, trigger))
                 ConnectorResult.Failure(
-                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                    ConnectorError.Failed(
+                        "THREADS_VIEW_NOT_CONFIRMED",
+                        "The verified channel thread composer is not available in the active view.",
+                        false,
+                    ),
                 )
             },
             workspaceReference = workspaceRef,
@@ -254,6 +262,12 @@ class SlackIntakeServiceTest {
         val automation = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
             .getValue("automation").jsonObject
         assertTrue(automation.getValue("automaticReplyEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+        withTimeout(2_000) { failed.await() }
+        assertEquals(
+            "I will take a look.",
+            inboxRepository.suggestedReplies[InboxItemId("1712345678.000100")],
+            "A known pre-click Threads-view failure must keep the reply as an Inbox draft",
+        )
     }
 
     @Test
