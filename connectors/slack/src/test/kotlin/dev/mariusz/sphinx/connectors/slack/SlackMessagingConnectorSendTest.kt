@@ -110,7 +110,12 @@ class SlackMessagingConnectorSendTest {
         val source = FakeSendSource { command ->
             ConnectorResult.Success(sentChannelMessage(command.body))
         }
-        val connector = connector(source, sendMessagesEnabled = true)
+        val connector = connector(
+            source,
+            sendMessagesEnabled = true,
+            audit = OutboundAuditRecorder { },
+            notifier = OutboundDenialNotifier { },
+        )
         val rootMessageId = "1795560000.123456"
         val command = SendMessageCommand(
             destination = MessagingDestination.Channel(
