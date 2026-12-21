@@ -479,15 +479,7 @@ class SlackIntakeService(
                                         ?.takeIf { it.code == "AUTOMATION_DENIED" }
                                         ?.detail
                                 preserveReplyDraft = type == AutomationType.AUTOMATIC_REPLY &&
-                                    (sendError is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability ||
-                                        sendError is dev.mariusz.sphinx.domain.ConnectorError.OutboundDenied ||
-                                        automationDenialReason != null &&
-                                        automationDenialReason in setOf(
-                                            "AUTOMATION_DISABLED",
-                                            "RATE_LIMIT_EXCEEDED",
-                                            "EMERGENCY_DISABLED",
-                                            "GUARDRAIL_STATE_CORRUPT",
-                                        ))
+                                    isKnownPreProviderReplyFailure(sendError)
                                 operation + "_FAILED" to buildJsonObject {
                                     put("outcome", "FAILED")
                                     put("reason", safeSendErrorCode(sendError))
@@ -611,6 +603,64 @@ class SlackIntakeService(
             )
         }
     }
+
+    /**
+     * Only errors with an explicit guarantee that no provider Send click happened may
+     * become an editable Inbox draft. Unknown/click/post-send failures are intentionally
+     * excluded because Slack may already have accepted the original message.
+     */
+    private fun isKnownPreProviderReplyFailure(
+        error: dev.mariusz.sphinx.domain.ConnectorError,
+    ): Boolean = when (error) {
+        is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability,
+        is dev.mariusz.sphinx.domain.ConnectorError.OutboundDenied -> true
+        is dev.mariusz.sphinx.domain.ConnectorError.Failed -> when (error.code) {
+            "AUTOMATION_DENIED" -> error.detail in setOf(
+                "AUTOMATION_DISABLED",
+                "RATE_LIMIT_EXCEEDED",
+                "EMERGENCY_DISABLED",
+                "GUARDRAIL_STATE_CORRUPT",
+            )
+            in SAFE_PRE_PROVIDER_SLACK_SEND_FAILURES -> true
+            else -> false
+        }
+        else -> false
+    }
+
+    private val SAFE_PRE_PROVIDER_SLACK_SEND_FAILURES = setOf(
+        // Channel/1:1-DM composer preflight and final pre-click checks.
+        "SLACK_BROWSER_NOT_OPEN",
+        "SLACK_WORKSPACE_NOT_CONFIRMED",
+        "SLACK_DESTINATION_NOT_CONFIRMED",
+        "SLACK_COMPOSER_NOT_UNIQUE",
+        "SLACK_COMPOSER_DESTINATION_MISMATCH",
+        "SLACK_MESSAGE_IDENTITY_UNAVAILABLE",
+        "SLACK_COMPOSER_VALUE_UNAVAILABLE",
+        "SLACK_COMPOSER_NOT_EMPTY",
+        "SLACK_SEND_CONTROL_NOT_UNIQUE",
+        "SLACK_SEND_CONTROL_DISABLED",
+        "SLACK_COMPOSER_FILL_FAILED",
+        "SLACK_COMPOSER_BODY_MISMATCH",
+        "SLACK_DESTINATION_CHANGED",
+        // Verified channel-thread preflight and final pre-click checks.
+        "THREAD_REPLY_REFERENCE_MISSING",
+        "THREAD_SEND_NOT_SUPPORTED",
+        "THREAD_DESTINATION_NOT_CONFIRMED",
+        "THREAD_REPLY_SELECTORS_NOT_CONFIGURED",
+        "THREADS_VIEW_NOT_CONFIRMED",
+        "THREAD_ROOT_NOT_FOUND",
+        "THREAD_ROOT_AMBIGUOUS",
+        "THREAD_BASELINE_LATEST_REPLY_UNAVAILABLE",
+        "THREAD_REPLY_TARGET_NOT_CONFIRMED",
+        "THREAD_SEND_CONTROL_NOT_CONFIRMED",
+        "THREAD_COMPOSER_NOT_EMPTY_OR_UNSYNCHRONIZED",
+        "THREAD_REPLY_EDITOR_NOT_CONFIRMED",
+        "THREAD_COMPOSER_FILL_FAILED",
+        "THREAD_COMPOSER_DRAFT_NOT_SYNCHRONIZED",
+        "THREAD_REPLY_TARGET_CHANGED",
+        "THREAD_DESTINATION_CHANGED",
+        "THREAD_SEND_CONTROL_DISABLED",
+    )
 
     private fun safeSendErrorCode(error: dev.mariusz.sphinx.domain.ConnectorError): String = when (error) {
         is dev.mariusz.sphinx.domain.ConnectorError.Failed -> error.code.take(128)
