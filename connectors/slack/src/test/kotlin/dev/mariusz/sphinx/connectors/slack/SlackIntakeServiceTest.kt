@@ -318,7 +318,7 @@ class SlackIntakeServiceTest {
                 ConnectorResult.Failure(
                     ConnectorError.Failed(
                         code = "AUTOMATION_DENIED",
-                        detail = "The active automation guardrail denied this send before provider invocation.",
+                        detail = "RATE_LIMIT_EXCEEDED",
                         retryable = false,
                     ),
                 )
@@ -335,6 +335,46 @@ class SlackIntakeServiceTest {
         assertEquals(
             "Keep this as a draft while automation is blocked.",
             inboxRepository.suggestedReplies[InboxItemId("1712345678.000100")],
+        )
+    }
+
+    @Test
+    fun `automatic reply idempotency denial does not recreate a potentially duplicate Inbox draft`() = runBlocking {
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "This may already have been sent.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "AUTOMATION_DENIED",
+                        detail = "IDEMPOTENCY_VIOLATION",
+                        retryable = false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.PUBLIC_CHANNEL))
+
+        withTimeout(2_000) { failed.await() }
+        assertFalse(
+            InboxItemId("1712345678.000100") in inboxRepository.suggestedReplies,
+            "An idempotency denial must not create a draft that could be sent twice",
         )
     }
 
