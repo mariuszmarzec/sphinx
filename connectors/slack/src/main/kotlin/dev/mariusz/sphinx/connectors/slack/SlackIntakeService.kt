@@ -555,8 +555,8 @@ class SlackIntakeService(
             )
             return
         }
-        try {
-            inboxRepository.saveSuggestedReply(inboxItemId, body)
+        val saved = try {
+            inboxRepository.saveSuggestedReplyIfUnanswered(inboxItemId, body)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -568,6 +568,21 @@ class SlackIntakeService(
                 conversationId = message.conversationId,
                 messageId = message.messageTs,
                 reasonCode = "INBOX_DRAFT_PERSISTENCE_FAILED",
+            )
+            return
+        }
+        if (!saved) {
+            // The operator may have replied, ignored the item, or already authored a
+            // draft while the asynchronous send was being evaluated. Never overwrite
+            // that newer Inbox decision with a stale automatic suggestion.
+            diagnostic(
+                traceId = traceId,
+                sourceMode = message.sourceMode,
+                stage = "AUTOMATIC_REPLY_DRAFT",
+                outcome = "SKIPPED",
+                conversationId = message.conversationId,
+                messageId = message.messageTs,
+                reasonCode = "INBOX_ITEM_NO_LONGER_UNANSWERED",
             )
             return
         }
