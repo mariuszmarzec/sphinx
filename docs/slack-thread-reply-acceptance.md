@@ -61,6 +61,20 @@ A successful run prints `PASS` and the evidence path. Share that JSON artifact f
 
 If the runner reports `SEND_UNVERIFIED_NO_RETRY`, `SEND_UNCERTAIN`, `AUDIT_RECORD_MISSING` or `SEND_RESULT_MISMATCH`, do not execute it again. Inspect the exact Slack thread and local audit record first.
 
+## Recover an interrupted one-shot attempt without resending
+
+When the one-shot runner has left a lock or terminal artifacts and the send outcome is uncertain, use the separate read-only inspector:
+
+```bash
+python3 scripts/inspect-slack-thread-reply-acceptance.py
+```
+
+It reads only the fixed-target JSON evidence under `~/.local/share/sphinx/thread-reply-acceptance/`, the one-shot lock, and the matching rows in `~/.local/share/sphinx/inbox.db`. Optional `--output-dir`, `--lock-path` and `--audit-db` arguments allow explicit paths.
+
+The inspector does not load Sphinx config, connect to MCP or Slack, navigate a browser, write to SQLite, or create, modify or delete evidence/lock files. Its JSON report is filtered to the exact Sphinx Lab workspace/channel/root and excludes message bodies from the database, credentials and profile data. The only body value it may display is the runner-generated synthetic acceptance marker.
+
+Use the report to correlate the request ID, send-attempt artifacts, lock and exact-thread audit rows. Then inspect the exact synthetic Slack thread manually and verify that the marker appears once under the configured root, from the configured test operator, with the same provider message ID as the audit row. The inspector always reports `retryAllowed=false`; even a matching audit row is supporting evidence, not permission to rerun the sender. Do not remove the lock. Share only the inspector's JSON report for review, never the database, config or browser profile.
+
 ## Local automated tests
 
 The runner has standard-library-only integration tests using a local fake MCP server and temporary SQLite database. They cover read-only dry-run, a successful exact reply plus matching audit row, duplicate-run refusal, pending-review refusal and wrong-workspace blocking:
