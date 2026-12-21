@@ -490,11 +490,9 @@ class SlackMessagingConnector(
         // sends retain the existing composer capability and automation feature gates.
         val uiSender = uiMessageSender?.takeIf {
             if (command.thread != null) it.supportsThreadSend else it.supportsManualSend
-        } ?: return if (command.thread != null) {
-            sendFailure("THREAD_SEND_NOT_SUPPORTED", "Verified Slack thread replies are not enabled for this sender.")
-        } else {
-            ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
-        }
+        } ?: return ConnectorResult.Failure(
+            ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
+        )
         if (outboundAuditRecorder === OutboundAuditRecorder.NoOp ||
             outboundDenialNotifier === OutboundDenialNotifier.NoOp
         ) {
