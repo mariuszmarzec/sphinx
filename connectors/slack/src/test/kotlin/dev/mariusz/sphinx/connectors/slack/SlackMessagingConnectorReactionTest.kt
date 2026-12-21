@@ -183,14 +183,47 @@ class SlackMessagingConnectorReactionTest {
     }
 
     @Test
+    fun `policy reloaded during the suspending audit denies name authorized reaction before UI preparation`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val notifications = mutableListOf<OutboundAuditRecord>()
+        val policy = allowNameChannelPolicy()
+        val destination = MessagingDestination.Channel(workspace, ConversationId("C123456"), channelName = "ventures-engineer-android")
+        val source = FakeReactionSource(authorizationDestination = destination)
+        val connector = connector(
+            source = source,
+            policy = policy,
+            audit = OutboundAuditRecorder { record ->
+                records += record
+                if (record.outcome == OutboundOutcome.ALLOWED) policy.reload(OutboundAllowlistConfig.missing())
+            },
+            notifier = OutboundDenialNotifier { notifications += it },
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(command()))
+        val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
+
+        assertEquals("NO_RULES_CONFIGURED", denied.reason)
+        assertEquals(0, source.uiCalls, "The shared gate must re-evaluate the exact resolved name after the audit suspension")
+        assertEquals(0, source.providerCalls)
+        assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.DENIED), records.map { it.outcome })
+        assertEquals(1, notifications.size)
+    }
+
+    @Test
     fun `policy reloaded to deny during UI preparation blocks the final reaction click`() = runBlocking {
         val records = mutableListOf<OutboundAuditRecord>()
         val notifications = mutableListOf<OutboundAuditRecord>()
-        val policy = allowChannelPolicy()
+        val policy = allowNameChannelPolicy()
+        val destination = MessagingDestination.Channel(
+            workspace = workspace,
+            conversationId = ConversationId("C123456"),
+            channelName = "ventures-engineer-android",
+        )
         val source = FakeReactionSource(
             beforeAuthorization = {
                 policy.reload(OutboundAllowlistConfig.missing())
             },
+            authorizationDestination = destination,
         )
         val connector = connector(
             source = source,
@@ -228,6 +261,14 @@ class SlackMessagingConnectorReactionTest {
         outboundPolicy = policy,
         outboundAuditRecorder = audit,
         outboundDenialNotifier = notifier,
+    )
+
+    private fun allowNameChannelPolicy() = OutboundAuthorizationPolicy(
+        OutboundAllowlistConfig(
+            slackNameRules = listOf(
+                SlackNameAllowlistRule("T123456", SlackNameDestinationKind.CHANNEL, "^ventures-engineer-.*$"),
+            ),
+        ),
     )
 
     private fun allowChannelPolicy() = OutboundAuthorizationPolicy(
