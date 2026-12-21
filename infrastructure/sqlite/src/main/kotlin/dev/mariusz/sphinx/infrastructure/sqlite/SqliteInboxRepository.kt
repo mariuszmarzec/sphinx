@@ -89,6 +89,25 @@ class SqliteInboxRepository(databasePath: Path) : InboxRepository, AutoCloseable
         }
     }
 
+    override suspend fun findInboxItemId(message: IncomingMessage): InboxItemId? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            connection.prepareStatement(
+                """
+                SELECT id FROM inbox_items
+                WHERE source = ? AND conversation_id = ? AND source_message_id = ?
+                LIMIT 1
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setString(1, message.source.name)
+                statement.setString(2, message.conversation.id.value)
+                statement.setString(3, message.id.value)
+                statement.executeQuery().use { result ->
+                    if (result.next()) InboxItemId(result.getString("id")) else null
+                }
+            }
+        }
+    }
+
     override suspend fun getInboxItems(): List<InboxItem> = withContext(Dispatchers.IO) {
         mutex.withLock {
             connection.prepareStatement(
