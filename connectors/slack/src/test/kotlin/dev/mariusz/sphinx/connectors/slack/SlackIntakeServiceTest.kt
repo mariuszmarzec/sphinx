@@ -297,6 +297,51 @@ class SlackIntakeServiceTest {
     }
 
     @Test
+    fun `automatic reply in a DM thread is unsupported until a verified DM thread composer exists`() = runBlocking {
+        var senderCalls = 0
+        val unsupported = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "A DM thread reply draft.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_UNSUPPORTED") unsupported.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                senderCalls++
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("UNEXPECTED_SEND", "DM thread is not a verified thread-send context.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.DIRECT_MESSAGE,
+                threadRootTs = "1712345600.000100",
+                mentionedUserIds = emptySet(),
+            ),
+        )
+
+        val record = withTimeout(2_000) { unsupported.await() }
+        val result = Json.parseToJsonElement(requireNotNull(record.resultJson)).jsonObject
+        assertEquals("UNSUPPORTED", result.getValue("outcome").jsonPrimitive.content)
+        assertEquals("UnsupportedCapability", result.getValue("errorType").jsonPrimitive.content)
+        assertEquals("SEND_MESSAGES", result.getValue("capability").jsonPrimitive.content)
+        assertEquals("UNSUPPORTED_CAPABILITY", result.getValue("reason").jsonPrimitive.content)
+        assertEquals(0, senderCalls)
+    }
+
+    @Test
     fun `group DM automatic outputs fail as unsupported instead of being addressed to the inbound author`() = runBlocking {
         var receivedPayload: String? = null
         var senderCalls = 0
