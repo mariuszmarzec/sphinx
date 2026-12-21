@@ -125,7 +125,13 @@ abstract class CapabilityAwareMessagingConnector(
 
     final override suspend fun modifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> =
         execute(ConnectorCapability.MODIFY_EMOJI_REACTIONS) {
-            val authorizationDestination = resolveReactionAuthorizationDestination(command)
+            // Avoid touching the provider UI for deny-all policies or when a
+            // canonical-ID rule already authorizes the exact conversation.
+            val authorizationDestination = if (outboundPolicy.requiresSlackNameResolution(command)) {
+                resolveReactionAuthorizationDestination(command)
+            } else {
+                null
+            }
             modifyReactionWithOutboundAuthorization(
                 command = command,
                 policy = outboundPolicy,

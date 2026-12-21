@@ -68,6 +68,7 @@ class SlackMessagingConnectorReactionTest {
         val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
 
         assertEquals("NO_RULES_CONFIGURED", denied.reason)
+        assertEquals(0, source.identityResolutionCalls, "A deny-all policy must not resolve provider metadata or touch the Slack UI")
         assertEquals(0, source.uiCalls, "A deny-all policy must stop before touching the Slack UI")
         assertEquals(0, source.providerCalls)
         assertEquals(listOf(OutboundOutcome.DENIED), records.map { it.outcome })
@@ -138,6 +139,7 @@ class SlackMessagingConnectorReactionTest {
         val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(connector.modifyReaction(command()))
 
         assertTrue(success.value.changed)
+        assertEquals(1, source.identityResolutionCalls, "Name rules require one provider identity resolution")
         assertEquals(1, source.providerCalls)
         assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.ALLOWED), records.map { it.outcome })
         assertTrue(records.all { it.destinationId == "C123456" })
@@ -301,12 +303,17 @@ class SlackMessagingConnectorReactionTest {
             private set
         var providerCalls: Int = 0
             private set
+        var identityResolutionCalls: Int = 0
+            private set
 
         override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = emptyList()
 
         override suspend fun resolveReactionAuthorizationDestination(
             command: EmojiReactionCommand,
-        ): MessagingDestination? = authorizationDestination
+        ): MessagingDestination? {
+            identityResolutionCalls++
+            return authorizationDestination
+        }
 
         override suspend fun modifyReactionFromActiveConversation(
             command: EmojiReactionCommand,

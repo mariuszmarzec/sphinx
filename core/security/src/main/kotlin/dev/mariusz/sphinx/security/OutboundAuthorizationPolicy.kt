@@ -197,6 +197,33 @@ class OutboundAuthorizationPolicy(
     }
 
     /**
+     * Whether an exact active Slack name must be resolved before evaluating this reaction.
+     *
+     * Canonical-ID allows and deny-all/invalid policies do not need a browser lookup.
+     * Only a valid, applicable Slack name rule can justify resolving provider metadata.
+     */
+    fun requiresSlackNameResolution(command: EmojiReactionCommand): Boolean {
+        val canonicalDecision = evaluate(command)
+        if (canonicalDecision !is OutboundDecision.Denied ||
+            canonicalDecision.reason != DenialReason.NO_MATCH
+        ) return false
+
+        val conversation = command.message.conversation
+        if (conversation.workspace.provider.id.value != "slack") return false
+        val destinationKind = when (conversation.kind) {
+            dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
+            dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL -> SlackNameDestinationKind.CHANNEL
+            dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE -> SlackNameDestinationKind.USER
+            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> return false
+        }
+        val snapshot = state.get() as? PolicyState.Valid ?: return false
+        return snapshot.slackNameRules.any { rule ->
+            rule.workspaceId == conversation.workspace.id.value &&
+                rule.destinationKind == destinationKind
+        }
+    }
+
+    /**
      * Evaluate an emoji reaction command against the current policy snapshot.
      *
      * The destination is resolved from the message reference's conversation;

@@ -1872,7 +1872,8 @@ class PlaywrightSlackMessageSource(
             // destination that was evaluated before entering the provider adapter.
             val finalAuthorizationDestination = reactionAuthorizationDestinationOnPage(page, target, command)
             if (finalAuthorizationDestination != authorizationDestination ||
-                finalAuthorizationDestination != expectedAuthorizationDestination
+                (expectedAuthorizationDestination != null &&
+                    finalAuthorizationDestination != expectedAuthorizationDestination)
             ) {
                 dismissReactionPicker(page)
                 return ReactionStepResult()
@@ -2085,7 +2086,8 @@ class PlaywrightSlackMessageSource(
         // the approval even when the canonical conversation ID remains the same.
         val finalAuthorizationDestination = reactionAuthorizationDestinationOnPage(page, target, command)
         if (finalAuthorizationDestination != authorizationDestination ||
-            finalAuthorizationDestination != expectedAuthorizationDestination
+            (expectedAuthorizationDestination != null &&
+                finalAuthorizationDestination != expectedAuthorizationDestination)
         ) return ReactionStepResult()
 
         // Re-read the route, positive READ state and exact message after authorization,

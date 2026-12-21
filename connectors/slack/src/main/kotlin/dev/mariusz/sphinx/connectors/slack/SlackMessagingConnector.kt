@@ -980,8 +980,18 @@ class SlackMessagingConnector(
         expectedAuthorizationDestination: MessagingDestination?,
         liveAuthorizationDestination: MessagingDestination?,
     ): ConnectorError? {
-        val liveDecision = outboundPolicy.evaluate(command, liveAuthorizationDestination)
+        // A canonical-ID rule is independent of name metadata. If it currently
+        // authorizes this exact conversation, a missing optional name lookup must not
+        // invalidate that authorization. Otherwise the typed live identity must match
+        // the name evidence evaluated before entering the provider adapter.
+        val canonicalDecision = outboundPolicy.evaluate(command)
+        val liveDecision = if (canonicalDecision is OutboundDecision.Allowed) {
+            canonicalDecision
+        } else {
+            outboundPolicy.evaluate(command, liveAuthorizationDestination)
+        }
         val decision = if (
+            canonicalDecision !is OutboundDecision.Allowed &&
             liveDecision is OutboundDecision.Allowed &&
             expectedAuthorizationDestination != liveAuthorizationDestination
         ) {
