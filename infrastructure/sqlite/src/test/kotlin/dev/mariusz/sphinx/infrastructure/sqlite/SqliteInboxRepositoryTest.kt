@@ -88,6 +88,25 @@ class SqliteInboxRepositoryTest {
     }
 
     @Test
+    fun `automatic reply draft does not overwrite an existing operator draft`() = runBlocking {
+        val database = Files.createTempDirectory("sphinx-inbox-existing-draft").resolve("inbox.db")
+        val repository = SqliteInboxRepository(database)
+        try {
+            assertTrue(repository.addIncomingMessage(message()))
+            val itemId = requireNotNull(repository.findInboxItemId(message()))
+            repository.saveSuggestedReply(itemId, "Operator-authored draft.")
+
+            assertFalse(repository.saveSuggestedReplyIfUnanswered(itemId, "Stale automatic suggestion."))
+
+            val item = repository.getInboxItems().single()
+            assertEquals(InboxStatus.DRAFTED, item.status)
+            assertEquals("Operator-authored draft.", item.suggestedReply)
+        } finally {
+            repository.close()
+        }
+    }
+
+    @Test
     fun `sidebar metadata migrates and survives inbox restart`() = runBlocking {
         val database = Files.createTempDirectory("sphinx-inbox-sidebar-migration").resolve("inbox.db")
         DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
