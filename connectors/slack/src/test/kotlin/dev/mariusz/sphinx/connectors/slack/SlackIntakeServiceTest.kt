@@ -297,6 +297,48 @@ class SlackIntakeServiceTest {
     }
 
     @Test
+    fun `automatic reply blocked by the automation guardrail remains an Inbox draft`() = runBlocking {
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "Keep this as a draft while automation is blocked.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "AUTOMATION_DENIED",
+                        detail = "The active automation guardrail denied this send before provider invocation.",
+                        retryable = false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.PUBLIC_CHANNEL))
+
+        val record = withTimeout(2_000) { failed.await() }
+        val result = Json.parseToJsonElement(requireNotNull(record.resultJson)).jsonObject
+        assertEquals("FAILED", result.getValue("outcome").jsonPrimitive.content)
+        assertEquals(
+            "Keep this as a draft while automation is blocked.",
+            inboxRepository.suggestedReplies[InboxItemId("1712345678.000100")],
+        )
+    }
+
+    @Test
     fun `automatic reply in a DM thread is unsupported until a verified DM thread composer exists`() = runBlocking {
         var senderCalls = 0
         val unsupported = CompletableDeferred<IntakeLogRecord>()
