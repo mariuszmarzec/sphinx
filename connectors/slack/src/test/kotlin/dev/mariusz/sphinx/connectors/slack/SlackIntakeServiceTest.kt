@@ -353,6 +353,47 @@ class SlackIntakeServiceTest {
     }
 
     @Test
+    fun `automatic reply body rejected by pre-send length validation remains an Inbox draft`() = runBlocking {
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        val suggestion = "x".repeat(4_001)
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = suggestion,
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "AUTOMATION_MESSAGE_TOO_LONG",
+                        detail = "Automatic message body exceeds the sender limit.",
+                        retryable = false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.PUBLIC_CHANNEL))
+
+        withTimeout(2_000) { failed.await() }
+        assertEquals(
+            suggestion,
+            inboxRepository.suggestedReplies[InboxItemId("1712345678.000100")],
+        )
+    }
+
+    @Test
     fun `automatic reply idempotency denial does not recreate a potentially duplicate Inbox draft`() = runBlocking {
         val inboxRepository = RecordingInboxRepository()
         val failed = CompletableDeferred<IntakeLogRecord>()
