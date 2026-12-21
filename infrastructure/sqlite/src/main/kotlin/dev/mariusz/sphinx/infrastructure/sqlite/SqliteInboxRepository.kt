@@ -154,6 +154,32 @@ class SqliteInboxRepository(databasePath: Path) : InboxRepository, AutoCloseable
         Unit
     }
 
+    override suspend fun saveSuggestedReplyIfUnanswered(
+        id: InboxItemId,
+        reply: String?,
+    ): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            connection.prepareStatement(
+                """
+                UPDATE inbox_items
+                SET suggested_reply = ?, status = ?, updated_at = ?
+                WHERE id = ? AND status IN (?, ?)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setString(1, reply)
+                statement.setString(
+                    2,
+                    if (reply.isNullOrBlank()) InboxStatus.NEEDS_REPLY.name else InboxStatus.DRAFTED.name,
+                )
+                statement.setString(3, Instant.now().toString())
+                statement.setString(4, id.value)
+                statement.setString(5, InboxStatus.NEW.name)
+                statement.setString(6, InboxStatus.NEEDS_REPLY.name)
+                statement.executeUpdate() == 1
+            }
+        }
+    }
+
     override fun close() {
         connection.close()
     }
