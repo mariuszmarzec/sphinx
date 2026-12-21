@@ -1418,7 +1418,10 @@ class PlaywrightSlackMessageSource(
         command: EmojiReactionCommand,
         authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
     ): ConnectorResult<EmojiReactionResult> =
-        modifyReactionFromActiveConversation(command, expectedAuthorizationDestination = null) {
+        modifyReactionFromActiveConversation(
+            command = command,
+            expectedAuthorizationDestination = resolveReactionAuthorizationDestination(command),
+        ) {
             authorizeImmediatelyBeforeClick()
         }
 
