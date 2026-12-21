@@ -394,6 +394,51 @@ class SlackIntakeServiceTest {
     }
 
     @Test
+    fun `automatic reply draft does not overwrite an Inbox item already marked replied`() = runBlocking {
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor {
+                inboxRepository.updateStatus(
+                    InboxItemId("1712345678.000100"),
+                    InboxStatus.REPLIED,
+                )
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "This stale suggestion must not overwrite the operator's reply.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "THREADS_VIEW_NOT_CONFIRMED",
+                        detail = "Thread composer preflight failed before the provider Send click.",
+                        retryable = false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.PUBLIC_CHANNEL))
+
+        withTimeout(2_000) { failed.await() }
+        assertEquals(InboxStatus.REPLIED, inboxRepository.statuses[InboxItemId("1712345678.000100")])
+        assertFalse(
+            InboxItemId("1712345678.000100") in inboxRepository.suggestedReplies,
+            "An automatic draft must not overwrite an operator's newer reply decision",
+        )
+    }
+
+    @Test
     fun `automatic reply idempotency denial does not recreate a potentially duplicate Inbox draft`() = runBlocking {
         val inboxRepository = RecordingInboxRepository()
         val failed = CompletableDeferred<IntakeLogRecord>()
@@ -1028,10 +1073,12 @@ class SlackIntakeServiceTest {
     ) : InboxRepository {
         val messages = mutableListOf<IncomingMessage>()
         val suggestedReplies = mutableMapOf<InboxItemId, String?>()
+        val statuses = mutableMapOf<InboxItemId, InboxStatus>()
 
         override suspend fun addIncomingMessage(message: IncomingMessage): Boolean {
             if (!acceptNewMessages) return false
             messages += message
+            statuses[InboxItemId(message.id.value)] = InboxStatus.NEW
             return true
         }
 
@@ -1043,9 +1090,20 @@ class SlackIntakeServiceTest {
             }?.let { InboxItemId(it.id.value) }
 
         override suspend fun getInboxItems(): List<InboxItem> = emptyList()
-        override suspend fun updateStatus(id: InboxItemId, status: InboxStatus) = Unit
+
+        override suspend fun updateStatus(id: InboxItemId, status: InboxStatus) {
+            statuses[id] = status
+        }
+
         override suspend fun saveSuggestedReply(id: InboxItemId, reply: String?) {
             suggestedReplies[id] = reply
+            statuses[id] = if (reply.isNullOrBlank()) InboxStatus.NEEDS_REPLY else InboxStatus.DRAFTED
+        }
+
+        override suspend fun saveSuggestedReplyIfUnanswered(id: InboxItemId, reply: String?): Boolean {
+            if (statuses[id] !in setOf(InboxStatus.NEW, InboxStatus.NEEDS_REPLY)) return false
+            saveSuggestedReply(id, reply)
+            return true
         }
     }
 
