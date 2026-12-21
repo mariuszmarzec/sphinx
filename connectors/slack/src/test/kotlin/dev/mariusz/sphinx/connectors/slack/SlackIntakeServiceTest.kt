@@ -393,6 +393,46 @@ class SlackIntakeServiceTest {
     }
 
     @Test
+    fun `ambiguous thread send result does not recreate a potentially duplicate Inbox draft`() = runBlocking {
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "Slack may already have accepted this reply.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "THREAD_REPLY_SEND_OUTCOME_UNKNOWN",
+                        detail = "The Send click may have reached Slack.",
+                        retryable = false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.PUBLIC_CHANNEL))
+
+        withTimeout(2_000) { failed.await() }
+        assertFalse(
+            InboxItemId("1712345678.000100") in inboxRepository.suggestedReplies,
+            "An ambiguous post-click result must not create a duplicate-send draft",
+        )
+    }
+
+    @Test
     fun `automatic reply in a DM thread is unsupported until a verified DM thread composer exists`() = runBlocking {
         var senderCalls = 0
         val unsupported = CompletableDeferred<IntakeLogRecord>()
