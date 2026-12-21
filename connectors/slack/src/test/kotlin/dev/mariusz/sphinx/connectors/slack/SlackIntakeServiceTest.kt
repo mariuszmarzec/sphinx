@@ -297,23 +297,34 @@ class SlackIntakeServiceTest {
     }
 
     @Test
-    fun `group DM automatic reply fails as unsupported instead of being addressed to the inbound author`() = runBlocking {
+    fun `group DM automatic outputs fail as unsupported instead of being addressed to the inbound author`() = runBlocking {
+        var receivedPayload: String? = null
         var senderCalls = 0
-        val unsupported = CompletableDeferred<IntakeLogRecord>()
+        val replyUnsupported = CompletableDeferred<IntakeLogRecord>()
+        val messageUnsupported = CompletableDeferred<IntakeLogRecord>()
         val service = SlackIntakeService(
             settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
             inboxRepository = RecordingInboxRepository(),
-            taskProcessor = SlackEventTaskProcessor {
+            taskProcessor = SlackEventTaskProcessor { payload ->
+                receivedPayload = payload
                 SlackIntakeResult(
                     outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
                     replyTaskId = 42,
                     suggestedReply = "A group reply draft.",
+                    suggestedMessage = "A group proactive draft.",
                 )
             },
             eventLogger = IntakeEventLogger { record ->
-                if (record.stage == "AUTOMATIC_REPLY_UNSUPPORTED") unsupported.complete(record)
+                when (record.stage) {
+                    "AUTOMATIC_REPLY_UNSUPPORTED" -> replyUnsupported.complete(record)
+                    "AUTOMATIC_MESSAGE_UNSUPPORTED" -> messageUnsupported.complete(record)
+                }
             },
-            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automationService = enabledAutomation(
+                AutomationType.AUTOMATIC_REPLY,
+                AutomationType.AUTOMATIC_MESSAGE,
+            ),
             automaticMessageSender = { _, _, _ ->
                 senderCalls++
                 ConnectorResult.Failure(
@@ -331,12 +342,21 @@ class SlackIntakeServiceTest {
             ),
         )
 
-        val record = withTimeout(2_000) { unsupported.await() }
-        val result = Json.parseToJsonElement(requireNotNull(record.resultJson)).jsonObject
-        assertEquals("UNSUPPORTED", result.getValue("outcome").jsonPrimitive.content)
-        assertEquals("UnsupportedCapability", result.getValue("errorType").jsonPrimitive.content)
-        assertEquals("SEND_MESSAGES", result.getValue("capability").jsonPrimitive.content)
-        assertEquals("UNSUPPORTED_CAPABILITY", result.getValue("reason").jsonPrimitive.content)
+        val records = listOf(
+            withTimeout(2_000) { replyUnsupported.await() },
+            withTimeout(2_000) { messageUnsupported.await() },
+        )
+        records.forEach { record ->
+            val result = Json.parseToJsonElement(requireNotNull(record.resultJson)).jsonObject
+            assertEquals("UNSUPPORTED", result.getValue("outcome").jsonPrimitive.content)
+            assertEquals("UnsupportedCapability", result.getValue("errorType").jsonPrimitive.content)
+            assertEquals("SEND_MESSAGES", result.getValue("capability").jsonPrimitive.content)
+            assertEquals("UNSUPPORTED_CAPABILITY", result.getValue("reason").jsonPrimitive.content)
+        }
+        val automation = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
+            .getValue("automation").jsonObject
+        assertTrue(automation.getValue("automaticReplyEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+        assertTrue(automation.getValue("automaticMessageEligibleForThisEvent").jsonPrimitive.content.toBoolean())
         assertEquals(0, senderCalls)
     }
 
