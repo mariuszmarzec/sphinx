@@ -412,7 +412,8 @@ outbound:
 - An enabled reply suggestion may be prepared for an inbound channel, 1:1 DM, group DM or thread event. A channel reply is always bound to the exact inbound message's thread root (the inbound message itself when it is a top-level channel message).
 - An enabled proactive-message suggestion may be prepared for the originating conversation; it stays top-level for a top-level event and preserves an existing captured thread root only when one exists.
 - Group-DM messages MUST NOT be converted to `MessagingDestination.User(senderId)`. Until a canonical group destination, member-set verification and group composer are implemented, group-DM output is recorded as `UnsupportedCapability(SEND_MESSAGES)` without invoking the provider sender.
-- Thread contexts are sent only through the dedicated verified thread-send capability. If unavailable, return a typed unsupported result and retain the draft/task. Never fall back to a top-level composer.
+- Thread contexts are sent only through the dedicated verified thread-send capability. If unavailable, return a typed unsupported result and retain the reply suggestion in the durable Inbox `suggested_reply` field as `DRAFTED`, alongside the existing task. Never fall back to a top-level composer.
+- Preserve the draft only for a known pre-provider unsupported/denied result. An ambiguous post-click/provider outcome MUST NOT be turned into a retryable draft because the original message may already have been sent.
 - Every supported context still uses the shared canonical-ID and typed name allowlist, automation reservation, rate limits, idempotency, echo-loop prevention, durable audit, emergency disable and final authorization re-check.
 - A feature switch permits suggestion/preparation only; it does not authorize an arbitrary destination or enable a missing provider capability.
 
