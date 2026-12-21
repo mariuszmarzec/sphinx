@@ -322,9 +322,16 @@ class SlackIntakeService(
             }
         }
 
+        val supportsCurrentConversationProactiveSend =
+            message.threadRootTs == null && message.conversationKind in setOf(
+                ConversationKind.DIRECT_MESSAGE,
+                ConversationKind.PUBLIC_CHANNEL,
+                ConversationKind.PRIVATE_CHANNEL,
+            )
         if (
             sender != null &&
             result.rootTaskId != null &&
+            supportsCurrentConversationProactiveSend &&
             result.suggestedMessage?.isNotBlank() == true &&
             automationService?.isEnabled(AutomationType.AUTOMATIC_MESSAGE) == true
         ) {
@@ -337,16 +344,13 @@ class SlackIntakeService(
                     messageId = message.messageTs,
                     authorId = message.senderId,
                     operatorUserId = settings.currentUserId,
-                    threadRootMessageId = message.threadRootTs,
                     conversationId = message.conversationId,
                     ruleId = ruleId,
                     ruleVersion = "1",
                 ),
                 body = requireNotNull(result.suggestedMessage).trim(),
                 type = AutomationType.AUTOMATIC_MESSAGE,
-                // Proactive messages preserve an existing thread context, but do not
-                // turn a top-level channel message into an unsolicited thread reply.
-                threadRootMessageId = message.threadRootTs,
+                threadRootMessageId = null,
                 sender = sender,
             )
         }
@@ -749,12 +753,17 @@ class SlackIntakeService(
         put("configuredUserId", settings.currentUserId)
         val replyEnabled = automationService?.isEnabled(AutomationType.AUTOMATIC_REPLY) == true
         val messageEnabled = automationService?.isEnabled(AutomationType.AUTOMATIC_MESSAGE) == true
-        // Conversation eligibility is intentionally configuration-driven. The selected
-        // destination and optional thread are fixed from this inbound event; the sender
-        // still checks exact provider capability, canonical/name allowlist and final policy.
-        // Unsupported contexts produce a typed failure and never fall back to another composer.
+        // Automatic replies are suggestion-eligible for any inbound conversation/thread;
+        // the app fixes the exact destination and verified sender capability remains final.
+        // Proactive messages retain their separate, narrower top-level destination scope.
         val replyEligible = replyEnabled
-        val messageEligible = messageEnabled
+        val messageEligible = messageEnabled &&
+            message.threadRootTs == null &&
+            message.conversationKind in setOf(
+                ConversationKind.DIRECT_MESSAGE,
+                ConversationKind.PUBLIC_CHANNEL,
+                ConversationKind.PRIVATE_CHANNEL,
+            )
         put("automation", buildJsonObject {
             put("automaticRepliesEnabled", replyEnabled)
             put("automaticMessagesEnabled", messageEnabled)
