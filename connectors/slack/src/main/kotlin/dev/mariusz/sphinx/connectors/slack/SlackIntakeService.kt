@@ -473,15 +473,16 @@ class SlackIntakeService(
                                 put("providerMessageId", result.value.message.reference.id.value)
                             }.toString()
                             is ConnectorResult.Failure -> {
+                                val sendError = result.error
                                 preserveReplyDraft = type == AutomationType.AUTOMATIC_REPLY &&
-                                    (result.error is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability ||
-                                        result.error is dev.mariusz.sphinx.domain.ConnectorError.OutboundDenied)
+                                    (sendError is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability ||
+                                        sendError is dev.mariusz.sphinx.domain.ConnectorError.OutboundDenied)
                                 operation + "_FAILED" to buildJsonObject {
                                     put("outcome", "FAILED")
-                                    put("reason", safeSendErrorCode(result.error))
-                                    if (result.error is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability) {
+                                    put("reason", safeSendErrorCode(sendError))
+                                    if (sendError is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability) {
                                         put("errorType", "UnsupportedCapability")
-                                        put("capability", result.error.capability.name)
+                                        put("capability", sendError.capability.name)
                                     }
                                 }.toString()
                             }
