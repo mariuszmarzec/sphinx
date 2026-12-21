@@ -280,51 +280,46 @@ class SlackIntakeService(
             result.suggestedReply?.isNotBlank() == true &&
             automaticReplyEnabled
         ) {
-            // A channel reply must stay in the originating thread. For a top-level
-            // channel message, that message itself is the thread root; for an existing
-            // thread reply, preserve its captured root. DM threads are passed through
-            // unchanged and will be rejected unless a verified DM-thread sender exists.
             val replyThreadRootMessageId = when (message.conversationKind) {
                 ConversationKind.PUBLIC_CHANNEL,
                 ConversationKind.PRIVATE_CHANNEL -> message.threadRootTs ?: message.messageTs
                 ConversationKind.DIRECT_MESSAGE,
                 ConversationKind.GROUP_DIRECT_MESSAGE -> message.threadRootTs
             }
-            queueAutomaticSend(
-                eventId = eventId,
-                traceId = traceId,
-                message = message,
-                trigger = AutomationTriggerContext(
-                    eventId = "$eventId:automatic-reply",
-                    messageId = message.messageTs,
-                    authorId = message.senderId,
-                    operatorUserId = settings.currentUserId,
+            val replyBody = requireNotNull(result.suggestedReply).trim()
+            if (sender != null) {
+                queueAutomaticSend(
+                    eventId = eventId,
+                    traceId = traceId,
+                    message = message,
+                    trigger = AutomationTriggerContext(
+                        eventId = "$eventId:automatic-reply",
+                        messageId = message.messageTs,
+                        authorId = message.senderId,
+                        operatorUserId = settings.currentUserId,
+                        threadRootMessageId = replyThreadRootMessageId,
+                        conversationId = message.conversationId,
+                        ruleId = ruleId,
+                        ruleVersion = "1",
+                    ),
+                    body = replyBody,
+                    type = AutomationType.AUTOMATIC_REPLY,
                     threadRootMessageId = replyThreadRootMessageId,
-                    conversationId = message.conversationId,
-                    ruleId = ruleId,
-                    ruleVersion = "1",
-                ),
-                body = requireNotNull(result.suggestedReply).trim(),
-                type = AutomationType.AUTOMATIC_REPLY,
-                threadRootMessageId = replyThreadRootMessageId,
-                replyDraftInboxItemId = replyInboxItemId,
-                sender = sender,
-            )
-        } else if (
-            result.replyTaskId != null &&
-            result.suggestedReply?.isNotBlank() == true &&
-            automaticReplyEnabled
-        ) {
-            // The configured capability is enabled but no automatic sender is wired.
-            // Keep the generated suggestion as an editable Inbox draft rather than drop it.
-            preserveAutomaticReplyDraft(
-                inboxItemId = replyInboxItemId,
-                eventId = eventId,
-                traceId = traceId,
-                message = message,
-                body = requireNotNull(result.suggestedReply).trim(),
-                reasonCode = "AUTOMATIC_SENDER_UNAVAILABLE",
-            )
+                    replyDraftInboxItemId = replyInboxItemId,
+                    sender = sender,
+                )
+            } else {
+                // The configured capability is enabled but no automatic sender is wired.
+                // Keep the generated suggestion as an editable Inbox draft rather than drop it.
+                preserveAutomaticReplyDraft(
+                    inboxItemId = replyInboxItemId,
+                    eventId = eventId,
+                    traceId = traceId,
+                    message = message,
+                    body = replyBody,
+                    reasonCode = "AUTOMATIC_SENDER_UNAVAILABLE",
+                )
+            }
         }
 
         if (
