@@ -53,7 +53,7 @@ class SqliteInboxRepositoryTest {
             val item = firstRun.getInboxItems().single()
             assertEquals(item.id, itemId)
             firstRun.updateStatus(itemId, InboxStatus.NEEDS_REPLY)
-            firstRun.saveSuggestedReply(itemId, "I will review this today.")
+            assertTrue(firstRun.saveSuggestedReplyIfUnanswered(itemId, "I will review this today."))
         } finally {
             firstRun.close()
         }
@@ -65,6 +65,25 @@ class SqliteInboxRepositoryTest {
             assertEquals("I will review this today.", item.suggestedReply)
         } finally {
             restarted.close()
+        }
+    }
+
+    @Test
+    fun `automatic reply draft cannot overwrite an Inbox item already marked replied`() = runBlocking {
+        val database = Files.createTempDirectory("sphinx-inbox-no-clobber").resolve("inbox.db")
+        val repository = SqliteInboxRepository(database)
+        try {
+            assertTrue(repository.addIncomingMessage(message()))
+            val itemId = requireNotNull(repository.findInboxItemId(message()))
+            repository.updateStatus(itemId, InboxStatus.REPLIED)
+
+            assertFalse(repository.saveSuggestedReplyIfUnanswered(itemId, "Stale automatic suggestion."))
+
+            val item = repository.getInboxItems().single()
+            assertEquals(InboxStatus.REPLIED, item.status)
+            assertNull(item.suggestedReply)
+        } finally {
+            repository.close()
         }
     }
 
