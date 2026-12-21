@@ -481,6 +481,7 @@ class SlackIntakeService(
                                 preserveReplyDraft = type == AutomationType.AUTOMATIC_REPLY &&
                                     (sendError is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability ||
                                         sendError is dev.mariusz.sphinx.domain.ConnectorError.OutboundDenied ||
+                                        automationDenialReason != null &&
                                         automationDenialReason in setOf(
                                             "AUTOMATION_DISABLED",
                                             "RATE_LIMIT_EXCEEDED",
