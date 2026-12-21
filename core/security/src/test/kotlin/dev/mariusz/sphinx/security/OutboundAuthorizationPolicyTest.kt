@@ -3,6 +3,10 @@ package dev.mariusz.sphinx.security
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.DestinationKind
+import dev.mariusz.sphinx.domain.EmojiReactionAction
+import dev.mariusz.sphinx.domain.EmojiReactionCommand
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
 import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
@@ -51,6 +55,20 @@ class OutboundAuthorizationPolicyTest {
         displayName: String? = null,
         channelName: String? = null,
     ) = MessagingDestination.Channel(workspaceRef, ConversationId(channelId), displayName, channelName)
+
+    private fun reactionCommand(kind: ConversationKind, conversationId: String) = EmojiReactionCommand(
+        message = MessageReference(
+            conversation = ScopedConversationReference(
+                workspace = workspaceRef,
+                id = ConversationId(conversationId),
+                kind = kind,
+            ),
+            id = MessageId("1795560000.123456"),
+        ),
+        emoji = "thumbsup",
+        action = EmojiReactionAction.ADD,
+        requestId = "reaction-policy-test",
+    )
 
     private fun sendCmd(dest: MessagingDestination = userDest(), body: String = "hi", requestId: String = "req-1") =
         SendMessageCommand(dest, body, null, requestId)
@@ -217,6 +235,106 @@ class OutboundAuthorizationPolicyTest {
         assertDenied(policy.evaluate(userDest(displayName = "buildbot-release")), DenialReason.NO_MATCH)
         assertDenied(policy.evaluate(userDest(displayName = "CI Bot", username = "other-user")), DenialReason.NO_MATCH)
         assertDenied(policy.evaluate(channelDest(channelName = "buildbot-release")), DenialReason.NO_MATCH)
+    }
+
+    @Test
+    fun reactionChannelNameRuleRequiresExactChannelConversationAndWorkspace() {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.CHANNEL, "^ventures-engineer-.*$"),
+                ),
+            ),
+        )
+        val command = reactionCommand(ConversationKind.PUBLIC_CHANNEL, "C123456")
+
+        assertAllowed(
+            policy.evaluate(
+                command,
+                channelDest(channelName = "ventures-engineer-android"),
+            ),
+        )
+        assertDenied(
+            policy.evaluate(
+                command,
+                channelDest(channelId = "C999999", channelName = "ventures-engineer-android"),
+            ),
+            DenialReason.NO_MATCH,
+        )
+        val foreignWorkspace = WorkspaceReference(providerRef, WorkspaceId("T999999"))
+        assertDenied(
+            policy.evaluate(
+                command,
+                MessagingDestination.Channel(
+                    workspace = foreignWorkspace,
+                    conversationId = ConversationId("C123456"),
+                    channelName = "ventures-engineer-android",
+                ),
+            ),
+            DenialReason.NO_MATCH,
+        )
+        assertDenied(
+            policy.evaluate(
+                reactionCommand(ConversationKind.PRIVATE_CHANNEL, "C123456"),
+                MessagingDestination.User(
+                    workspaceRef,
+                    UserId("U123456"),
+                    username = "ventures-engineer-android",
+                ),
+            ),
+            DenialReason.NO_MATCH,
+        )
+    }
+
+    @Test
+    fun reactionUserNameRuleUsesVerifiedOneToOnePeerAndNeverDisplayNameOrGroupIdentity() {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.USER, "^buildbot-.*$"),
+                ),
+            ),
+        )
+        val command = reactionCommand(ConversationKind.DIRECT_MESSAGE, "D123456")
+
+        assertAllowed(policy.evaluate(command, userDest(username = "buildbot-release")))
+        assertDenied(
+            policy.evaluate(command, userDest(displayName = "buildbot-release")),
+            DenialReason.NO_MATCH,
+        )
+        assertDenied(
+            policy.evaluate(
+                reactionCommand(ConversationKind.GROUP_DIRECT_MESSAGE, "G123456"),
+                userDest(username = "buildbot-release"),
+            ),
+            DenialReason.NO_MATCH,
+        )
+        val foreignWorkspace = WorkspaceReference(providerRef, WorkspaceId("T999999"))
+        assertDenied(
+            policy.evaluate(
+                command,
+                MessagingDestination.User(
+                    workspace = foreignWorkspace,
+                    userId = UserId("U123456"),
+                    username = "buildbot-release",
+                ),
+            ),
+            DenialReason.NO_MATCH,
+        )
+    }
+
+    @Test
+    fun reactionCanonicalIdRuleRemainsAvailableWithoutNameMetadata() {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                rules = listOf("^slack://T123456/channel/C123456$"),
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.CHANNEL, "^other-channel$"),
+                ),
+            ),
+        )
+
+        assertAllowed(policy.evaluate(reactionCommand(ConversationKind.PUBLIC_CHANNEL, "C123456")))
     }
 
     @Test

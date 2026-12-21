@@ -936,7 +936,21 @@ class SlackMessagingConnector(
         }
     }
 
-    override suspend fun providerModifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> {
+    protected override suspend fun resolveReactionAuthorizationDestination(
+        command: EmojiReactionCommand,
+    ): MessagingDestination? {
+        val source = uiEmojiReactionSource
+        if (source?.supportsEmojiReactions != true) return null
+        return source.resolveReactionAuthorizationDestination(command)
+    }
+
+    override suspend fun providerModifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> =
+        providerModifyReaction(command, authorizationDestination = null)
+
+    override suspend fun providerModifyReaction(
+        command: EmojiReactionCommand,
+        authorizationDestination: MessagingDestination?,
+    ): ConnectorResult<EmojiReactionResult> {
         val source = uiEmojiReactionSource
         // The descriptor captures the initial capability; re-check the adapter before every invocation.
         if (source?.supportsEmojiReactions != true) {
@@ -944,19 +958,42 @@ class SlackMessagingConnector(
                 ConnectorError.UnsupportedCapability(ConnectorCapability.MODIFY_EMOJI_REACTIONS),
             )
         }
-        return source.modifyReactionFromActiveConversation(command) {
-            authorizeReactionImmediatelyBeforeClick(command)
+        return source.modifyReactionFromActiveConversation(
+            command = command,
+            expectedAuthorizationDestination = authorizationDestination,
+        ) { liveAuthorizationDestination ->
+            authorizeReactionImmediatelyBeforeClick(
+                command = command,
+                expectedAuthorizationDestination = authorizationDestination,
+                liveAuthorizationDestination = liveAuthorizationDestination,
+            )
         }
     }
 
     /**
-     * Mirrors the send path: the base connector checks and audits authorization
-     * before entering the UI adapter, and the policy is re-checked once more
-     * immediately before the reaction click so a policy reload during UI
-     * preparation cannot authorize a stale reaction.
+     * Re-evaluates the exact conversation authorization at the final provider boundary.
+     * Name metadata is accepted only when the source re-resolves the same typed destination
+     * after the audit suspension. A rename/peer change cannot inherit the prior approval.
      */
-    private suspend fun authorizeReactionImmediatelyBeforeClick(command: EmojiReactionCommand): ConnectorError? {
-        return when (val decision = outboundPolicy.evaluate(command)) {
+    private suspend fun authorizeReactionImmediatelyBeforeClick(
+        command: EmojiReactionCommand,
+        expectedAuthorizationDestination: MessagingDestination?,
+        liveAuthorizationDestination: MessagingDestination?,
+    ): ConnectorError? {
+        val liveDecision = outboundPolicy.evaluate(command, liveAuthorizationDestination)
+        val decision = if (
+            liveDecision is OutboundDecision.Allowed &&
+            expectedAuthorizationDestination != liveAuthorizationDestination
+        ) {
+            OutboundDecision.Denied(
+                canonicalAddress = liveDecision.canonicalAddress,
+                policyVersion = liveDecision.policyVersion,
+                reason = DenialReason.TARGET_IDENTITY_CHANGED,
+            )
+        } else {
+            liveDecision
+        }
+        return when (decision) {
             is OutboundDecision.Allowed -> null
             is OutboundDecision.Denied -> {
                 val record = OutboundAuditRecord.build(

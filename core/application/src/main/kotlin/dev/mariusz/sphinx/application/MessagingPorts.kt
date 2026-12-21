@@ -13,6 +13,7 @@ import dev.mariusz.sphinx.domain.EmojiReactionAction
 import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessagePage
+import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
@@ -124,6 +125,7 @@ abstract class CapabilityAwareMessagingConnector(
 
     final override suspend fun modifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> =
         execute(ConnectorCapability.MODIFY_EMOJI_REACTIONS) {
+            val authorizationDestination = resolveReactionAuthorizationDestination(command)
             modifyReactionWithOutboundAuthorization(
                 command = command,
                 policy = outboundPolicy,
@@ -133,9 +135,10 @@ abstract class CapabilityAwareMessagingConnector(
                     EmojiReactionAction.ADD -> OutboundOperationType.EMOJI_REACTION_ADD
                     EmojiReactionAction.REMOVE -> OutboundOperationType.EMOJI_REACTION_REMOVE
                 },
+                authorizationDestination = authorizationDestination,
                 // The Slack UI adapter audits and notifies its own final-boundary denial.
                 skipAuditForProviderDenial = true,
-                providerModify = { providerModifyReaction(command) },
+                providerModify = { providerModifyReaction(command, authorizationDestination) },
             )
         }
 
@@ -156,8 +159,21 @@ abstract class CapabilityAwareMessagingConnector(
     protected open suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> =
         unsupported(ConnectorCapability.SEND_MESSAGES)
 
+    /**
+     * Provider-resolved authorization metadata for a reaction target. The default is
+     * canonical-ID-only so providers without verified names cannot gain name-rule access.
+     */
+    protected open suspend fun resolveReactionAuthorizationDestination(
+        command: EmojiReactionCommand,
+    ): MessagingDestination? = null
+
     protected open suspend fun providerModifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> =
         unsupported(ConnectorCapability.MODIFY_EMOJI_REACTIONS)
+
+    protected open suspend fun providerModifyReaction(
+        command: EmojiReactionCommand,
+        authorizationDestination: MessagingDestination?,
+    ): ConnectorResult<EmojiReactionResult> = providerModifyReaction(command)
 
     private suspend fun <T> execute(
         capability: ConnectorCapability,

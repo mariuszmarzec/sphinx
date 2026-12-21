@@ -10,6 +10,7 @@ import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.ScopedConversationReference
@@ -22,6 +23,8 @@ import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.security.OutboundOperationType
 import dev.mariusz.sphinx.security.OutboundOutcome
+import dev.mariusz.sphinx.security.SlackNameAllowlistRule
+import dev.mariusz.sphinx.security.SlackNameDestinationKind
 import dev.mariusz.sphinx.security.REDACTED_BODY_DIGEST
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -33,7 +36,7 @@ import kotlin.test.assertTrue
 class SlackMessagingConnectorReactionTest {
     private val workspace = WorkspaceReference(
         provider = ProviderReference(ProviderId("slack"), "Slack"),
-        id = WorkspaceId("T-TEST"),
+        id = WorkspaceId("T123456"),
         displayName = "Sphinx Test",
     )
 
@@ -110,6 +113,76 @@ class SlackMessagingConnectorReactionTest {
     }
 
     @Test
+    fun `slack channel name allowlist authorizes reaction while audit remains bound to conversation id`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val destination = MessagingDestination.Channel(
+            workspace = workspace,
+            conversationId = ConversationId("C123456"),
+            channelName = "ventures-engineer-android",
+        )
+        val source = FakeReactionSource(authorizationDestination = destination)
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.CHANNEL, "^ventures-engineer-.*$"),
+                ),
+            ),
+        )
+        val connector = connector(
+            source = source,
+            policy = policy,
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { },
+        )
+
+        val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(connector.modifyReaction(command()))
+
+        assertTrue(success.value.changed)
+        assertEquals(1, source.providerCalls)
+        assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.ALLOWED), records.map { it.outcome })
+        assertTrue(records.all { it.destinationId == "C123456" })
+        assertTrue(records.all { it.providerMessageId == "1794935736.924989" })
+    }
+
+    @Test
+    fun `reaction is denied when the live channel identity changes during authorization audit`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val notifications = mutableListOf<OutboundAuditRecord>()
+        val originalDestination = MessagingDestination.Channel(
+            workspace = workspace,
+            conversationId = ConversationId("C123456"),
+            channelName = "ventures-engineer-android",
+        )
+        val renamedDestination = originalDestination.copy(channelName = "ventures-engineer-ios")
+        val source = FakeReactionSource(
+            authorizationDestination = originalDestination,
+            liveAuthorizationDestination = renamedDestination,
+        )
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.CHANNEL, "^ventures-engineer-.*$"),
+                ),
+            ),
+        )
+        val connector = connector(
+            source = source,
+            policy = policy,
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { notifications += it },
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(command()))
+        val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
+
+        assertEquals("TARGET_IDENTITY_CHANGED", denied.reason)
+        assertEquals(0, source.providerCalls)
+        assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.DENIED), records.map { it.outcome })
+        assertEquals("TARGET_IDENTITY_CHANGED", records.last().reason?.code)
+        assertEquals(1, notifications.size)
+    }
+
+    @Test
     fun `policy reloaded to deny during UI preparation blocks the final reaction click`() = runBlocking {
         val records = mutableListOf<OutboundAuditRecord>()
         val notifications = mutableListOf<OutboundAuditRecord>()
@@ -150,7 +223,7 @@ class SlackMessagingConnectorReactionTest {
     ) = SlackMessagingConnector(
         source = source,
         workspaceName = "Sphinx Test",
-        workspaceUrl = "https://app.slack.com/client/T-TEST",
+        workspaceUrl = "https://app.slack.com/client/T123456",
         currentUserId = "U-OPERATOR",
         outboundPolicy = policy,
         outboundAuditRecorder = audit,
@@ -158,7 +231,7 @@ class SlackMessagingConnectorReactionTest {
     )
 
     private fun allowChannelPolicy() = OutboundAuthorizationPolicy(
-        OutboundAllowlistConfig(listOf("^slack://T-TEST/channel/C-TEST\$")),
+        OutboundAllowlistConfig(listOf("^slack://T123456/channel/C123456\$")),
     )
 
     private fun command(
@@ -167,7 +240,7 @@ class SlackMessagingConnectorReactionTest {
         message = MessageReference(
             conversation = ScopedConversationReference(
                 workspace = workspace,
-                id = ConversationId("C-TEST"),
+                id = ConversationId("C123456"),
                 kind = ConversationKind.PUBLIC_CHANNEL,
             ),
             id = MessageId("1794935736.924989"),
@@ -180,6 +253,8 @@ class SlackMessagingConnectorReactionTest {
     private class FakeReactionSource(
         override val supportsEmojiReactions: Boolean = true,
         private val beforeAuthorization: suspend () -> Unit = {},
+        private val authorizationDestination: MessagingDestination? = null,
+        private val liveAuthorizationDestination: MessagingDestination? = authorizationDestination,
     ) : SlackSnapshotReader, SlackUiEmojiReactionSource {
         var uiCalls: Int = 0
             private set
@@ -188,13 +263,32 @@ class SlackMessagingConnectorReactionTest {
 
         override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = emptyList()
 
+        override suspend fun resolveReactionAuthorizationDestination(
+            command: EmojiReactionCommand,
+        ): MessagingDestination? = authorizationDestination
+
         override suspend fun modifyReactionFromActiveConversation(
             command: EmojiReactionCommand,
             authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+        ): ConnectorResult<EmojiReactionResult> =
+            performReaction(command, authorizeImmediatelyBeforeClick)
+
+        override suspend fun modifyReactionFromActiveConversation(
+            command: EmojiReactionCommand,
+            expectedAuthorizationDestination: MessagingDestination?,
+            authorizeImmediatelyBeforeClick: suspend (MessagingDestination?) -> ConnectorError?,
+        ): ConnectorResult<EmojiReactionResult> =
+            performReaction(command) {
+                authorizeImmediatelyBeforeClick(liveAuthorizationDestination)
+            }
+
+        private suspend fun performReaction(
+            command: EmojiReactionCommand,
+            authorize: suspend () -> ConnectorError?,
         ): ConnectorResult<EmojiReactionResult> {
             uiCalls++
             beforeAuthorization()
-            authorizeImmediatelyBeforeClick()?.let { return ConnectorResult.Failure(it) }
+            authorize()?.let { return ConnectorResult.Failure(it) }
             providerCalls++
             return ConnectorResult.Success(
                 EmojiReactionResult(
