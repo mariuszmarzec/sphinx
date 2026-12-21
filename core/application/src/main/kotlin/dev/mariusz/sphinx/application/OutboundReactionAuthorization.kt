@@ -4,6 +4,7 @@ import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.EmojiReactionResult
+import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
@@ -26,10 +27,11 @@ internal suspend fun modifyReactionWithOutboundAuthorization(
     auditRecorder: OutboundAuditRecorder,
     denialNotifier: OutboundDenialNotifier,
     operationType: OutboundOperationType,
+    authorizationDestination: MessagingDestination? = null,
     skipAuditForProviderDenial: Boolean = false,
     providerModify: suspend () -> ConnectorResult<EmojiReactionResult>,
 ): ConnectorResult<EmojiReactionResult> {
-    var decision = policy.evaluate(command)
+    var decision = policy.evaluate(command, authorizationDestination)
     var record = OutboundAuditRecord.build(
         command = command,
         decision = decision,
@@ -40,7 +42,7 @@ internal suspend fun modifyReactionWithOutboundAuthorization(
     if (decision is OutboundDecision.Allowed) {
         // The preceding audit call is suspending: a policy reload may have changed
         // authorization while the durable decision was being written.
-        decision = policy.evaluate(command)
+        decision = policy.evaluate(command, authorizationDestination)
         record = OutboundAuditRecord.build(
             command = command,
             decision = decision,

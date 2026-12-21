@@ -9,6 +9,7 @@ import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.ScopedConversationReference
@@ -22,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -35,6 +37,42 @@ import kotlin.test.assertTrue
  * fail closed on any unconfirmed identity, read-state or click outcome.
  */
 class PlaywrightSlackUiEmojiReactionTest {
+    @Test
+    fun `resolves the active channel name only for the exact positively read conversation`() = runBlocking {
+        val session = session(conversationId = "CCHAN123", conversationKindValue = "channel", channelTitle = "#ventures-engineer-android")
+        try {
+            session.source.readSnapshotsNow()
+            val destination = session.source.resolveReactionAuthorizationDestination(command(conversationId = "CCHAN123", conversationKind = ConversationKind.PUBLIC_CHANNEL))
+            val channel = assertIs<MessagingDestination.Channel>(destination)
+            assertEquals("CCHAN123", channel.conversationId.value)
+            assertEquals("ventures-engineer-android", channel.channelName)
+            assertEquals("TMOCK123", channel.workspace.id.value)
+        } finally { session.close() }
+    }
+
+    @Test
+    fun `resolves a DM username only from the exact configured peer identity selectors`() = runBlocking {
+        val session = session(peerUserId = "UPEER123", peerUsername = "buildbot-release")
+        try {
+            session.source.readSnapshotsNow()
+            val destination = session.source.resolveReactionAuthorizationDestination(command())
+            val user = assertIs<MessagingDestination.User>(destination)
+            assertEquals("UPEER123", user.userId.value)
+            assertEquals("buildbot-release", user.username)
+            assertNull(user.displayName, "A display name must not be used as the authorization identity")
+        } finally { session.close() }
+    }
+
+    @Test
+    fun `group DM never resolves to an individual username for reaction authorization`() = runBlocking {
+        val session = session(conversationId = "GMOCK123", conversationKindValue = "mpim", peerUserId = "UPEER123", peerUsername = "buildbot-release")
+        try {
+            session.source.readSnapshotsNow()
+            val destination = session.source.resolveReactionAuthorizationDestination(command(conversationId = "GMOCK123", conversationKind = ConversationKind.GROUP_DIRECT_MESSAGE))
+            assertNull(destination)
+        } finally { session.close() }
+    }
+
     @Test
     fun `adds the requested reaction through the picker and reports added`() = runBlocking {
         val session = session()
@@ -783,6 +821,10 @@ class PlaywrightSlackUiEmojiReactionTest {
 
     private fun session(
         conversationId: String = "DMOCK123",
+        conversationKindValue: String = "im",
+        channelTitle: String = "Sphinx Tester",
+        peerUserId: String? = null,
+        peerUsername: String? = null,
         readState: String = "read",
         initialReactionsJson: String = DEFAULT_INITIAL_REACTIONS,
         pickerEntriesHtml: String = DEFAULT_PICKER_ENTRIES,
@@ -807,6 +849,10 @@ class PlaywrightSlackUiEmojiReactionTest {
             fixture,
             fixtureHtml(
                 conversationId = conversationId,
+                conversationKindValue = conversationKindValue,
+                channelTitle = channelTitle,
+                peerUserId = peerUserId,
+                peerUsername = peerUsername,
                 readState = readState,
                 initialReactionsJson = initialReactionsJson,
                 pickerEntriesHtml = pickerEntriesHtml,
@@ -881,6 +927,10 @@ class PlaywrightSlackUiEmojiReactionTest {
         timestampSelector = "[data-ts]",
         timestampAttribute = "data-ts",
         permalinkSelector = "a[href*='/archives/']",
+        directMessagePeerRowSelector = "[data-qa='dm-introduction']",
+        directMessagePeerMemberSelector = "[data-qa='dm-peer']",
+        directMessagePeerMemberIdAttribute = "data-member-id",
+        directMessagePeerUsernameSelector = "[data-qa='peer-username']",
         conversationReadStateAttribute = if (withReadState) "data-read-state" else null,
         conversationReadValue = if (withReadState) "read" else null,
         conversationUnreadValue = if (withReadState) "unread" else null,
@@ -933,6 +983,10 @@ class PlaywrightSlackUiEmojiReactionTest {
 
     private fun fixtureHtml(
         conversationId: String,
+        conversationKindValue: String,
+        channelTitle: String,
+        peerUserId: String?,
+        peerUsername: String?,
         readState: String,
         initialReactionsJson: String,
         pickerEntriesHtml: String,
@@ -953,14 +1007,21 @@ class PlaywrightSlackUiEmojiReactionTest {
           <head><meta charset="utf-8"><title>Sphinx reactions fixture</title></head>
           <body>
             <div data-sphinx-current-route="/client/TMOCK123/$conversationId"></div>
+            ${if (peerUserId != null && peerUsername != null) """
+            <div data-qa="dm-introduction">
+              <a data-qa="dm-peer" data-member-id="$peerUserId">
+                <span data-qa="peer-username">@$peerUsername</span>
+              </a>
+            </div>
+            """ else ""}
             <nav>
               <a data-qa="channel-sidebar-channel"
                  data-qa-channel-sidebar-channel-id="$conversationId"
-                 data-qa-channel-sidebar-channel-type="im"
+                 data-qa-channel-sidebar-channel-type="$conversationKindValue"
                  data-read-state="$readState"
                  href="#/client/TMOCK123/$conversationId">Sphinx Tester</a>
             </nav>
-            <h2 data-sphinx="conversation-title">Sphinx Tester</h2>
+            <h2 data-sphinx="conversation-title">$channelTitle</h2>
             <div data-qa="messages">
               <div data-qa="message_container" data-msg-ts="1795560000.123456" data-msg-channel-id="$conversationId">
                 <button data-qa="message_sender_name" data-message-sender="UTESTER01">Sphinx Tester</button>

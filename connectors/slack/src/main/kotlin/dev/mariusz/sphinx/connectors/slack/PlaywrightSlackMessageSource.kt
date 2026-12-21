@@ -1374,9 +1374,61 @@ class PlaywrightSlackMessageSource(
      * confirmed. Idempotent calls that already hold the requested post-state
      * never perform a provider-side click.
      */
+    override suspend fun resolveReactionAuthorizationDestination(
+        command: EmojiReactionCommand,
+    ): MessagingDestination? {
+        if (!supportsEmojiReactions) return null
+        return try {
+            profileScanMutex.withLock {
+                withContext(browserDispatcher) {
+                    val activePage = page?.takeIf {
+                        runCatching { !it.isClosed }.getOrDefault(false)
+                    } ?: return@withContext null
+                    val expectedWorkspaceId = config.workspaceId
+                        ?: extractSlackWorkspaceId(config.workspaceUrl)
+                        ?: return@withContext null
+                    val currentPageUrl = if (config.mockFixturePath != null) {
+                        config.workspaceUrl
+                    } else {
+                        activePage.url()
+                    }
+                    val target = resolveReactionTarget(
+                        activePage,
+                        command,
+                        expectedWorkspaceId,
+                        currentPageUrl,
+                    ) ?: return@withContext null
+                    if (!activeConversationIsRead(activePage, target.conversationId)) {
+                        return@withContext null
+                    }
+                    if (findVisibleMessageContainer(activePage, target.conversationId, target.messageId) == null) {
+                        return@withContext null
+                    }
+                    reactionAuthorizationDestinationOnPage(activePage, target, command)
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     override suspend fun modifyReactionFromActiveConversation(
         command: EmojiReactionCommand,
         authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+    ): ConnectorResult<EmojiReactionResult> =
+        modifyReactionFromActiveConversation(
+            command = command,
+            expectedAuthorizationDestination = resolveReactionAuthorizationDestination(command),
+        ) {
+            authorizeImmediatelyBeforeClick()
+        }
+
+    override suspend fun modifyReactionFromActiveConversation(
+        command: EmojiReactionCommand,
+        expectedAuthorizationDestination: MessagingDestination?,
+        authorizeImmediatelyBeforeClick: suspend (MessagingDestination?) -> ConnectorError?,
     ): ConnectorResult<EmojiReactionResult> {
         if (command.requestId.isBlank()) return reactionFailure("SLACK_REACTION_INVALID_REQUEST_ID")
         if (command.emoji.isBlank()) return reactionFailure("SLACK_REACTION_INVALID_EMOJI")
@@ -1440,10 +1492,20 @@ class PlaywrightSlackMessageSource(
                     // immediately before the one click that actually adds/removes the reaction.
                     val step = when (command.action) {
                         EmojiReactionAction.ADD -> addReactionThroughPicker(
-                            activePage, target, command.emoji, authorizeImmediatelyBeforeClick,
+                            activePage,
+                            target,
+                            command,
+                            command.emoji,
+                            expectedAuthorizationDestination,
+                            authorizeImmediatelyBeforeClick,
                         )
                         EmojiReactionAction.REMOVE -> removeReactionByChipClick(
-                            activePage, target, command.emoji, authorizeImmediatelyBeforeClick,
+                            activePage,
+                            target,
+                            command,
+                            command.emoji,
+                            expectedAuthorizationDestination,
+                            authorizeImmediatelyBeforeClick,
                         )
                     }
                     step.denial?.let { return@withContext ConnectorResult.Failure(it) }
@@ -1503,6 +1565,82 @@ class PlaywrightSlackMessageSource(
             conversationKind = conversation.kind,
             messageId = command.message.id.value,
         )
+    }
+
+    /**
+     * Return a typed name identity only from the currently active, positively READ
+     * conversation and the exact message target. The sidebar route/kind and message
+     * container are confirmed independently before a channel title or DM peer is read.
+     */
+    private fun reactionAuthorizationDestinationOnPage(
+        page: Page,
+        target: ReactionTarget,
+        command: EmojiReactionCommand,
+    ): MessagingDestination? {
+        if (confirmedReactionMessage(page, target) == null) return null
+        val conversation = command.message.conversation
+        return when (conversation.kind) {
+            ConversationKind.PUBLIC_CHANNEL,
+            ConversationKind.PRIVATE_CHANNEL -> {
+                val titles = page.locator(config.selectors.conversationTitle)
+                if (titles.count() != 1) return null
+                val title = titles.first()
+                if (!runCatching { title.isVisible }.getOrDefault(false)) return null
+                val channelName = runCatching {
+                    title.innerText().trim().removePrefix("#").trim()
+                }.getOrNull()?.takeIf(String::isNotBlank) ?: return null
+                MessagingDestination.Channel(
+                    workspace = conversation.workspace,
+                    conversationId = ConversationId(target.conversationId),
+                    channelName = channelName,
+                )
+            }
+            ConversationKind.DIRECT_MESSAGE -> {
+                val peer = activeDirectMessagePeer(page) ?: return null
+                MessagingDestination.User(
+                    workspace = conversation.workspace,
+                    userId = UserId(peer.first),
+                    username = peer.second,
+                )
+            }
+            // A group conversation ID is not a member ID and must never be treated
+            // as an individual username for a Slack name allowlist rule.
+            ConversationKind.GROUP_DIRECT_MESSAGE -> null
+        }
+    }
+
+    /**
+     * Exact peer evidence from the configured DM introduction row. Display names,
+     * message authors and arbitrary member links elsewhere on the page are not used.
+     */
+    private fun activeDirectMessagePeer(page: Page): Pair<String, String>? {
+        val selectors = config.selectors
+        val rowSelector = selectors.directMessagePeerRowSelector ?: return null
+        val memberSelector = selectors.directMessagePeerMemberSelector ?: return null
+        val memberIdAttribute = selectors.directMessagePeerMemberIdAttribute ?: return null
+        val usernameSelector = selectors.directMessagePeerUsernameSelector ?: return null
+
+        val introRows = page.locator(rowSelector)
+        if (introRows.count() != 1) return null
+        val introRow = introRows.first()
+        if (!runCatching { introRow.isVisible }.getOrDefault(false)) return null
+
+        val memberLinks = introRow.locator(memberSelector)
+        if (memberLinks.count() != 1) return null
+        val peerLink = memberLinks.first()
+        if (!runCatching { peerLink.isVisible }.getOrDefault(false)) return null
+
+        val userId = peerLink.getAttribute(memberIdAttribute)
+            ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) }
+            ?: return null
+        val usernameNodes = peerLink.locator(usernameSelector)
+        if (usernameNodes.count() != 1) return null
+        val usernameNode = usernameNodes.first()
+        if (!runCatching { usernameNode.isVisible }.getOrDefault(false)) return null
+        val username = runCatching {
+            usernameNode.innerText().trim().removePrefix("@").trim()
+        }.getOrNull()?.takeIf(String::isNotBlank) ?: return null
+        return userId to username
     }
 
     private fun reactionTargetFailure(command: EmojiReactionCommand, reason: String): ConnectorResult.Failure =
@@ -1647,8 +1785,10 @@ class PlaywrightSlackMessageSource(
     private suspend fun addReactionThroughPicker(
         page: Page,
         target: ReactionTarget,
+        command: EmojiReactionCommand,
         emoji: String,
-        authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+        expectedAuthorizationDestination: MessagingDestination?,
+        authorizeImmediatelyBeforeClick: suspend (MessagingDestination?) -> ConnectorError?,
     ): ReactionStepResult {
         val reactions = config.selectors.reactions ?: return ReactionStepResult()
         val addButtonSelector = reactions.addReactionButtonSelector ?: return ReactionStepResult()
@@ -1720,14 +1860,27 @@ class PlaywrightSlackMessageSource(
                 return ReactionStepResult(postState = true, changed = false)
             }
 
-            authorizeImmediatelyBeforeClick()?.let { denial ->
+            val authorizationDestination = reactionAuthorizationDestinationOnPage(page, target, command)
+            authorizeImmediatelyBeforeClick(authorizationDestination)?.let { denial ->
                 dismissReactionPicker(page)
                 return ReactionStepResult(denial = denial)
             }
 
             // Authorization persists an audit record and suspends. During that gap Slack
-            // UI state can change. Revalidate the route, exact message, READ signal, picker
-            // DOM identity and emoji entry immediately before the single provider-side click.
+            // UI state can change. Re-resolve the typed destination from the same active
+            // conversation, and require it to match both the pre-audit evidence and the
+            // destination that was evaluated before entering the provider adapter.
+            val finalAuthorizationDestination = reactionAuthorizationDestinationOnPage(page, target, command)
+            if (finalAuthorizationDestination != authorizationDestination ||
+                (expectedAuthorizationDestination != null &&
+                    finalAuthorizationDestination != expectedAuthorizationDestination)
+            ) {
+                dismissReactionPicker(page)
+                return ReactionStepResult()
+            }
+
+            // Revalidate the route, exact message, READ signal, picker DOM identity and
+            // emoji entry immediately before the single provider-side click.
             val finalMessage = confirmedReactionMessage(page, target)
             if (finalMessage == null) {
                 dismissReactionPicker(page)
@@ -1886,8 +2039,10 @@ class PlaywrightSlackMessageSource(
     private suspend fun removeReactionByChipClick(
         page: Page,
         target: ReactionTarget,
+        command: EmojiReactionCommand,
         emoji: String,
-        authorizeImmediatelyBeforeClick: suspend () -> ConnectorError?,
+        expectedAuthorizationDestination: MessagingDestination?,
+        authorizeImmediatelyBeforeClick: suspend (MessagingDestination?) -> ConnectorError?,
     ): ReactionStepResult {
         val reactions = config.selectors.reactions ?: return ReactionStepResult()
         val buttonSelector = reactions.reactionButtonSelector ?: return ReactionStepResult()
@@ -1921,13 +2076,22 @@ class PlaywrightSlackMessageSource(
         val refreshedState = readOperatorReactionState(refreshedMessage, emoji) ?: return ReactionStepResult()
         if (!refreshedState) return ReactionStepResult(postState = false, changed = false)
 
-        authorizeImmediatelyBeforeClick()?.let { denial ->
+        val authorizationDestination = reactionAuthorizationDestinationOnPage(page, target, command)
+        authorizeImmediatelyBeforeClick(authorizationDestination)?.let { denial ->
             return ReactionStepResult(denial = denial)
         }
 
-        // The authorization/audit callback suspends. Re-read the route, positive READ
-        // state and exact message after it returns, then resolve the operator's own
-        // reaction chip again instead of clicking a stale locator.
+        // The authorization/audit callback suspends. Re-resolve the name and exact
+        // conversation peer after it returns; a rename or peer switch invalidates
+        // the approval even when the canonical conversation ID remains the same.
+        val finalAuthorizationDestination = reactionAuthorizationDestinationOnPage(page, target, command)
+        if (finalAuthorizationDestination != authorizationDestination ||
+            (expectedAuthorizationDestination != null &&
+                finalAuthorizationDestination != expectedAuthorizationDestination)
+        ) return ReactionStepResult()
+
+        // Re-read the route, positive READ state and exact message after authorization,
+        // then resolve the operator's own reaction chip again instead of a stale locator.
         val finalMessage = confirmedReactionMessage(page, target) ?: return ReactionStepResult()
         val finalState = readOperatorReactionState(finalMessage, emoji) ?: return ReactionStepResult()
         if (!finalState) return ReactionStepResult(postState = false, changed = false)

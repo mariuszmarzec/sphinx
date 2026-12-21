@@ -167,11 +167,186 @@ Configuration contract:
 - A rule cannot authorize another workspace, destination kind, provider or non-Slack connector.
 - Both rule collections are compiled as one fail-closed policy snapshot. Any malformed rule invalidates the whole policy; empty/missing collections deny all.
 - A matching name is a discovery selector only. The send proposal, authorization result, audit record and provider call remain bound to the resolved opaque workspace and destination IDs.
-- The active UI revalidates the exact conversation ID and the name/handle used for authorization after suspending audit work and immediately before the single send click. Renamed or ambiguous destinations fail closed.
-- User-name rules require configured, evidence-backed DOM selectors for the member username in a message snapshot and for the exact active DM peer. Missing selectors or missing/ambiguous values deny.
+- The active UI revalidates the exact conversation ID and the name/handle used for authorization after suspending audit work and immediately before the provider-side send or reaction click. Renamed or ambiguous destinations fail closed.
+- User-name rules require configured, evidence-backed DOM selectors for the member username in a message snapshot and for the exact active 1:1 DM peer. Missing selectors or missing/ambiguous values deny. For emoji reactions, the username must come from the configured exact DM introduction-row peer selectors; group-DM conversation IDs MUST NOT be interpreted as individual member IDs or handles.
+- Emoji-reaction name authorization is provider-resolved from the already-open exact READ conversation and the exact message target. Channel names are bound to the active channel conversation ID; 1:1 DM handles are bound to the active DM route and its exact visible peer member ID. The typed destination must remain unchanged across the suspending audit write and the final pre-click revalidation. The reaction audit and canonical allowlist address remain bound to the opaque conversation ID and exact target message ID.
 - Manual UI confirmation, independent automation switches, audit/notification sinks, rate limits, idempotency, loop prevention and emergency disable remain mandatory and are not bypassed by name rules.
 
-**Verification:** tests for channel prefixes (including `^ventures-engineer-.*$`), full match, user handle vs display-name spoofing, workspace/kind/provider isolation, missing name evidence, renamed destinations, malformed/mixed rules, atomic reload and final UI revalidation after the audit suspension. No live Slack send is required for offline acceptance.
+**Verification:** tests for channel prefixes (including `^ventures-engineer-.*# Messaging platform requirements
+
+**Status:** Approved amendment requested by operator 2026-12-18; implementation tracked in issue #288.  
+**Baseline SHA:** `0d1859df54e7897d790b7f1d2c49b64f747bebd0`  
+**Source issue:** #6 · **Tracker:** #3
+
+## Goal and vocabulary
+
+Sphinx is a local-first, provider-neutral messaging assistant. Slack is the first real provider and MUST use Playwright only. Teams is a future provider; this milestone creates generic extension points but does not implement Teams.
+
+A **manual send** is an operator-requested MCP action with explicit Sphinx UI confirmation. An **automatic message/reply** is an agent-initiated outbound action permitted only by an explicit configuration opt-in.
+
+## REQ-PLAT-001 — Provider-neutral messaging domain
+
+**Requirement:** Represent providers, workspaces, users, conversations, messages, threads, mentions, attachments, read state and mutations through provider-neutral domain types. Provider IDs remain opaque typed references.
+
+**Acceptance criteria**
+- Slack and fake/future providers map into the same domain model.
+- Normalized messages include provider/workspace/conversation/message IDs, author, timestamp, body, thread reference, permalink, mention targets, attachment metadata and edit/delete state where available.
+- Domain/application modules have no dependency on Playwright or Slack-specific packages.
+
+**Verification:** domain unit tests with two provider mappings and dependency/build checks.
+
+## REQ-PLAT-002 — Connector capabilities
+
+**Requirement:** Every connector implements provider-neutral application ports and declares explicit capabilities. MCP/application code MUST NOT assume unsupported features.
+
+**Acceptance criteria**
+- Capabilities cover recent reads, history, threads, attachments, unread, edits/deletes, user/channel lookup and sends.
+- Unsupported capabilities return typed errors, never fabricated empty data.
+- MCP depends on connector ports, not Slack implementations.
+- Slack is the only production connector in this milestone; Teams implementation is out of scope.
+
+**Verification:** contract tests with Slack and a fake provider that intentionally lacks capabilities.
+
+## REQ-MCP-001 — Local MCP server
+
+**Requirement:** Expose provider-neutral messaging use cases through an MCP server, local-only by default.
+
+**Acceptance criteria**
+- Initialization, tool discovery, schema validation, structured results/errors and graceful shutdown work.
+- Bind only to 127.0.0.1/::1; reject remote binding by default.
+- Validate Host/Origin and document/test the local authentication/origin-protection model.
+- Never expose browser cookies, profile data, credentials or raw session state.
+- On-demand MCP requests operate independently of the polling tick.
+
+**Verification:** MCP contract and security tests, including attempted non-loopback binding.
+
+## REQ-MCP-002 — Recent messages addressed to the operator
+
+**Requirement:** Provide a tool to list recent messages relevant to the configured Sphinx operator. Default scope includes incoming 1:1 DMs, group DMs, explicit mentions and thread replies that address/materially involve the operator. Include @here only when the existing intake policy determines that the operator is expected to contribute; broadcasts/FYI are not personal actions by default.
+
+**Acceptance criteria**
+- Return author, conversation/destination, timestamp, body, permalink, available thread context and trigger reason.
+- Exclude messages authored by the configured operator by default.
+- Support since, limit, unreadOnly, provider/conversation filters and stable pagination cursor.
+- Default limit 20; valid range 1–100.
+- Newest-first ordering with stable tie-breaker by provider message ID.
+- Return freshness/last successful scan metadata; expose session-expired/disconnected state instead of representing stale data as current.
+- `refresh=true` by default requests an immediate scan before reading. It must coordinate with the watcher so one browser profile is never controlled concurrently.
+- Return attachment metadata/links; do not download binary attachments by default.
+
+**Verification:** contract tests for DMs, group DMs, mentions, @here, threads, unread, own messages, pagination, stale data and disconnected session.
+
+## REQ-MCP-003 — Conversation history and threads
+
+**Requirement:** Provide a tool to retrieve recent conversation history and thread context using provider-neutral references.
+
+**Acceptance criteria**
+- Bounded history pages with stable before/after cursors.
+- Thread replies are separate normalized messages linked to the root.
+- Distinguish unavailable thread context from an empty thread.
+- Represent edits/deletions when the provider exposes them.
+- Unsupported history/thread capabilities return typed errors.
+
+**Verification:** tests for empty/large history, paging, threads, mutations and unsupported capabilities.
+
+## REQ-MCP-004 — Resolve recipients and channels
+
+**Requirement:** Resolve human-readable user/channel references to canonical destinations before sending.
+
+**Acceptance criteria**
+- Resolution is scoped to provider and workspace.
+- Stable provider IDs are preferred; names are secondary.
+- Ambiguous/incomplete matches return candidates and MUST NOT pick one automatically.
+- Canonical destination contains provider, workspace, destination kind (user/channel) and stable ID.
+- Display names are never used as authorization identity.
+
+**Verification:** exact IDs/names, ambiguous names, no matches and provider disconnect.
+
+## REQ-MCP-005 — Manual send with explicit confirmation
+
+**Requirement:** Support operator-requested messages to a user or channel via MCP. Sending MUST use prepare then confirm; preparing has no provider side effect.
+
+**Acceptance criteria**
+- Prepare accepts user/channel destination, body and optional thread reference.
+- Preparation validates destination/limits/capabilities and evaluates allowlist; returns a pending-send reference.
+- Sphinx UI shows exact provider, workspace, destination, thread and body.
+- Only a confirmation action originating in Sphinx UI can authorize a send; an LLM/tool call alone cannot manufacture approval.
+- Confirmation is single-use, expires after five minutes and is bound to exact destination/body. Any edit invalidates it.
+- Re-evaluate allowlist immediately before provider side effect.
+- Denied/expired/duplicate confirmation causes zero provider side effects.
+- Return provider message ID/permalink when available and an audit reference.
+- Manual sends remain confirmation-gated even when automation is enabled.
+
+**Verification:** tests for prepare-without-send, UI-only approval, tampering, expiry, single use, allowlist reload and duplicate prevention.
+
+## REQ-SEC-001 — Shared regex outbound allowlist
+
+**Requirement:** Every outbound connector operation MUST pass through one shared authorization policy. A send is allowed only when at least one configured allowlist regex fully matches the canonical destination address. Missing/empty allowlist denies all sends.
+
+Canonical form: `<provider>://<workspace-id>/<destination-kind>/<destination-id>`
+
+Examples:
+- `slack://T123456/channel/C123456`
+- `slack://T123456/user/U123456`
+- Future provider: `teams://<tenant-id>/channel/<channel-id>`
+
+**Acceptance criteria**
+- All manual and autonomous sends use the same authorization port before connector invocation.
+- Any matching allow rule permits; no match denies.
+- Match the complete canonical address (not display name or partial text).
+- Provider, workspace, kind and stable destination ID participate.
+- No connector can call its send path without authorization.
+- Re-evaluate when executing send, not just when creating a draft.
+
+**Verification:** tests for allowed/denied, user/channel/workspace isolation, full match, multiple providers, policy changes and connector bypass resistance.
+
+## REQ-SEC-002 — Fail-closed regex configuration
+
+**Requirement:** Validate every regex at config load. Invalid patterns/rule formats MUST NOT be silently skipped. Outbound policy becomes invalid/deny-all with an actionable diagnostic; inbound collection and read-only MCP SHOULD continue where safe.
+
+**Acceptance criteria**
+- Diagnostic identifies invalid rule index without exposing secrets.
+- A mixed valid/invalid ruleset never becomes permissive.
+- No outbound send until corrected config is atomically reloaded.
+- Use a linear-time safe regex engine (prefer RE2/J on JVM) or equivalently demonstrate ReDoS resistance.
+- Callers see either previous valid policy or new valid policy, never partially loaded rules.
+
+**Verification:** malformed/empty/mixed rules, reload behavior and pathological input tests.
+
+## REQ-SEC-004 — Workspace- and kind-scoped Slack name selectors
+
+**Requirement:** In addition to canonical-ID rules under REQ-SEC-001, Sphinx MAY support opt-in Slack name selectors so an operator can allow a set of channels or users without enumerating every opaque ID. Name rules MUST be explicitly typed, workspace-scoped and resolved to a canonical destination before any outbound operation.
+
+Configuration contract:
+
+```json
+{
+  "outbound": {
+    "allowlistRegex": [],
+    "slackNameAllowlist": [
+      {
+        "workspaceId": "T0123456789",
+        "destinationKind": "CHANNEL",
+        "regex": "^ventures-engineer-.*$"
+      }
+    ]
+  }
+}
+```
+
+**Acceptance criteria**
+- `slackNameAllowlist` is separate from the legacy canonical-address `allowlistRegex`; existing ID rules and their semantics remain unchanged.
+- Every name rule contains one exact Slack `workspaceId`, one `destinationKind` (`CHANNEL` or `USER`) and a non-blank RE2/J regex.
+- Channel rules full-match the provider-resolved Slack channel name, normalized without a leading `#`. User rules full-match the provider-resolved Slack username/handle; a display name MUST NOT be used as a fallback.
+- A rule cannot authorize another workspace, destination kind, provider or non-Slack connector.
+- Both rule collections are compiled as one fail-closed policy snapshot. Any malformed rule invalidates the whole policy; empty/missing collections deny all.
+- A matching name is a discovery selector only. The send proposal, authorization result, audit record and provider call remain bound to the resolved opaque workspace and destination IDs.
+- The active UI revalidates the exact conversation ID and the name/handle used for authorization after suspending audit work and immediately before the provider-side send or reaction click. Renamed or ambiguous destinations fail closed.
+- User-name rules require configured, evidence-backed DOM selectors for the member username in a message snapshot and for the exact active 1:1 DM peer. Missing selectors or missing/ambiguous values deny. For emoji reactions, the username must come from the configured exact DM introduction-row peer selectors; group-DM conversation IDs MUST NOT be interpreted as individual member IDs or handles.
+- Emoji-reaction name authorization is provider-resolved from the already-open exact READ conversation and the exact message target. Channel names are bound to the active channel conversation ID; 1:1 DM handles are bound to the active DM route and its exact visible peer member ID. The typed destination must remain unchanged across the suspending audit write and the final pre-click revalidation. The reaction audit and canonical allowlist address remain bound to the opaque conversation ID and exact target message ID.
+- Manual UI confirmation, independent automation switches, audit/notification sinks, rate limits, idempotency, loop prevention and emergency disable remain mandatory and are not bypassed by name rules.
+
+), full match, user handle vs display-name spoofing, workspace/kind/provider isolation, missing name evidence, renamed destinations, malformed/mixed rules, atomic reload and final UI revalidation after the audit suspension. Reaction coverage additionally verifies exact active channel/1:1-DM name resolution, group-DM rejection, canonical-ID audit binding, and policy re-evaluation after both preflight and final-boundary audit suspensions. Offline tests do not satisfy the separate live Slack DOM/mutation gates.
 
 ## REQ-SEC-003 — Denial notifications and outbound audit
 

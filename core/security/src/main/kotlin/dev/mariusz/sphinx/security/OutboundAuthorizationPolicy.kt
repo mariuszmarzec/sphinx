@@ -38,6 +38,7 @@ enum class DenialReason(val code: String) {
     POLICY_INVALID("POLICY_INVALID"),                // invalid regex / config at load/reload
     NO_RULES_CONFIGURED("NO_RULES_CONFIGURED"),     // missing or empty allowlist
     NO_MATCH("NO_MATCH"),                           // no rule fully matched the destination
+    TARGET_IDENTITY_CHANGED("TARGET_IDENTITY_CHANGED"), // provider identity changed during authorization
 }
 
 enum class SlackNameDestinationKind {
@@ -196,14 +197,82 @@ class OutboundAuthorizationPolicy(
     }
 
     /**
+     * Whether an exact active Slack name must be resolved before evaluating this reaction.
+     *
+     * Canonical-ID allows and deny-all/invalid policies do not need a browser lookup.
+     * Only a valid, applicable Slack name rule can justify resolving provider metadata.
+     */
+    fun requiresSlackNameResolution(command: EmojiReactionCommand): Boolean {
+        val canonicalDecision = evaluate(command)
+        if (canonicalDecision !is OutboundDecision.Denied ||
+            canonicalDecision.reason != DenialReason.NO_MATCH
+        ) return false
+
+        val conversation = command.message.conversation
+        if (conversation.workspace.provider.id.value != "slack") return false
+        val destinationKind = when (conversation.kind) {
+            dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
+            dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL -> SlackNameDestinationKind.CHANNEL
+            dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE -> SlackNameDestinationKind.USER
+            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> return false
+        }
+        val snapshot = state.get() as? PolicyState.Valid ?: return false
+        return snapshot.slackNameRules.any { rule ->
+            rule.workspaceId == conversation.workspace.id.value &&
+                rule.destinationKind == destinationKind
+        }
+    }
+
+    /**
      * Evaluate an emoji reaction command against the current policy snapshot.
      *
      * The destination is resolved from the message reference's conversation;
      * the emoji name is NOT part of the authorization decision.
      */
-    fun evaluate(command: EmojiReactionCommand): OutboundDecision {
+    fun evaluate(command: EmojiReactionCommand): OutboundDecision =
+        evaluate(command, authorizationDestination = null)
+
+    /**
+     * Evaluate a reaction using provider-resolved identity from the currently active UI,
+     * when available. The metadata is only eligible for a Slack name rule when its typed
+     * destination kind and stable IDs agree with the exact reaction conversation. A
+     * group DM is deliberately never interpreted as an individual user.
+     *
+     * The canonical audit/authorization address always remains the conversation ID.
+     */
+    fun evaluate(
+        command: EmojiReactionCommand,
+        authorizationDestination: MessagingDestination?,
+    ): OutboundDecision {
         require(command.emoji.isNotBlank()) { "EmojiReactionCommand emoji must not be blank" }
-        return evaluate(command.message.conversation.toOutboundAddress())
+        val conversation = command.message.conversation
+        val destination = authorizationDestination?.takeIf {
+            it.isValidReactionAuthorizationDestination(command)
+        }
+        return evaluate(conversation.toOutboundAddress(), destination)
+    }
+
+    private fun MessagingDestination.isValidReactionAuthorizationDestination(
+        command: EmojiReactionCommand,
+    ): Boolean {
+        val conversation = command.message.conversation
+        if (workspace != conversation.workspace || workspace.provider.id.value != "slack") return false
+        return when (conversation.kind) {
+            dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
+            dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL -> {
+                this is MessagingDestination.Channel &&
+                    conversationId.value == conversation.id.value &&
+                    conversationId.value.matches(Regex("^C[A-Z0-9]{4,30}$")) &&
+                    !channelName.isNullOrBlank()
+            }
+            dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE -> {
+                this is MessagingDestination.User &&
+                    userId.value.matches(Regex("^U[A-Z0-9]{4,30}$")) &&
+                    conversation.id.value.matches(Regex("^D[A-Z0-9]{4,30}$")) &&
+                    !username.isNullOrBlank()
+            }
+            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> false
+        }
     }
 
     private fun evaluate(canonical: OutboundAddress): OutboundDecision =
