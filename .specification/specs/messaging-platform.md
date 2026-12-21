@@ -403,6 +403,21 @@ outbound:
 
 **Verification:** rate-limit, retry/restart, echo, loop, kill-switch and authorization-failure tests.
 
+## REQ-AUTO-003 — Configuration-driven automatic reply and proactive-send scope
+
+**Requirement:** Automatic reply and proactive-message eligibility MUST be derived from the independent operator-controlled feature switches and the originating verified Slack event context. Conversation type is not an implicit authorization rule. The destination and optional thread are fixed by Sphinx from the inbound event; the shared outbound allowlist and verified provider capability remain authoritative.
+
+**Acceptance criteria**
+- `automaticReplies.enabled` and `automaticMessages.enabled` remain independent and default-off.
+- An enabled reply suggestion may be prepared for an inbound channel, 1:1 DM, group DM or thread event. A channel reply is always bound to the exact inbound message's thread root (the inbound message itself when it is a top-level channel message).
+- An enabled proactive-message suggestion may be prepared for the originating conversation; it stays top-level for a top-level event and preserves an existing captured thread root only when one exists.
+- Group-DM messages MUST NOT be converted to `MessagingDestination.User(senderId)`. Until a canonical group destination, member-set verification and group composer are implemented, group-DM output is recorded as `UnsupportedCapability(SEND_MESSAGES)` without invoking the provider sender.
+- Thread contexts are sent only through the dedicated verified thread-send capability. If unavailable, return a typed unsupported result and retain the draft/task. Never fall back to a top-level composer.
+- Every supported context still uses the shared canonical-ID and typed name allowlist, automation reservation, rate limits, idempotency, echo-loop prevention, durable audit, emergency disable and final authorization re-check.
+- A feature switch permits suggestion/preparation only; it does not authorize an arbitrary destination or enable a missing provider capability.
+
+**Verification:** matrix tests for channel/1:1 DM/group-DM and top-level/thread contexts, exact thread-root binding, typed unsupported outcomes, no sender invocation for unverified group/thread capability, and unchanged default-off switches. Live acceptance remains separate: channel-thread acceptance is tracked in #293, group-DM acceptance in #307, and policy/reaction parity in #273. No unsupported context may be claimed live-supported from offline tests alone.
+
 ## REQ-POLL-001 — Background polling
 
 **Requirement:** Watcher polling is configurable with default 60,000ms and independent of MCP calls.
