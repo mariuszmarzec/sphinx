@@ -662,6 +662,40 @@ class SlackIntakeServiceTest {
     }
 
     @Test
+    fun `enabled proactive message remains available for a top-level 1 to 1 DM`() = runBlocking {
+        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
+                    suggestedMessage = "The requested direct update.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_MESSAGE),
+            automaticMessageSender = { command, type, trigger ->
+                send.complete(Triple(command, type, trigger))
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.DIRECT_MESSAGE, threadRootTs = null))
+
+        val (command, type, trigger) = withTimeout(2_000) { send.await() }
+        assertEquals(AutomationType.AUTOMATIC_MESSAGE, type)
+        assertTrue(command.destination is MessagingDestination.User)
+        assertNull(command.thread)
+        assertTrue(trigger.eventId.endsWith(":automatic-message"))
+    }
+
+    @Test
     fun `proactive message suggestion in a channel thread stays ineligible and is not sent`() = runBlocking {
         var receivedPayload: String? = null
         var senderCalls = 0
