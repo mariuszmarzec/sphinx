@@ -347,9 +347,10 @@ class SlackIntakeServiceTest {
         var senderCalls = 0
         val replyUnsupported = CompletableDeferred<IntakeLogRecord>()
         val messageUnsupported = CompletableDeferred<IntakeLogRecord>()
+        val inboxRepository = RecordingInboxRepository()
         val service = SlackIntakeService(
             settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
-            inboxRepository = RecordingInboxRepository(),
+            inboxRepository = inboxRepository,
             taskProcessor = SlackEventTaskProcessor { payload ->
                 receivedPayload = payload
                 SlackIntakeResult(
@@ -403,6 +404,11 @@ class SlackIntakeServiceTest {
         assertTrue(automation.getValue("automaticReplyEligibleForThisEvent").jsonPrimitive.content.toBoolean())
         assertTrue(automation.getValue("automaticMessageEligibleForThisEvent").jsonPrimitive.content.toBoolean())
         assertEquals(0, senderCalls)
+        assertEquals(
+            "A group reply draft.",
+            inboxRepository.suggestedReplies[InboxItemId("1712345678.000100")],
+            "Unsupported group-DM reply must remain available as an editable Inbox draft",
+        )
     }
 
     @Test
@@ -801,6 +807,7 @@ class SlackIntakeServiceTest {
         private val acceptNewMessages: Boolean = true,
     ) : InboxRepository {
         val messages = mutableListOf<IncomingMessage>()
+        val suggestedReplies = mutableMapOf<InboxItemId, String?>()
 
         override suspend fun addIncomingMessage(message: IncomingMessage): Boolean {
             if (!acceptNewMessages) return false
@@ -808,9 +815,18 @@ class SlackIntakeServiceTest {
             return true
         }
 
+        override suspend fun findInboxItemId(message: IncomingMessage): InboxItemId? =
+            messages.firstOrNull {
+                it.source == message.source &&
+                    it.conversation.id == message.conversation.id &&
+                    it.id == message.id
+            }?.let { InboxItemId(it.id.value) }
+
         override suspend fun getInboxItems(): List<InboxItem> = emptyList()
         override suspend fun updateStatus(id: InboxItemId, status: InboxStatus) = Unit
-        override suspend fun saveSuggestedReply(id: InboxItemId, reply: String?) = Unit
+        override suspend fun saveSuggestedReply(id: InboxItemId, reply: String?) {
+            suggestedReplies[id] = reply
+        }
     }
 
     private class RecordingIntakeLogger : IntakeEventLogger {
