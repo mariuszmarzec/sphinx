@@ -402,7 +402,11 @@ class SlackIntakeService(
             val thread = threadRootMessageId?.let { buildThreadReference(message, it) }
             val (stage, resultJson) = try {
                 when {
-                    destination == null -> operation + "_UNSUPPORTED" to buildJsonObject {
+                    destination == null ||
+                        (threadRootMessageId != null && message.conversationKind !in setOf(
+                            ConversationKind.PUBLIC_CHANNEL,
+                            ConversationKind.PRIVATE_CHANNEL,
+                        )) -> operation + "_UNSUPPORTED" to buildJsonObject {
                         put("outcome", "UNSUPPORTED")
                         put("errorType", "UnsupportedCapability")
                         put("capability", "SEND_MESSAGES")
@@ -633,6 +637,11 @@ class SlackIntakeService(
         message: SlackMessageSnapshot,
         rootMessageId: String,
     ): ThreadReference? {
+        if (message.conversationKind !in setOf(
+                ConversationKind.PUBLIC_CHANNEL,
+                ConversationKind.PRIVATE_CHANNEL,
+            )
+        ) return null
         if (!isValidConversationId(message.conversationId) || !isValidMessageId(rootMessageId)) return null
         return ThreadReference(
             rootMessage = MessageReference(
