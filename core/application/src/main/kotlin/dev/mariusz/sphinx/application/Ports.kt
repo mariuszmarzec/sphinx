@@ -31,6 +31,18 @@ interface InboxRepository {
     suspend fun updateStatus(id: InboxItemId, status: InboxStatus)
 
     suspend fun saveSuggestedReply(id: InboxItemId, reply: String?)
+
+    /**
+     * Save an automatic suggestion only while the Inbox item is still awaiting
+     * an operator reply. Implementations with transactional storage should override
+     * this method so a concurrent operator status change cannot be overwritten.
+     */
+    suspend fun saveSuggestedReplyIfUnanswered(id: InboxItemId, reply: String?): Boolean {
+        val item = getInboxItems().firstOrNull { it.id == id } ?: return false
+        if (item.status !in setOf(InboxStatus.NEW, InboxStatus.NEEDS_REPLY)) return false
+        saveSuggestedReply(id, reply)
+        return true
+    }
 }
 
 /** Executes a prompt in an already-configured reasoning/runtime provider. */
