@@ -53,6 +53,7 @@ import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.ThreadContext
+import dev.mariusz.sphinx.domain.ThreadContextCompleteness
 import dev.mariusz.sphinx.domain.ThreadMessageContext
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.UserReference
@@ -1235,6 +1236,9 @@ class SlackMessagingConnector(
             snapshot.threadMessages.isEmpty() && snapshot.threadContextText.isNullOrBlank()
         val threadContext = if (threadContextSupported && includeThreadContext && !threadInspectionUnavailable) {
             ThreadContext(
+                // Current DOM scans expose rendered replies but provide no positive terminal
+                // evidence for virtualized or paginated thread content.
+                completeness = ThreadContextCompleteness.UNKNOWN,
                 replies = snapshot.threadMessages
                     .filterNot { it.messageId == snapshot.messageTs && it.senderId != null }
                     .map { reply ->
