@@ -568,6 +568,8 @@ class SlackMcpProviderModule(
                 workspace = connector.workspaceReference,
                 conversationId = ConversationId(destinationId),
                 memberIds = memberIds.map(::UserId).toSet(),
+                displayName = args.string("groupName"),
+                groupName = args.string("groupName"),
             )
             return ManualSendCommandResolution(
                 command = SendMessageCommand(destination = destination, body = body, requestId = requestId),
@@ -1175,6 +1177,7 @@ class SlackMcpProviderModule(
                     put("description", "Required only for GROUP_DIRECT_MESSAGE. Complete exact participant set including the current operator.")
                 },
             )
+            put("groupName", stringSchema("Optional exact visible group heading; only authorizes when it exactly matches the captured heading for the same G… conversation and a typed GROUP_DIRECT_MESSAGE name rule"))
             put("body", stringSchema("Exact message text to be reviewed by the operator"))
             put("requestId", stringSchema("Caller-generated idempotency key; a key cannot be reused for different content or after cancellation/confirmation"))
             put("threadRootTimestamp", stringSchema("Optional exact Slack root-message timestamp for a thread reply; requires threadConversationKind and CHANNEL destinationKind"))
