@@ -179,14 +179,18 @@ class OutboundAuthorizationPolicy(
         destination: MessagingDestination,
         snapshot: PolicyState.Valid,
     ): Int {
-        val name = when (destination) {
-            is MessagingDestination.User -> destination.username
-            is MessagingDestination.Channel -> destination.channelName
-        }?.trim()?.takeIf(String::isNotEmpty) ?: return -1
-        val kind = when (destination) {
-            is MessagingDestination.User -> SlackNameDestinationKind.USER
-            is MessagingDestination.Channel -> SlackNameDestinationKind.CHANNEL
+        // Slack group DMs currently have no verified stable name selector: their
+        // visible heading may be a presentation of member names. Authorize them only
+        // through the canonical G… ID until a dedicated captured selector is proven.
+        val nameAndKind = when (destination) {
+            is MessagingDestination.User ->
+                destination.username to SlackNameDestinationKind.USER
+            is MessagingDestination.Channel ->
+                destination.channelName to SlackNameDestinationKind.CHANNEL
+            is MessagingDestination.GroupDirectMessage -> return -1
         }
+        val name = nameAndKind.first?.trim()?.takeIf(String::isNotEmpty) ?: return -1
+        val kind = nameAndKind.second
         if (destination.workspace.provider.id.value != "slack") return -1
         val workspaceId = destination.workspace.id.value
         return snapshot.slackNameRules.indexOfFirst { rule ->
