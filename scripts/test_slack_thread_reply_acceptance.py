@@ -32,6 +32,7 @@ class FakeMcpState:
         self.send_status = "SENT"
         self.lose_send_response = False
         self.verification_text_override: str | None = None
+        self.send_error_code: str | None = None
         self.send_lock_seen = False
         self.output_dir: Path | None = None
         self.tools_calls: list[str] = []
@@ -91,6 +92,15 @@ class AcceptanceMcpHandler(BaseHTTPRequestHandler):
                     and json.loads(path.read_text(encoding="utf-8")).get("sendAttempted") is True
                     for path in lock_files
                 )
+                if self.state.send_error_code:
+                    data = {"error": self.state.send_error_code}
+                    tool_result = {
+                        "content": [{"type": "text", "text": json.dumps(data)}],
+                        "structuredContent": data,
+                        "isError": True,
+                    }
+                    self._respond({"jsonrpc": "2.0", "id": request_id, "result": tool_result})
+                    return
                 if self.state.send_status == "PENDING_REVIEW":
                     data = {"status": "PENDING_REVIEW", "requestId": arguments["requestId"]}
                 else:
@@ -256,6 +266,29 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         self.assertEqual(0, self.state.send_calls)
         self.assertEqual([], self.state.tools_calls)
 
+    def test_send_error_does_not_claim_unchanged_baseline_as_returned_message_id(self):
+        self.state.send_error_code = "THREAD_REPLY_POST_SEND_UNVERIFIED"
+        result = self.run_runner("--execute")
+        self.assertEqual(4, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(1, self.state.send_calls)
+        record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
+
+        self.assertEqual("SEND_UNVERIFIED_NO_RETRY", record["status"])
+        self.assertEqual(
+            "MCP tool sphinx_send_message returned error: THREAD_REPLY_POST_SEND_UNVERIFIED",
+            record["sendResponseError"],
+        )
+        self.assertEqual(BASELINE, record["afterVerification"]["latestReplyMessageId"])
+        self.assertFalse(record["afterVerification"]["latestReplyNewerThanBaseline"])
+        self.assertFalse(record["afterVerification"]["latestReplyMatchesExpectedBody"])
+        self.assertFalse(record["afterVerification"]["returnedMessageIdAvailable"])
+        self.assertIsNone(record["afterVerification"]["returnedMessageIdMatches"])
+        with sqlite3.connect(self.database) as connection:
+            sent_rows = connection.execute(
+                "SELECT COUNT(*) FROM outbound_audit_records WHERE outcome = 'SENT'"
+            ).fetchone()[0]
+        self.assertEqual(0, sent_rows)
+
     def test_failed_verification_artifact_does_not_leak_threads_text(self):
         self.state.verification_text_override = "PRIVATE_UNRELATED_THREAD_TEXT"
         result = self.run_runner("--execute")
@@ -264,6 +297,8 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
         self.assertEqual("SEND_UNVERIFIED_NO_RETRY", record["status"])
         self.assertFalse(record["afterVerification"]["latestReplyMatchesExpectedBody"])
+        self.assertTrue(record["afterVerification"]["returnedMessageIdAvailable"])
+        self.assertTrue(record["afterVerification"]["returnedMessageIdMatches"])
         self.assertNotIn("afterSnapshot", record)
         self.assertNotIn("PRIVATE_UNRELATED_THREAD_TEXT", json.dumps(record))
 
