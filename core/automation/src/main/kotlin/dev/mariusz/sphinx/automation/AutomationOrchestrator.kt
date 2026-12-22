@@ -156,5 +156,6 @@ class AutomationOrchestrator(
     private fun MessagingDestination.toRateLimitKey(): String = when (this) {
         is MessagingDestination.User -> "user:${workspace.id.value}:${userId.value}"
         is MessagingDestination.Channel -> "channel:${workspace.id.value}:${conversationId.value}"
+        is MessagingDestination.GroupDirectMessage -> "group-dm:${workspace.id.value}:${conversationId.value}"
     }
 }
