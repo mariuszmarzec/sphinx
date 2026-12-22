@@ -48,6 +48,15 @@ fun interface MessageSender {
  */
 fun interface EmojiReactionModifier {
     suspend fun modifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult>
+
+    /**
+     * Resolve the exact active provider destination used by the shared outbound policy.
+     * The default is canonical-conversation-only for adapters that cannot prove a peer.
+     * This is a read-only preflight; it must never navigate or perform a provider mutation.
+     */
+    suspend fun resolveReactionAuthorizationDestination(
+        command: EmojiReactionCommand,
+    ): MessagingDestination? = null
 }
 
 /** Provider-neutral aggregate implemented by each connector adapter. */
@@ -172,7 +181,15 @@ abstract class CapabilityAwareMessagingConnector(
      * Provider-resolved authorization metadata for a reaction target. The default is
      * canonical-ID-only so providers without verified names cannot gain name-rule access.
      */
-    protected open suspend fun resolveReactionAuthorizationDestination(
+    final override suspend fun resolveReactionAuthorizationDestination(
+        command: EmojiReactionCommand,
+    ): MessagingDestination? {
+        if (!descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) return null
+        return resolveProviderReactionAuthorizationDestination(command)
+    }
+
+    /** Provider-specific, read-only identity lookup used by proposal preparation and final authorization. */
+    protected open suspend fun resolveProviderReactionAuthorizationDestination(
         command: EmojiReactionCommand,
     ): MessagingDestination? = null
 
