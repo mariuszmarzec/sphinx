@@ -6,6 +6,9 @@
 
 The operator has explicitly authorized testing all supported operations in Sphinx Lab, including creating and sending synthetic messages, thread activity where supported, adding/removing reactions, editing/deleting test content in Slack for setup or cleanup, and changing read state where the product or test setup requires it.
 
+
+**Current test-fixture invariant (operator-attested):** the operator confirms that all conversations in synthetic workspace `T0CJ373PAR1` are currently READ. Do not search for or create an UNREAD conversation merely to satisfy a selector check. This attestation may be used for manual/read-only navigation and passive capture in this synthetic workspace. If the exact target visibly contradicts the attestation or its state is ambiguous, stop. The attestation does **not** configure or bypass Sphinx's machine-verifiable read-state guard for app-driven send/reaction operations.
+
 ## 1. Separate the crawler from product write tests
 
 The Gradle task `crawlSlackWorkspace` is a **workspace discovery and evidence-capture crawler**, not a full mutating E2E runner. Its current configuration intentionally:
@@ -110,12 +113,16 @@ The current implementation is restricted to channel threads. DM/group-DM thread 
 
 The reaction proposal tool is conditional. It is available only when the complete live selector profile, exact message/conversation identity, positive READ-state evidence and outbound authorization are configured. The example config deliberately leaves the live read-state tuple unset and does not provide reaction selectors; offline mock selectors are not live Slack evidence.
 
+The all-READ operator attestation means the live Lab workflow does not need to locate or manufacture an UNREAD conversation just to obtain a contrasting sample. For passive capture/manual review, use an already-READ synthetic target and record its exact identity and visible before/after state. Do not infer READ from typography or generic badges.
+
+This does not satisfy the Sphinx runtime gate by itself. App-driven ADD/REMOVE must still pass the actual code-level positive READ check and final authorization. If the current implementation refuses because `conversationReadStateAttribute`/`conversationReadValue` are unset or because it still requires `conversationUnreadValue`, leave the reaction capability BLOCKED; do not bypass the guard or invent selector values. Any change to support a positive-READ-only signal or a narrowly scoped Lab attestation must be implemented and tested offline first.
+
 ### Capture and configure the live safety gates
 
 Before the first mutation:
 
 1. Run `captureSlackUiInventory` against the dedicated Sphinx Lab profile with a synthetic test conversation and message visible. Capture the message container identity attributes, reaction region, chip structure, Add reaction control, picker root and emoji-entry structure. Share only the sanitized inventory JSON; never share the browser profile.
-2. Capture both the exact positive READ attribute/value and a distinct UNREAD value on known test conversations. Independently verify the states in Slack. A missing unread marker, boldness, font weight or generic badge is not positive READ evidence.
+2. Capture the exact positive READ attribute/value on an already-READ synthetic test conversation and independently verify the target in Slack. Do not seek or create an UNREAD conversation; the operator has confirmed the Lab fixture is all-READ. A missing READ marker, boldness, font weight or generic badge is not positive READ evidence. Any non-matching/unknown state remains UNKNOWN, never READ.
 3. Confirm that the observed chip uses `aria-pressed` and that the current state is interpreted strictly (`true`/`false`; unknown values remain UNKNOWN). The earlier capture showed `false`. The required positive `true` evidence is produced and recorded by the Sphinx ADD post-state below; do not perform a manual reaction mutation just to manufacture it.
 4. The captured Slack picker was a `role="dialog"` with emoji grid entries and did not expose message/conversation owner attributes. In that case configure `pickerOwnershipMode="CAUSAL_SINGLETON"` with both picker owner attributes null. The default `EXPLICIT_TARGET_ATTRIBUTES` mode still requires both exact owner attributes. Do not select the causal mode merely because it is convenient: its pre-click no-visible-picker and same-DOM-node checks must be verified by the live Sphinx Lab operation.
 5. Keep the outbound allowlist narrow to the exact synthetic test workspace and conversation. The example config remains deny-all.
@@ -125,7 +132,7 @@ Before the first mutation:
 After the evidence gates above pass and the dedicated profile is configured:
 
 1. Create a synthetic test message through the manual-send workflow above. Use its exact returned message ID/timestamp, conversation ID and conversation kind; do not guess an identity.
-2. Confirm that the exact conversation has a positive READ state. Sphinx must not navigate to another conversation to find it.
+2. Confirm that the exact conversation has a positive READ state. The all-READ Lab attestation removes any need to locate an UNREAD sample, but it does not bypass the app-driven runtime READ gate; if that gate rejects, stop and leave the reaction unavailable. Sphinx must not navigate to another conversation to find it.
 3. Prepare an ADD with `sphinx_modify_emoji_reaction` for one selected emoji that is not already owned by the operator. Review the exact target/action in Desktop.
 4. Confirm once. Verify the reaction chip appears on the exact message and exposes `aria-pressed="true"`; record the provider result and audit entry. This is the required live positive operator-owned evidence. Do not proceed to REMOVE unless this post-state is positively observed.
 5. Prepare REMOVE for the same exact message/emoji and confirm once.
