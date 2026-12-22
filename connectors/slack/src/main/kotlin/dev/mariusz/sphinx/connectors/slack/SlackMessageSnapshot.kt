@@ -5,6 +5,8 @@ import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.ConversationReference
 import dev.mariusz.sphinx.domain.IncomingMessage
 import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReadFreshness
+import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.MessageSourceType
 import dev.mariusz.sphinx.domain.Person
 import dev.mariusz.sphinx.domain.PersonId
@@ -26,6 +28,20 @@ data class SlackThreadMessageSnapshot(
     val mentionedUserIds: Set<String> = emptySet(),
     val hasHereMention: Boolean = false,
     val attachments: List<SlackAttachmentSnapshot> = emptyList(),
+)
+
+/**
+ * Result of resolving a message permalink to its observed thread root using the existing
+ * in-memory snapshot cache only. The requested message may be the root or a captured reply.
+ *
+ * The root's ThreadContext carries an explicit completeness state; current Slack DOM snapshots
+ * remain UNKNOWN unless the provider can prove a terminal thread boundary.
+ */
+data class SlackThreadByPermalinkReadResult(
+    val rootMessage: NormalizedMessage,
+    val requestedMessageId: String,
+    val requestedMessageIsRoot: Boolean,
+    val freshness: MessageReadFreshness,
 )
 
 data class SlackMessageSnapshot(
