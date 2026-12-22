@@ -64,7 +64,16 @@ class EmojiReactionProposalService(
         }
 
         val operationType = command.action.toOperationType()
-        val decision = policy.evaluate(command)
+        // A 1:1 Slack DM is authorized against its exact peer USER ID, not the D… route ID.
+        // Resolve that read-only active-page identity before exposing a proposal so prepare
+        // and confirm evaluate the same canonical destination. No UI mutation occurs here.
+        val authorizationDestination =
+            if (policy.requiresReactionAuthorizationDestinationResolution(command)) {
+                connector.resolveReactionAuthorizationDestination(command)
+            } else {
+                null
+            }
+        val decision = policy.evaluate(command, authorizationDestination)
         val audit = OutboundAuditRecord.build(
             command = command,
             decision = decision,
