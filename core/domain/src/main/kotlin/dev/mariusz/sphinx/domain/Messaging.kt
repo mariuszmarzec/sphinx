@@ -164,6 +164,7 @@ enum class ConnectorCapability {
     READ_MESSAGE_MUTATIONS,
     RESOLVE_USERS,
     RESOLVE_CHANNELS,
+    RESOLVE_GROUP_DIRECT_MESSAGES,
     SEND_MESSAGES,
     MODIFY_EMOJI_REACTIONS,
 }
@@ -229,6 +230,7 @@ data class ConversationHistoryQuery(
 enum class DestinationKind {
     USER,
     CHANNEL,
+    GROUP_DIRECT_MESSAGE,
 }
 
 data class DestinationQuery(
@@ -260,6 +262,21 @@ sealed interface MessagingDestination {
         /** Provider-resolved Slack channel name; not the canonical destination identity. */
         val channelName: String? = null,
     ) : MessagingDestination
+
+    /**
+     * An explicit group-DM target. [memberIds] is the complete, verified participant
+     * set for the G… conversation, including the operator; it is rechecked at send time.
+     */
+    data class GroupDirectMessage(
+        override val workspace: WorkspaceReference,
+        val conversationId: ConversationId,
+        val memberIds: Set<UserId>,
+        override val displayName: String? = null,
+    ) : MessagingDestination {
+        init {
+            require(memberIds.size >= 2) { "A group direct message must include at least two members" }
+        }
+    }
 }
 
 /** Zero, one or multiple candidates are represented explicitly; ambiguity is not auto-resolved. */
