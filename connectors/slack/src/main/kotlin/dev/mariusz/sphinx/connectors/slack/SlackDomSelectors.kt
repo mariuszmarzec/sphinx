@@ -172,6 +172,8 @@ data class SlackGroupDirectMessageDomSelectors(
     val memberCountAttribute: String? = null,
     val memberSelector: String? = null,
     val memberIdAttribute: String? = null,
+    /** Optional exact group-heading selector, required only when authorizing by groupName. */
+    val conversationTitleSelector: String? = null,
     val composerRootSelector: String? = null,
     val composerSelector: String? = null,
     val composerConversationIdAttribute: String? = null,
@@ -193,7 +195,11 @@ data class SlackGroupDirectMessageDomSelectors(
             sendButtonSelector,
             sendButtonLabelAttribute,
         )
-        val hasAnyConfiguration = required.any { !it.isNullOrBlank() } || sendButtonExactLabels.isNotEmpty()
+        require(conversationTitleSelector == null || conversationTitleSelector.isNotBlank()) {
+            "conversationTitleSelector must be null or a non-blank captured selector"
+        }
+        val hasAnyConfiguration = required.any { !it.isNullOrBlank() } ||
+            sendButtonExactLabels.isNotEmpty() || conversationTitleSelector != null
         if (!hasAnyConfiguration) return
 
         require(required.all { !it.isNullOrBlank() } && sendButtonExactLabels.isNotEmpty()) {
@@ -206,7 +212,7 @@ data class SlackGroupDirectMessageDomSelectors(
         require(labels.all { it in observedLabels } && labels.distinct().size == labels.size) {
             "Group-DM send button labels must be unique observed send actions"
         }
-        require(required.filterNotNull().none {
+        require((required.filterNotNull() + listOfNotNull(conversationTitleSelector)).none {
             it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__")
         }) {
             "Group-DM selectors must be captured from the real Slack DOM; placeholders are not valid"
