@@ -934,7 +934,7 @@ class SlackMessagingConnector(
         }
     }
 
-    protected override suspend fun resolveReactionAuthorizationDestination(
+    protected override suspend fun resolveProviderReactionAuthorizationDestination(
         command: EmojiReactionCommand,
     ): MessagingDestination? {
         val source = uiEmojiReactionSource
