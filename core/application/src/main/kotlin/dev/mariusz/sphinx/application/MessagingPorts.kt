@@ -125,13 +125,16 @@ abstract class CapabilityAwareMessagingConnector(
 
     final override suspend fun modifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> =
         execute(ConnectorCapability.MODIFY_EMOJI_REACTIONS) {
-            // Avoid touching the provider UI for deny-all policies or when a
-            // canonical-ID rule already authorizes the exact conversation.
-            val authorizationDestination = if (outboundPolicy.requiresSlackNameResolution(command)) {
-                resolveReactionAuthorizationDestination(command)
-            } else {
-                null
-            }
+            // A Slack 1:1 DM must resolve its peer USER identity so its canonical
+            // allowlist decision matches a normal message send (U… rather than D…).
+            // Channel identity is resolved only when a configured name rule may apply;
+            // deny-all/invalid policies and canonical channel allows stay UI-free.
+            val authorizationDestination =
+                if (outboundPolicy.requiresReactionAuthorizationDestinationResolution(command)) {
+                    resolveReactionAuthorizationDestination(command)
+                } else {
+                    null
+                }
             modifyReactionWithOutboundAuthorization(
                 command = command,
                 policy = outboundPolicy,
