@@ -68,7 +68,8 @@ class ThreadReplyAcceptanceInspectorTest(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def insert_audit(self, *, message_id=MESSAGE_ID, root=ROOT, outcome="SENT", record_id="audit-1"):
+    def insert_audit(self, *, message_id=MESSAGE_ID, root=ROOT, outcome="SENT", record_id="audit-1",
+                     destination_kind="channel"):
         with sqlite3.connect(self.database) as connection:
             connection.execute(
                 """INSERT INTO outbound_audit_records (
@@ -77,7 +78,7 @@ class ThreadReplyAcceptanceInspectorTest(unittest.TestCase):
                     matched_rule_index, id
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    "2026-12-20T19:45:10Z", "slack", WORKSPACE, "CHANNEL", CHANNEL,
+                    "2026-12-20T19:45:10Z", "slack", WORKSPACE, destination_kind, CHANNEL,
                     "MANUAL", outcome, message_id, root, 0, record_id,
                 ),
             )
@@ -202,6 +203,55 @@ class ThreadReplyAcceptanceInspectorTest(unittest.TestCase):
 
         self.assertEqual([], report["audit"]["rows"])
         self.assertEqual(0, report["assessment"]["auditRowsForExactThread"])
+
+    def test_lowercase_channel_kind_is_matched(self):
+        """Production audit rows persist lowercase 'channel'; the inspector must find them."""
+        self.insert_audit(destination_kind="channel", record_id="audit-lower")
+
+        result = self.run_inspector()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+
+        self.assertEqual("READ_OK", report["audit"]["state"])
+        self.assertEqual(1, len(report["audit"]["rows"]))
+        self.assertEqual(MESSAGE_ID, report["audit"]["rows"][0]["providerMessageId"])
+
+    def test_uppercase_channel_kind_is_matched(self):
+        """Legacy/canonical uppercase 'CHANNEL' rows must also be found for compatibility."""
+        self.insert_audit(destination_kind="CHANNEL", record_id="audit-upper")
+
+        result = self.run_inspector()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+
+        self.assertEqual("READ_OK", report["audit"]["state"])
+        self.assertEqual(1, len(report["audit"]["rows"]))
+        self.assertEqual(MESSAGE_ID, report["audit"]["rows"][0]["providerMessageId"])
+
+    def test_mixed_casing_rows_all_returned(self):
+        """Both lowercase and uppercase rows coexist and are all returned."""
+        self.insert_audit(destination_kind="channel", record_id="audit-lower", message_id="msg-lower")
+        self.insert_audit(destination_kind="CHANNEL", record_id="audit-upper", message_id="msg-upper")
+
+        result = self.run_inspector()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+
+        self.assertEqual("READ_OK", report["audit"]["state"])
+        self.assertEqual(2, len(report["audit"]["rows"]))
+        message_ids = {row["providerMessageId"] for row in report["audit"]["rows"]}
+        self.assertEqual({"msg-lower", "msg-upper"}, message_ids)
+
+    def test_non_channel_kind_is_excluded(self):
+        """Rows with a different destination kind (e.g. 'dm') must not be returned."""
+        self.insert_audit(destination_kind="dm", record_id="audit-dm", message_id="msg-dm")
+
+        result = self.run_inspector()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+
+        self.assertEqual("READ_OK", report["audit"]["state"])
+        self.assertEqual([], report["audit"]["rows"])
 
     def test_invalid_evidence_is_reported_by_filename_without_aborting(self):
         bad = self.output / "thread-reply-acceptance-corrupt.json"

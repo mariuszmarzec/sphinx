@@ -202,7 +202,7 @@ def inspect_audit_database(database: Path) -> dict:
                 FROM outbound_audit_records
                 WHERE provider = 'slack'
                   AND workspace_id = ?
-                  AND destination_kind = 'CHANNEL'
+                  AND destination_kind = 'CHANNEL' COLLATE NOCASE
                   AND destination_id = ?
                   AND thread_root_message_id = ?
                 ORDER BY {order_clause}
