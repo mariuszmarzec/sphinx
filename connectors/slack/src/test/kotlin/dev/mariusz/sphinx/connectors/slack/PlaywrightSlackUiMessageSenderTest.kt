@@ -93,6 +93,37 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `group DM name selector is bound to the exact active G heading`() = runBlocking {
+        val members = listOf("UMARIUSZ", "UPEER001", "UPEER002")
+        val accepted = session(
+            conversationId = "GMOCK123",
+            conversationKind = "mpim",
+            groupMembers = members,
+            groupTitle = "Sphinx Engineering",
+        )
+        try {
+            accepted.source.readSnapshotsNow()
+            val sent = accepted.source.sendFromActiveConversation(groupCommand(members, "Sphinx Engineering")) { null }
+            assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(sent)
+        } finally {
+            accepted.close()
+        }
+
+        val mismatched = session(
+            conversationId = "GMOCK123",
+            conversationKind = "mpim",
+            groupMembers = members,
+            groupTitle = "Different Group",
+        )
+        try {
+            mismatched.source.readSnapshotsNow()
+            val result = mismatched.source.sendFromActiveConversation(groupCommand(members, "Sphinx Engineering")) { null }
+            assertIs<ConnectorResult.Failure>(result)
+        } finally {
+            mismatched.close()
+        }
+    }
+    @Test
     fun `group DM fails closed when roster count is incomplete or member set changes`() = runBlocking {
         val members = listOf("UMARIUSZ", "UPEER001", "UPEER002")
         val incomplete = session(
@@ -143,11 +174,13 @@ class PlaywrightSlackUiMessageSenderTest {
         }
     }
 
-    private fun groupCommand(members: List<String>) = SendMessageCommand(
+    private fun groupCommand(members: List<String>, groupName: String? = null) = SendMessageCommand(
         destination = MessagingDestination.GroupDirectMessage(
             workspace = workspace,
             conversationId = ConversationId("GMOCK123"),
             memberIds = members.map(::UserId).toSet(),
+            displayName = groupName,
+            groupName = groupName,
         ),
         body = "Approved test group message",
         requestId = "group-dm-send-test",
@@ -679,6 +712,7 @@ class PlaywrightSlackUiMessageSenderTest {
         groupMemberCount: Int? = null,
         groupComposerConversationId: String? = null,
         changeGroupMemberOnFill: Boolean = false,
+        groupTitle: String? = null,
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-send-test")
         val fixture = directory.resolve("dm.html")
@@ -698,6 +732,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 groupMemberCount = groupMemberCount,
                 groupComposerConversationId = groupComposerConversationId ?: conversationId,
                 changeGroupMemberOnFill = changeGroupMemberOnFill,
+                groupTitle = groupTitle,
             ),
         )
         val selectors = SlackDomSelectors(
@@ -736,6 +771,7 @@ class PlaywrightSlackUiMessageSenderTest {
                     memberCountAttribute = "data-member-count",
                     memberSelector = "[data-group-member]",
                     memberIdAttribute = "data-member-id",
+                    conversationTitleSelector = groupTitle?.let { "[data-sphinx='group-title']" },
                     composerRootSelector = "[data-qa='group-composer-root']",
                     composerSelector = "[data-qa='group-message-input'][data-channel-id]",
                     composerConversationIdAttribute = "data-channel-id",
@@ -788,6 +824,7 @@ class PlaywrightSlackUiMessageSenderTest {
         groupMemberCount: Int?,
         groupComposerConversationId: String,
         changeGroupMemberOnFill: Boolean,
+        groupTitle: String?,
     ): String {
         val draft = initialDraft
             .replace("&", "&amp;")
@@ -796,10 +833,10 @@ class PlaywrightSlackUiMessageSenderTest {
         val ariaDisabledAttribute = ariaDisabled?.let { " aria-disabled=\"$it\"" }.orEmpty()
         val parentAriaDisabledAttribute = parentAriaDisabled?.let { " aria-disabled=\"$it\"" }.orEmpty()
         val memberRows = groupMembers.orEmpty().joinToString("") { id ->
-            "<span data-group-member data-member-id=\\"$id\\">$id</span>"
+            "<span data-group-member data-member-id=\"$id\">$id</span>"
         }
         val groupMemberList = groupMembers?.let { members ->
-            "<div data-qa=\\"group-member-list\\" data-member-count=\\"${groupMemberCount ?: members.size}\\">$memberRows</div>"
+            "<div data-qa=\"group-member-list\" data-member-count=\"${groupMemberCount ?: members.size}\">$memberRows</div>"
         }.orEmpty()
         val genericComposer = """
             <div role="group" aria-label="Slack composer"$parentAriaDisabledAttribute>
@@ -846,6 +883,7 @@ class PlaywrightSlackUiMessageSenderTest {
                   </div>
                 </div>
                 $groupMemberList
+                $groupTitle?.let { "<h2 data-sphinx=\\"group-title\\">$it</h2>" }.orEmpty()
                 <h2 data-sphinx="conversation-title">Sphinx Tester</h2>
                 <div data-qa="messages"></div>
                 $composer
