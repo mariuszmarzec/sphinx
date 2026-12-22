@@ -19,6 +19,8 @@ import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.SlackNameAllowlistRule
+import dev.mariusz.sphinx.security.SlackNameDestinationKind
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -65,6 +67,36 @@ class EmojiReactionProposalServiceTest {
             assertEquals(EmojiReactionProposalStatus.CONSUMED, second.await()?.status)
         }
         assertEquals(1, connector.calls)
+        service.close()
+    }
+
+    @Test
+    fun `channel reaction proposal resolves channel name before applying typed name allowlist`() = runBlocking {
+        val destination = MessagingDestination.Channel(
+            workspace = dmWorkspace(),
+            conversationId = ConversationId("C123456"),
+            channelName = "ventures-engineer-android",
+        )
+        val connector = FakeReactionConnector(resolvedDestination = destination)
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule(
+                        workspaceId = "T123456",
+                        destinationKind = SlackNameDestinationKind.CHANNEL,
+                        regex = "^ventures-engineer-.*$",
+                    ),
+                ),
+            ),
+            clock,
+        )
+        val service = service(connector, policy)
+
+        val prepared = service.prepare(channelCommand())
+
+        assertEquals(EmojiReactionProposalStatus.PENDING_REVIEW, prepared.status)
+        assertEquals(1, connector.resolutionCalls)
+        assertEquals(0, connector.calls, "Preparation resolves identity but never mutates the provider")
         service.close()
     }
 
@@ -159,6 +191,20 @@ class EmojiReactionProposalServiceTest {
             emoji = "thumbsup",
             action = EmojiReactionAction.ADD,
             requestId = "service-request-id",
+        )
+    }
+
+    private fun channelCommand(): EmojiReactionCommand {
+        val conversation = ScopedConversationReference(
+            workspace = dmWorkspace(),
+            id = ConversationId("C123456"),
+            kind = ConversationKind.PUBLIC_CHANNEL,
+        )
+        return EmojiReactionCommand(
+            message = MessageReference(conversation, MessageId("1794935736.924989")),
+            emoji = "thumbsup",
+            action = EmojiReactionAction.ADD,
+            requestId = "service-channel-name-request-id",
         )
     }
 
