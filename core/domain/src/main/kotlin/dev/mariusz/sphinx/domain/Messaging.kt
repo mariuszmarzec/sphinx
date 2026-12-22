@@ -272,6 +272,8 @@ sealed interface MessagingDestination {
         val conversationId: ConversationId,
         val memberIds: Set<UserId>,
         override val displayName: String? = null,
+        /** Exact active group heading; only this typed field can match a GROUP_DIRECT_MESSAGE name rule. */
+        val groupName: String? = null,
     ) : MessagingDestination {
         init {
             require(memberIds.size >= 2) { "A group direct message must include at least two members" }
