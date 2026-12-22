@@ -3,6 +3,7 @@ package dev.mariusz.sphinx.infrastructure.sqlite
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.ConversationReference
+import dev.mariusz.sphinx.domain.InboxItemId
 import dev.mariusz.sphinx.domain.InboxStatus
 import dev.mariusz.sphinx.domain.IncomingMessage
 import dev.mariusz.sphinx.domain.MessageId
@@ -201,6 +202,95 @@ class SqliteInboxRepositoryTest {
             assertEquals("SECTION-CHANNELS", unstarred.message.conversation.sectionId)
         } finally {
             restarted.close()
+        }
+    }
+
+    @Test
+    fun `conditional automatic draft transition works on a legacy schema database`() = runBlocking {
+        val database = Files.createTempDirectory("sphinx-inbox-legacy-draft").resolve("inbox.db")
+        DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    """
+                    CREATE TABLE inbox_items (
+                        id TEXT PRIMARY KEY,
+                        source TEXT NOT NULL,
+                        source_message_id TEXT NOT NULL,
+                        conversation_id TEXT NOT NULL,
+                        conversation_name TEXT,
+                        conversation_kind TEXT NOT NULL,
+                        sender_id TEXT NOT NULL,
+                        sender_display_name TEXT NOT NULL,
+                        message_text TEXT NOT NULL,
+                        sent_at TEXT NOT NULL,
+                        collected_at TEXT NOT NULL,
+                        permalink TEXT,
+                        thread_root_message_id TEXT,
+                        mentioned_current_user INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL,
+                        priority TEXT NOT NULL,
+                        suggested_reply TEXT,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                statement.execute(
+                    """
+                    INSERT INTO inbox_items (
+                        id, source, source_message_id, conversation_id, conversation_name,
+                        conversation_kind, sender_id, sender_display_name, message_text,
+                        sent_at, collected_at, permalink, thread_root_message_id,
+                        mentioned_current_user, status, priority, suggested_reply, created_at, updated_at
+                    ) VALUES (
+                        'legacy-new-item', 'SLACK', '1712345678.000201', 'C-OPS-TEST', 'release',
+                        'PUBLIC_CHANNEL', 'U-OPS-TEST', 'Alex', 'Legacy new item',
+                        '2026-11-18T16:00:00Z', '2026-11-18T16:00:05Z',
+                        'https://example.invalid/message/1712345678000201', NULL,
+                        0, 'NEW', 'NORMAL', NULL,
+                        '2026-11-18T16:00:05Z', '2026-11-18T16:00:05Z'
+                    )
+                    """.trimIndent(),
+                )
+                statement.execute(
+                    """
+                    INSERT INTO inbox_items (
+                        id, source, source_message_id, conversation_id, conversation_name,
+                        conversation_kind, sender_id, sender_display_name, message_text,
+                        sent_at, collected_at, permalink, thread_root_message_id,
+                        mentioned_current_user, status, priority, suggested_reply, created_at, updated_at
+                    ) VALUES (
+                        'legacy-replied-item', 'SLACK', '1712345678.000202', 'C-OPS-TEST', 'release',
+                        'PUBLIC_CHANNEL', 'U-OPS-TEST', 'Alex', 'Legacy replied item',
+                        '2026-11-18T16:00:00Z', '2026-11-18T16:00:05Z',
+                        'https://example.invalid/message/1712345678000202', NULL,
+                        0, 'REPLIED', 'NORMAL', 'Already sent manually.',
+                        '2026-11-18T16:00:05Z', '2026-11-18T16:00:05Z'
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val migrated = SqliteInboxRepository(database)
+        try {
+            assertTrue(
+                migrated.saveSuggestedReplyIfUnanswered(InboxItemId("legacy-new-item"), "I will review this today."),
+                "A NEW legacy-schema item must accept the conditional draft transition",
+            )
+            val drafted = migrated.getInboxItems().first { it.id.value == "legacy-new-item" }
+            assertEquals(InboxStatus.DRAFTED, drafted.status)
+            assertEquals("I will review this today.", drafted.suggestedReply)
+
+            assertFalse(
+                migrated.saveSuggestedReplyIfUnanswered(InboxItemId("legacy-replied-item"), "Stale automatic suggestion."),
+                "A REPLIED legacy-schema item must reject the conditional draft transition",
+            )
+            val replied = migrated.getInboxItems().first { it.id.value == "legacy-replied-item" }
+            assertEquals(InboxStatus.REPLIED, replied.status)
+            assertEquals("Already sent manually.", replied.suggestedReply)
+        } finally {
+            migrated.close()
         }
     }
 
