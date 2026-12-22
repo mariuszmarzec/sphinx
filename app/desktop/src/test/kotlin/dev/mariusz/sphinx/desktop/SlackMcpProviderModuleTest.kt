@@ -439,6 +439,14 @@ class SlackMcpProviderModuleTest {
                     2,
                     historyMessage.getValue("threadContext").jsonObject.getValue("replies").jsonArray.size,
                 )
+                assertEquals(
+                    "UNKNOWN",
+                    historyMessage.getValue("threadContext").jsonObject.getValue("completeness").jsonPrimitive.content,
+                )
+                assertEquals(
+                    JsonNull,
+                    historyMessage.getValue("threadContext").jsonObject.getValue("nextCursor"),
+                )
                 assertEquals(JsonNull, historyMessage.getValue("mutationStateAvailable"))
 
                 val dmHistory = client.callTool(
@@ -479,8 +487,13 @@ class SlackMcpProviderModuleTest {
                 assertEquals("1794935736.924989", permalinkJson.getValue("messageId").jsonPrimitive.content)
                 assertEquals("Message 1794935736.924989", permalinkJson.getValue("body").jsonPrimitive.content)
                 assertEquals("UNKNOWN", permalinkJson.getValue("conversationReadState").jsonPrimitive.content)
-                val replyContext = permalinkJson.getValue("threadContext").jsonObject
-                    .getValue("replies").jsonArray
+                val permalinkThreadContext = permalinkJson.getValue("threadContext").jsonObject
+                assertEquals(
+                    "UNKNOWN",
+                    permalinkThreadContext.getValue("completeness").jsonPrimitive.content,
+                )
+                assertEquals(JsonNull, permalinkThreadContext.getValue("nextCursor"))
+                val replyContext = permalinkThreadContext.getValue("replies").jsonArray
                 assertEquals(2, replyContext.size)
                 assertEquals(
                     listOf(
