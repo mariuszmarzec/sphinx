@@ -218,7 +218,22 @@ class McpClient:
     def call_tool(self, name: str, arguments: dict) -> dict:
         result = self.rpc("tools/call", {"name": name, "arguments": arguments})
         if result.get("isError") is True:
-            raise AcceptanceError(f"MCP tool {name} returned an error: {result.get('content')}")
+            error_payload = result.get("structuredContent")
+            if not isinstance(error_payload, dict):
+                for item in result.get("content", []):
+                    if not isinstance(item, dict) or item.get("type") != "text":
+                        continue
+                    try:
+                        decoded = json.loads(item.get("text", ""))
+                    except (TypeError, json.JSONDecodeError):
+                        continue
+                    if isinstance(decoded, dict):
+                        error_payload = decoded
+                        break
+            error_code = error_payload.get("error") if isinstance(error_payload, dict) else None
+            if isinstance(error_code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{2,63}", error_code):
+                raise AcceptanceError(f"MCP tool {name} returned error: {error_code}")
+            raise AcceptanceError(f"MCP tool {name} returned an error")
         structured = result.get("structuredContent")
         if isinstance(structured, dict):
             return structured
@@ -499,15 +514,22 @@ def main() -> int:
                 "latestReplyMatchesExpectedBody": (
                     isinstance(failed_latest, dict) and failed_latest.get("text") == body
                 ),
+                "latestReplyMatchesExpectedAuthor": (
+                    isinstance(failed_latest, dict) and failed_latest.get("senderId") == operator_id
+                ),
                 "latestReplyNewerThanBaseline": (
                     isinstance(failed_latest, dict)
                     and isinstance(failed_latest.get("messageId"), str)
                     and SLACK_TS_RE.fullmatch(failed_latest["messageId"]) is not None
                     and failed_latest["messageId"] > baseline_id
                 ),
+                "returnedMessageIdAvailable": (
+                    isinstance(returned_message_id, str) and bool(returned_message_id)
+                ),
                 "returnedMessageIdMatches": (
-                    returned_message_id is None
-                    or (isinstance(failed_latest, dict) and failed_latest.get("messageId") == returned_message_id)
+                    None
+                    if not isinstance(returned_message_id, str) or not returned_message_id
+                    else isinstance(failed_latest, dict) and failed_latest.get("messageId") == returned_message_id
                 ),
             }
             path = write_evidence(args.output_dir.expanduser(), evidence)
