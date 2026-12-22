@@ -15,6 +15,49 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `group DM selector profile remains disabled until explicitly captured`() {
+        assertEquals(null, loadSettings(null).browser.selectors.groupDirectMessages)
+    }
+
+    @Test
+    fun `complete group DM selector profile loads with an optional exact heading selector`() {
+        val selectors = loadSettings(
+            pollInterval = null,
+            groupDirectMessageProperties = """
+                {
+                  "memberListSelector": "[data-qa='member-list']",
+                  "memberCountAttribute": "data-member-count",
+                  "memberSelector": "[data-member-id]",
+                  "memberIdAttribute": "data-member-id",
+                  "conversationTitleSelector": "[data-qa='group-title']",
+                  "composerRootSelector": "[data-qa='group-composer']",
+                  "composerSelector": "[data-channel-id]",
+                  "composerConversationIdAttribute": "data-channel-id",
+                  "composerEditorSelector": "[contenteditable='true']",
+                  "sendButtonSelector": "button[aria-label]",
+                  "sendButtonLabelAttribute": "aria-label",
+                  "sendButtonExactLabels": ["Send"]
+                }
+            """.trimIndent(),
+        ).browser.selectors.groupDirectMessages
+
+        assertTrue(selectors?.isConfigured == true)
+        assertEquals("[data-qa='group-title']", selectors?.conversationTitleSelector)
+    }
+
+    @Test
+    fun `partial group DM selector profile fails closed at config load`() {
+        val error = assertFailsWith<IllegalArgumentException> {
+            loadSettings(
+                pollInterval = null,
+                groupDirectMessageProperties = """
+                    { "memberListSelector": "[data-qa='member-list']" }
+                """.trimIndent(),
+            )
+        }
+        assertTrue(error.message.orEmpty().contains("complete set"))
+    }
+    @Test
     fun `missing poll interval defaults to sixty seconds`() {
         assertEquals(60_000L, loadSettings(null).browser.pollIntervalMillis)
     }
@@ -263,6 +306,7 @@ class SlackBrowserConfigLoaderTest {
         reactionProperties: String? = null,
         macOsBackgroundLaunch: Boolean = false,
         threadRepliesEnabled: Boolean = false,
+        groupDirectMessageProperties: String? = null,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
@@ -282,6 +326,9 @@ class SlackBrowserConfigLoaderTest {
                   "directMessagePeerMemberIdAttribute": "data-member-id"
             """.trimIndent()
         } else ""
+        val groupDirectMessageSelectorProperties = groupDirectMessageProperties?.let { """,
+                  "groupDirectMessages": $it
+            """ } ?: ""
         val reactionSelectorProperties = reactionProperties?.let { """,
                   "reactions": $it
             """ } ?: ""
@@ -313,7 +360,7 @@ class SlackBrowserConfigLoaderTest {
                   "mentionTargetSelector": "[data-mention]",
                   "mentionTargetAttribute": "data-user-id",
                   "attachmentSelector": "[data-file-id]",
-                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties$nameSelectorProperties$reactionSelectorProperties
+                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties$nameSelectorProperties$groupDirectMessageSelectorProperties$reactionSelectorProperties
                 }
               }
             }
