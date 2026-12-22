@@ -1162,8 +1162,19 @@ class SlackMcpProviderModule(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
             put("workspaceId", stringSchema("Configured workspace ID"))
-            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER or CHANNEL"))
-            put("destinationId", stringSchema("Exact Slack user or channel ID; display-name resolution is not accepted for sending"))
+            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER, CHANNEL or GROUP_DIRECT_MESSAGE"))
+            put("destinationId", stringSchema("Exact Slack user, channel or G… group-DM conversation ID; display-name resolution is not accepted for sending"))
+            put(
+                "groupMemberIds",
+                buildJsonObject {
+                    put("type", "array")
+                    put("items", stringSchema("Stable Slack U… member ID from the complete group-DM roster"))
+                    put("minItems", 3)
+                    put("maxItems", 100)
+                    put("uniqueItems", true)
+                    put("description", "Required only for GROUP_DIRECT_MESSAGE. Complete exact participant set including the current operator.")
+                },
+            )
             put("body", stringSchema("Exact message text to be reviewed by the operator"))
             put("requestId", stringSchema("Caller-generated idempotency key; a key cannot be reused for different content or after cancellation/confirmation"))
             put("threadRootTimestamp", stringSchema("Optional exact Slack root-message timestamp for a thread reply; requires threadConversationKind and CHANNEL destinationKind"))
@@ -1176,7 +1187,7 @@ class SlackMcpProviderModule(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
             put("workspaceId", stringSchema("Configured workspace ID"))
-            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER or CHANNEL"))
+            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER, CHANNEL or GROUP_DIRECT_MESSAGE"))
             put("query", stringSchema("Exact provider ID or display-name search"))
             put("limit", integerSchema("Maximum candidates to return from 1 to 100", 1, 100, 20))
             put("refresh", booleanSchema("Refresh Slack through the browser before resolving; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable."))
@@ -1290,6 +1301,8 @@ class SlackMcpProviderModule(
         const val MESSAGE_BY_PERMALINK_TOOL = "sphinx_message_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
         val SLACK_CHANNEL_ID = Regex("^C[A-Z0-9]{4,30}$")
+        val SLACK_GROUP_DM_ID = Regex("^G[A-Z0-9]{4,30}$")
+        val SLACK_USER_ID = Regex("^U[A-Z0-9]{4,30}$")
         val SLACK_THREAD_TIMESTAMP = Regex("^\\d{10}\\.\\d{6}$")
 
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
