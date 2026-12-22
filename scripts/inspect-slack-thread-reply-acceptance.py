@@ -10,6 +10,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -21,6 +22,20 @@ ROOT_TIMESTAMP = "1794935682.674949"
 MARKER_PREFIX = "Sphinx thread-reply acceptance "
 LOCK_NAME = "thread-reply-acceptance-one-shot.lock"
 EVIDENCE_PREFIX = "thread-reply-acceptance-"
+SAFE_MCP_ERROR_CODES = frozenset({
+    "THREAD_REPLY_POST_SEND_UNVERIFIED",
+    "THREAD_REPLY_SEND_OUTCOME_UNKNOWN",
+    "THREAD_REPLY_SEND_FAILED",
+    "THREAD_COMPOSER_NOT_EMPTY_OR_UNSYNCHRONIZED",
+    "THREAD_COMPOSER_DRAFT_NOT_SYNCHRONIZED",
+    "THREAD_REPLY_TARGET_NOT_CONFIRMED",
+    "THREAD_REPLY_EDITOR_NOT_CONFIRMED",
+    "THREAD_SEND_CONTROL_NOT_CONFIRMED",
+    "THREADS_VIEW_NOT_CONFIRMED",
+    "THREAD_ROOT_NOT_FOUND",
+    "THREAD_ROOT_AMBIGUOUS",
+    "THREAD_BASELINE_LATEST_REPLY_UNAVAILABLE",
+})
 
 
 def default_app_dir() -> Path:
@@ -39,6 +54,16 @@ def is_target_record(record: dict) -> bool:
     )
 
 
+def safe_mcp_error_code(record: dict) -> str | None:
+    raw_error = record.get("sendResponseError")
+    if not isinstance(raw_error, str):
+        return None
+    for candidate in re.findall(r"\b[A-Z][A-Z0-9_]{2,63}\b", raw_error):
+        if candidate in SAFE_MCP_ERROR_CODES:
+            return candidate
+    return None
+
+
 def safe_evidence_summary(path: Path, record: dict) -> dict:
     send_result = record.get("sendResult")
     send_result = send_result if isinstance(send_result, dict) else {}
@@ -47,11 +72,35 @@ def safe_evidence_summary(path: Path, record: dict) -> dict:
     after_verification = record.get("afterVerification")
     after_verification = after_verification if isinstance(after_verification, dict) else {}
 
+    returned_message_id = send_result.get("messageId")
+    returned_message_id = returned_message_id if isinstance(returned_message_id, str) and returned_message_id else None
+    verified_reply_message_id = after.get("replyMessageId")
+    verified_reply_message_id = verified_reply_message_id if isinstance(verified_reply_message_id, str) and verified_reply_message_id else None
+    latest_observed_reply_message_id = after_verification.get("latestReplyMessageId")
+    latest_observed_reply_message_id = (
+        latest_observed_reply_message_id
+        if isinstance(latest_observed_reply_message_id, str) and latest_observed_reply_message_id
+        else None
+    )
+    baseline = record.get("before")
+    baseline = baseline if isinstance(baseline, dict) else {}
+    baseline_latest_reply_message_id = baseline.get("latestReplyMessageId")
+    baseline_latest_reply_message_id = (
+        baseline_latest_reply_message_id
+        if isinstance(baseline_latest_reply_message_id, str) and baseline_latest_reply_message_id
+        else None
+    )
+
+    latest_reply_is_attempt_candidate = (
+        after_verification.get("latestReplyMatchesExpectedBody") is True
+        and after_verification.get("latestReplyMatchesExpectedAuthor") is True
+        and after_verification.get("latestReplyNewerThanBaseline") is True
+    )
     message_ids = []
     for value in (
-        send_result.get("messageId"),
-        after.get("replyMessageId"),
-        after_verification.get("latestReplyMessageId"),
+        returned_message_id,
+        verified_reply_message_id,
+        latest_observed_reply_message_id if latest_reply_is_attempt_candidate else None,
     ):
         if isinstance(value, str) and value and value not in message_ids:
             message_ids.append(value)
@@ -83,15 +132,26 @@ def safe_evidence_summary(path: Path, record: dict) -> dict:
         "requestId": record.get("requestId") if isinstance(record.get("requestId"), str) else None,
         "replyMarker": reply_marker,
         "messageIds": message_ids,
+        "sendResultMessageId": returned_message_id,
+        "verifiedReplyMessageId": verified_reply_message_id,
+        "latestObservedReplyMessageId": latest_observed_reply_message_id,
+        "baselineLatestReplyMessageId": baseline_latest_reply_message_id,
         "verification": {
             "targetRootVisible": after_verification.get("targetRootVisible"),
             "latestReplyMatchesExpectedBody": after_verification.get("latestReplyMatchesExpectedBody"),
+            "latestReplyMatchesExpectedAuthor": after_verification.get("latestReplyMatchesExpectedAuthor"),
             "latestReplyNewerThanBaseline": after_verification.get("latestReplyNewerThanBaseline"),
-            "returnedMessageIdMatches": after_verification.get("returnedMessageIdMatches"),
+            "returnedMessageIdAvailable": returned_message_id is not None,
+            "returnedMessageIdMatches": (
+                None
+                if returned_message_id is None
+                else latest_observed_reply_message_id == returned_message_id
+            ),
             "exactBodyVisible": after.get("exactBodyVisible"),
             "newerThanBaseline": after.get("newerThanBaseline"),
         },
         "sendResponseErrorPresent": isinstance(record.get("sendResponseError"), str),
+        "sendResponseErrorCode": safe_mcp_error_code(record),
         "embeddedAuditOutcome": (
             record.get("audit", {}).get("outcome")
             if isinstance(record.get("audit"), dict)
