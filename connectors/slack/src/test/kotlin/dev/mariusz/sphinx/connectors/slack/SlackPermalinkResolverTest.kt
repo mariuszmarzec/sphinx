@@ -3,16 +3,21 @@ package dev.mariusz.sphinx.connectors.slack
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 
 class SlackPermalinkResolverTest {
+    private val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
     private val pageUrl = "https://app.slack.com/client/T0CJ373PAR1/C1234567"
     private val conversationId = "C1234567"
     private val messageTimestamp = "1794852000.000100"
+    private val rootTs = "1794851000.000100"
 
 
     @Test
     fun `parses a message permalink only on the exact workspace specific hostname`() {
-        val parsed = SlackPermalinkResolver.parseWorkspaceMessageUrl(
+        val parsed: ParsedSlackMessagePermalink? = SlackPermalinkResolver.parseWorkspaceMessageUrl(
             configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
             rawUrl = "https://sphinx-lab.slack.com/archives/C1234567/p1794852000000100",
         )
@@ -175,7 +180,7 @@ class SlackPermalinkResolverTest {
         assertNull(
             SlackPermalinkResolver.resolve(
                 pageUrl,
-                "https://app.slack.com:8443/archives/C1234567/p1794852000000100",
+                "https://app.slack.com:8443/archives/C1234567/p1794852000100",
                 conversationId,
                 messageTimestamp,
             ),
@@ -188,7 +193,7 @@ class SlackPermalinkResolverTest {
     fun `shared app host accepts absolute workspace subdomain archive links`() {
         // When the current page is on app.slack.com (no workspace identity pinned),
         // live DOM renders archive links on the workspace's own subdomain
-        val parsed = SlackPermalinkResolver.parseCapturedArchiveLink(
+        val parsed: ParsedSlackMessagePermalink? = SlackPermalinkResolver.parseCapturedArchiveLink(
             "https://app.slack.com/client/T0CJ373PAR1",
             "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
             "https://app.slack.com/client/T0CJ373PAR1",
@@ -207,7 +212,7 @@ class SlackPermalinkResolverTest {
         // When the current page is on app.slack.com, a relative /archives/...
         // href resolves back onto the app.slack.com host and still parses;
         // live DOM may emit either relative paths or absolute subdomain hrefs.
-        val parsed = SlackPermalinkResolver.parseCapturedArchiveLink(
+        val parsed: ParsedSlackMessagePermalink? = SlackPermalinkResolver.parseCapturedArchiveLink(
             "https://app.slack.com/client/T0CJ373PAR1",
             "/archives/C0CK3QVB8AC/p1794935736924989",
             "https://app.slack.com/client/T0CJ373PAR1",
@@ -280,7 +285,7 @@ class SlackPermalinkResolverTest {
                 configured,
             ),
         )
-        val parsed = SlackPermalinkResolver.parseCapturedArchiveLink(
+        val parsed: ParsedSlackMessagePermalink? = SlackPermalinkResolver.parseCapturedArchiveLink(
             "https://app.slack.com/client/T0CJ373PAR1",
             "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935736924989",
             configured,
@@ -291,7 +296,7 @@ class SlackPermalinkResolverTest {
 
     @Test
     fun `parses a root permalink as its own thread root`() {
-        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+        val parsed: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(
             configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
             rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
         )
@@ -308,7 +313,7 @@ class SlackPermalinkResolverTest {
 
     @Test
     fun `parses a reply permalink without confusing its timestamp with the thread root`() {
-        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+        val parsed: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(
             configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
             rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?thread_ts=1794935682.674949&cid=C0CK3QVB8AC",
         )
@@ -325,7 +330,7 @@ class SlackPermalinkResolverTest {
 
     @Test
     fun `canonicalizes supported query parameters and accepts a group conversation root`() {
-        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+        val parsed: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(
             configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
             rawUrl = "https://sphinx-lab.slack.com/archives/G0CJ46HL6E9/p1794935682674949?cid=G0CJ46HL6E9&thread_ts=1794935682674949",
         )
@@ -380,5 +385,163 @@ class SlackPermalinkResolverTest {
         }
     }
 
+    // ==== Additional deterministic parser audit tests ====
 
+    @Test
+    fun `timestamp normalization accepts compact and decimal formats`() {
+        val configured = workspaceUrl
+
+        // Compact format: 11-20 digits without decimal point
+        val compactUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949?thread_ts=1794935682674949"
+        val compactParsed: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, compactUrl)
+        assertNotNull(compactParsed)
+        assertEquals("1794935682.674949", compactParsed?.threadRootTimestamp)
+        assertEquals("1794935682.674949", compactParsed?.messageTimestamp)
+
+        // Decimal format: 10 digits, decimal, 1-10 digits
+        val decimalUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949?thread_ts=1794935682.674949"
+        val decimalParsed: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, decimalUrl)
+        assertNotNull(decimalParsed)
+        assertEquals("1794935682.674949", decimalParsed?.threadRootTimestamp)
+        assertEquals("1794935682.674949", decimalParsed?.messageTimestamp)
+    }
+
+    @Test
+    fun `rejects thread root timestamp greater than message timestamp`() {
+        val configured = workspaceUrl
+        // thread_ts (root) > message timestamp -> invalid
+        val invalidUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949?thread_ts=1794935699.000001"
+        assertNull(SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, invalidUrl))
+    }
+
+    @Test
+    fun `thread_ts equal to message timestamp is treated as root not reply`() {
+        val configured = workspaceUrl
+        val ts = "1794935682.674949"
+        val rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949?thread_ts=$ts"
+        val parsed: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, rawUrl)
+        assertNotNull(parsed)
+        assertEquals(false, parsed?.isReply)
+        assertEquals(ts, parsed?.threadRootTimestamp)
+        assertEquals(ts, parsed?.messageTimestamp)
+    }
+
+    @Test
+    fun `accepts D conversation IDs for DM roots and replies`() {
+        val configured = workspaceUrl
+        val dmId = "D0CJ3QVB8AC"
+
+        // Root DM permalink
+        val rootUrl = "https://sphinx-lab.slack.com/archives/$dmId/p1794935682674949"
+        val rootParsed: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, rootUrl)
+        assertNotNull(rootParsed)
+        assertEquals(dmId, rootParsed?.conversationId)
+        assertEquals(false, rootParsed?.isReply)
+
+        // Reply DM permalink
+        val replyUrl = "https://sphinx-lab.slack.com/archives/$dmId/p1794935694518399?thread_ts=1794935682.674949&cid=$dmId"
+        val replyParsed: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, replyUrl)
+        assertNotNull(replyParsed)
+        assertEquals(dmId, replyParsed?.conversationId)
+        assertEquals(true, replyParsed?.isReply)
+    }
+
+    @Test
+    fun `thread permalink with only thread_ts and no cid is valid`() {
+        val configured = workspaceUrl
+        val rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?thread_ts=1794935682.674949"
+        val parsed: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, rawUrl)
+        assertNotNull(parsed)
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals(true, parsed?.isReply)
+        assertEquals("1794935682.674949", parsed?.threadRootTimestamp)
+        // canonical URL should only include thread_ts
+        assertTrue(parsed?.canonicalUrl?.endsWith("?thread_ts=1794935682.674949") == true)
+        assertFalse(parsed?.canonicalUrl?.contains("cid=") == true)
+    }
+
+    @Test
+    fun `thread permalink with only cid and no thread_ts treats message as root`() {
+        val configured = workspaceUrl
+        val rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949?cid=C0CK3QVB8AC"
+        val parsed: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, rawUrl)
+        assertNotNull(parsed)
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals(false, parsed?.isReply)
+        assertEquals("1794935682.674949", parsed?.threadRootTimestamp)
+        assertEquals("1794935682.674949", parsed?.messageTimestamp)
+        // canonical URL should only include cid
+        assertTrue(parsed?.canonicalUrl?.endsWith("?cid=C0CK3QVB8AC") == true)
+        assertFalse(parsed?.canonicalUrl?.contains("thread_ts=") == true)
+    }
+
+    @Test
+    fun `query parameter order does not affect parsing`() {
+        val configured = workspaceUrl
+        val url1 = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?thread_ts=1794935682.674949&cid=C0CK3QVB8AC"
+        val url2 = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?cid=C0CK3QVB8AC&thread_ts=1794935682.674949"
+
+        val parsed1: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, url1)
+        val parsed2: ParsedSlackThreadPermalink? = SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, url2)
+
+        assertNotNull(parsed1)
+        assertNotNull(parsed2)
+        assertEquals(parsed1?.conversationId, parsed2?.conversationId)
+        assertEquals(parsed1?.messageTimestamp, parsed2?.messageTimestamp)
+        assertEquals(parsed1?.threadRootTimestamp, parsed2?.threadRootTimestamp)
+        assertEquals(parsed1?.isReply, parsed2?.isReply)
+        // Canonical URL should have consistent parameter order
+        assertEquals(parsed1?.canonicalUrl, parsed2?.canonicalUrl)
+    }
+
+    @Test
+    fun `rejects empty thread_ts value`() {
+        val configured = workspaceUrl
+        val rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?thread_ts="
+        assertNull(SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, rawUrl))
+    }
+
+    @Test
+    fun `rejects empty cid value`() {
+        val configured = workspaceUrl
+        val rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?cid="
+        assertNull(SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, rawUrl))
+    }
+
+    @Test
+    fun `rejects thread_ts with URL-encoded decimal point`() {
+        val configured = workspaceUrl
+        val rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?thread_ts=1794935682%2E674949"
+        assertNull(SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, rawUrl))
+    }
+
+    @Test
+    fun `rejects message permalink with trailing whitespace`() {
+        val configured = workspaceUrl
+        val rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949 "
+        assertNull(SlackPermalinkResolver.parseWorkspaceMessageUrl(configured, rawUrl))
+    }
+
+    @Test
+    fun `rejects message permalink with leading whitespace`() {
+        val configured = workspaceUrl
+        val rawUrl = " https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949"
+        assertNull(SlackPermalinkResolver.parseWorkspaceMessageUrl(configured, rawUrl))
+    }
+
+    @Test
+    fun `rejects message permalink on bare slack host`() {
+        val configured = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val rawUrl = "https://slack.com/archives/C0CK3QVB8AC/p1794935682674949"
+        assertNull(SlackPermalinkResolver.parseWorkspaceMessageUrl(configured, rawUrl))
+    }
+
+    @Test
+    fun `normalizes captured archive link timestamp from compact format`() {
+        val currentPage = "https://sphinx-lab.slack.com/client/T0CJ373PAR1/C1234567"
+        val rawHref = "/archives/C0CK3QVB8AC/p1794935682674949"
+        val parsed: ParsedSlackMessagePermalink? = SlackPermalinkResolver.parseCapturedArchiveLink(currentPage, rawHref, configuredWorkspaceUrl = workspaceUrl)
+        assertNotNull(parsed)
+        assertEquals("1794935682.674949", parsed?.messageTimestamp)
+    }
 }

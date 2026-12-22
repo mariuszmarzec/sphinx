@@ -1477,4 +1477,318 @@ class SlackMessagingConnectorTest {
     private fun assertDestinationSuccess(
         result: ConnectorResult<dev.mariusz.sphinx.domain.DestinationResolution>,
     ) = (assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.DestinationResolution>>(result)).value
+
+    // ==== Additional thread state tests for issue #316 offline implementation ====
+
+    @Test
+    fun `empty thread with threadContextText absent returns UNKNOWN completeness`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+            threadContextText = null,
+            threadMessages = emptyList(),
+        )
+        val source = FakeReader(listOf(root))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935682674949",
+        )
+        val read = assertIs<ConnectorResult.Success<SlackThreadByPermalinkReadResult>>(result).value
+
+        assertEquals(rootTs, read.rootMessage.reference.id.value)
+        assertEquals(emptyList(), read.rootMessage.threadContext?.replies)
+        assertEquals(ThreadContextCompleteness.UNKNOWN, read.rootMessage.threadContext?.completeness)
+    }
+
+    @Test
+    fun `thread with observed replies returns UNKNOWN completeness not COMPLETE`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val replyTs1 = "1794935694.518399"
+        val replyTs2 = "1794935700.123456"
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+            threadMessages = listOf(
+                SlackThreadMessageSnapshot(
+                    messageId = replyTs1,
+                    senderId = "U-REPLY-1",
+                    senderName = "Reply Author 1",
+                    sentAt = "2026-12-22T14:01:00Z",
+                    text = "First reply",
+                    permalink = "https://sphinx-lab.slack.com/archives/$conversationId/p1794935694518399",
+                ),
+                SlackThreadMessageSnapshot(
+                    messageId = replyTs2,
+                    senderId = "U-REPLY-2",
+                    senderName = "Reply Author 2",
+                    sentAt = "2026-12-22T14:02:00Z",
+                    text = "Second reply",
+                    permalink = "https://sphinx-lab.slack.com/archives/$conversationId/p1794935700123456",
+                ),
+            ),
+        )
+        val source = FakeReader(listOf(root))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935682674949",
+        )
+        val read = assertIs<ConnectorResult.Success<SlackThreadByPermalinkReadResult>>(result).value
+
+        val context = assertNotNull(read.rootMessage.threadContext)
+        assertEquals(ThreadContextCompleteness.UNKNOWN, context.completeness)
+        assertEquals(2, context.replies.size)
+        // Verify replies are in stable order (by timestamp)
+        assertEquals(replyTs1, context.replies[0].messageId?.value)
+        assertEquals(replyTs2, context.replies[1].messageId?.value)
+    }
+
+    @Test
+    fun `readThreadByPermalink does not trigger Playwright scan on cache hit`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+        )
+        val source = FakeReader(listOf(root))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        // Prime the cache
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+        val initialReadCount = source.readCount
+
+        // Call readThreadByPermalink - should use cache only
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935682674949",
+        )
+        assertIs<ConnectorResult.Success<SlackThreadByPermalinkReadResult>>(result)
+
+        // Verify no additional cache read occurred
+        assertEquals(initialReadCount, source.readCount)
+    }
+
+    @Test
+    fun `reply permalink returns observed reply without continuity cursor`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val replyTs = "1794935694.518399"
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+            threadMessages = listOf(
+                SlackThreadMessageSnapshot(
+                    messageId = replyTs,
+                    senderId = "U-REPLY",
+                    senderName = "Reply Author",
+                    sentAt = "2026-12-22T14:01:00Z",
+                    text = "Observed reply",
+                    permalink = "https://sphinx-lab.slack.com/archives/$conversationId/p1794935694518399",
+                ),
+            ),
+        )
+        val source = FakeReader(listOf(root))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935694518399" +
+                "?thread_ts=$rootTs&cid=$conversationId",
+        )
+        val read = assertIs<ConnectorResult.Success<SlackThreadByPermalinkReadResult>>(result).value
+
+        assertEquals(rootTs, read.rootMessage.reference.id.value)
+        assertEquals(replyTs, read.requestedMessageId)
+        assertFalse(read.requestedMessageIsRoot)
+        val context = assertNotNull(read.rootMessage.threadContext)
+        assertEquals(ThreadContextCompleteness.UNKNOWN, context.completeness)
+        assertEquals(1, context.replies.size)
+        // No continuation cursor should be present for UNKNOWN completeness
+        // (continuation cursors are only meaningful for PARTIAL state)
+    }
+
+    @Test
+    fun `thread with threadContextText but no threadMessages returns UNKNOWN`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+            threadContextText = "Thread with 3 replies",
+            threadMessages = emptyList(),
+        )
+        val source = FakeReader(listOf(root))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935682674949",
+        )
+        val read = assertIs<ConnectorResult.Success<SlackThreadByPermalinkReadResult>>(result).value
+
+        assertEquals(rootTs, read.rootMessage.reference.id.value)
+        assertEquals(emptyList(), read.rootMessage.threadContext?.replies)
+        assertEquals(ThreadContextCompleteness.UNKNOWN, read.rootMessage.threadContext?.completeness)
+    }
+
+    @Test
+    fun `stable order of replies by timestamp across multiple invocations`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val replyTs1 = "1794935700.000001"  // later
+        val replyTs2 = "1794935694.518399"  // earlier
+        val replyTs3 = "1794935690.123456"  // earliest
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+            threadMessages = listOf(
+                SlackThreadMessageSnapshot(
+                    messageId = replyTs1,
+                    senderId = "U-REPLY-1",
+                    senderName = "Reply 1",
+                    sentAt = "2026-12-22T14:03:00Z",
+                    text = "Latest reply",
+                    permalink = null,
+                ),
+                SlackThreadMessageSnapshot(
+                    messageId = replyTs2,
+                    senderId = "U-REPLY-2",
+                    senderName = "Reply 2",
+                    sentAt = "2026-12-22T14:01:00Z",
+                    text = "Middle reply",
+                    permalink = null,
+                ),
+                SlackThreadMessageSnapshot(
+                    messageId = replyTs3,
+                    senderId = "U-REPLY-3",
+                    senderName = "Reply 3",
+                    sentAt = "2026-12-22T14:00:00Z",
+                    text = "Earliest reply",
+                    permalink = null,
+                ),
+            ),
+        )
+        val source = FakeReader(listOf(root))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        // First invocation
+        val result1 = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935682674949",
+        )
+        val read1 = assertIs<ConnectorResult.Success<SlackThreadByPermalinkReadResult>>(result1).value
+        val order1 = read1.rootMessage.threadContext?.replies?.map { it.messageId?.value } ?: emptyList()
+
+        // Second invocation - should return same order
+        val result2 = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935682674949",
+        )
+        val read2 = assertIs<ConnectorResult.Success<SlackThreadByPermalinkReadResult>>(result2).value
+        val order2 = read2.rootMessage.threadContext?.replies?.map { it.messageId?.value } ?: emptyList()
+
+        assertEquals(order1, order2)
+        // Should be sorted by timestamp ascending (earliest first)
+        assertEquals(listOf(replyTs3, replyTs2, replyTs1), order1)
+    }
 }

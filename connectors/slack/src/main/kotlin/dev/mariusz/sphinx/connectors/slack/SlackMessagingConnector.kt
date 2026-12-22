@@ -1388,6 +1388,7 @@ class SlackMessagingConnector(
                 completeness = ThreadContextCompleteness.UNKNOWN,
                 replies = snapshot.threadMessages
                     .filterNot { it.messageId == snapshot.messageTs && it.senderId != null }
+                    .sortedBy { parseSlackInstant(it.sentAt) ?: Instant.MIN }
                     .map { reply ->
                         ThreadMessageContext(
                             messageId = reply.messageId?.let(::MessageId),
