@@ -51,7 +51,9 @@ fun interface EmojiReactionModifier {
 
     /**
      * Resolve the exact active provider destination used by the shared outbound policy.
-     * The default is canonical-conversation-only for adapters that cannot prove a peer.
+     * The default returns no additional identity evidence. This is safe for destinations
+     * whose conversation ID is also their outbound identity (for example channels), but
+     * 1:1 Slack DM authorization fails closed until its exact peer USER ID is proven.
      * This is a read-only preflight; it must never navigate or perform a provider mutation.
      */
     suspend fun resolveReactionAuthorizationDestination(
@@ -178,8 +180,9 @@ abstract class CapabilityAwareMessagingConnector(
         unsupported(ConnectorCapability.SEND_MESSAGES)
 
     /**
-     * Provider-resolved authorization metadata for a reaction target. The default is
-     * canonical-ID-only so providers without verified names cannot gain name-rule access.
+     * Provider-resolved authorization metadata for a reaction target. The default returns
+     * no destination evidence; in particular, it cannot authorize a Slack 1:1 DM without
+     * the exact peer USER identity required by the outbound message policy.
      */
     final override suspend fun resolveReactionAuthorizationDestination(
         command: EmojiReactionCommand,
