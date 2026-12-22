@@ -610,10 +610,6 @@ class SlackMessagingConnectorTest {
             ThreadContextCompleteness.UNKNOWN,
             inspectedPage.messages.single().threadContext?.completeness,
         )
-        assertEquals(
-            ThreadContextCompleteness.UNKNOWN,
-            inspectedPage.messages.single().threadContext?.completeness,
-        )
     }
 
     @Test
