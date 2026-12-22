@@ -250,6 +250,73 @@ class SlackMessagingConnectorReactionTest {
         assertEquals("NO_RULES_CONFIGURED", notifications.single().reason?.code)
     }
 
+    @Test
+    fun `one to one DM reaction uses the same canonical peer policy as a message send`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val peer = MessagingDestination.User(
+            workspace = workspace,
+            userId = dev.mariusz.sphinx.domain.UserId("U123456"),
+            username = "buildbot-release",
+        )
+        val source = FakeReactionSource(authorizationDestination = peer)
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                rules = listOf("^slack://T123456/user/U123456$"),
+            ),
+        )
+        val connector = connector(
+            source = source,
+            policy = policy,
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { },
+        )
+
+        val target = directMessageCommand()
+        val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(connector.modifyReaction(target))
+
+        assertEquals(target.message, success.value.message)
+        assertEquals(1, source.identityResolutionCalls, "A configured DM policy requires resolving the exact peer")
+        assertEquals(1, source.uiCalls)
+        assertEquals(1, source.providerCalls)
+        assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.ALLOWED), records.map { it.outcome })
+        assertTrue(records.all { it.destinationId == "D123456" }) {
+            "Audit must continue to identify the exact DM conversation rather than replacing it with the peer ID"
+        }
+        assertTrue(records.all { it.providerMessageId == target.message.id.value })
+    }
+
+    @Test
+    fun `DM reaction cannot be authorized by a conversation ID rule instead of the peer user ID`() = runBlocking {
+        val records = mutableListOf<OutboundAuditRecord>()
+        val peer = MessagingDestination.User(
+            workspace = workspace,
+            userId = dev.mariusz.sphinx.domain.UserId("U123456"),
+            username = "buildbot-release",
+        )
+        val source = FakeReactionSource(authorizationDestination = peer)
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                rules = listOf("^slack://T123456/user/D123456$"),
+            ),
+        )
+        val connector = connector(
+            source = source,
+            policy = policy,
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { },
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(directMessageCommand()))
+        val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
+
+        assertEquals("NO_MATCH", denied.reason)
+        assertEquals(1, source.identityResolutionCalls)
+        assertEquals(0, source.uiCalls, "Denied peer identity must stop before reaction UI preparation")
+        assertEquals(0, source.providerCalls)
+        assertEquals(listOf(OutboundOutcome.DENIED), records.map { it.outcome })
+        assertEquals("D123456", records.single().destinationId, "Denial audit retains the conversation identity")
+    }
+
     private fun connector(
         source: SlackSnapshotReader,
         policy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
@@ -291,6 +358,20 @@ class SlackMessagingConnectorReactionTest {
         emoji = "thumbsup",
         action = action,
         requestId = "reaction-connector-test",
+    )
+
+    private fun directMessageCommand() = EmojiReactionCommand(
+        message = MessageReference(
+            conversation = ScopedConversationReference(
+                workspace = workspace,
+                id = ConversationId("D123456"),
+                kind = ConversationKind.DIRECT_MESSAGE,
+            ),
+            id = MessageId("1794935736.924989"),
+        ),
+        emoji = "thumbsup",
+        action = EmojiReactionAction.ADD,
+        requestId = "reaction-dm-policy-test",
     )
 
     private class FakeReactionSource(
