@@ -380,5 +380,193 @@ class SlackPermalinkResolverTest {
         }
     }
 
+    // ==== Additional edge case tests for parseWorkspaceThreadUrl ====
+
+    @Test
+    fun `parses compact timestamp format without decimal point as thread permalink`() {
+        // Compact timestamps (11+ digits without decimal) should be normalized
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+        )
+
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1794935682.674949", parsed?.messageTimestamp)
+        assertEquals("1794935682.674949", parsed?.threadRootTimestamp)
+        assertEquals(false, parsed?.isReply)
+    }
+
+    @Test
+    fun `accepts workspace subdomain host matching configured workspace`() {
+        // Workspace subdomain should match when configured
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+        )
+
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1794935682.674949", parsed?.messageTimestamp)
+    }
+
+    @Test
+    fun `rejects workspace permalink on different workspace subdomain`() {
+        // When configured workspace pins a subdomain, other subdomains should be rejected
+        assertNull(
+            SlackPermalinkResolver.parseWorkspaceThreadUrl(
+                configuredWorkspaceUrl = "https://sphinx-lab.slack.com",
+                rawUrl = "https://other-workspace.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+            ),
+        )
+    }
+
+    @Test
+    fun `accepts thread_ts query parameter with compact timestamp format`() {
+        // thread_ts can use compact (11-20 digit) format
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?thread_ts=1794935682674949",
+        )
+
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1794935694.518399", parsed?.messageTimestamp)
+        assertEquals("1794935682.674949", parsed?.threadRootTimestamp)
+        assertEquals(true, parsed?.isReply)
+    }
+
+    @Test
+    fun `canonicalizes query parameters in deterministic order`() {
+        // Parameters should be sorted: thread_ts first, then cid
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?cid=C0CK3QVB8AC&thread_ts=1794935682.674949",
+        )
+
+        // Check canonical URL has parameters in correct order
+        assertEquals(
+            "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?thread_ts=1794935682.674949&cid=C0CK3QVB8AC",
+            parsed?.canonicalUrl,
+        )
+    }
+
+    @Test
+    fun `rejects blank rawUrl and whitespace padded URLs`() {
+        assertNull(SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "",
+        ))
+        assertNull(SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "  ", // whitespace only
+        ))
+        assertNull(SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "  https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949  ", // padded with spaces
+        ))
+    }
+
+    @Test
+    fun `rejects thread_ts value that would make timestamp earlier than message timestamp`() {
+        // thread_ts must be <= message timestamp for a valid permalink
+        // This test verifies the comparison logic in the parser
+        val configured = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val prefix = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399"
+
+        // thread_ts value is greater than message timestamp - should be rejected
+        assertNull(
+            SlackPermalinkResolver.parseWorkspaceThreadUrl(
+                configured,
+                "$prefix?thread_ts=1794935700.000000", // later than message timestamp
+            ),
+        )
+    }
+
+    @Test
+    fun `accepts thread permalink with only thread_ts (omits cid) for group conversation`() {
+        // cid is optional when it can be inferred from the path
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/G0CJ46HL6E9/p1794935682674949?thread_ts=1794935682.674949",
+        )
+
+        assertEquals("G0CJ46HL6E9", parsed?.conversationId)
+        assertEquals("1794935682.674949", parsed?.threadRootTimestamp)
+        assertEquals(false, parsed?.isReply)
+        // cid should not appear in canonicalUrl when not supplied
+        assertEquals(
+            "https://sphinx-lab.slack.com/archives/G0CJ46HL6E9/p1794935682674949?thread_ts=1794935682.674949",
+            parsed?.canonicalUrl,
+        )
+    }
+
+    @Test
+    fun `accepts message timestamp with exactly 11 digits compact format`() {
+        // The minimum valid compact timestamp format is 11 digits (normalized to 10.1)
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p10000000000", // 11 digits
+        )
+
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1000000000.0", parsed?.messageTimestamp)
+    }
+
+    @Test
+    fun `accepts message timestamp with exactly 20 digits compact format`() {
+        // The maximum valid compact timestamp format is 20 digits
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p17949356826749499999", // 20 digits
+        )
+
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1794935682.6749499999", parsed?.messageTimestamp)
+    }
+
+    @Test
+    fun `rejects thread permalink with more than 20 digits in timestamp`() {
+        // The regex maximum is 20 digits for compact format
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p123456789012345678901", // 21 digits
+        )
+
+        assertNull(parsed)
+    }
+
+    @Test
+    fun `rejects thread permalink with 10 digits in timestamp (requires 11+ for compact format)`() {
+        // The normalization requires 11+ digits for compact format
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1234567890", // 10 digits
+        )
+
+        assertNull(parsed)
+    }
+
+    @Test
+    fun `rejects thread permalink with fewer than 10 digits in timestamp`() {
+        // The regex minimum is 10 digits for the path
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p123456789", // 9 digits
+        )
+
+        assertNull(parsed)
+    }
+
+    @Test
+    fun `accepts decimal thread_ts query parameter with minimum 1 digit after decimal`() {
+        // The thread_ts query parameter can use decimal format (10 digits with 1-10 after decimal)
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?thread_ts=1794935682.1",
+        )
+
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1794935694.518399", parsed?.messageTimestamp)
+        assertEquals("1794935682.1", parsed?.threadRootTimestamp)
+        assertEquals(true, parsed?.isReply)
+    }
 
 }
