@@ -2298,6 +2298,22 @@ class PlaywrightSlackMessageSource(
 
                 val currentMembers = activeGroupDirectMessageMemberIds(page) ?: return null
                 if (currentMembers != expectedMembers) return null
+
+                // A group heading is eligible only when the caller supplied a typed groupName
+                // for a configured name rule, and the captured title selector binds that exact
+                // visible heading to the already confirmed G… conversation.
+                val expectedGroupName = destination.groupName?.trim()?.takeIf(String::isNotEmpty)
+                if (destination.groupName != null && expectedGroupName == null) return null
+                if (expectedGroupName != null) {
+                    val titleSelector = config.selectors.groupDirectMessages?.conversationTitleSelector ?: return null
+                    val titles = page.locator(titleSelector)
+                    if (titles.count() != 1) return null
+                    val title = titles.first()
+                    if (!runCatching { title.isVisible }.getOrDefault(false)) return null
+                    val currentName = runCatching { title.innerText().trim() }
+                        .getOrNull()?.takeIf(String::isNotBlank) ?: return null
+                    if (currentName != expectedGroupName) return null
+                }
                 SendTarget(conversationId, kind, currentMembers)
             }
         }
