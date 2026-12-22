@@ -703,6 +703,7 @@ class SlackMessagingConnectorTest {
         ).copy(
             workspaceUrl = workspaceUrl,
             permalink = "https://sphinx-lab.slack.com/archives/$conversationId/p1794935682674949",
+            threadRootTs = rootTs,
         )
         val source = FakeReader(listOf(root))
         val connector = SlackMessagingConnector(
