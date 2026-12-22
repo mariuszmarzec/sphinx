@@ -256,7 +256,6 @@ class SlackMessagingConnectorReactionTest {
         val peer = MessagingDestination.User(
             workspace = workspace,
             userId = dev.mariusz.sphinx.domain.UserId("U123456"),
-            username = "buildbot-release",
         )
         val source = FakeReactionSource(authorizationDestination = peer)
         val policy = OutboundAuthorizationPolicy(
