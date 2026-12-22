@@ -537,7 +537,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `thread context distinguishes a known empty thread from unavailable context`() = runBlocking {
+    fun `thread context distinguishes no observed replies from unavailable context without claiming completeness`() = runBlocking {
         val plainSource = FakeReader(listOf(message(id = "300", conversation = "C-PLAIN")))
         val unavailable = connector(plainSource, threadContextSupported = false)
         val unsupported = unavailable.getConversationHistory(
@@ -606,6 +606,10 @@ class SlackMessagingConnectorTest {
             ),
         )
         assertEquals(emptyList(), inspectedPage.messages.single().threadContext?.replies)
+        assertEquals(
+            ThreadContextCompleteness.UNKNOWN,
+            inspectedPage.messages.single().threadContext?.completeness,
+        )
         assertEquals(
             ThreadContextCompleteness.UNKNOWN,
             inspectedPage.messages.single().threadContext?.completeness,
