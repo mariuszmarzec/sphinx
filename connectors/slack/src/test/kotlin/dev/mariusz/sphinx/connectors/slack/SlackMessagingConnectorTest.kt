@@ -1016,6 +1016,93 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `thread permalink fails closed when duplicate root observations disagree on identity`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val root = message(id = rootTs, conversation = conversationId, text = "Expected root").copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+        )
+        val conflictingRoot = root.copy(text = "Conflicting root body")
+        val source = FakeReader(listOf(root, conflictingRoot))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935682674949",
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertEquals("PERMALINK_MATCH_AMBIGUOUS", (failure.error as ConnectorError.Failed).code)
+        assertEquals(1, source.readCount)
+    }
+
+    @Test
+    fun `reply permalink fails closed when duplicate reply observations disagree on root identity`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val replyTs = "1794935694.518399"
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+        )
+        val reply = message(
+            id = replyTs,
+            conversation = conversationId,
+            sender = "U-REPLY",
+            text = "Expected reply",
+        ).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+        )
+        val conflictingReply = reply.copy(threadRootTs = "1794935000.000001")
+        val source = FakeReader(listOf(root, reply, conflictingReply))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935694518399" +
+                "?thread_ts=$rootTs&cid=$conversationId",
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertEquals("PERMALINK_MATCH_AMBIGUOUS", (failure.error as ConnectorError.Failed).code)
+        assertEquals(1, source.readCount)
+    }
+
+    @Test
     fun `newer history direction returns oldest page and stable newer cursor`() = runBlocking {
         val connector = connector(
             FakeReader(
