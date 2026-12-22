@@ -1068,8 +1068,13 @@ class PlaywrightSlackMessageSource(
                     if (resolution.sendButton == null || resolution.renderings.any { it.sendButton == null }) {
                         return@withContext sendFailure("THREAD_SEND_CONTROL_NOT_CONFIRMED")
                     }
-                    if (!threadReplyRenderingsAgree(resolution, expectedBody = "", expectSendEnabled = false)) {
-                        return@withContext sendFailure("THREAD_COMPOSER_NOT_EMPTY_OR_UNSYNCHRONIZED")
+                    val initialComposerAgreement = inspectThreadReplyRenderings(
+                        resolution,
+                        expectedBody = "",
+                        expectSendEnabled = false,
+                    )
+                    if (initialComposerAgreement != SlackThreadReplyRenderingsAgreementStatus.AGREED) {
+                        return@withContext sendFailure(initialComposerAgreement.failureCode())
                     }
 
                     val targetEditor = resolution.editor
@@ -1271,63 +1276,51 @@ class PlaywrightSlackMessageSource(
         }
     }
 
-    private data class ThreadReplyRenderingState(
-        val draft: String,
-        val ariaDisabled: String?,
-        val nativeDisabled: Boolean,
-        val playwrightEnabled: Boolean,
-        val sendReady: Boolean,
-    )
-
     /**
-     * Reads each mirrored editor transiently. Only the exact command body is compared in memory;
-     * no composer value is logged, returned, persisted or added to audit diagnostics.
-     *
-     * All raw Send-state signals must agree across renderings, while sendReady applies the
-     * provider's effective gate (including aria-disabled on the button and its ancestors).
+     * Reads each mirrored editor transiently. Draft text is passed only to the pure
+     * agreement validator for exact in-memory comparison; it is never returned, logged,
+     * persisted or added to audit diagnostics.
      */
-    private fun threadReplyRenderingsAgree(
+    private fun inspectThreadReplyRenderings(
         resolution: SlackThreadReplyComposerResolution,
         expectedBody: String,
         expectSendEnabled: Boolean,
-    ): Boolean {
+    ): SlackThreadReplyRenderingsAgreementStatus {
         if (resolution.status != SlackThreadReplyComposerResolutionStatus.RESOLVED ||
             resolution.renderings.isEmpty() ||
             resolution.renderings.any { it.sendButton == null }
-        ) return false
+        ) return SlackThreadReplyRenderingsAgreementStatus.RENDERING_SET_INVALID
 
         val states = resolution.renderings.map { rendering ->
-            val draft = readEditorValue(rendering.editor) ?: return false
-            val button = rendering.sendButton ?: return false
+            val button = rendering.sendButton
+                ?: return SlackThreadReplyRenderingsAgreementStatus.RENDERING_SET_INVALID
             val nativeDisabled = runCatching {
                 button.evaluate("(element) => Boolean(element.disabled)") as? Boolean
-            }.getOrNull() ?: return false
-            ThreadReplyRenderingState(
-                draft = draft,
+            }.getOrNull() ?: return SlackThreadReplyRenderingsAgreementStatus.SEND_CONTROL_STATE_UNREADABLE
+            SlackThreadReplyRenderingState(
+                draft = readEditorValue(rendering.editor),
                 ariaDisabled = button.getAttribute("aria-disabled"),
                 nativeDisabled = nativeDisabled,
                 playwrightEnabled = button.isEnabled,
                 sendReady = isSendButtonReady(button),
             )
         }
-        if (states.any { it.draft != expectedBody }) return false
-        if (states.map {
-                listOf(
-                    it.ariaDisabled ?: "<null>",
-                    it.nativeDisabled.toString(),
-                    it.playwrightEnabled.toString(),
-                    it.sendReady.toString(),
-                )
-            }.distinct().size != 1
-        ) return false
-
-        return if (expectSendEnabled) {
-            states.all { it.sendReady } &&
-                resolution.sendButton?.let(::isSendButtonReady) == true
-        } else {
-            states.all { !it.sendReady }
-        }
+        return SlackThreadReplyRenderingsAgreementValidator.evaluate(
+            states = states,
+            expectedBody = expectedBody,
+            expectSendEnabled = expectSendEnabled,
+        )
     }
+
+    private fun threadReplyRenderingsAgree(
+        resolution: SlackThreadReplyComposerResolution,
+        expectedBody: String,
+        expectSendEnabled: Boolean,
+    ): Boolean = inspectThreadReplyRenderings(
+        resolution = resolution,
+        expectedBody = expectedBody,
+        expectSendEnabled = expectSendEnabled,
+    ) == SlackThreadReplyRenderingsAgreementStatus.AGREED
 
     /** Clears only when the explicit thread identity is still current and the editor still has this exact draft. */
     private fun clearThreadReplyDraftIfStillTarget(
