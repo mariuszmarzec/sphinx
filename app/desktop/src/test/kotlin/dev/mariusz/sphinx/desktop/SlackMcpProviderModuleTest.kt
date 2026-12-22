@@ -285,7 +285,7 @@ class SlackMcpProviderModuleTest {
                     "sphinx_prepare_manual_send",
                     setOf(
                         "providerId", "workspaceId", "destinationKind", "destinationId", "body", "requestId",
-                        "threadRootTimestamp", "threadConversationKind",
+                        "threadRootTimestamp", "threadConversationKind", "groupMemberIds", "groupName",
                     ),
                     setOf("destinationKind", "destinationId", "body", "requestId"),
                 )
@@ -313,7 +313,7 @@ class SlackMcpProviderModuleTest {
                 )
                 val prepareSchema = tools.single { it.name == "sphinx_prepare_manual_send" }.inputSchema
                 assertEquals(
-                    setOf("USER", "CHANNEL"),
+                    setOf("USER", "CHANNEL", "GROUP_DIRECT_MESSAGE"),
                     prepareSchema.properties?.get("destinationKind")?.jsonObject
                         ?.get("enum")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet(),
                 )
@@ -385,6 +385,37 @@ class SlackMcpProviderModuleTest {
                         client.callTool(
                             name = "sphinx_resolve_destination",
                             arguments = mapOf("workspaceId" to "T-TEST", "destinationKind" to "UNKNOWN", "query" to "Alex"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "MISSING_GROUP_DM_MEMBER_IDS",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_prepare_manual_send",
+                            arguments = mapOf(
+                                "workspaceId" to "T-TEST",
+                                "destinationKind" to "GROUP_DIRECT_MESSAGE",
+                                "destinationId" to "G1234567",
+                                "body" to "Group message",
+                                "requestId" to "missing-group-roster",
+                            ),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "INVALID_GROUP_DM_MEMBER_IDS",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_prepare_manual_send",
+                            arguments = mapOf(
+                                "workspaceId" to "T-TEST",
+                                "destinationKind" to "GROUP_DIRECT_MESSAGE",
+                                "destinationId" to "G1234567",
+                                "groupMemberIds" to listOf("U123456", "U123456", "U345678"),
+                                "body" to "Group message",
+                                "requestId" to "duplicate-group-roster",
+                            ),
                         ),
                     ),
                 )
@@ -1142,11 +1173,30 @@ class SlackMcpProviderModuleTest {
                 assertEquals(
                     setOf(
                         "providerId", "workspaceId", "destinationKind", "destinationId",
-                        "body", "requestId", "threadRootTimestamp", "threadConversationKind",
+                        "groupMemberIds", "groupName", "body", "requestId", "threadRootTimestamp", "threadConversationKind",
                     ),
                     tool.inputSchema.properties?.keys.orEmpty(),
                 )
 
+                val invalidGroupRoster = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "GROUP_DIRECT_MESSAGE",
+                        "destinationId" to "G1234567",
+                        "groupMemberIds" to listOf("U-OPERATOR", "U-MEMBER1", "U-MEMBER1"),
+                        "body" to "No send",
+                        "requestId" to "invalid-group-roster",
+                    ),
+                )
+                assertTrue(invalidGroupRoster.isError == true)
+                assertEquals(
+                    "INVALID_GROUP_DM_MEMBER_IDS",
+                    Json.parseToJsonElement(assertIs<TextContent>(invalidGroupRoster.content.single()).text)
+                        .jsonObject.getValue("error").jsonPrimitive.content,
+                )
+                assertEquals(0, reader.snapshotReadCount)
+                assertTrue(reader.sentCommands.isEmpty())
                 val incomplete = client.callTool(
                     name = "sphinx_send_message",
                     arguments = mapOf(
