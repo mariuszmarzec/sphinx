@@ -75,6 +75,12 @@ The inspector does not load Sphinx config, connect to MCP or Slack, navigate a b
 
 Use the report to correlate the request ID, send-attempt artifacts, lock and exact-thread audit rows. Then inspect the exact synthetic Slack thread manually and verify that the marker appears once under the configured root, from the configured test operator, with the same provider message ID as the audit row. The inspector always reports `retryAllowed=false`; even a matching audit row is supporting evidence, not permission to rerun the sender. Do not remove the lock. Share only the inspector's JSON report for review, never the database, config or browser profile.
 
+## Recovery evidence semantics
+
+When the MCP send call returns an error without a provider message ID, the runner records `returnedMessageIdAvailable=false` and `returnedMessageIdMatches=null`. Absence of an ID is not a match. The read-only inspector reports the send-result ID, verified reply ID, latest observed reply ID and baseline latest-reply ID separately. It never attributes an unchanged baseline reply to the send attempt. A latest observed reply is considered an attempt candidate only when its exact body, expected author and post-baseline timestamp all match.
+
+The MCP error field is reduced to an allowlisted error code for diagnostics; arbitrary provider response text is not copied into the inspector report.
+ 
 ## Local automated tests
 
 The runner has standard-library-only integration tests using a local fake MCP server and temporary SQLite database. They cover read-only dry-run, a successful exact reply plus matching audit row, duplicate-run refusal, pending-review refusal and wrong-workspace blocking:
