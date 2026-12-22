@@ -25,6 +25,7 @@ import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.ThreadReference
+import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.DenialReason
 import dev.mariusz.sphinx.mcp.McpProviderDiagnostics
@@ -544,6 +545,32 @@ class SlackMcpProviderModule(
                     ),
                     requestId = requestId,
                 ),
+            )
+        }
+
+        if (kind == DestinationKind.GROUP_DIRECT_MESSAGE) {
+            if (!destinationId.matches(SLACK_GROUP_DM_ID)) {
+                return ManualSendCommandResolution(error = toolError("INVALID_GROUP_DM_TARGET"))
+            }
+            val memberElements = args?.get("groupMemberIds") as? JsonArray
+                ?: return ManualSendCommandResolution(error = toolError("MISSING_GROUP_DM_MEMBER_IDS"))
+            val memberIds = memberElements.map { element ->
+                runCatching { element.jsonPrimitive.content }.getOrNull()
+                    ?: return ManualSendCommandResolution(error = toolError("INVALID_GROUP_DM_MEMBER_IDS"))
+            }
+            if (memberIds.size !in 3..100 ||
+                memberIds.distinct().size != memberIds.size ||
+                memberIds.any { !SLACK_USER_ID.matches(it) }
+            ) {
+                return ManualSendCommandResolution(error = toolError("INVALID_GROUP_DM_MEMBER_IDS"))
+            }
+            val destination = MessagingDestination.GroupDirectMessage(
+                workspace = connector.workspaceReference,
+                conversationId = ConversationId(destinationId),
+                memberIds = memberIds.map(::UserId).toSet(),
+            )
+            return ManualSendCommandResolution(
+                command = SendMessageCommand(destination = destination, body = body, requestId = requestId),
             )
         }
 
