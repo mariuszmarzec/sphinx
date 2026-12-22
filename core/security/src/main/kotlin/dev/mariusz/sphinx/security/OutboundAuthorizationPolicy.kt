@@ -44,12 +44,15 @@ enum class DenialReason(val code: String) {
 enum class SlackNameDestinationKind {
     USER,
     CHANNEL,
+    GROUP_DIRECT_MESSAGE,
 }
 
 /**
  * A Slack name selector scoped to one workspace and destination kind.
  * USER selectors match a provider-resolved member username, never displayName.
  * CHANNEL selectors match a provider-resolved channel name.
+ * GROUP_DIRECT_MESSAGE selectors match a provider-resolved active group heading,
+ * which the UI boundary binds to the exact G… conversation ID.
  */
 data class SlackNameAllowlistRule(
     val workspaceId: String,
@@ -187,7 +190,8 @@ class OutboundAuthorizationPolicy(
                 destination.username to SlackNameDestinationKind.USER
             is MessagingDestination.Channel ->
                 destination.channelName to SlackNameDestinationKind.CHANNEL
-            is MessagingDestination.GroupDirectMessage -> return -1
+            is MessagingDestination.GroupDirectMessage ->
+                destination.groupName to SlackNameDestinationKind.GROUP_DIRECT_MESSAGE
         }
         val name = nameAndKind.first?.trim()?.takeIf(String::isNotEmpty) ?: return -1
         val kind = nameAndKind.second
