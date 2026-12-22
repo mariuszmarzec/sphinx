@@ -696,6 +696,55 @@ class SlackIntakeServiceTest {
     }
 
     @Test
+    fun `enabled proactive message is eligible for a top-level private channel`() = runBlocking {
+        var receivedPayload: String? = null
+        var senderCalls = 0
+        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { payload ->
+                receivedPayload = payload
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
+                    suggestedMessage = "The requested private update.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_MESSAGE),
+            automaticMessageSender = { command, type, trigger ->
+                senderCalls += 1
+                send.complete(Triple(command, type, trigger))
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.PRIVATE_CHANNEL,
+                threadRootTs = null,
+            ),
+        )
+
+        val (command, type, trigger) = withTimeout(2_000) { send.await() }
+        assertEquals(AutomationType.AUTOMATIC_MESSAGE, type)
+        assertEquals("The requested private update.", command.body)
+        assertTrue(command.destination is MessagingDestination.Channel, "A top-level private channel proactive message must target the channel")
+        assertNull(command.thread, "A top-level proactive message must not become a thread reply")
+        assertNull(trigger.threadRootMessageId)
+        assertTrue(trigger.eventId.endsWith(":automatic-message"))
+        assertEquals(1, senderCalls, "A top-level private channel proactive message must be sent exactly once")
+        val automation = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
+            .getValue("automation").jsonObject
+        assertTrue(automation.getValue("automaticMessageEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
     fun `proactive message suggestion in a channel thread stays ineligible and is not sent`() = runBlocking {
         var receivedPayload: String? = null
         var senderCalls = 0
@@ -728,6 +777,48 @@ class SlackIntakeServiceTest {
             snapshot(
                 conversationKind = ConversationKind.PRIVATE_CHANNEL,
                 threadRootTs = "1712345600.000100",
+            ),
+        )
+
+        val automation = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
+            .getValue("automation").jsonObject
+        assertFalse(automation.getValue("automaticMessageEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+        assertEquals(0, senderCalls, "The application must enforce the proactive scope even if the model returns a body")
+    }
+
+    @Test
+    fun `proactive message in a 1 to 1 DM thread stays ineligible even when the model returns a body`() = runBlocking {
+        var receivedPayload: String? = null
+        var senderCalls = 0
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { payload ->
+                receivedPayload = payload
+                // Simulate an over-eager model returning a proactive body even though
+                // the event is explicitly marked ineligible by the application.
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
+                    suggestedMessage = "This DM thread proactive draft must not be sent.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_MESSAGE),
+            automaticMessageSender = { _, _, _ ->
+                senderCalls += 1
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("UNEXPECTED_SEND", "DM thread proactive message must remain ineligible.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.DIRECT_MESSAGE,
+                threadRootTs = "1712345600.000200",
             ),
         )
 
