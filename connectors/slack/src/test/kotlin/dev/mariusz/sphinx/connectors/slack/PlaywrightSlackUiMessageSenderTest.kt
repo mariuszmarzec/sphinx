@@ -864,6 +864,7 @@ class PlaywrightSlackUiMessageSenderTest {
         val duplicate = if (duplicateComposer) composer else ""
         val sendResultCount = if (duplicateSendResults) 2 else 1
         val peerDisplayStyle = if (peerVisible) "" else " style=\"display:none\""
+        val groupTitleMarkup = groupTitle?.let { "<h2 data-sphinx=\"group-title\">$it</h2>" }.orEmpty()
         return """
             <!doctype html>
             <html lang="en">
@@ -883,7 +884,7 @@ class PlaywrightSlackUiMessageSenderTest {
                   </div>
                 </div>
                 $groupMemberList
-                $groupTitle?.let { "<h2 data-sphinx=\\"group-title\\">$it</h2>" }.orEmpty()
+                $groupTitleMarkup
                 <h2 data-sphinx="conversation-title">Sphinx Tester</h2>
                 <div data-qa="messages"></div>
                 $composer
