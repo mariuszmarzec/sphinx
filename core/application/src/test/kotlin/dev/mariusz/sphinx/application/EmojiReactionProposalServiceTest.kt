@@ -72,12 +72,12 @@ class EmojiReactionProposalServiceTest {
     fun `DM reaction proposal resolves the exact peer and applies the same user allowlist as message send`() = runBlocking {
         val peer = MessagingDestination.User(
             workspace = workspace(),
-            userId = UserId("U-PEER"),
+            userId = UserId("U123456"),
             username = "buildbot-release",
         )
         val connector = FakeReactionConnector(resolvedDestination = peer)
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://T-TEST/user/U-PEER")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
             clock,
         )
         val service = service(connector, policy)
@@ -86,7 +86,7 @@ class EmojiReactionProposalServiceTest {
         val prepared = service.prepare(command)
 
         assertEquals(EmojiReactionProposalStatus.PENDING_REVIEW, prepared.status)
-        assertEquals("slack://T-TEST/user/D-TEST", prepared.canonicalDestination)
+        assertEquals("slack://T123456/user/D123456", prepared.canonicalDestination)
         assertEquals(1, connector.resolutionCalls)
         assertEquals(0, connector.calls, "Preparation resolves identity but never mutates the provider")
         service.close()
@@ -96,7 +96,7 @@ class EmojiReactionProposalServiceTest {
     fun `DM reaction proposal denies without verified peer even when conversation id is allowlisted`() = runBlocking {
         val connector = FakeReactionConnector()
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(listOf("slack://T-TEST/user/D-TEST")),
+            OutboundAllowlistConfig(listOf("slack://T123456/user/D123456")),
             clock,
         )
         val service = service(connector, policy)
@@ -142,6 +142,11 @@ class EmojiReactionProposalServiceTest {
         id = WorkspaceId("T-TEST"),
     )
 
+    private fun dmWorkspace() = WorkspaceReference(
+        provider = ProviderReference(ProviderId("slack"), "Slack"),
+        id = WorkspaceId("T123456"),
+    )
+
     private fun command(): EmojiReactionCommand {
         val workspace = workspace()
         val conversation = ScopedConversationReference(
@@ -159,8 +164,8 @@ class EmojiReactionProposalServiceTest {
 
     private fun directMessageCommand(): EmojiReactionCommand {
         val conversation = ScopedConversationReference(
-            workspace = workspace(),
-            id = ConversationId("D-TEST"),
+            workspace = dmWorkspace(),
+            id = ConversationId("D123456"),
             kind = ConversationKind.DIRECT_MESSAGE,
         )
         return EmojiReactionCommand(
