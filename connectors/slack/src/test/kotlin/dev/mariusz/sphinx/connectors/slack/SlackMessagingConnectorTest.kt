@@ -892,6 +892,130 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `malformed thread permalink is rejected before consulting the snapshot cache`() = runBlocking {
+        val source = FakeReader(emptyList())
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://other-workspace.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertEquals("INVALID_OR_UNSUPPORTED_PERMALINK", (failure.error as ConnectorError.Failed).code)
+        assertEquals(0, source.readCount, "Invalid workspace links must be rejected before cache access.")
+    }
+
+    @Test
+    fun `reply permalink rejects a standalone reply snapshot attached to another root`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val replyTs = "1794935694.518399"
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+        )
+        val unrelatedReply = message(
+            id = replyTs,
+            conversation = conversationId,
+            sender = "U-REPLY",
+            text = "Reply from another thread",
+        ).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = "1794935000.000001",
+        )
+        val source = FakeReader(listOf(root, unrelatedReply))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935694518399" +
+                "?thread_ts=$rootTs&cid=$conversationId",
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertEquals("THREAD_REPLY_NOT_CAPTURED", (failure.error as ConnectorError.Failed).code)
+        assertEquals(1, source.readCount)
+    }
+
+    @Test
+    fun `reply permalink rejects conflicting embedded and standalone reply identities`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val replyTs = "1794935694.518399"
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+            threadMessages = listOf(
+                SlackThreadMessageSnapshot(
+                    messageId = replyTs,
+                    senderId = "U-EXPECTED",
+                    senderName = "Expected Author",
+                    sentAt = "2026-12-22T14:01:00Z",
+                    text = "Expected reply body",
+                    permalink = null,
+                ),
+            ),
+        )
+        val conflictingReply = message(
+            id = replyTs,
+            conversation = conversationId,
+            sender = "U-OTHER",
+            text = "Conflicting reply body",
+        ).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+        )
+        val source = FakeReader(listOf(root, conflictingReply))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935694518399" +
+                "?thread_ts=$rootTs&cid=$conversationId",
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertEquals("PERMALINK_REPLY_IDENTITY_MISMATCH", (failure.error as ConnectorError.Failed).code)
+        assertEquals(1, source.readCount)
+    }
+
+    @Test
     fun `newer history direction returns oldest page and stable newer cursor`() = runBlocking {
         val connector = connector(
             FakeReader(
