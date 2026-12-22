@@ -56,6 +56,19 @@ class OutboundAuthorizationPolicyTest {
         channelName: String? = null,
     ) = MessagingDestination.Channel(workspaceRef, ConversationId(channelId), displayName, channelName)
 
+    private fun groupDmDest(
+        conversationId: String = "G123456",
+        memberIds: Set<String> = setOf("U123456", "U234567", "U345678"),
+        displayName: String? = null,
+        groupName: String? = null,
+    ) = MessagingDestination.GroupDirectMessage(
+        workspace = workspaceRef,
+        conversationId = ConversationId(conversationId),
+        memberIds = memberIds.map(::UserId).toSet(),
+        displayName = displayName,
+        groupName = groupName,
+    )
+
     private fun reactionCommand(kind: ConversationKind, conversationId: String) = EmojiReactionCommand(
         message = MessageReference(
             conversation = ScopedConversationReference(
@@ -222,6 +235,56 @@ class OutboundAuthorizationPolicyTest {
         assertDenied(policy.evaluate(foreignChannel), DenialReason.NO_MATCH)
     }
 
+    @Test
+    fun groupDmNameRuleUsesTypedHeadingAndStillAuthorizesTheCanonicalGroupAddress() {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule(
+                        "T123456",
+                        SlackNameDestinationKind.GROUP_DIRECT_MESSAGE,
+                        "^sphinx-team$",
+                    ),
+                ),
+            ),
+        )
+        val destination = groupDmDest(groupName = "sphinx-team", displayName = "Presentation only")
+
+        assertTrue(policy.requiresSlackNameRevalidation(destination))
+        val allowed = policy.evaluate(destination)
+        assertAllowed(allowed)
+        assertEquals("slack://T123456/group-dm/G123456", (allowed as OutboundDecision.Allowed).canonicalAddress)
+
+        assertDenied(
+            policy.evaluate(groupDmDest(displayName = "sphinx-team")),
+            DenialReason.NO_MATCH,
+        )
+        assertDenied(
+            policy.evaluate(groupDmDest(groupName = "other-team")),
+            DenialReason.NO_MATCH,
+        )
+
+        val foreignWorkspace = WorkspaceReference(providerRef, WorkspaceId("T999999"))
+        val foreign = destination.copy(workspace = foreignWorkspace)
+        assertDenied(policy.evaluate(foreign), DenialReason.NO_MATCH)
+    }
+
+    @Test
+    fun groupDmCanonicalIdRuleUsesDistinctGroupAddressAndNeverAnIndividualUserAddress() {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(rules = listOf("^slack://T123456/group-dm/G123456$")),
+        )
+        assertAllowed(policy.evaluate(groupDmDest()))
+        assertDenied(
+            policy.evaluate(
+                OutboundAddress.of("slack", workspaceRef, DestinationKind.USER, "G123456").let {
+                    // Same opaque ID cannot be reinterpreted as a user destination.
+                    policy.evaluate(userDest(userId = "G123456"))
+                },
+            ),
+            DenialReason.NO_MATCH,
+        )
+    }
     @Test
     fun slackUserNameRuleUsesUsernameAndNeverDisplayName() {
         val policy = OutboundAuthorizationPolicy(
