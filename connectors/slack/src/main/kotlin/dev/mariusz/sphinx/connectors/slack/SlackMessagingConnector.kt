@@ -248,6 +248,12 @@ class SlackMessagingConnector(
     )
     private val cacheMutex = Mutex()
     private var cachedSnapshots: List<SlackMessageSnapshot>? = null
+    /**
+     * Keys whose duplicate provider observations disagree on message identity. Keep one
+     * representative snapshot for ordinary history reads, but never trust these keys for an
+     * exact permalink lookup.
+     */
+    private var cachedAmbiguousSnapshotKeys: Set<String> = emptySet()
     private var cachedSourceMode: String = "UNKNOWN"
     private var cachedSourceTraceId: String? = null
     private var cacheRefreshedAt: Instant? = null
@@ -411,6 +417,136 @@ class SlackMessagingConnector(
             durationMillis = elapsedMillis(startedAt),
         )
         return ConnectorResult.Success(message)
+    }
+
+    /**
+     * Resolves a root or reply permalink to the exact observed thread root using cached
+     * snapshots only. This method never refreshes Playwright, navigates Slack or changes
+     * read/unread state. If the root or requested reply is not present in the cache, it
+     * returns a typed invalid-query result rather than attempting UI navigation.
+     */
+    suspend fun readThreadByPermalink(
+        permalink: String,
+    ): ConnectorResult<SlackThreadByPermalinkReadResult> {
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = configuredWorkspaceUrl,
+            rawUrl = permalink,
+        ) ?: return invalidQuery("INVALID_OR_UNSUPPORTED_PERMALINK")
+
+        if (!threadContextSupported) {
+            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_THREADS))
+        }
+
+        val traceId = UUID.randomUUID().toString()
+        val startedAt = System.nanoTime()
+        val loaded = loadSnapshots(refresh = false, traceId = traceId)
+            ?: return invalidQuery("THREAD_SNAPSHOT_CACHE_UNAVAILABLE")
+
+        val rootCacheKey = snapshotCacheKey(parsed.conversationId, parsed.threadRootTimestamp)
+        if (rootCacheKey in loaded.ambiguousSnapshotKeys) {
+            return invalidQuery("PERMALINK_MATCH_AMBIGUOUS")
+        }
+        val requestedCacheKey = snapshotCacheKey(parsed.conversationId, parsed.messageTimestamp)
+        if (parsed.isReply && requestedCacheKey in loaded.ambiguousSnapshotKeys) {
+            return invalidQuery("PERMALINK_MATCH_AMBIGUOUS")
+        }
+
+        val rootMatches = loaded.snapshots.filter {
+            it.conversationId == parsed.conversationId &&
+                it.messageTs == parsed.threadRootTimestamp
+        }
+        val rootSnapshot = when (rootMatches.size) {
+            0 -> return invalidQuery("THREAD_ROOT_NOT_CAPTURED")
+            1 -> rootMatches.single()
+            else -> return invalidQuery("PERMALINK_MATCH_AMBIGUOUS")
+        }
+        if (rootSnapshot.threadRootTs != null &&
+            rootSnapshot.threadRootTs != parsed.threadRootTimestamp
+        ) {
+            return invalidQuery("THREAD_ROOT_IDENTITY_MISMATCH")
+        }
+
+        var resolvedRoot = rootSnapshot
+        if (parsed.isReply) {
+            val embeddedReplies = rootSnapshot.threadMessages.filter {
+                it.messageId == parsed.messageTimestamp
+            }
+            val standaloneReplySnapshots = loaded.snapshots.filter {
+                it.conversationId == parsed.conversationId &&
+                    it.messageTs == parsed.messageTimestamp &&
+                    it.threadRootTs == parsed.threadRootTimestamp
+            }
+            if (embeddedReplies.size > 1 || standaloneReplySnapshots.size > 1) {
+                return invalidQuery("PERMALINK_MATCH_AMBIGUOUS")
+            }
+
+            val standaloneReply = standaloneReplySnapshots.singleOrNull()
+            val observedReply = when {
+                embeddedReplies.size == 1 -> {
+                    val embedded = embeddedReplies.single()
+                    if (standaloneReply != null &&
+                        (standaloneReply.senderId != embedded.senderId ||
+                            standaloneReply.text != embedded.text)
+                    ) {
+                        return invalidQuery("PERMALINK_REPLY_IDENTITY_MISMATCH")
+                    }
+                    embedded
+                }
+                standaloneReply != null -> SlackThreadMessageSnapshot(
+                    messageId = standaloneReply.messageTs,
+                    senderId = standaloneReply.senderId,
+                    senderName = standaloneReply.senderDisplayName,
+                    sentAt = standaloneReply.sentAt.toString(),
+                    text = standaloneReply.text,
+                    permalink = standaloneReply.permalink,
+                    mentionedUserIds = standaloneReply.mentionedUserIds,
+                    hasHereMention = standaloneReply.hasHereMention,
+                    attachments = standaloneReply.attachments,
+                )
+                else -> return invalidQuery("THREAD_REPLY_NOT_CAPTURED")
+            }
+            resolvedRoot = rootSnapshot.copy(
+                threadMessages = (rootSnapshot.threadMessages.filterNot {
+                    it.messageId == parsed.messageTimestamp
+                } + observedReply).distinctBy { it.messageId },
+            )
+        }
+
+        val normalizedRoot = toNormalizedMessage(
+            snapshot = resolvedRoot.copy(permalink = resolvedRoot.permalink ?: parsed.canonicalUrl.takeIf {
+                parsed.isReply.not()
+            }),
+            relevance = intakePolicy.classifyForPersonalRead(resolvedRoot)?.name,
+            includeThreadContext = true,
+        )
+        // A permalink positively identifies the root, but an empty rendered reply set is not
+        // proof that the thread is empty. Preserve an explicit UNKNOWN context in that case.
+        val rootMessage = normalizedRoot.copy(
+            threadContext = normalizedRoot.threadContext ?: ThreadContext(
+                replies = emptyList(),
+                completeness = ThreadContextCompleteness.UNKNOWN,
+            ),
+        )
+        val context = requireNotNull(rootMessage.threadContext)
+
+        diagnosticRead(
+            traceId = traceId,
+            operation = "sphinx_thread_by_permalink",
+            outcome = "SUCCEEDED",
+            sourceMode = loaded.sourceMode,
+            sourceTraceId = loaded.sourceTraceId,
+            conversationCount = 1,
+            messageCount = context.replies.size + 1,
+            durationMillis = elapsedMillis(startedAt),
+        )
+        return ConnectorResult.Success(
+            SlackThreadByPermalinkReadResult(
+                rootMessage = rootMessage,
+                requestedMessageId = parsed.messageTimestamp,
+                requestedMessageIsRoot = !parsed.isReply,
+                freshness = loaded.freshness,
+            ),
+        )
     }
 
     override suspend fun resolve(query: DestinationQuery): ConnectorResult<DestinationResolution> {
@@ -1096,9 +1232,19 @@ class SlackMessagingConnector(
             cacheMutex.withLock {
                 if (refresh) {
                     val scanned = source.readSnapshotsNow(traceId)
-                    cachedSnapshots = scanned.distinctBy {
-                        "${it.conversationId}\u0000${it.messageTs}"
-                    }
+                    val grouped = scanned.groupBy { snapshotCacheKey(it.conversationId, it.messageTs) }
+                    cachedAmbiguousSnapshotKeys = grouped.mapNotNull { (key, observations) ->
+                        val identities = observations.map {
+                            SnapshotIdentity(
+                                threadRootTs = it.threadRootTs,
+                                senderId = it.senderId,
+                                sentAt = it.sentAt,
+                                text = it.text,
+                            )
+                        }.distinct()
+                        key.takeIf { identities.size > 1 }
+                    }.toSet()
+                    cachedSnapshots = grouped.values.map { observations -> observations.first() }
                     cachedSourceMode = scanned.firstOrNull()?.sourceMode ?: source.sourceMode
                     cachedSourceTraceId = scanned.firstOrNull()?.traceId ?: traceId
                     cacheRefreshedAt = clock.instant()
@@ -1112,6 +1258,7 @@ class SlackMessagingConnector(
                     health?.state?.name in setOf("DEGRADED", "STOPPED", "NOT_CONFIGURED")
                 SnapshotRead(
                     snapshots = snapshots,
+                    ambiguousSnapshotKeys = cachedAmbiguousSnapshotKeys,
                     sourceMode = cachedSourceMode,
                     sourceTraceId = cachedSourceTraceId,
                     freshness = MessageReadFreshness(
@@ -1379,8 +1526,19 @@ class SlackMessagingConnector(
     private fun invalidQuery(code: String): ConnectorResult.Failure =
         ConnectorResult.Failure(ConnectorError.Failed(code, code, retryable = false))
 
+    private fun snapshotCacheKey(conversationId: String, messageTs: String): String =
+        "$conversationId\u0000$messageTs"
+
+    private data class SnapshotIdentity(
+        val threadRootTs: String?,
+        val senderId: String,
+        val sentAt: Instant,
+        val text: String,
+    )
+
     private data class SnapshotRead(
         val snapshots: List<SlackMessageSnapshot>,
+        val ambiguousSnapshotKeys: Set<String>,
         val sourceMode: String,
         val sourceTraceId: String?,
         val freshness: MessageReadFreshness,
