@@ -203,11 +203,426 @@ class SlackIntakeServiceTest {
         assertEquals(AutomationType.AUTOMATIC_REPLY, type)
         assertEquals("Thanks, I will review this.", command.body)
         assertTrue(command.destination is MessagingDestination.User)
+        assertNull(command.thread)
         assertTrue(trigger.eventId.endsWith(":automatic-reply"))
         assertEquals("1712345678.000100", trigger.messageId)
         assertEquals("U-CURRENT", trigger.operatorUserId)
     }
 
+    @Test
+    fun `enabled automatic reply for a top-level channel message targets that exact message as a thread root`() = runBlocking {
+        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        var receivedPayload: String? = null
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor { payload ->
+                receivedPayload = payload
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "I will take a look.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { command, type, trigger ->
+                send.complete(Triple(command, type, trigger))
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        "THREADS_VIEW_NOT_CONFIRMED",
+                        "The verified channel thread composer is not available in the active view.",
+                        false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.PUBLIC_CHANNEL,
+                threadRootTs = null,
+            ),
+        )
+
+        val (command, type, trigger) = withTimeout(2_000) { send.await() }
+        assertEquals(AutomationType.AUTOMATIC_REPLY, type)
+        assertTrue(command.destination is MessagingDestination.Channel)
+        val thread = requireNotNull(command.thread)
+        assertEquals("C024BE91L", thread.rootMessage.conversation.id.value)
+        assertEquals(ConversationKind.PUBLIC_CHANNEL, thread.rootMessage.conversation.kind)
+        assertEquals("1712345678.000100", thread.rootMessage.id.value)
+        assertEquals("1712345678.000100", trigger.threadRootMessageId)
+        val automation = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
+            .getValue("automation").jsonObject
+        assertTrue(automation.getValue("automaticReplyEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+        withTimeout(2_000) { failed.await() }
+        assertEquals(
+            "I will take a look.",
+            inboxRepository.suggestedReplies[InboxItemId("1712345678.000100")],
+            "A known pre-click Threads-view failure must keep the reply as an Inbox draft",
+        )
+    }
+
+    @Test
+    fun `enabled automatic reply in an existing channel thread preserves its captured root`() = runBlocking {
+        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "Following up in this thread.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { command, type, trigger ->
+                send.complete(Triple(command, type, trigger))
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.PRIVATE_CHANNEL,
+                threadRootTs = "1712345600.000100",
+            ),
+        )
+
+        val (command, type, trigger) = withTimeout(2_000) { send.await() }
+        assertEquals(AutomationType.AUTOMATIC_REPLY, type)
+        val thread = requireNotNull(command.thread)
+        assertEquals("C024BE91L", thread.rootMessage.conversation.id.value)
+        assertEquals("1712345600.000100", thread.rootMessage.id.value)
+        assertEquals("1712345600.000100", trigger.threadRootMessageId)
+    }
+
+    @Test
+    fun `automatic reply blocked by the automation guardrail remains an Inbox draft`() = runBlocking {
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "Keep this as a draft while automation is blocked.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "AUTOMATION_DENIED",
+                        detail = "RATE_LIMIT_EXCEEDED",
+                        retryable = false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.PUBLIC_CHANNEL))
+
+        val record = withTimeout(2_000) { failed.await() }
+        val result = Json.parseToJsonElement(requireNotNull(record.resultJson)).jsonObject
+        assertEquals("FAILED", result.getValue("outcome").jsonPrimitive.content)
+        assertEquals(
+            "Keep this as a draft while automation is blocked.",
+            inboxRepository.suggestedReplies[InboxItemId("1712345678.000100")],
+        )
+    }
+
+    @Test
+    fun `automatic reply body rejected by pre-send length validation remains an Inbox draft`() = runBlocking {
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        val suggestion = "x".repeat(4_001)
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = suggestion,
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "AUTOMATION_MESSAGE_TOO_LONG",
+                        detail = "Automatic message body exceeds the sender limit.",
+                        retryable = false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.PUBLIC_CHANNEL))
+
+        withTimeout(2_000) { failed.await() }
+        assertEquals(
+            suggestion,
+            inboxRepository.suggestedReplies[InboxItemId("1712345678.000100")],
+        )
+    }
+
+    @Test
+    fun `automatic reply draft does not overwrite an Inbox item already marked replied`() = runBlocking {
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor {
+                inboxRepository.updateStatus(
+                    InboxItemId("1712345678.000100"),
+                    InboxStatus.REPLIED,
+                )
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "This stale suggestion must not overwrite the operator's reply.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "THREADS_VIEW_NOT_CONFIRMED",
+                        detail = "Thread composer preflight failed before the provider Send click.",
+                        retryable = false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.PUBLIC_CHANNEL))
+
+        withTimeout(2_000) { failed.await() }
+        assertEquals(InboxStatus.REPLIED, inboxRepository.statuses[InboxItemId("1712345678.000100")])
+        assertFalse(
+            InboxItemId("1712345678.000100") in inboxRepository.suggestedReplies,
+            "An automatic draft must not overwrite an operator's newer reply decision",
+        )
+    }
+
+    @Test
+    fun `automatic reply idempotency denial does not recreate a potentially duplicate Inbox draft`() = runBlocking {
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "This may already have been sent.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "AUTOMATION_DENIED",
+                        detail = "IDEMPOTENCY_VIOLATION",
+                        retryable = false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.PUBLIC_CHANNEL))
+
+        withTimeout(2_000) { failed.await() }
+        assertFalse(
+            InboxItemId("1712345678.000100") in inboxRepository.suggestedReplies,
+            "An idempotency denial must not create a draft that could be sent twice",
+        )
+    }
+
+    @Test
+    fun `ambiguous thread send result does not recreate a potentially duplicate Inbox draft`() = runBlocking {
+        val inboxRepository = RecordingInboxRepository()
+        val failed = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "Slack may already have accepted this reply.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_FAILED") failed.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "THREAD_REPLY_SEND_OUTCOME_UNKNOWN",
+                        detail = "The Send click may have reached Slack.",
+                        retryable = false,
+                    ),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.PUBLIC_CHANNEL))
+
+        withTimeout(2_000) { failed.await() }
+        assertFalse(
+            InboxItemId("1712345678.000100") in inboxRepository.suggestedReplies,
+            "An ambiguous post-click result must not create a duplicate-send draft",
+        )
+    }
+
+    @Test
+    fun `automatic reply in a DM thread is unsupported until a verified DM thread composer exists`() = runBlocking {
+        var senderCalls = 0
+        val unsupported = CompletableDeferred<IntakeLogRecord>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    replyTaskId = 42,
+                    suggestedReply = "A DM thread reply draft.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_UNSUPPORTED") unsupported.complete(record)
+            },
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_REPLY),
+            automaticMessageSender = { _, _, _ ->
+                senderCalls++
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("UNEXPECTED_SEND", "DM thread is not a verified thread-send context.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.DIRECT_MESSAGE,
+                threadRootTs = "1712345600.000100",
+                mentionedUserIds = emptySet(),
+            ),
+        )
+
+        val record = withTimeout(2_000) { unsupported.await() }
+        val result = Json.parseToJsonElement(requireNotNull(record.resultJson)).jsonObject
+        assertEquals("UNSUPPORTED", result.getValue("outcome").jsonPrimitive.content)
+        assertEquals("UnsupportedCapability", result.getValue("errorType").jsonPrimitive.content)
+        assertEquals("SEND_MESSAGES", result.getValue("capability").jsonPrimitive.content)
+        assertEquals("UNSUPPORTED_CAPABILITY", result.getValue("reason").jsonPrimitive.content)
+        assertEquals(0, senderCalls)
+    }
+
+    @Test
+    fun `group DM automatic reply is eligible but proactive messaging stays disabled`() = runBlocking {
+        var receivedPayload: String? = null
+        var senderCalls = 0
+        val replyUnsupported = CompletableDeferred<IntakeLogRecord>()
+        val inboxRepository = RecordingInboxRepository()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = inboxRepository,
+            taskProcessor = SlackEventTaskProcessor { payload ->
+                receivedPayload = payload
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
+                    replyTaskId = 42,
+                    suggestedReply = "A group reply draft.",
+                    suggestedMessage = "A group proactive draft that must be ignored.",
+                )
+            },
+            eventLogger = IntakeEventLogger { record ->
+                if (record.stage == "AUTOMATIC_REPLY_UNSUPPORTED") replyUnsupported.complete(record)
+            },
+            automationService = enabledAutomation(
+                AutomationType.AUTOMATIC_REPLY,
+                AutomationType.AUTOMATIC_MESSAGE,
+            ),
+            automaticMessageSender = { _, _, _ ->
+                senderCalls++
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("UNEXPECTED_SEND", "Group DM must not be sent.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.GROUP_DIRECT_MESSAGE,
+                threadRootTs = null,
+            ),
+        )
+
+        val record = withTimeout(2_000) { replyUnsupported.await() }
+        val result = Json.parseToJsonElement(requireNotNull(record.resultJson)).jsonObject
+        assertEquals("UNSUPPORTED", result.getValue("outcome").jsonPrimitive.content)
+        assertEquals("UnsupportedCapability", result.getValue("errorType").jsonPrimitive.content)
+        assertEquals("SEND_MESSAGES", result.getValue("capability").jsonPrimitive.content)
+        assertEquals("UNSUPPORTED_CAPABILITY", result.getValue("reason").jsonPrimitive.content)
+        val automation = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
+            .getValue("automation").jsonObject
+        assertTrue(automation.getValue("automaticReplyEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+        assertFalse(automation.getValue("automaticMessageEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+        assertEquals(0, senderCalls)
+        assertEquals(
+            "A group reply draft.",
+            inboxRepository.suggestedReplies[InboxItemId("1712345678.000100")],
+            "Unsupported group-DM reply must remain available as an editable Inbox draft",
+        )
+    }
     @Test
     fun `enabled autonomous message schedules only explicit Manul message for current channel`() = runBlocking {
         val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
@@ -241,9 +656,86 @@ class SlackIntakeServiceTest {
         assertEquals(AutomationType.AUTOMATIC_MESSAGE, type)
         assertEquals("The review is complete.", command.body)
         assertTrue(command.destination is MessagingDestination.Channel)
+        assertNull(command.thread, "A top-level proactive message must not become a thread reply")
+        assertNull(trigger.threadRootMessageId)
         assertTrue(trigger.eventId.endsWith(":automatic-message"))
     }
 
+    @Test
+    fun `enabled proactive message remains available for a top-level 1 to 1 DM`() = runBlocking {
+        val send = CompletableDeferred<Triple<SendMessageCommand, AutomationType, AutomationTriggerContext>>()
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor {
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
+                    suggestedMessage = "The requested direct update.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_MESSAGE),
+            automaticMessageSender = { command, type, trigger ->
+                send.complete(Triple(command, type, trigger))
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("TEST_ONLY", "No provider call is performed by this test.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(snapshot(conversationKind = ConversationKind.DIRECT_MESSAGE, threadRootTs = null))
+
+        val (command, type, trigger) = withTimeout(2_000) { send.await() }
+        assertEquals(AutomationType.AUTOMATIC_MESSAGE, type)
+        assertTrue(command.destination is MessagingDestination.User)
+        assertNull(command.thread)
+        assertTrue(trigger.eventId.endsWith(":automatic-message"))
+    }
+
+    @Test
+    fun `proactive message suggestion in a channel thread stays ineligible and is not sent`() = runBlocking {
+        var receivedPayload: String? = null
+        var senderCalls = 0
+        val service = SlackIntakeService(
+            settings = SlackIntakeSettings(currentUserId = "U-CURRENT"),
+            inboxRepository = RecordingInboxRepository(),
+            taskProcessor = SlackEventTaskProcessor { payload ->
+                receivedPayload = payload
+                // Simulate an over-eager model returning a proactive body even though
+                // the event is explicitly marked ineligible by the application.
+                SlackIntakeResult(
+                    outcome = SlackIntakeOutcome.TASK_CREATED,
+                    rootTaskId = 41,
+                    suggestedMessage = "This thread proactive draft must not be sent.",
+                )
+            },
+            eventLogger = RecordingIntakeLogger(),
+            automationService = enabledAutomation(AutomationType.AUTOMATIC_MESSAGE),
+            automaticMessageSender = { _, _, _ ->
+                senderCalls++
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("UNEXPECTED_SEND", "Thread proactive message must remain ineligible.", false),
+                )
+            },
+            workspaceReference = workspaceRef,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+
+        service.process(
+            snapshot(
+                conversationKind = ConversationKind.PRIVATE_CHANNEL,
+                threadRootTs = "1712345600.000100",
+            ),
+        )
+
+        val automation = Json.parseToJsonElement(requireNotNull(receivedPayload)).jsonObject
+            .getValue("automation").jsonObject
+        assertFalse(automation.getValue("automaticMessageEligibleForThisEvent").jsonPrimitive.content.toBoolean())
+        assertEquals(0, senderCalls, "The application must enforce the proactive scope even if the model returns a body")
+    }
     @Test
     fun `default-off automatic reply never invokes the sender even when Manul returns a draft`() = runBlocking {
         var sendCount = 0
@@ -604,16 +1096,39 @@ class SlackIntakeServiceTest {
         private val acceptNewMessages: Boolean = true,
     ) : InboxRepository {
         val messages = mutableListOf<IncomingMessage>()
+        val suggestedReplies = mutableMapOf<InboxItemId, String?>()
+        val statuses = mutableMapOf<InboxItemId, InboxStatus>()
 
         override suspend fun addIncomingMessage(message: IncomingMessage): Boolean {
             if (!acceptNewMessages) return false
             messages += message
+            statuses[InboxItemId(message.id.value)] = InboxStatus.NEW
             return true
         }
 
+        override suspend fun findInboxItemId(message: IncomingMessage): InboxItemId? =
+            messages.firstOrNull {
+                it.source == message.source &&
+                    it.conversation.id == message.conversation.id &&
+                    it.id == message.id
+            }?.let { InboxItemId(it.id.value) }
+
         override suspend fun getInboxItems(): List<InboxItem> = emptyList()
-        override suspend fun updateStatus(id: InboxItemId, status: InboxStatus) = Unit
-        override suspend fun saveSuggestedReply(id: InboxItemId, reply: String?) = Unit
+
+        override suspend fun updateStatus(id: InboxItemId, status: InboxStatus) {
+            statuses[id] = status
+        }
+
+        override suspend fun saveSuggestedReply(id: InboxItemId, reply: String?) {
+            suggestedReplies[id] = reply
+            statuses[id] = if (reply.isNullOrBlank()) InboxStatus.NEEDS_REPLY else InboxStatus.DRAFTED
+        }
+
+        override suspend fun saveSuggestedReplyIfUnanswered(id: InboxItemId, reply: String?): Boolean {
+            if (statuses[id] !in setOf(InboxStatus.NEW, InboxStatus.NEEDS_REPLY)) return false
+            saveSuggestedReply(id, reply)
+            return true
+        }
     }
 
     private class RecordingIntakeLogger : IntakeEventLogger {

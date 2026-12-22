@@ -13,8 +13,14 @@ import dev.mariusz.sphinx.application.SlackIntakeResult
 import dev.mariusz.sphinx.automation.AutomationService
 import dev.mariusz.sphinx.automation.AutomationTriggerContext
 import dev.mariusz.sphinx.automation.AutomationType
+import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.MessageId
+import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.InboxItemId
 import dev.mariusz.sphinx.domain.MessagingDestination
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
@@ -244,11 +250,44 @@ class SlackIntakeService(
         // shared allowlist + durable guardrails immediately before the provider click.
         val sender = automaticMessageSender
         val ruleId = "slack-trigger-${trigger.name}"
-        if (sender != null && result.replyTaskId != null && message.threadRootTs == null) {
-            val canSendReply = message.conversationKind == ConversationKind.DIRECT_MESSAGE &&
-                result.suggestedReply?.isNotBlank() == true &&
-                automationService?.isEnabled(AutomationType.AUTOMATIC_REPLY) == true
-            if (canSendReply) {
+        val automaticReplyEnabled = automationService?.isEnabled(AutomationType.AUTOMATIC_REPLY) == true
+        val replyInboxItemId = if (
+            result.replyTaskId != null &&
+            result.suggestedReply?.isNotBlank() == true &&
+            automaticReplyEnabled
+        ) {
+            try {
+                inboxRepository.findInboxItemId(incoming)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                diagnostic(
+                    traceId = traceId,
+                    sourceMode = message.sourceMode,
+                    stage = "AUTOMATIC_REPLY_DRAFT_LOOKUP",
+                    outcome = "FAILED",
+                    conversationId = message.conversationId,
+                    messageId = message.messageTs,
+                    reasonCode = "INBOX_DRAFT_LOOKUP_FAILED",
+                )
+                null
+            }
+        } else {
+            null
+        }
+        if (
+            result.replyTaskId != null &&
+            result.suggestedReply?.isNotBlank() == true &&
+            automaticReplyEnabled
+        ) {
+            val replyThreadRootMessageId = when (message.conversationKind) {
+                ConversationKind.PUBLIC_CHANNEL,
+                ConversationKind.PRIVATE_CHANNEL -> message.threadRootTs ?: message.messageTs
+                ConversationKind.DIRECT_MESSAGE,
+                ConversationKind.GROUP_DIRECT_MESSAGE -> message.threadRootTs
+            }
+            val replyBody = requireNotNull(result.suggestedReply).trim()
+            if (sender != null) {
                 queueAutomaticSend(
                     eventId = eventId,
                     traceId = traceId,
@@ -258,28 +297,41 @@ class SlackIntakeService(
                         messageId = message.messageTs,
                         authorId = message.senderId,
                         operatorUserId = settings.currentUserId,
-                        threadRootMessageId = message.threadRootTs,
+                        threadRootMessageId = replyThreadRootMessageId,
                         conversationId = message.conversationId,
                         ruleId = ruleId,
                         ruleVersion = "1",
                     ),
-                    body = requireNotNull(result.suggestedReply).trim(),
+                    body = replyBody,
                     type = AutomationType.AUTOMATIC_REPLY,
+                    threadRootMessageId = replyThreadRootMessageId,
+                    replyDraftInboxItemId = replyInboxItemId,
                     sender = sender,
+                )
+            } else {
+                // The configured capability is enabled but no automatic sender is wired.
+                // Keep the generated suggestion as an editable Inbox draft rather than drop it.
+                preserveAutomaticReplyDraft(
+                    inboxItemId = replyInboxItemId,
+                    eventId = eventId,
+                    traceId = traceId,
+                    message = message,
+                    body = replyBody,
+                    reasonCode = "AUTOMATIC_SENDER_UNAVAILABLE",
                 )
             }
         }
 
-        val supportsCurrentConversationSend = message.threadRootTs == null && when (message.conversationKind) {
-            ConversationKind.DIRECT_MESSAGE,
-            ConversationKind.PUBLIC_CHANNEL,
-            ConversationKind.PRIVATE_CHANNEL -> true
-            ConversationKind.GROUP_DIRECT_MESSAGE -> false
-        }
+        val supportsCurrentConversationProactiveSend =
+            message.threadRootTs == null && message.conversationKind in setOf(
+                ConversationKind.DIRECT_MESSAGE,
+                ConversationKind.PUBLIC_CHANNEL,
+                ConversationKind.PRIVATE_CHANNEL,
+            )
         if (
             sender != null &&
             result.rootTaskId != null &&
-            supportsCurrentConversationSend &&
+            supportsCurrentConversationProactiveSend &&
             result.suggestedMessage?.isNotBlank() == true &&
             automationService?.isEnabled(AutomationType.AUTOMATIC_MESSAGE) == true
         ) {
@@ -298,6 +350,7 @@ class SlackIntakeService(
                 ),
                 body = requireNotNull(result.suggestedMessage).trim(),
                 type = AutomationType.AUTOMATIC_MESSAGE,
+                threadRootMessageId = null,
                 sender = sender,
             )
         }
@@ -376,6 +429,8 @@ class SlackIntakeService(
         trigger: AutomationTriggerContext,
         body: String,
         type: AutomationType,
+        threadRootMessageId: String?,
+        replyDraftInboxItemId: InboxItemId? = null,
         sender: suspend (SendMessageCommand, AutomationType, AutomationTriggerContext) -> ConnectorResult<SentMessage>,
     ) {
         scope.launch {
@@ -384,21 +439,58 @@ class SlackIntakeService(
                 AutomationType.AUTOMATIC_REPLY -> "AUTOMATIC_REPLY"
             }
             val sendEventId = trigger.eventId
-            val command = SendMessageCommand(
-                destination = buildDestination(message),
-                body = body,
-                requestId = sendEventId,
-            )
+            val destination = buildDestination(message)
+            val thread = threadRootMessageId?.let { buildThreadReference(message, it) }
+            var preserveReplyDraft = false
             val (stage, resultJson) = try {
-                when (val result = sender(command, type, trigger)) {
-                    is ConnectorResult.Success -> operation + "_SENT" to buildJsonObject {
-                        put("outcome", "SENT")
-                        put("providerMessageId", result.value.message.reference.id.value)
-                    }.toString()
-                    is ConnectorResult.Failure -> operation + "_FAILED" to buildJsonObject {
-                        put("outcome", "FAILED")
-                        put("reason", safeSendErrorCode(result.error))
-                    }.toString()
+                when {
+                    destination == null ||
+                        (threadRootMessageId != null && message.conversationKind !in setOf(
+                            ConversationKind.PUBLIC_CHANNEL,
+                            ConversationKind.PRIVATE_CHANNEL,
+                        )) -> {
+                        preserveReplyDraft = type == AutomationType.AUTOMATIC_REPLY
+                        operation + "_UNSUPPORTED" to buildJsonObject {
+                            put("outcome", "UNSUPPORTED")
+                            put("errorType", "UnsupportedCapability")
+                            put("capability", "SEND_MESSAGES")
+                            put("reason", "UNSUPPORTED_CAPABILITY")
+                        }.toString()
+                    }
+                    threadRootMessageId != null && thread == null -> {
+                        preserveReplyDraft = type == AutomationType.AUTOMATIC_REPLY
+                        operation + "_FAILED" to buildJsonObject {
+                            put("outcome", "FAILED")
+                            put("reason", "INVALID_THREAD_REFERENCE")
+                        }.toString()
+                    }
+                    else -> {
+                        val command = SendMessageCommand(
+                            destination = destination,
+                            body = body,
+                            thread = thread,
+                            requestId = sendEventId,
+                        )
+                        when (val result = sender(command, type, trigger)) {
+                            is ConnectorResult.Success -> operation + "_SENT" to buildJsonObject {
+                                put("outcome", "SENT")
+                                put("providerMessageId", result.value.message.reference.id.value)
+                            }.toString()
+                            is ConnectorResult.Failure -> {
+                                val sendError = result.error
+                                preserveReplyDraft = type == AutomationType.AUTOMATIC_REPLY &&
+                                    isKnownPreProviderReplyFailure(sendError)
+                                operation + "_FAILED" to buildJsonObject {
+                                    put("outcome", "FAILED")
+                                    put("reason", safeSendErrorCode(sendError))
+                                    if (sendError is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability) {
+                                        put("errorType", "UnsupportedCapability")
+                                        put("capability", sendError.capability.name)
+                                    }
+                                }.toString()
+                            }
+                        }
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -407,6 +499,17 @@ class SlackIntakeService(
                     put("outcome", "FAILED")
                     put("reason", "AUTOMATION_SEND_RUNTIME_FAILURE")
                 }.toString()
+            }
+
+            if (preserveReplyDraft && type == AutomationType.AUTOMATIC_REPLY) {
+                preserveAutomaticReplyDraft(
+                    inboxItemId = replyDraftInboxItemId,
+                    eventId = eventId,
+                    traceId = traceId,
+                    message = message,
+                    body = body,
+                    reasonCode = stage,
+                )
             }
 
             runCatching {
@@ -419,6 +522,7 @@ class SlackIntakeService(
                         eventJson = buildJsonObject {
                             put("sourceEventId", eventId)
                             put("providerMessageId", message.messageTs)
+                            put("threadRootMessageId", threadRootMessageId?.let(::JsonPrimitive) ?: JsonNull)
                             put("operation", operation)
                         }.toString(),
                         resultJson = resultJson,
@@ -427,6 +531,154 @@ class SlackIntakeService(
             }
         }
     }
+
+    /**
+     * Preserve an automatic reply only for explicitly classified no-send outcomes:
+     * unsupported capability, policy/guardrail denial, validation failure, or a
+     * composer/thread preflight failure before the provider Send click. Ambiguous
+     * provider or post-send verification outcomes are deliberately excluded because
+     * Slack may already have accepted the original message.
+     */
+    private suspend fun preserveAutomaticReplyDraft(
+        inboxItemId: InboxItemId?,
+        eventId: String,
+        traceId: String,
+        message: SlackMessageSnapshot,
+        body: String,
+        reasonCode: String,
+    ) {
+        if (inboxItemId == null) {
+            diagnostic(
+                traceId = traceId,
+                sourceMode = message.sourceMode,
+                stage = "AUTOMATIC_REPLY_DRAFT",
+                outcome = "FAILED",
+                conversationId = message.conversationId,
+                messageId = message.messageTs,
+                reasonCode = "INBOX_DRAFT_TARGET_NOT_FOUND",
+            )
+            return
+        }
+        val saved = try {
+            inboxRepository.saveSuggestedReplyIfUnanswered(inboxItemId, body)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            diagnostic(
+                traceId = traceId,
+                sourceMode = message.sourceMode,
+                stage = "AUTOMATIC_REPLY_DRAFT",
+                outcome = "FAILED",
+                conversationId = message.conversationId,
+                messageId = message.messageTs,
+                reasonCode = "INBOX_DRAFT_PERSISTENCE_FAILED",
+            )
+            return
+        }
+        if (!saved) {
+            // The operator may have replied, ignored the item, or already authored a
+            // draft while the asynchronous send was being evaluated. Never overwrite
+            // that newer Inbox decision with a stale automatic suggestion.
+            diagnostic(
+                traceId = traceId,
+                sourceMode = message.sourceMode,
+                stage = "AUTOMATIC_REPLY_DRAFT",
+                outcome = "SKIPPED",
+                conversationId = message.conversationId,
+                messageId = message.messageTs,
+                reasonCode = "INBOX_ITEM_NO_LONGER_UNANSWERED",
+            )
+            return
+        }
+        diagnostic(
+            traceId = traceId,
+            sourceMode = message.sourceMode,
+            stage = "AUTOMATIC_REPLY_DRAFT",
+            outcome = "PERSISTED",
+            conversationId = message.conversationId,
+            messageId = message.messageTs,
+            reasonCode = reasonCode.take(128),
+        )
+        runCatching {
+            eventLogger.append(
+                IntakeLogRecord(
+                    occurredAt = clock.instant(),
+                    eventId = "$eventId:automatic-reply-draft",
+                    traceId = traceId,
+                    stage = "AUTOMATIC_REPLY_DRAFTED",
+                    eventJson = buildJsonObject {
+                        put("sourceEventId", eventId)
+                        put("providerMessageId", message.messageTs)
+                        put("operation", "AUTOMATIC_REPLY")
+                    }.toString(),
+                    resultJson = buildJsonObject {
+                        put("outcome", "DRAFTED")
+                        put("reason", reasonCode.take(128))
+                    }.toString(),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Only errors with an explicit guarantee that no provider Send click happened may
+     * become an editable Inbox draft. Unknown/click/post-send failures are intentionally
+     * excluded because Slack may already have accepted the original message.
+     */
+    private fun isKnownPreProviderReplyFailure(
+        error: dev.mariusz.sphinx.domain.ConnectorError,
+    ): Boolean = when (error) {
+        is dev.mariusz.sphinx.domain.ConnectorError.UnsupportedCapability,
+        is dev.mariusz.sphinx.domain.ConnectorError.OutboundDenied -> true
+        is dev.mariusz.sphinx.domain.ConnectorError.Failed -> when (error.code) {
+            "AUTOMATION_DENIED" -> error.detail in setOf(
+                "AUTOMATION_DISABLED",
+                "RATE_LIMIT_EXCEEDED",
+                "EMERGENCY_DISABLED",
+                "GUARDRAIL_STATE_CORRUPT",
+            )
+            in SAFE_PRE_PROVIDER_SLACK_SEND_FAILURES -> true
+            else -> false
+        }
+        else -> false
+    }
+
+    private val SAFE_PRE_PROVIDER_SLACK_SEND_FAILURES = setOf(
+        // Message validation runs before the UI sender or provider click.
+        "AUTOMATION_MESSAGE_TOO_LONG",
+        // Channel/1:1-DM composer preflight and final pre-click checks.
+        "SLACK_BROWSER_NOT_OPEN",
+        "SLACK_WORKSPACE_NOT_CONFIRMED",
+        "SLACK_DESTINATION_NOT_CONFIRMED",
+        "SLACK_COMPOSER_NOT_UNIQUE",
+        "SLACK_COMPOSER_DESTINATION_MISMATCH",
+        "SLACK_MESSAGE_IDENTITY_UNAVAILABLE",
+        "SLACK_COMPOSER_VALUE_UNAVAILABLE",
+        "SLACK_COMPOSER_NOT_EMPTY",
+        "SLACK_SEND_CONTROL_NOT_UNIQUE",
+        "SLACK_SEND_CONTROL_DISABLED",
+        "SLACK_COMPOSER_FILL_FAILED",
+        "SLACK_COMPOSER_BODY_MISMATCH",
+        "SLACK_DESTINATION_CHANGED",
+        // Verified channel-thread preflight and final pre-click checks.
+        "THREAD_REPLY_REFERENCE_MISSING",
+        "THREAD_SEND_NOT_SUPPORTED",
+        "THREAD_DESTINATION_NOT_CONFIRMED",
+        "THREAD_REPLY_SELECTORS_NOT_CONFIGURED",
+        "THREADS_VIEW_NOT_CONFIRMED",
+        "THREAD_ROOT_NOT_FOUND",
+        "THREAD_ROOT_AMBIGUOUS",
+        "THREAD_BASELINE_LATEST_REPLY_UNAVAILABLE",
+        "THREAD_REPLY_TARGET_NOT_CONFIRMED",
+        "THREAD_SEND_CONTROL_NOT_CONFIRMED",
+        "THREAD_COMPOSER_NOT_EMPTY_OR_UNSYNCHRONIZED",
+        "THREAD_REPLY_EDITOR_NOT_CONFIRMED",
+        "THREAD_COMPOSER_FILL_FAILED",
+        "THREAD_COMPOSER_DRAFT_NOT_SYNCHRONIZED",
+        "THREAD_REPLY_TARGET_CHANGED",
+        "THREAD_DESTINATION_CHANGED",
+        "THREAD_SEND_CONTROL_DISABLED",
+    )
 
     private fun safeSendErrorCode(error: dev.mariusz.sphinx.domain.ConnectorError): String = when (error) {
         is dev.mariusz.sphinx.domain.ConnectorError.Failed -> error.code.take(128)
@@ -501,9 +753,10 @@ class SlackIntakeService(
         put("configuredUserId", settings.currentUserId)
         val replyEnabled = automationService?.isEnabled(AutomationType.AUTOMATIC_REPLY) == true
         val messageEnabled = automationService?.isEnabled(AutomationType.AUTOMATIC_MESSAGE) == true
-        val replyEligible = replyEnabled &&
-            message.conversationKind == ConversationKind.DIRECT_MESSAGE &&
-            message.threadRootTs == null
+        // Automatic replies are suggestion-eligible for any inbound conversation/thread;
+        // the app fixes the exact destination and verified sender capability remains final.
+        // Proactive messages retain their separate, narrower top-level destination scope.
+        val replyEligible = replyEnabled
         val messageEligible = messageEnabled &&
             message.threadRootTs == null &&
             message.conversationKind in setOf(
@@ -573,16 +826,19 @@ class SlackIntakeService(
         })
     }
 
-    private fun buildDestination(message: SlackMessageSnapshot): MessagingDestination {
+    private fun buildDestination(message: SlackMessageSnapshot): MessagingDestination? {
         return when (message.conversationKind) {
-            ConversationKind.DIRECT_MESSAGE,
-            ConversationKind.GROUP_DIRECT_MESSAGE ->
+            ConversationKind.DIRECT_MESSAGE ->
                 MessagingDestination.User(
                     workspace = workspaceReference,
                     userId = dev.mariusz.sphinx.domain.UserId(message.senderId),
                     displayName = message.senderDisplayName,
                     username = message.senderUsername,
                 )
+            // A group conversation is not a user destination. Until #307 provides a
+            // verified Group destination + member-set/composer contract, fail closed
+            // rather than accidentally sending the message to the inbound author only.
+            ConversationKind.GROUP_DIRECT_MESSAGE -> null
             ConversationKind.PUBLIC_CHANNEL,
             ConversationKind.PRIVATE_CHANNEL ->
                 MessagingDestination.Channel(
@@ -592,6 +848,29 @@ class SlackIntakeService(
                     channelName = message.conversationName.trim().removePrefix("#").trim(),
                 )
         }
+    }
+
+    private fun buildThreadReference(
+        message: SlackMessageSnapshot,
+        rootMessageId: String,
+    ): ThreadReference? {
+        if (message.conversationKind !in setOf(
+                ConversationKind.PUBLIC_CHANNEL,
+                ConversationKind.PRIVATE_CHANNEL,
+            )
+        ) return null
+        if (!isValidConversationId(message.conversationId) || !isValidMessageId(rootMessageId)) return null
+        return ThreadReference(
+            rootMessage = MessageReference(
+                conversation = ScopedConversationReference(
+                    workspace = workspaceReference,
+                    id = ConversationId(message.conversationId),
+                    kind = message.conversationKind,
+                    displayName = message.conversationName,
+                ),
+                id = MessageId(rootMessageId),
+            ),
+        )
     }
 
 }
