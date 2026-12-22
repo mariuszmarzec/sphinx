@@ -275,15 +275,8 @@ class OutboundAuthorizationPolicyTest {
             OutboundAllowlistConfig(rules = listOf("^slack://T123456/group-dm/G123456$")),
         )
         assertAllowed(policy.evaluate(groupDmDest()))
-        assertDenied(
-            policy.evaluate(
-                OutboundAddress.of("slack", workspaceRef, DestinationKind.USER, "G123456").let {
-                    // Same opaque ID cannot be reinterpreted as a user destination.
-                    policy.evaluate(userDest(userId = "G123456"))
-                },
-            ),
-            DenialReason.NO_MATCH,
-        )
+        // The group-DM canonical rule must not authorize the same opaque ID as a user.
+        assertDenied(policy.evaluate(userDest(userId = "G123456")), DenialReason.NO_MATCH)
     }
     @Test
     fun slackUserNameRuleUsesUsernameAndNeverDisplayName() {
