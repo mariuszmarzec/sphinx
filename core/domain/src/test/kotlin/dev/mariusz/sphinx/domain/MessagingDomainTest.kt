@@ -65,6 +65,47 @@ class MessagingDomainTest {
         assertEquals(MessageReadState.UNKNOWN, message.readState)
     }
 
+    @Test
+    fun threadContextDefaultsToUnknownUntilCompleteEvidenceIsProvided() {
+        val unknownEmpty = ThreadContext(emptyList())
+        val partial = ThreadContext(
+            replies = listOf(
+                ThreadMessageContext(
+                    messageId = MessageId("reply-1"),
+                    author = null,
+                    sentAt = null,
+                    body = "visible reply",
+                ),
+            ),
+            completeness = ThreadContextCompleteness.PARTIAL,
+            nextCursor = "opaque-next-page",
+        )
+        val completeEmpty = ThreadContext(
+            replies = emptyList(),
+            completeness = ThreadContextCompleteness.COMPLETE,
+        )
+
+        assertEquals(ThreadContextCompleteness.UNKNOWN, unknownEmpty.completeness)
+        assertEquals(emptyList(), unknownEmpty.replies)
+        assertEquals(ThreadContextCompleteness.PARTIAL, partial.completeness)
+        assertEquals("opaque-next-page", partial.nextCursor)
+        assertEquals(ThreadContextCompleteness.COMPLETE, completeEmpty.completeness)
+        assertEquals(emptyList(), completeEmpty.replies)
+    }
+
+    @Test
+    fun threadContextRejectsContinuationCursorUnlessContextIsPartial() {
+        val error = kotlin.runCatching {
+            ThreadContext(
+                replies = emptyList(),
+                completeness = ThreadContextCompleteness.UNKNOWN,
+                nextCursor = "opaque-next-page",
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+    }
+
     private fun message(
         providerId: String,
         workspaceId: String,
