@@ -248,6 +248,12 @@ class SlackMessagingConnector(
     )
     private val cacheMutex = Mutex()
     private var cachedSnapshots: List<SlackMessageSnapshot>? = null
+    /**
+     * Keys whose duplicate provider observations disagree on message identity. Keep one
+     * representative snapshot for ordinary history reads, but never trust these keys for an
+     * exact permalink lookup.
+     */
+    private var cachedAmbiguousSnapshotKeys: Set<String> = emptySet()
     private var cachedSourceMode: String = "UNKNOWN"
     private var cachedSourceTraceId: String? = null
     private var cacheRefreshedAt: Instant? = null
@@ -435,6 +441,15 @@ class SlackMessagingConnector(
         val startedAt = System.nanoTime()
         val loaded = loadSnapshots(refresh = false, traceId = traceId)
             ?: return invalidQuery("THREAD_SNAPSHOT_CACHE_UNAVAILABLE")
+
+        val rootCacheKey = snapshotCacheKey(parsed.conversationId, parsed.threadRootTimestamp)
+        if (rootCacheKey in loaded.ambiguousSnapshotKeys) {
+            return invalidQuery("PERMALINK_MATCH_AMBIGUOUS")
+        }
+        val requestedCacheKey = snapshotCacheKey(parsed.conversationId, parsed.messageTimestamp)
+        if (parsed.isReply && requestedCacheKey in loaded.ambiguousSnapshotKeys) {
+            return invalidQuery("PERMALINK_MATCH_AMBIGUOUS")
+        }
 
         val rootMatches = loaded.snapshots.filter {
             it.conversationId == parsed.conversationId &&
@@ -1217,9 +1232,19 @@ class SlackMessagingConnector(
             cacheMutex.withLock {
                 if (refresh) {
                     val scanned = source.readSnapshotsNow(traceId)
-                    cachedSnapshots = scanned.distinctBy {
-                        "${it.conversationId}\u0000${it.messageTs}"
-                    }
+                    val grouped = scanned.groupBy { snapshotCacheKey(it.conversationId, it.messageTs) }
+                    cachedAmbiguousSnapshotKeys = grouped.mapNotNull { (key, observations) ->
+                        val identities = observations.map {
+                            SnapshotIdentity(
+                                threadRootTs = it.threadRootTs,
+                                senderId = it.senderId,
+                                sentAt = it.sentAt,
+                                text = it.text,
+                            )
+                        }.distinct()
+                        key.takeIf { identities.size > 1 }
+                    }.toSet()
+                    cachedSnapshots = grouped.values.map { observations -> observations.first() }
                     cachedSourceMode = scanned.firstOrNull()?.sourceMode ?: source.sourceMode
                     cachedSourceTraceId = scanned.firstOrNull()?.traceId ?: traceId
                     cacheRefreshedAt = clock.instant()
@@ -1233,6 +1258,7 @@ class SlackMessagingConnector(
                     health?.state?.name in setOf("DEGRADED", "STOPPED", "NOT_CONFIGURED")
                 SnapshotRead(
                     snapshots = snapshots,
+                    ambiguousSnapshotKeys = cachedAmbiguousSnapshotKeys,
                     sourceMode = cachedSourceMode,
                     sourceTraceId = cachedSourceTraceId,
                     freshness = MessageReadFreshness(
@@ -1500,8 +1526,19 @@ class SlackMessagingConnector(
     private fun invalidQuery(code: String): ConnectorResult.Failure =
         ConnectorResult.Failure(ConnectorError.Failed(code, code, retryable = false))
 
+    private fun snapshotCacheKey(conversationId: String, messageTs: String): String =
+        "$conversationId\u0000$messageTs"
+
+    private data class SnapshotIdentity(
+        val threadRootTs: String?,
+        val senderId: String,
+        val sentAt: Instant,
+        val text: String,
+    )
+
     private data class SnapshotRead(
         val snapshots: List<SlackMessageSnapshot>,
+        val ambiguousSnapshotKeys: Set<String>,
         val sourceMode: String,
         val sourceTraceId: String?,
         val freshness: MessageReadFreshness,
