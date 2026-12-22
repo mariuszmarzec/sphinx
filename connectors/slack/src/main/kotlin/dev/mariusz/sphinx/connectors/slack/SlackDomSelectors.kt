@@ -60,6 +60,11 @@ data class SlackDomSelectors(
     val directMessagePeerUsernameSelector: String? = null,
     /** Explicit Slack sidebar section identity; null when the row exposes no safe section ID. */
     val conversationSectionIdAttribute: String? = "data-qa-channel-sidebar-channel-section-id",
+    /**
+     * Group-DM identity and composer selectors. This remains null until the live
+     * Slack DOM capture proves a complete member list and G-scoped composer.
+     */
+    val groupDirectMessages: SlackGroupDirectMessageDomSelectors? = null,
 ) {
     fun validate() {
         val required = listOf(
@@ -137,6 +142,7 @@ data class SlackDomSelectors(
             "attachmentIdAttribute requires an attachmentSelector"
         }
         reactions?.validate()
+        groupDirectMessages?.validate()
         val threadFields = listOf(
             threadMessageContainers,
             threadMessageIdAttribute,
@@ -151,6 +157,72 @@ data class SlackDomSelectors(
             "Thread message selectors must be configured as a complete set"
         }
     }
+}
+
+/**
+ * Capture-backed selectors required to send to Slack group DMs.
+ *
+ * The member-count attribute must be an observed total count for the complete
+ * participant list, not a count of only the currently rendered/virtualized rows.
+ * The sender compares it with the visible stable U… member IDs on every final
+ * pre-click revalidation. No selectors are guessed or enabled by default.
+ */
+data class SlackGroupDirectMessageDomSelectors(
+    val memberListSelector: String? = null,
+    val memberCountAttribute: String? = null,
+    val memberSelector: String? = null,
+    val memberIdAttribute: String? = null,
+    val composerRootSelector: String? = null,
+    val composerSelector: String? = null,
+    val composerConversationIdAttribute: String? = null,
+    val composerEditorSelector: String? = null,
+    val sendButtonSelector: String? = null,
+    val sendButtonLabelAttribute: String? = null,
+    val sendButtonExactLabels: List<String> = emptyList(),
+) {
+    fun validate() {
+        val required = listOf(
+            memberListSelector,
+            memberCountAttribute,
+            memberSelector,
+            memberIdAttribute,
+            composerRootSelector,
+            composerSelector,
+            composerConversationIdAttribute,
+            composerEditorSelector,
+            sendButtonSelector,
+            sendButtonLabelAttribute,
+        )
+        val hasAnyConfiguration = required.any { !it.isNullOrBlank() } || sendButtonExactLabels.isNotEmpty()
+        if (!hasAnyConfiguration) return
+
+        require(required.all { !it.isNullOrBlank() } && sendButtonExactLabels.isNotEmpty()) {
+            "Slack group-DM member and composer selectors must be configured as a complete set"
+        }
+        val labels = sendButtonExactLabels.map {
+            it.trim().lowercase().replace(Regex("\\s+"), " ")
+        }
+        val observedLabels = setOf("send", "send message", "send now")
+        require(labels.all { it in observedLabels } && labels.distinct().size == labels.size) {
+            "Group-DM send button labels must be unique observed send actions"
+        }
+        require(required.filterNotNull().none {
+            it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__")
+        }) {
+            "Group-DM selectors must be captured from the real Slack DOM; placeholders are not valid"
+        }
+    }
+
+    val isConfigured: Boolean
+        get() = runCatching {
+            validate()
+            memberListSelector != null && memberCountAttribute != null &&
+                memberSelector != null && memberIdAttribute != null &&
+                composerRootSelector != null && composerSelector != null &&
+                composerConversationIdAttribute != null && composerEditorSelector != null &&
+                sendButtonSelector != null && sendButtonLabelAttribute != null &&
+                sendButtonExactLabels.isNotEmpty()
+        }.getOrDefault(false)
 }
 
 /** Determines how a Slack emoji picker is bound to the exact message that opened it. */
