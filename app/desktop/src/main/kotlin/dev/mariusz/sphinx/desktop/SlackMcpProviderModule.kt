@@ -103,7 +103,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = CONVERSATION_HISTORY_TOOL,
             title = "Conversation history",
-            description = "Read a bounded page of provider-neutral messages and available thread context for one Slack conversation. The page cursor only paginates the currently captured DOM snapshot; this tool does not scroll the conversation to load older history. maxMessagesPerConversation limits the per-conversation window, and a PARTIAL diagnostic is emitted when that cap is hit. A null nextCursor means the captured window is exhausted, not that Slack's full conversation history is exhausted. Thread context contains only replies present in the captured DOM; a root message can have additional replies that are not loaded. This tool never sends or edits message content. Its default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
+            description = "Read a bounded page of provider-neutral messages and available thread context for one Slack conversation. The page cursor only paginates the currently captured DOM snapshot; this tool does not scroll the conversation to load older history. maxMessagesPerConversation limits the per-conversation window, and a PARTIAL diagnostic is emitted when that cap is hit. A null nextCursor means the captured window is exhausted, not that Slack's full conversation history is exhausted. Thread context contains only replies present in the captured DOM and exposes completeness as COMPLETE, PARTIAL or UNKNOWN plus an optional opaque continuation cursor; the current Slack DOM reader returns UNKNOWN unless it has positive terminal evidence. A root message can have additional replies that are not loaded. This tool never sends or edits message content. Its default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
             inputSchema = conversationHistorySchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callConversationHistory(connector, request) }
@@ -973,6 +973,8 @@ class SlackMcpProviderModule(
             "threadContext",
             message.threadContext?.let { context ->
                 buildJsonObject {
+                    put("completeness", context.completeness.name)
+                    put("nextCursor", context.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
                     put(
                         "replies",
                         JsonArray(
