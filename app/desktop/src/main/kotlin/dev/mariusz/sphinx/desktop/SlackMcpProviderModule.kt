@@ -678,6 +678,7 @@ class SlackMcpProviderModule(
         val (kind, id) = when (destination) {
             is MessagingDestination.User -> "user" to destination.userId.value
             is MessagingDestination.Channel -> "channel" to destination.conversationId.value
+            is MessagingDestination.GroupDirectMessage -> "group-dm" to destination.conversationId.value
         }
         return success(
             buildJsonObject {
@@ -1060,15 +1061,22 @@ class SlackMcpProviderModule(
                 put("kind", "CHANNEL")
                 put("id", destination.conversationId.value)
             }
+            is MessagingDestination.GroupDirectMessage -> {
+                put("kind", "GROUP_DIRECT_MESSAGE")
+                put("id", destination.conversationId.value)
+                put("memberIds", JsonArray(destination.memberIds.sortedBy { it.value }.map { JsonPrimitive(it.value) }))
+            }
         }
         put("displayName", destination.displayName?.let(::JsonPrimitive) ?: JsonNull)
         val kind = when (destination) {
             is MessagingDestination.User -> "user"
             is MessagingDestination.Channel -> "channel"
+            is MessagingDestination.GroupDirectMessage -> "group-dm"
         }
         val id = when (destination) {
             is MessagingDestination.User -> destination.userId.value
             is MessagingDestination.Channel -> destination.conversationId.value
+            is MessagingDestination.GroupDirectMessage -> destination.conversationId.value
         }
         put("canonicalDestination", "${destination.workspace.provider.id.value}://${destination.workspace.id.value}/$kind/$id")
     }
