@@ -90,14 +90,16 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 
 ## REQ-MCP-005 — Manual send with explicit confirmation
 
-**Requirement:** Support operator-requested messages to a user or channel via MCP. Sending MUST use prepare then confirm; preparing has no provider side effect.
+**Requirement:** Support operator-requested messages to a user, channel or explicit workspace-scoped group DM via MCP. Sending MUST use prepare then confirm; preparing has no provider side effect.
 
 **Acceptance criteria**
-- Prepare accepts user/channel destination, body and optional thread reference.
+- Prepare accepts a user/channel destination or an explicit group-DM conversation ID plus the complete stable member-ID set, body and optional supported thread reference.
 - Preparation validates destination/limits/capabilities and evaluates allowlist; returns a pending-send reference.
-- Sphinx UI shows exact provider, workspace, destination, thread and body.
+- Sphinx UI shows exact provider, workspace, destination, thread and body. A group DM is represented by its canonical `group-dm/G…` identity and complete U… member set; it is never mapped to one USER.
 - Only a confirmation action originating in Sphinx UI can authorize a send; an LLM/tool call alone cannot manufacture approval.
 - Confirmation is single-use, expires after five minutes and is bound to exact destination/body. Any edit invalidates it.
+- A group-DM name selector is typed separately from displayName, scoped to the workspace and GROUP_DIRECT_MESSAGE kind, and may authorize only after the exact visible heading is revalidated against the same G… conversation. Missing or partial roster evidence, changed members, a stale route or a composer not explicitly bound to the G… ID fails closed.
+- The complete group-DM roster must be confirmed from capture-backed UI evidence (including an observed complete member count); message authors, mentions, display names or partial/virtualized rows are not a substitute.
 - Re-evaluate allowlist immediately before provider side effect.
 - Denied/expired/duplicate confirmation causes zero provider side effects.
 - Return provider message ID/permalink when available and an audit reference.
@@ -114,6 +116,7 @@ Canonical form: `<provider>://<workspace-id>/<destination-kind>/<destination-id>
 Examples:
 - `slack://T123456/channel/C123456`
 - `slack://T123456/user/U123456`
+- `slack://T123456/group-dm/G123456`
 - Future provider: `teams://<tenant-id>/channel/<channel-id>`
 
 **Acceptance criteria**
