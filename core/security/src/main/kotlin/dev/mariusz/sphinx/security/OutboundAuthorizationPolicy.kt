@@ -197,10 +197,33 @@ class OutboundAuthorizationPolicy(
     }
 
     /**
-     * Whether an exact active Slack name must be resolved before evaluating this reaction.
+     * Whether a reaction must resolve provider identity before policy evaluation.
      *
-     * Canonical-ID allows and deny-all/invalid policies do not need a browser lookup.
-     * Only a valid, applicable Slack name rule can justify resolving provider metadata.
+     * A Slack 1:1 DM send is authorized against the peer's canonical user ID (U…),
+     * while a reaction target is represented by its conversation ID (D…). Resolve
+     * the exact peer for every configured DM policy so reactions use the same
+     * canonical destination as message sends. Channels already share the same C…
+     * identity and require a lookup only when a configured channel-name rule may
+     * authorize an otherwise unmatched destination. Group DMs remain canonical-ID
+     * only until their own destination contract is implemented.
+     */
+    fun requiresReactionAuthorizationDestinationResolution(command: EmojiReactionCommand): Boolean {
+        val conversation = command.message.conversation
+        if (conversation.workspace.provider.id.value != "slack") return false
+        val snapshot = state.get() as? PolicyState.Valid ?: return false
+        if (snapshot.rules.isEmpty() && snapshot.slackNameRules.isEmpty()) return false
+
+        return when (conversation.kind) {
+            dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE -> true
+            dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
+            dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL -> requiresSlackNameResolution(command)
+            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> false
+        }
+    }
+
+    /**
+     * Whether an exact active Slack channel name must be resolved before evaluating
+     * a reaction. Canonical-ID allows and deny-all/invalid policies need no lookup.
      */
     fun requiresSlackNameResolution(command: EmojiReactionCommand): Boolean {
         val canonicalDecision = evaluate(command)
@@ -210,16 +233,16 @@ class OutboundAuthorizationPolicy(
 
         val conversation = command.message.conversation
         if (conversation.workspace.provider.id.value != "slack") return false
-        val destinationKind = when (conversation.kind) {
-            dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
-            dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL -> SlackNameDestinationKind.CHANNEL
-            dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE -> SlackNameDestinationKind.USER
-            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> return false
-        }
+        if (conversation.kind !in setOf(
+                dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
+                dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL,
+            )
+        ) return false
+
         val snapshot = state.get() as? PolicyState.Valid ?: return false
         return snapshot.slackNameRules.any { rule ->
             rule.workspaceId == conversation.workspace.id.value &&
-                rule.destinationKind == destinationKind
+                rule.destinationKind == SlackNameDestinationKind.CHANNEL
         }
     }
 
@@ -249,7 +272,32 @@ class OutboundAuthorizationPolicy(
         val destination = authorizationDestination?.takeIf {
             it.isValidReactionAuthorizationDestination(command)
         }
+
+        // Slack 1:1 DMs are sent to a peer USER destination, not to the D… conversation.
+        // Never let an allowlist rule for the D… conversation ID stand in for the
+        // actual user destination. Missing or mismatched peer evidence must fail closed.
+        if (conversation.workspace.provider.id.value == "slack" &&
+            conversation.kind == dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE
+        ) {
+            val peer = destination as? MessagingDestination.User
+                ?: return denyUnresolvedReactionDestination(conversation.toOutboundAddress())
+            return evaluate(peer.toOutboundAddress(), peer)
+        }
+
         return evaluate(conversation.toOutboundAddress(), destination)
+    }
+
+    private fun denyUnresolvedReactionDestination(canonical: OutboundAddress): OutboundDecision.Denied {
+        val snapshot = state.get()
+        val reason = when (snapshot) {
+            is PolicyState.Invalid -> DenialReason.POLICY_INVALID
+            is PolicyState.Valid -> if (snapshot.rules.isEmpty() && snapshot.slackNameRules.isEmpty()) {
+                DenialReason.NO_RULES_CONFIGURED
+            } else {
+                DenialReason.NO_MATCH
+            }
+        }
+        return OutboundDecision.Denied(canonical.value, snapshot.version, reason)
     }
 
     private fun MessagingDestination.isValidReactionAuthorizationDestination(
