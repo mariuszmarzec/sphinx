@@ -21,6 +21,7 @@ import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
+import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.MessagePageRequest
 import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.MessageId
@@ -767,7 +768,7 @@ class SlackMessagingConnectorTest {
         )
 
         val failure = assertIs<ConnectorResult.Failure>(result)
-        assertEquals("THREAD_REPLY_NOT_CAPTURED", (failure.error as ConnectorError.InvalidQuery).code)
+        assertEquals("THREAD_REPLY_NOT_CAPTURED", (failure.error as ConnectorError.Failed).code)
         assertEquals(1, source.readCount)
     }
 
