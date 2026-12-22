@@ -86,6 +86,7 @@ object SlackBrowserConfigLoader {
                 memberCountAttribute = optionalString(groupJson, "memberCountAttribute"),
                 memberSelector = optionalString(groupJson, "memberSelector"),
                 memberIdAttribute = optionalString(groupJson, "memberIdAttribute"),
+                conversationTitleSelector = optionalString(groupJson, "conversationTitleSelector"),
                 composerRootSelector = optionalString(groupJson, "composerRootSelector"),
                 composerSelector = optionalString(groupJson, "composerSelector"),
                 composerConversationIdAttribute = optionalString(groupJson, "composerConversationIdAttribute"),
