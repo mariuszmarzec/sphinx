@@ -25,7 +25,7 @@ value class OutboundAddress(val value: String) {
 
     companion object {
         // <provider>://<workspace-id>/<kind>/<destination-id>
-        // provider and ids are non-empty; kind is user|channel.
+        // provider and ids are non-empty; kind is user|channel|group-dm.
         internal const val CANONICAL_ADDRESS_PATTERN =
             "^[a-z0-9-]+://[^/]+/(user|channel)/[^/]+$"
         private val CANONICAL_ADDRESS_REGEX = Regex(CANONICAL_ADDRESS_PATTERN)
@@ -64,10 +64,12 @@ fun MessagingDestination.toOutboundAddress(provider: String): OutboundAddress =
         kind = when (this) {
             is MessagingDestination.User -> DestinationKind.USER
             is MessagingDestination.Channel -> DestinationKind.CHANNEL
+            is MessagingDestination.GroupDirectMessage -> DestinationKind.GROUP_DIRECT_MESSAGE
         },
         destinationId = when (this) {
             is MessagingDestination.User -> userId.value
             is MessagingDestination.Channel -> conversationId.value
+            is MessagingDestination.GroupDirectMessage -> conversationId.value
         },
     )
 
@@ -86,8 +88,8 @@ fun ScopedConversationReference.toOutboundAddress(provider: String): OutboundAdd
         provider = provider,
         workspace = workspace,
         kind = when (kind) {
-            ConversationKind.DIRECT_MESSAGE,
-            ConversationKind.GROUP_DIRECT_MESSAGE -> DestinationKind.USER
+            ConversationKind.DIRECT_MESSAGE -> DestinationKind.USER
+            ConversationKind.GROUP_DIRECT_MESSAGE -> DestinationKind.GROUP_DIRECT_MESSAGE
             ConversationKind.PUBLIC_CHANNEL,
             ConversationKind.PRIVATE_CHANNEL -> DestinationKind.CHANNEL
         },
@@ -97,4 +99,5 @@ fun ScopedConversationReference.toOutboundAddress(provider: String): OutboundAdd
 private fun DestinationKind.canonicalName(): String = when (this) {
     DestinationKind.USER -> "user"
     DestinationKind.CHANNEL -> "channel"
+    DestinationKind.GROUP_DIRECT_MESSAGE -> "group-dm"
 }
