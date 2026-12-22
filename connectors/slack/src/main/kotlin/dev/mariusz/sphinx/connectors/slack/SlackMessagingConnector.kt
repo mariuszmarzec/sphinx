@@ -497,15 +497,22 @@ class SlackMessagingConnector(
             )
         }
 
-        val rootMessage = toNormalizedMessage(
+        val normalizedRoot = toNormalizedMessage(
             snapshot = resolvedRoot.copy(permalink = resolvedRoot.permalink ?: parsed.canonicalUrl.takeIf {
                 parsed.isReply.not()
             }),
             relevance = intakePolicy.classifyForPersonalRead(resolvedRoot)?.name,
             includeThreadContext = true,
         )
-        val context = rootMessage.threadContext
-            ?: return invalidQuery("THREAD_CONTEXT_NOT_CAPTURED")
+        // A permalink positively identifies the root, but an empty rendered reply set is not
+        // proof that the thread is empty. Preserve an explicit UNKNOWN context in that case.
+        val rootMessage = normalizedRoot.copy(
+            threadContext = normalizedRoot.threadContext ?: ThreadContext(
+                replies = emptyList(),
+                completeness = ThreadContextCompleteness.UNKNOWN,
+            ),
+        )
+        val context = requireNotNull(rootMessage.threadContext)
 
         diagnosticRead(
             traceId = traceId,
