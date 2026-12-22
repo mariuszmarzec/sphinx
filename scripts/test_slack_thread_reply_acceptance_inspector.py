@@ -126,7 +126,8 @@ class ThreadReplyAcceptanceInspectorTest(unittest.TestCase):
             afterVerification={
                 "targetRootVisible": True,
                 "latestReplyMessageId": MESSAGE_ID,
-                "latestReplyMatchesExpectedBody": False,
+                "latestReplyMatchesExpectedBody": True,
+                "latestReplyMatchesExpectedAuthor": True,
                 "latestReplyNewerThanBaseline": True,
                 "returnedMessageIdMatches": True,
             },
@@ -168,11 +169,15 @@ class ThreadReplyAcceptanceInspectorTest(unittest.TestCase):
         self.assertEqual([MESSAGE_ID], assessment["matchingMessageIds"])
         self.assertFalse(assessment["retryAllowed"])
         self.assertTrue(assessment["manualSlackThreadCheckRequired"])
-        self.assertEqual(REPLY_BODY, next(
-            item["replyMarker"]
-            for item in report["evidence"]["validArtifacts"]
+        failed_artifact = next(
+            item for item in report["evidence"]["validArtifacts"]
             if item["status"] == "SEND_UNVERIFIED_NO_RETRY"
-        ))
+        )
+        self.assertEqual(REPLY_BODY, failed_artifact["replyMarker"])
+        self.assertEqual([MESSAGE_ID], failed_artifact["messageIds"])
+        self.assertEqual(MESSAGE_ID, failed_artifact["latestObservedReplyMessageId"])
+        self.assertFalse(failed_artifact["verification"]["returnedMessageIdAvailable"])
+        self.assertIsNone(failed_artifact["verification"]["returnedMessageIdMatches"])
 
         self.assertEqual(database_before, hashlib.sha256(self.database.read_bytes()).hexdigest())
         self.assertEqual(lock_before, self.lock.read_bytes())
@@ -180,6 +185,48 @@ class ThreadReplyAcceptanceInspectorTest(unittest.TestCase):
             evidence_before,
             {path.name: path.read_bytes() for path in self.output.glob("thread-reply-acceptance-*.json")},
         )
+
+    def test_unchanged_baseline_reply_is_not_attributed_to_the_send_attempt(self):
+        self.write_evidence(
+            "thread-reply-acceptance-baseline-unchanged.json",
+            mode="EXECUTE",
+            status="SEND_UNVERIFIED_NO_RETRY",
+            sendAttempted=True,
+            requestId=REQUEST,
+            replyBody=REPLY_BODY,
+            before={"latestReplyMessageId": "1794935694.518399"},
+            afterVerification={
+                "targetRootVisible": True,
+                "latestReplyMessageId": "1794935694.518399",
+                "latestReplyMatchesExpectedBody": False,
+                "latestReplyMatchesExpectedAuthor": True,
+                "latestReplyNewerThanBaseline": False,
+                "returnedMessageIdMatches": True,
+            },
+            sendResponseError=(
+                "MCP tool sphinx_send_message returned error: THREAD_REPLY_POST_SEND_UNVERIFIED"
+            ),
+            startedAt="2026-12-20T19:45:00Z",
+        )
+        self.write_lock()
+
+        result = self.run_inspector()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        artifact = report["evidence"]["validArtifacts"][0]
+
+        self.assertEqual([], artifact["messageIds"])
+        self.assertIsNone(artifact["sendResultMessageId"])
+        self.assertEqual("1794935694.518399", artifact["latestObservedReplyMessageId"])
+        self.assertEqual("1794935694.518399", artifact["baselineLatestReplyMessageId"])
+        self.assertFalse(artifact["verification"]["returnedMessageIdAvailable"])
+        self.assertIsNone(artifact["verification"]["returnedMessageIdMatches"])
+        self.assertEqual("THREAD_REPLY_POST_SEND_UNVERIFIED", artifact["sendResponseErrorCode"])
+        self.assertEqual(
+            "SEND_ATTEMPT_POSSIBLE_OUTCOME_UNRESOLVED",
+            report["assessment"]["disposition"],
+        )
+        self.assertFalse(report["assessment"]["retryAllowed"])
 
     def test_lock_without_artifacts_or_audit_stays_unresolved_and_never_allows_retry(self):
         self.write_lock()
