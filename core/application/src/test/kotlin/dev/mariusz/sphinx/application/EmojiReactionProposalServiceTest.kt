@@ -71,7 +71,7 @@ class EmojiReactionProposalServiceTest {
     @Test
     fun `DM reaction proposal resolves the exact peer and applies the same user allowlist as message send`() = runBlocking {
         val peer = MessagingDestination.User(
-            workspace = workspace(),
+            workspace = dmWorkspace(),
             userId = UserId("U123456"),
             username = "buildbot-release",
         )
