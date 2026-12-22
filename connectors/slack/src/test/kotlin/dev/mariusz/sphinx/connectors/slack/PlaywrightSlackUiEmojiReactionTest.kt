@@ -1023,7 +1023,7 @@ class PlaywrightSlackUiEmojiReactionTest {
             ${if (peerUserId != null) """
             <div data-qa="dm-introduction">
               <a data-qa="dm-peer" data-member-id="$peerUserId">
-                ${peerUsername?.let { """<span data-qa="peer-username">@$it</span>""" } ?: ""}
+                ${peerUsername?.let { "<span data-qa='peer-username'>@$it</span>" } ?: ""}
               </a>
             </div>
             """ else ""}
