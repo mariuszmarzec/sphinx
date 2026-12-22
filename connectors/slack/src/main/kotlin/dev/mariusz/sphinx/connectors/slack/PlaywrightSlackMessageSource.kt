@@ -150,6 +150,10 @@ class PlaywrightSlackMessageSource(
             config.selectors.directMessagePeerMemberSelector != null &&
             config.selectors.directMessagePeerMemberIdAttribute != null
 
+    override val supportsGroupDirectMessageSend: Boolean
+        get() = config.selectors.groupDirectMessages?.isConfigured == true &&
+            !config.selectors.messageConversationIdAttribute.isNullOrBlank()
+
     override val supportsThreadSend: Boolean
         get() = config.threadRepliesEnabled &&
             config.selectors.threads?.let { runCatching { it.validate() }.isSuccess } == true
@@ -768,11 +772,11 @@ class PlaywrightSlackMessageSource(
                         currentPageUrl = currentPageUrl,
                     ) ?: return@withContext sendFailure("SLACK_DESTINATION_NOT_CONFIRMED")
 
-                    val composerRoot = uniqueVisibleComposerRoot(activePage)
+                    val composerRoot = uniqueVisibleComposerRoot(activePage, target)
                         ?: return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
-                    val composer = uniqueComposer(composerRoot, target.conversationId)
+                    val composer = uniqueComposer(composerRoot, target.conversationId, target.kind)
                         ?: return@withContext sendFailure("SLACK_COMPOSER_DESTINATION_MISMATCH")
-                    val editor = uniqueComposerEditor(composer)
+                    val editor = uniqueComposerEditor(composer, target.kind)
                         ?: return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
                     val beforeMessageIds = visibleMessageIds(activePage, target.conversationId)
                         ?: return@withContext sendFailure("SLACK_MESSAGE_IDENTITY_UNAVAILABLE")
@@ -786,7 +790,7 @@ class PlaywrightSlackMessageSource(
                     // toolbar (including aria-disabled on any ancestor) means this
                     // composer is not currently sendable; do not create a draft and
                     // then misreport an editor-fill failure.
-                    val initialSendButton = uniqueSendButton(composerRoot)
+                    val initialSendButton = uniqueSendButton(composerRoot, target.kind)
                         ?: return@withContext sendFailure("SLACK_SEND_CONTROL_NOT_UNIQUE")
                     if (!isSendButtonReady(initialSendButton)) {
                         return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
@@ -824,17 +828,17 @@ class PlaywrightSlackMessageSource(
                     if (recheckedTarget != target) {
                         return@withContext abortBeforeClick("SLACK_DESTINATION_CHANGED")
                     }
-                    val recheckedRoot = uniqueVisibleComposerRoot(activePage)
+                    val recheckedRoot = uniqueVisibleComposerRoot(activePage, target)
                         ?: return@withContext abortBeforeClick("SLACK_COMPOSER_NOT_UNIQUE")
-                    val recheckedComposer = uniqueComposer(recheckedRoot, target.conversationId)
+                    val recheckedComposer = uniqueComposer(recheckedRoot, target.conversationId, target.kind)
                         ?: return@withContext abortBeforeClick("SLACK_COMPOSER_DESTINATION_MISMATCH")
-                    val recheckedEditor = uniqueComposerEditor(recheckedComposer)
+                    val recheckedEditor = uniqueComposerEditor(recheckedComposer, target.kind)
                         ?: return@withContext abortBeforeClick("SLACK_COMPOSER_NOT_UNIQUE")
                     if (readEditorValue(recheckedEditor) != command.body) {
                         return@withContext abortBeforeClick("SLACK_COMPOSER_BODY_MISMATCH")
                     }
 
-                    val sendButton = uniqueSendButton(recheckedRoot)
+                    val sendButton = uniqueSendButton(recheckedRoot, target.kind)
                         ?: return@withContext abortBeforeClick("SLACK_SEND_CONTROL_NOT_UNIQUE", recheckedEditor)
                     if (!isSendButtonReady(sendButton)) {
                         return@withContext abortBeforeClick("SLACK_SEND_CONTROL_DISABLED", recheckedEditor)
@@ -868,21 +872,21 @@ class PlaywrightSlackMessageSource(
                     if (postAuthorizationTarget != target) {
                         return@withContext sendFailure("SLACK_DESTINATION_CHANGED")
                     }
-                    val postAuthorizationRoot = uniqueVisibleComposerRoot(activePage)
+                    val postAuthorizationRoot = uniqueVisibleComposerRoot(activePage, target)
                     if (postAuthorizationRoot == null) {
                         return@withContext sendFailure("SLACK_COMPOSER_NOT_UNIQUE")
                     }
-                    val postAuthorizationComposer = uniqueComposer(postAuthorizationRoot, target.conversationId)
+                    val postAuthorizationComposer = uniqueComposer(postAuthorizationRoot, target.conversationId, target.kind)
                     if (postAuthorizationComposer == null) {
                         return@withContext sendFailure("SLACK_COMPOSER_DESTINATION_MISMATCH")
                     }
-                    val postAuthorizationEditor = uniqueComposerEditor(postAuthorizationComposer)
+                    val postAuthorizationEditor = uniqueComposerEditor(postAuthorizationComposer, target.kind)
                     if (postAuthorizationEditor == null ||
                         readEditorValue(postAuthorizationEditor) != command.body
                     ) {
                         return@withContext sendFailure("SLACK_COMPOSER_BODY_MISMATCH")
                     }
-                    val postAuthorizationButton = uniqueSendButton(postAuthorizationRoot)
+                    val postAuthorizationButton = uniqueSendButton(postAuthorizationRoot, target.kind)
                     if (postAuthorizationButton == null || !isSendButtonReady(postAuthorizationButton)) {
                         clearExactDraft(postAuthorizationEditor, command.body)
                         return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
@@ -2279,6 +2283,23 @@ class PlaywrightSlackMessageSource(
                 }
                 SendTarget(conversationId, kind)
             }
+            is MessagingDestination.GroupDirectMessage -> {
+                if (conversationId != destination.conversationId.value ||
+                    !conversationId.matches(Regex("^G[A-Z0-9]{4,30}$")) ||
+                    kind != ConversationKind.GROUP_DIRECT_MESSAGE
+                ) return null
+
+                val expectedMembers = destination.memberIds.map { it.value }.toSet()
+                if (expectedMembers.size < 3 ||
+                    expectedMembers.size != destination.memberIds.size ||
+                    expectedMembers.any { !it.matches(Regex("^U[A-Z0-9]{4,30}$")) } ||
+                    config.currentUserId !in expectedMembers
+                ) return null
+
+                val currentMembers = activeGroupDirectMessageMemberIds(page) ?: return null
+                if (currentMembers != expectedMembers) return null
+                SendTarget(conversationId, kind, currentMembers)
+            }
         }
     }
 
@@ -2298,6 +2319,45 @@ class PlaywrightSlackMessageSource(
             "^/client/" + Regex.escape(expectedWorkspaceId) + "/([CDG][A-Z0-9]{4,30})$",
         ).matchEntire(route) ?: return null
         return match.groupValues[1]
+    }
+
+    /**
+     * Resolve the complete current participant set from the exact active group's
+     * dedicated member-list root. The configured count attribute must report the
+     * complete set; virtualized/partial lists, duplicate IDs and missing IDs fail closed.
+     */
+    private fun activeGroupDirectMessageMemberIds(page: Page): Set<String>? {
+        val selectors = config.selectors.groupDirectMessages ?: return null
+        if (!selectors.isConfigured) return null
+        val listSelector = selectors.memberListSelector ?: return null
+        val countAttribute = selectors.memberCountAttribute ?: return null
+        val memberSelector = selectors.memberSelector ?: return null
+        val memberIdAttribute = selectors.memberIdAttribute ?: return null
+
+        val lists = page.locator(listSelector)
+        if (lists.count() != 1) return null
+        val list = lists.first()
+        if (!runCatching { list.isVisible }.getOrDefault(false)) return null
+
+        val expectedCount = list.getAttribute(countAttribute)?.toIntOrNull() ?: return null
+        if (expectedCount !in 3..100) return null
+        val memberNodes = list.locator(memberSelector)
+        if (memberNodes.count() != expectedCount) return null
+
+        val memberIds = buildList {
+            for (index in 0 until memberNodes.count()) {
+                val member = memberNodes.nth(index)
+                if (!runCatching { member.isVisible }.getOrDefault(false)) return null
+                val id = member.getAttribute(memberIdAttribute)
+                    ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) }
+                    ?: return null
+                add(id)
+            }
+        }
+        if (memberIds.size != expectedCount || memberIds.distinct().size != expectedCount) return null
+        val result = memberIds.toSet()
+        if (config.currentUserId !in result) return null
+        return result
     }
 
     private fun hasConfirmedDirectMessagePeer(
@@ -2332,38 +2392,67 @@ class PlaywrightSlackMessageSource(
         return currentUsername == expectedUsername.trim().removePrefix("@")
     }
 
-    private fun uniqueVisibleComposerRoot(page: Page): Locator? {
-        // The captured DM/channel structure has a semantic group containing
-        // the message_input wrapper and a sibling toolbar/send control.
-        val rootSelector = config.selectors.sendComposerRootSelector ?: return null
-        val composerSelector = config.selectors.sendComposerSelector ?: return null
-        val conversationIdAttribute = config.selectors.sendComposerConversationIdAttribute ?: return null
-        val editorSelector = config.selectors.sendComposerEditorSelector ?: return null
-        val groups = page.locator(rootSelector)
+    private data class ComposerDomSelectors(
+        val rootSelector: String,
+        val composerSelector: String,
+        val conversationIdAttribute: String,
+        val editorSelector: String,
+        val sendButtonSelector: String,
+        val sendButtonLabelAttribute: String,
+        val sendButtonExactLabels: List<String>,
+    )
+
+    private fun composerDomSelectors(kind: ConversationKind): ComposerDomSelectors? {
+        if (kind == ConversationKind.GROUP_DIRECT_MESSAGE) {
+            val group = config.selectors.groupDirectMessages ?: return null
+            if (!group.isConfigured) return null
+            return ComposerDomSelectors(
+                rootSelector = requireNotNull(group.composerRootSelector),
+                composerSelector = requireNotNull(group.composerSelector),
+                conversationIdAttribute = requireNotNull(group.composerConversationIdAttribute),
+                editorSelector = requireNotNull(group.composerEditorSelector),
+                sendButtonSelector = requireNotNull(group.sendButtonSelector),
+                sendButtonLabelAttribute = requireNotNull(group.sendButtonLabelAttribute),
+                sendButtonExactLabels = group.sendButtonExactLabels,
+            )
+        }
+        return ComposerDomSelectors(
+            rootSelector = config.selectors.sendComposerRootSelector ?: return null,
+            composerSelector = config.selectors.sendComposerSelector ?: return null,
+            conversationIdAttribute = config.selectors.sendComposerConversationIdAttribute ?: return null,
+            editorSelector = config.selectors.sendComposerEditorSelector ?: return null,
+            sendButtonSelector = config.selectors.sendButtonSelector ?: return null,
+            sendButtonLabelAttribute = config.selectors.sendButtonLabelAttribute ?: return null,
+            sendButtonExactLabels = config.selectors.sendButtonExactLabels,
+        )
+    }
+
+    private fun uniqueVisibleComposerRoot(page: Page, target: SendTarget): Locator? {
+        val selectors = composerDomSelectors(target.kind) ?: return null
+        val groups = page.locator(selectors.rootSelector)
         val matches = buildList {
             for (index in 0 until groups.count()) {
                 val group = groups.nth(index)
                 if (!runCatching { group.isVisible }.getOrDefault(false)) continue
-                val composers = group.locator(composerSelector)
+                val composers = group.locator(selectors.composerSelector)
                 if (composers.count() != 1) continue
-                if (composers.first().getAttribute(conversationIdAttribute).isNullOrBlank()) continue
-                val editors = composers.first().locator(editorSelector)
-                if (editors.count() != 1) continue
-                if (uniqueSendButton(group) == null) continue
+                if (composers.first().getAttribute(selectors.conversationIdAttribute) != target.conversationId) continue
+                val editors = composers.first().locator(selectors.editorSelector)
+                if (editors.count() != 1 || !runCatching { editors.first().isVisible }.getOrDefault(false)) continue
+                if (uniqueSendButton(group, target.kind) == null) continue
                 add(group)
             }
         }
         return matches.singleOrNull()
     }
 
-    private fun uniqueComposer(root: Locator, conversationId: String): Locator? {
-        val selector = config.selectors.sendComposerSelector ?: return null
-        val conversationIdAttribute = config.selectors.sendComposerConversationIdAttribute ?: return null
-        val candidates = root.locator(selector)
+    private fun uniqueComposer(root: Locator, conversationId: String, kind: ConversationKind): Locator? {
+        val selectors = composerDomSelectors(kind) ?: return null
+        val candidates = root.locator(selectors.composerSelector)
         val matches = buildList {
             for (index in 0 until candidates.count()) {
                 val candidate = candidates.nth(index)
-                if (candidate.getAttribute(conversationIdAttribute) == conversationId &&
+                if (candidate.getAttribute(selectors.conversationIdAttribute) == conversationId &&
                     runCatching { candidate.isVisible }.getOrDefault(false)
                 ) {
                     add(candidate)
@@ -2373,8 +2462,8 @@ class PlaywrightSlackMessageSource(
         return matches.singleOrNull()
     }
 
-    private fun uniqueComposerEditor(composer: Locator): Locator? {
-        val selector = config.selectors.sendComposerEditorSelector ?: return null
+    private fun uniqueComposerEditor(composer: Locator, kind: ConversationKind): Locator? {
+        val selector = composerDomSelectors(kind)?.editorSelector ?: return null
         val editors = composer.locator(selector)
         if (editors.count() != 1) return null
         return editors.first().takeIf { runCatching { it.isVisible }.getOrDefault(false) }
@@ -2388,9 +2477,9 @@ class PlaywrightSlackMessageSource(
     ): Boolean {
         val currentUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
         if (resolveSendTarget(page, command, expectedWorkspaceId, currentUrl) != target) return false
-        val root = uniqueVisibleComposerRoot(page) ?: return false
-        val composer = uniqueComposer(root, target.conversationId) ?: return false
-        val editor = uniqueComposerEditor(composer) ?: return false
+        val root = uniqueVisibleComposerRoot(page, target) ?: return false
+        val composer = uniqueComposer(root, target.conversationId, target.kind) ?: return false
+        val editor = uniqueComposerEditor(composer, target.kind) ?: return false
         if (readEditorValue(editor) != command.body) return false
         return runCatching {
             editor.fill("")
@@ -2410,18 +2499,17 @@ class PlaywrightSlackMessageSource(
         ) as? String
     }.getOrNull()
 
-    private fun uniqueSendButton(root: Locator): Locator? {
-        val buttonSelector = config.selectors.sendButtonSelector ?: return null
-        val labelAttribute = config.selectors.sendButtonLabelAttribute ?: return null
-        val exactLabels = config.selectors.sendButtonExactLabels
+    private fun uniqueSendButton(root: Locator, kind: ConversationKind): Locator? {
+        val selectors = composerDomSelectors(kind) ?: return null
+        val exactLabels = selectors.sendButtonExactLabels
             .map { it.trim().lowercase().replace(Regex("\\s+"), " ") }
             .toSet()
         if (exactLabels.isEmpty()) return null
-        val buttons = root.locator(buttonSelector)
+        val buttons = root.locator(selectors.sendButtonSelector)
         val matches = buildList {
             for (index in 0 until buttons.count()) {
                 val button = buttons.nth(index)
-                val label = button.getAttribute(labelAttribute)
+                val label = button.getAttribute(selectors.sendButtonLabelAttribute)
                     ?.trim()
                     ?.lowercase()
                     ?.replace(Regex("\\s+"), " ")
@@ -2524,6 +2612,8 @@ class PlaywrightSlackMessageSource(
     private data class SendTarget(
         val conversationId: String,
         val kind: ConversationKind,
+        /** Complete participant set when the destination is a group DM. */
+        val groupMemberIds: Set<String>? = null,
     )
 
     private data class OutgoingMessageEvidence(
