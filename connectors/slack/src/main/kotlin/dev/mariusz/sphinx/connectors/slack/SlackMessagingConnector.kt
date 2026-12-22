@@ -436,6 +436,9 @@ class SlackMessagingConnector(
         val candidates = when (query.kind) {
             DestinationKind.USER -> resolveUsers(loaded.snapshots, term)
             DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
+            // Group DMs are selected by an explicit G… ID plus verified member set;
+            // message-history snapshots cannot establish the complete roster.
+            DestinationKind.GROUP_DIRECT_MESSAGE -> emptyList()
         }
         diagnosticRead(
             traceId = traceId,
