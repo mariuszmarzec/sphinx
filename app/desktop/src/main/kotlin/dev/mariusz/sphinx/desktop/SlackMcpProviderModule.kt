@@ -95,7 +95,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = RECENT_MESSAGES_TOOL,
             title = "Recent and explicitly unread Slack messages",
-            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. With unreadOnly=true, return any message whose conversation has an explicitly configured UNREAD state, even if it is not addressed to the operator. This filter is unavailable until an exact read-state attribute/value is configured. This is a bounded watcher read over messages already present in the captured DOM windows; it does not scroll back to load older history. A PARTIAL diagnostic is emitted when maxConversationsPerCycle or maxMessagesPerConversation truncates the scan. A null nextCursor means no more messages in this captured scan/cache, not that Slack's full history is exhausted. It never opens unread conversations to fetch message bodies. A refresh may navigate between conversations, but navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data; it may be stale or unavailable.",
+            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. Message threadContext exposes COMPLETE, PARTIAL or UNKNOWN completeness and an optional opaque continuation cursor; visible Slack DOM replies remain UNKNOWN without positive terminal evidence. With unreadOnly=true, return any message whose conversation has an explicitly configured UNREAD state, even if it is not addressed to the operator. This filter is unavailable until an exact read-state attribute/value is configured. This is a bounded watcher read over messages already present in the captured DOM windows; it does not scroll back to load older history. A PARTIAL diagnostic is emitted when maxConversationsPerCycle or maxMessagesPerConversation truncates the scan. A null nextCursor means no more messages in this captured scan/cache, not that Slack's full history is exhausted. It never opens unread conversations to fetch message bodies. A refresh may navigate between conversations, but navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data; it may be stale or unavailable.",
             inputSchema = recentMessagesSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callRecentMessages(connector, request) }
@@ -111,10 +111,18 @@ class SlackMcpProviderModule(
         server.addTool(
             name = MESSAGE_BY_PERMALINK_TOOL,
             title = "Read a Slack message by permalink",
-            description = "Read the exact message identified by a Slack archive permalink, including any thread replies already present in the bounded provider snapshot. The link must use the exact configured workspace-specific Slack hostname and archive path. Shared app.slack.com links are rejected because their path does not prove which workspace owns the message. The tool searches the current bounded provider snapshots after a read-safe refresh; it does not jump to the permalink, scroll older history or open an unread conversation. MESSAGE_NOT_FOUND means the message is not in the captured snapshot; it does not prove that the permalink is invalid or that the message is absent from Slack. Invalid, foreign and ambiguous links fail closed.",
+            description = "Read the exact message identified by a Slack archive permalink, including any thread replies already present in the bounded provider snapshot; threadContext exposes COMPLETE, PARTIAL or UNKNOWN completeness and an optional opaque continuation cursor. The link must use the exact configured workspace-specific Slack hostname and archive path. Shared app.slack.com links are rejected because their path does not prove which workspace owns the message. The tool searches the current bounded provider snapshots after a read-safe refresh; it does not jump to the permalink, scroll older history or open an unread conversation. MESSAGE_NOT_FOUND means the message is not in the captured snapshot; it does not prove that the permalink is invalid or that the message is absent from Slack. Invalid, foreign and ambiguous links fail closed.",
             inputSchema = messageByPermalinkSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callMessageByPermalink(connector, request) }
+
+        server.addTool(
+            name = THREAD_BY_PERMALINK_TOOL,
+            title = "Read an observed Slack thread by permalink",
+            description = "Resolve a workspace-scoped root or reply permalink to its exact thread root and return the replies already present in Sphinx's in-memory Slack snapshot cache. This operation is strictly cache-only: it does not refresh Playwright, navigate, open conversations, scroll, or change read/unread state. A reply permalink is accepted only when its exact thread_ts root and the requested reply are both captured in the same conversation. Missing or ambiguous root/reply identity fails closed. Thread context includes explicit COMPLETE/PARTIAL/UNKNOWN completeness; current Slack DOM observations remain UNKNOWN unless terminal evidence exists. A cache miss is not proof that the thread or message is absent from Slack.",
+            inputSchema = threadByPermalinkSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callThreadByPermalink(connector, request) }
 
         server.addTool(
             name = GLOBAL_THREADS_VIEW_TOOL,
@@ -292,6 +300,50 @@ class SlackMcpProviderModule(
         val refresh = args.bool("refresh") ?: true
         return when (val result = connector.readMessageByPermalink(permalink, refresh)) {
             is ConnectorResult.Success -> success(messageJson(result.value))
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
+    private suspend fun callThreadByPermalink(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val permalink = args.string("permalink")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_PERMALINK")
+
+        return when (val result = connector.readThreadByPermalink(permalink)) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("rootMessage", messageJson(result.value.rootMessage))
+                    put(
+                        "requestedMessage",
+                        buildJsonObject {
+                            put("id", result.value.requestedMessageId)
+                            put("isRoot", result.value.requestedMessageIsRoot)
+                        },
+                    )
+                    put(
+                        "freshness",
+                        buildJsonObject {
+                            put("sourceState", result.value.freshness.sourceState)
+                            put(
+                                "lastSuccessfulScanAt",
+                                result.value.freshness.lastSuccessfulScanAt?.toString()?.let(::JsonPrimitive)
+                                    ?: JsonNull,
+                            )
+                            put(
+                                "refreshedAt",
+                                result.value.freshness.refreshedAt?.toString()?.let(::JsonPrimitive)
+                                    ?: JsonNull,
+                            )
+                            put("stale", result.value.freshness.stale)
+                        },
+                    )
+                },
+            )
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
@@ -1118,6 +1170,15 @@ class SlackMcpProviderModule(
         required = listOf("permalink"),
     )
 
+    private fun threadByPermalinkSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("permalink", stringSchema("Exact root or reply permalink on the configured workspace-specific Slack hostname", "uri"))
+        },
+        required = listOf("permalink"),
+    )
+
     private fun globalThreadsViewSchema() = ToolSchema(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
@@ -1255,6 +1316,7 @@ class SlackMcpProviderModule(
         const val UNREAD_CONVERSATIONS_TOOL = "sphinx_unread_conversations"
         const val CONVERSATION_HISTORY_TOOL = "sphinx_conversation_history"
         const val MESSAGE_BY_PERMALINK_TOOL = "sphinx_message_by_permalink"
+        const val THREAD_BY_PERMALINK_TOOL = "sphinx_thread_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
         val SLACK_CHANNEL_ID = Regex("^C[A-Z0-9]{4,30}$")
         val SLACK_THREAD_TIMESTAMP = Regex("^\\d{10}\\.\\d{6}$")
