@@ -298,6 +298,7 @@ class OutboundAuthorizationPolicyTest {
         val command = reactionCommand(ConversationKind.DIRECT_MESSAGE, "D123456")
 
         assertAllowed(policy.evaluate(command, userDest(username = "buildbot-release")))
+        assertDenied(policy.evaluate(command, userDest()), DenialReason.NO_MATCH)
         assertDenied(
             policy.evaluate(command, userDest(displayName = "buildbot-release")),
             DenialReason.NO_MATCH,
@@ -339,6 +340,9 @@ class OutboundAuthorizationPolicyTest {
 
         val reactionDecision = policy.evaluate(command, verifiedPeer)
         assertAllowed(reactionDecision)
+        assertAllowed(
+            policy.evaluate(command, userDest()),
+        ) { "Canonical peer-ID rules do not require optional username metadata" }
         assertEquals(
             "slack://T123456/user/U123456",
             reactionDecision.canonicalAddress,
