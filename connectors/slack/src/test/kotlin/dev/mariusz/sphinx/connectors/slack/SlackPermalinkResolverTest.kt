@@ -288,4 +288,97 @@ class SlackPermalinkResolverTest {
         assertEquals("C0CK3QVB8AC", parsed?.conversationId)
         assertEquals("1794935736.924989", parsed?.messageTimestamp)
     }
+
+    @Test
+    fun `parses a root permalink as its own thread root`() {
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+        )
+
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1794935682.674949", parsed?.messageTimestamp)
+        assertEquals("1794935682.674949", parsed?.threadRootTimestamp)
+        assertEquals(false, parsed?.isReply)
+        assertEquals(
+            "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+            parsed?.canonicalUrl,
+        )
+    }
+
+    @Test
+    fun `parses a reply permalink without confusing its timestamp with the thread root`() {
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?thread_ts=1794935682.674949&cid=C0CK3QVB8AC",
+        )
+
+        assertEquals("C0CK3QVB8AC", parsed?.conversationId)
+        assertEquals("1794935694.518399", parsed?.messageTimestamp)
+        assertEquals("1794935682.674949", parsed?.threadRootTimestamp)
+        assertEquals(true, parsed?.isReply)
+        assertEquals(
+            "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399?thread_ts=1794935682.674949&cid=C0CK3QVB8AC",
+            parsed?.canonicalUrl,
+        )
+    }
+
+    @Test
+    fun `canonicalizes supported query parameters and accepts a group conversation root`() {
+        val parsed = SlackPermalinkResolver.parseWorkspaceThreadUrl(
+            configuredWorkspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+            rawUrl = "https://sphinx-lab.slack.com/archives/G0CJ46HL6E9/p1794935682674949?cid=G0CJ46HL6E9&thread_ts=1794935682674949",
+        )
+
+        assertEquals("G0CJ46HL6E9", parsed?.conversationId)
+        assertEquals("1794935682.674949", parsed?.threadRootTimestamp)
+        assertEquals(false, parsed?.isReply)
+        assertEquals(
+            "https://sphinx-lab.slack.com/archives/G0CJ46HL6E9/p1794935682674949?thread_ts=1794935682.674949&cid=G0CJ46HL6E9",
+            parsed?.canonicalUrl,
+        )
+    }
+
+    @Test
+    fun `rejects malformed or ambiguous thread permalink query parameters`() {
+        val configured = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val prefix = "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935694518399"
+        val invalidUrls = listOf(
+            "$prefix?thread_ts=not-a-timestamp",
+            "$prefix?thread_ts=1794935699.000001",
+            "$prefix?cid=COTHER12345",
+            "$prefix?thread_ts=1794935682.674949&thread_ts=1794935682.674949",
+            "$prefix?cid=C0CK3QVB8AC&cid=C0CK3QVB8AC",
+            "$prefix?unknown=value",
+            "$prefix?thread_ts=",
+            "$prefix?thread_ts=1794935682%2E674949",
+            "$prefix?thread_ts=1794935682.674949&extra=value",
+            "$prefix?",
+            "$prefix#reply",
+        )
+
+        invalidUrls.forEach { raw ->
+            assertNull(SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, raw), raw)
+        }
+    }
+
+    @Test
+    fun `rejects foreign shared app malformed and insecure thread permalink URLs`() {
+        val configured = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val invalidUrls = listOf(
+            "https://other-workspace.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+            "https://app.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+            "http://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+            "https://sphinx-lab.slack.com:8443/archives/C0CK3QVB8AC/p1794935682674949",
+            "https://user:pass@sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949",
+            "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/pbad?thread_ts=1794935682.674949",
+            "https://sphinx-lab.slack.com/archives/C0CK3QVB8AC/p1794935682674949/extra",
+        )
+
+        invalidUrls.forEach { raw ->
+            assertNull(SlackPermalinkResolver.parseWorkspaceThreadUrl(configured, raw), raw)
+        }
+    }
+
+
 }
