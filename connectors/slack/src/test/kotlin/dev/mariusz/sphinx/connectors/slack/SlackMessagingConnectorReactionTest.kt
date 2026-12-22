@@ -278,9 +278,10 @@ class SlackMessagingConnectorReactionTest {
         assertEquals(1, source.uiCalls)
         assertEquals(1, source.providerCalls)
         assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.ALLOWED), records.map { it.outcome })
-        assertTrue(records.all { it.destinationId == "D123456" }) {
-            "Audit must continue to identify the exact DM conversation rather than replacing it with the peer ID"
-        }
+        assertTrue(
+            records.all { it.destinationId == "D123456" },
+            "Audit must continue to identify the exact DM conversation rather than replacing it with the peer ID",
+        )
         assertTrue(records.all { it.providerMessageId == target.message.id.value })
     }
 
