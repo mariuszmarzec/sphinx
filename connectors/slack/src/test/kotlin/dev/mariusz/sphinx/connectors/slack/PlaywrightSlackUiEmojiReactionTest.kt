@@ -64,6 +64,19 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
     @Test
+    fun `resolves exact DM peer ID for canonical authorization when username metadata is absent`() = runBlocking {
+        val session = session(peerUserId = "UPEER123", peerUsername = null)
+        try {
+            session.source.readSnapshotsNow()
+            val destination = session.source.resolveReactionAuthorizationDestination(command())
+            val user = assertIs<MessagingDestination.User>(destination)
+            assertEquals("UPEER123", user.userId.value)
+            assertNull(user.username, "A canonical peer-ID rule must not depend on username metadata")
+            assertNull(user.displayName, "A display name must not be used as authorization identity")
+        } finally { session.close() }
+    }
+
+    @Test
     fun `group DM never resolves to an individual username for reaction authorization`() = runBlocking {
         val session = session(conversationId = "GMOCK123", conversationKindValue = "mpim", peerUserId = "UPEER123", peerUsername = "buildbot-release")
         try {
@@ -1007,10 +1020,10 @@ class PlaywrightSlackUiEmojiReactionTest {
           <head><meta charset="utf-8"><title>Sphinx reactions fixture</title></head>
           <body>
             <div data-sphinx-current-route="/client/TMOCK123/$conversationId"></div>
-            ${if (peerUserId != null && peerUsername != null) """
+            ${if (peerUserId != null) """
             <div data-qa="dm-introduction">
               <a data-qa="dm-peer" data-member-id="$peerUserId">
-                <span data-qa="peer-username">@$peerUsername</span>
+                ${peerUsername?.let { """<span data-qa="peer-username">@$it</span>""" } ?: ""}
               </a>
             </div>
             """ else ""}
