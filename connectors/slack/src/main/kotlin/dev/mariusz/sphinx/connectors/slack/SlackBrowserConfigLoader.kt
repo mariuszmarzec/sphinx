@@ -79,6 +79,23 @@ object SlackBrowserConfigLoader {
         require(!currentUserId.startsWith("YOUR_") && !workspaceUrl.contains("YOUR_")) {
             "Replace Slack workspaceUrl and currentUserId placeholders before starting the watcher."
         }
+        val groupDirectMessageSelectors = selectorsJson["groupDirectMessages"]?.let { value ->
+            val groupJson = value.jsonObject
+            SlackGroupDirectMessageDomSelectors(
+                memberListSelector = optionalString(groupJson, "memberListSelector"),
+                memberCountAttribute = optionalString(groupJson, "memberCountAttribute"),
+                memberSelector = optionalString(groupJson, "memberSelector"),
+                memberIdAttribute = optionalString(groupJson, "memberIdAttribute"),
+                composerRootSelector = optionalString(groupJson, "composerRootSelector"),
+                composerSelector = optionalString(groupJson, "composerSelector"),
+                composerConversationIdAttribute = optionalString(groupJson, "composerConversationIdAttribute"),
+                composerEditorSelector = optionalString(groupJson, "composerEditorSelector"),
+                sendButtonSelector = optionalString(groupJson, "sendButtonSelector"),
+                sendButtonLabelAttribute = optionalString(groupJson, "sendButtonLabelAttribute"),
+                sendButtonExactLabels = optionalStringList(groupJson, "sendButtonExactLabels"),
+            )
+        }
+
         val selectors = SlackDomSelectors(
             conversationItems = requiredString(selectorsJson, "conversationItems"),
             conversationIdAttribute = requiredString(selectorsJson, "conversationIdAttribute"),
@@ -129,6 +146,7 @@ object SlackBrowserConfigLoader {
             directMessagePeerMemberIdAttribute = optionalString(selectorsJson, "directMessagePeerMemberIdAttribute"),
             senderUsernameSelector = optionalString(selectorsJson, "senderUsernameSelector"),
             directMessagePeerUsernameSelector = optionalString(selectorsJson, "directMessagePeerUsernameSelector"),
+            groupDirectMessages = groupDirectMessageSelectors,
             reactions = reactionSelectors,
         )
 
