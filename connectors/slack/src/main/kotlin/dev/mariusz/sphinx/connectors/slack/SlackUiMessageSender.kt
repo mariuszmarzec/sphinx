@@ -17,6 +17,13 @@ fun interface SlackUiMessageSender {
         get() = false
 
     /**
+     * Group-DM sends require their own captured complete-member-set and G-scoped
+     * composer contract. Existing channel/1:1-DM support never implies group-DM support.
+     */
+    val supportsGroupDirectMessageSend: Boolean
+        get() = false
+
+    /**
      * Thread replies use a separately verified composer and post-send verifier. Keep this
      * independent from ordinary message sending and default it off for every adapter.
      */
