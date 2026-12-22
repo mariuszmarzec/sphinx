@@ -110,7 +110,9 @@ class SlackMessagingConnector(
         globalThreadsViewSupported = source is SlackThreadsViewReader,
         globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
         sendMessagesSupported = sendMessagesEnabled &&
-            (source as? SlackUiMessageSender)?.let { it.supportsManualSend || it.supportsThreadSend } == true,
+            (source as? SlackUiMessageSender)?.let {
+                it.supportsManualSend || it.supportsGroupDirectMessageSend || it.supportsThreadSend
+            } == true,
         conversationReadStateSupported = source.supportsConversationReadState &&
             source is SlackConversationReadStateReader,
         emojiReactionsSupported = (source as? SlackUiEmojiReactionSource)?.supportsEmojiReactions == true,
@@ -489,7 +491,12 @@ class SlackMessagingConnector(
         // Thread replies require their own explicit, default-off adapter capability. Ordinary
         // sends retain the existing composer capability and automation feature gates.
         val uiSender = uiMessageSender?.takeIf {
-            if (command.thread != null) it.supportsThreadSend else it.supportsManualSend
+            when {
+                command.thread != null -> command.destination !is MessagingDestination.GroupDirectMessage &&
+                    it.supportsThreadSend
+                command.destination is MessagingDestination.GroupDirectMessage -> it.supportsGroupDirectMessageSend
+                else -> it.supportsManualSend
+            }
         } ?: return ConnectorResult.Failure(
             ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
         )
@@ -795,10 +802,11 @@ class SlackMessagingConnector(
     override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
         val sender = uiMessageSender
             ?: return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
-        val capabilityAvailable = if (command.thread != null) {
-            sender.supportsThreadSend
-        } else {
-            sender.supportsManualSend
+        val capabilityAvailable = when {
+            command.thread != null -> command.destination !is MessagingDestination.GroupDirectMessage &&
+                sender.supportsThreadSend
+            command.destination is MessagingDestination.GroupDirectMessage -> sender.supportsGroupDirectMessageSend
+            else -> sender.supportsManualSend
         }
         if (!capabilityAvailable) {
             return if (command.thread != null) {
@@ -828,6 +836,7 @@ class SlackMessagingConnector(
             is MessagingDestination.Channel ->
                 if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
                 else command.copy(destination = destination.copy(channelName = null))
+            is MessagingDestination.GroupDirectMessage -> command
         }
 
     private fun operatorApprovalDecision(command: SendMessageCommand): OutboundDecision =
