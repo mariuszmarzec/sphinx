@@ -186,10 +186,13 @@ private fun MessagingDestination.toCanonicalAddress(): String {
     return when (this) {
         is MessagingDestination.User -> "$provider://$workspaceId/user/${userId.value}"
         is MessagingDestination.Channel -> "$provider://$workspaceId/channel/${conversationId.value}"
+        is MessagingDestination.GroupDirectMessage -> "$provider://$workspaceId/group-dm/${conversationId.value}"
     }
 }
 
 private fun MessagingDestination.toSafeDisplayLabel(): String = when (this) {
     is MessagingDestination.User -> displayName?.takeIf(String::isNotBlank) ?: "User ${userId.value}"
     is MessagingDestination.Channel -> displayName?.takeIf(String::isNotBlank) ?: "Channel ${conversationId.value}"
+    is MessagingDestination.GroupDirectMessage ->
+        displayName?.takeIf(String::isNotBlank) ?: "Group DM ${conversationId.value}"
 }
