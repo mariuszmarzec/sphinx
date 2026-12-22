@@ -521,6 +521,7 @@ class SlackMessagingConnectorTest {
         assertNull(second.nextCursor, "The final page must be explicitly exhausted")
         val context = assertNotNull(second.messages.single().threadContext)
         assertEquals(1, context.replies.size)
+        // The rendered fixture shows a reply but carries no proof that virtualized pages are exhausted.
         assertEquals(ThreadContextCompleteness.UNKNOWN, context.completeness)
         assertEquals("201", context.replies.single().messageId?.value)
         assertEquals("Reply mentioning operator", context.replies.single().body)
