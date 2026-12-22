@@ -1,5 +1,6 @@
 package dev.mariusz.sphinx.connectors.slack
 
+import dev.mariusz.sphinx.domain.ThreadContextCompleteness
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.application.SlackDiagnosticEvent
 import dev.mariusz.sphinx.application.SlackDiagnosticLogger
@@ -520,6 +521,7 @@ class SlackMessagingConnectorTest {
         assertNull(second.nextCursor, "The final page must be explicitly exhausted")
         val context = assertNotNull(second.messages.single().threadContext)
         assertEquals(1, context.replies.size)
+        assertEquals(ThreadContextCompleteness.UNKNOWN, context.completeness)
         assertEquals("201", context.replies.single().messageId?.value)
         assertEquals("Reply mentioning operator", context.replies.single().body)
 
@@ -604,6 +606,10 @@ class SlackMessagingConnectorTest {
             ),
         )
         assertEquals(emptyList(), inspectedPage.messages.single().threadContext?.replies)
+        assertEquals(
+            ThreadContextCompleteness.UNKNOWN,
+            inspectedPage.messages.single().threadContext?.completeness,
+        )
     }
 
     @Test
