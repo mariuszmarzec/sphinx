@@ -72,6 +72,9 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 - Distinguish unavailable thread context from an empty thread. A non-null context reports an explicit completeness state: `COMPLETE`, `PARTIAL`, or `UNKNOWN`, plus an optional opaque continuation cursor.
 - An empty replies list means no replies were observed; it proves the thread has no replies only when completeness is `COMPLETE`.
 - Visible DOM replies without positive terminal/pagination evidence are `UNKNOWN`, never `COMPLETE`.
+- `sphinx_thread_by_permalink` accepts a strict workspace-scoped root/reply permalink and returns the exact captured root, requested message identity, cache freshness and observed thread context. It is cache-only: no navigation, Playwright refresh, scrolling, read/unread changes or provider side effects.
+- A reply permalink is resolved only when its exact `thread_ts` root and requested reply identity are present in the same conversation. Missing, mismatched, conflicting or ambiguous snapshots fail closed.
+- The tool returns only already observed replies. Current Slack DOM snapshots remain `UNKNOWN`; cache-only resolution does not establish that all replies were enumerated.
 - Represent edits/deletions when the provider exposes them.
 - Unsupported history/thread capabilities return typed errors.
 

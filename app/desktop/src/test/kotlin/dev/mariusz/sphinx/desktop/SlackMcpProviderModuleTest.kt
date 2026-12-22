@@ -177,6 +177,7 @@ class SlackMcpProviderModuleTest {
                         "sphinx_unread_conversations",
                         "sphinx_conversation_history",
                         "sphinx_message_by_permalink",
+                        "sphinx_thread_by_permalink",
                         "sphinx_resolve_destination",
                         "sphinx_threads_view",
                         "sphinx_navigate_threads_view",
@@ -217,6 +218,13 @@ class SlackMcpProviderModuleTest {
                 assertTrue(recentTool.description.orEmpty().contains("bounded watcher read"))
                 val permalinkTool = tools.single { it.name == "sphinx_message_by_permalink" }
                 assertTrue(permalinkTool.description.orEmpty().contains("does not jump to the permalink, scroll older history"))
+                assertTrue(permalinkTool.description.orEmpty().contains("UNKNOWN completeness"))
+                val threadPermalinkTool = tools.single { it.name == "sphinx_thread_by_permalink" }
+                assertEquals(true, threadPermalinkTool.annotations?.readOnlyHint)
+                assertEquals(false, threadPermalinkTool.annotations?.destructiveHint)
+                assertEquals(true, threadPermalinkTool.annotations?.idempotentHint)
+                assertTrue(threadPermalinkTool.description.orEmpty().contains("strictly cache-only"))
+                assertTrue(threadPermalinkTool.description.orEmpty().contains("does not refresh Playwright"))
                 val threadsDescription = tools.single { it.name == "sphinx_threads_view" }.description.orEmpty()
                 assertTrue(threadsDescription.contains("currently visible window"))
                 assertTrue(threadsDescription.contains("hasMore remains null"))
@@ -266,6 +274,11 @@ class SlackMcpProviderModuleTest {
                 assertSchema(
                     "sphinx_message_by_permalink",
                     setOf("providerId", "workspaceId", "permalink", "refresh"),
+                    setOf("permalink"),
+                )
+                assertSchema(
+                    "sphinx_thread_by_permalink",
+                    setOf("providerId", "workspaceId", "permalink"),
                     setOf("permalink"),
                 )
                 assertSchema(
@@ -375,6 +388,15 @@ class SlackMcpProviderModuleTest {
                     errorCode(
                         client.callTool(
                             name = "sphinx_message_by_permalink",
+                            arguments = mapOf("workspaceId" to "T-TEST"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "MISSING_PERMALINK",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_thread_by_permalink",
                             arguments = mapOf("workspaceId" to "T-TEST"),
                         ),
                     ),
@@ -501,6 +523,38 @@ class SlackMcpProviderModuleTest {
                         "Second reply available from permalink lookup",
                     ),
                     replyContext.map { it.jsonObject.getValue("body").jsonPrimitive.content },
+                )
+
+                val threadByPermalink = client.callTool(
+                    name = "sphinx_thread_by_permalink",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "permalink" to "https://sphinx-lab.slack.com/archives/C1234567/p1794935737000001" +
+                            "?thread_ts=1794935736.924989&cid=C1234567",
+                    ),
+                )
+                assertFalse(threadByPermalink.isError == true)
+                val threadByPermalinkJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(threadByPermalink.content.single()).text,
+                ).jsonObject
+                val rootMessage = threadByPermalinkJson.getValue("rootMessage").jsonObject
+                assertEquals("1794935736.924989", rootMessage.getValue("messageId").jsonPrimitive.content)
+                val requested = threadByPermalinkJson.getValue("requestedMessage").jsonObject
+                assertEquals("1794935737.000001", requested.getValue("id").jsonPrimitive.content)
+                assertEquals(false, requested.getValue("isRoot").jsonPrimitive.content.toBoolean())
+                assertEquals(
+                    "UNKNOWN",
+                    rootMessage.getValue("threadContext").jsonObject
+                        .getValue("completeness").jsonPrimitive.content,
+                )
+                assertEquals(
+                    2,
+                    rootMessage.getValue("threadContext").jsonObject.getValue("replies").jsonArray.size,
+                )
+                assertEquals(
+                    false,
+                    threadByPermalinkJson.getValue("freshness").jsonObject
+                        .getValue("stale").jsonPrimitive.content.toBoolean(),
                 )
 
                 val invalidWorkspacePermalink = client.callTool(
