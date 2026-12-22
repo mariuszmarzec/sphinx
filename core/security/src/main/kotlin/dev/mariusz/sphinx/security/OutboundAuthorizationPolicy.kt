@@ -316,8 +316,7 @@ class OutboundAuthorizationPolicy(
             dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE -> {
                 this is MessagingDestination.User &&
                     userId.value.matches(Regex("^U[A-Z0-9]{4,30}$")) &&
-                    conversation.id.value.matches(Regex("^D[A-Z0-9]{4,30}$")) &&
-                    !username.isNullOrBlank()
+                    conversation.id.value.matches(Regex("^D[A-Z0-9]{4,30}$"))
             }
             dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> false
         }
