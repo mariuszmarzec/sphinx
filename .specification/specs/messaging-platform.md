@@ -69,7 +69,9 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 **Acceptance criteria**
 - Bounded history pages with stable before/after cursors.
 - Thread replies are separate normalized messages linked to the root.
-- Distinguish unavailable thread context from an empty thread.
+- Distinguish unavailable thread context from an empty thread. A non-null context reports an explicit completeness state: `COMPLETE`, `PARTIAL`, or `UNKNOWN`, plus an optional opaque continuation cursor.
+- An empty replies list means no replies were observed; it proves the thread has no replies only when completeness is `COMPLETE`.
+- Visible DOM replies without positive terminal/pagination evidence are `UNKNOWN`, never `COMPLETE`.
 - Represent edits/deletions when the provider exposes them.
 - Unsupported history/thread capabilities return typed errors.
 
@@ -243,7 +245,9 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 **Acceptance criteria**
 - Bounded history pages with stable before/after cursors.
 - Thread replies are separate normalized messages linked to the root.
-- Distinguish unavailable thread context from an empty thread.
+- Distinguish unavailable thread context from an empty thread. A non-null context reports an explicit completeness state: `COMPLETE`, `PARTIAL`, or `UNKNOWN`, plus an optional opaque continuation cursor.
+- An empty replies list means no replies were observed; it proves the thread has no replies only when completeness is `COMPLETE`.
+- Visible DOM replies without positive terminal/pagination evidence are `UNKNOWN`, never `COMPLETE`.
 - Represent edits/deletions when the provider exposes them.
 - Unsupported history/thread capabilities return typed errors.
 

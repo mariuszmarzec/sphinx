@@ -123,12 +123,44 @@ data class ThreadMessageContext(
 )
 
 /**
- * A non-null context means the provider inspected the thread. An empty reply list is an
- * inspected thread with no replies; null context means the provider could not inspect it.
+ * Describes whether the provider proved that every reply in this thread was enumerated.
+ *
+ * UNKNOWN is the conservative default for DOM snapshots and other observations that expose
+ * visible replies without proving that the thread has no further pages or virtualized items.
+ */
+enum class ThreadContextCompleteness {
+    /** The provider has positive terminal evidence that no further replies remain. */
+    COMPLETE,
+
+    /** The provider observed only part of the thread; a continuation may be available. */
+    PARTIAL,
+
+    /** The provider exposed a visible subset or could not prove an end-of-thread boundary. */
+    UNKNOWN,
+}
+
+/**
+ * A non-null context means the provider inspected or observed thread content. The replies list
+ * contains the messages actually observed; it is not necessarily the complete thread.
+ *
+ * An empty list means no replies were observed. It means a thread is known to have no replies
+ * only when [completeness] is COMPLETE. Null context means the provider could not inspect it.
  */
 data class ThreadContext(
     val replies: List<ThreadMessageContext>,
-)
+    val completeness: ThreadContextCompleteness = ThreadContextCompleteness.UNKNOWN,
+    /** Opaque provider cursor for a known continuation; callers must not parse it. */
+    val nextCursor: String? = null,
+) {
+    init {
+        require(nextCursor == null || nextCursor.isNotBlank()) {
+            "Thread continuation cursor must not be blank"
+        }
+        require(nextCursor == null || completeness == ThreadContextCompleteness.PARTIAL) {
+            "A continuation cursor requires PARTIAL thread context"
+        }
+    }
+}
 
 /** Canonical provider-neutral message shape consumed by application use cases. */
 data class NormalizedMessage(
