@@ -934,7 +934,7 @@ class SlackMessagingConnector(
         }
     }
 
-    protected override suspend fun resolveReactionAuthorizationDestination(
+    protected override suspend fun resolveProviderReactionAuthorizationDestination(
         command: EmojiReactionCommand,
     ): MessagingDestination? {
         val source = uiEmojiReactionSource
@@ -978,10 +978,11 @@ class SlackMessagingConnector(
         expectedAuthorizationDestination: MessagingDestination?,
         liveAuthorizationDestination: MessagingDestination?,
     ): ConnectorError? {
-        // A canonical-ID rule is independent of name metadata. If it currently
-        // authorizes this exact conversation, a missing optional name lookup must not
-        // invalidate that authorization. Otherwise the typed live identity must match
-        // the name evidence evaluated before entering the provider adapter.
+        // Channel canonical IDs are the same C… destination used by message sends.
+        // Slack 1:1 DMs intentionally remain denied without the verified peer identity:
+        // their send-policy canonical address is U…, not the D… conversation ID. The
+        // live destination must therefore be re-evaluated against the same peer ID and,
+        // when applicable, the same provider-resolved username.
         val canonicalDecision = outboundPolicy.evaluate(command)
         val liveDecision = if (canonicalDecision is OutboundDecision.Allowed) {
             canonicalDecision

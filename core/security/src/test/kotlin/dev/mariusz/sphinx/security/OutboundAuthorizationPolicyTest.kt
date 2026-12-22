@@ -298,6 +298,7 @@ class OutboundAuthorizationPolicyTest {
         val command = reactionCommand(ConversationKind.DIRECT_MESSAGE, "D123456")
 
         assertAllowed(policy.evaluate(command, userDest(username = "buildbot-release")))
+        assertDenied(policy.evaluate(command, userDest()), DenialReason.NO_MATCH)
         assertDenied(
             policy.evaluate(command, userDest(displayName = "buildbot-release")),
             DenialReason.NO_MATCH,
@@ -324,6 +325,50 @@ class OutboundAuthorizationPolicyTest {
     }
 
     @Test
+    fun reactionOneToOneCanonicalPolicyMatchesTheSendPeerAndNotConversationId() {
+        val command = reactionCommand(ConversationKind.DIRECT_MESSAGE, "D123456")
+        val verifiedPeer = userDest(username = "buildbot-release")
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                rules = listOf("^slack://T123456/user/U123456$"),
+            ),
+        )
+
+        assertTrue(policy.requiresReactionAuthorizationDestinationResolution(command))
+        assertAllowed(policy.evaluate(sendCmd(verifiedPeer)))
+        assertDenied(policy.evaluate(command), DenialReason.NO_MATCH)
+
+        val reactionDecision = policy.evaluate(command, verifiedPeer)
+        assertAllowed(reactionDecision)
+        assertAllowed(
+            policy.evaluate(command, userDest()),
+        ) { "Canonical peer-ID rules do not require optional username metadata" }
+        assertEquals(
+            "slack://T123456/user/U123456",
+            reactionDecision.canonicalAddress,
+            "A DM reaction must use the same canonical peer ID as a message send",
+        )
+
+        assertDenied(
+            policy.evaluate(
+                command,
+                userDest(userId = "U654321", username = "buildbot-release"),
+            ),
+            DenialReason.NO_MATCH,
+        )
+
+        // A D… conversation ID is not a user destination. It must not be possible
+        // to authorize a DM reaction with a rule that could never authorize its send.
+        val conversationOnlyPolicy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                rules = listOf("^slack://T123456/user/D123456$"),
+            ),
+        )
+        assertTrue(conversationOnlyPolicy.requiresReactionAuthorizationDestinationResolution(command))
+        assertDenied(conversationOnlyPolicy.evaluate(command, verifiedPeer), DenialReason.NO_MATCH)
+    }
+
+    @Test
     fun reactionCanonicalIdRuleRemainsAvailableWithoutNameMetadata() {
         val policy = OutboundAuthorizationPolicy(
             OutboundAllowlistConfig(
@@ -334,7 +379,9 @@ class OutboundAuthorizationPolicyTest {
             ),
         )
 
-        assertAllowed(policy.evaluate(reactionCommand(ConversationKind.PUBLIC_CHANNEL, "C123456")))
+        val command = reactionCommand(ConversationKind.PUBLIC_CHANNEL, "C123456")
+        assertAllowed(policy.evaluate(command))
+        assertTrue(!policy.requiresReactionAuthorizationDestinationResolution(command))
     }
 
     @Test

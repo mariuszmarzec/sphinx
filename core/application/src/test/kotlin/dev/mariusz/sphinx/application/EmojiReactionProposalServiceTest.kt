@@ -8,15 +8,19 @@ import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
+import dev.mariusz.sphinx.security.SlackNameAllowlistRule
+import dev.mariusz.sphinx.security.SlackNameDestinationKind
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -67,6 +71,78 @@ class EmojiReactionProposalServiceTest {
     }
 
     @Test
+    fun `channel reaction proposal resolves channel name before applying typed name allowlist`() = runBlocking {
+        val destination = MessagingDestination.Channel(
+            workspace = dmWorkspace(),
+            conversationId = ConversationId("C123456"),
+            channelName = "ventures-engineer-android",
+        )
+        val connector = FakeReactionConnector(resolvedDestination = destination)
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule(
+                        workspaceId = "T123456",
+                        destinationKind = SlackNameDestinationKind.CHANNEL,
+                        regex = "^ventures-engineer-.*$",
+                    ),
+                ),
+            ),
+            clock,
+        )
+        val service = service(connector, policy)
+
+        val prepared = service.prepare(channelCommand())
+
+        assertEquals(EmojiReactionProposalStatus.PENDING_REVIEW, prepared.status)
+        assertEquals(1, connector.resolutionCalls)
+        assertEquals(0, connector.calls, "Preparation resolves identity but never mutates the provider")
+        service.close()
+    }
+
+    @Test
+    fun `DM reaction proposal resolves the exact peer and applies the same user allowlist as message send`() = runBlocking {
+        val peer = MessagingDestination.User(
+            workspace = dmWorkspace(),
+            userId = UserId("U123456"),
+            username = "buildbot-release",
+        )
+        val connector = FakeReactionConnector(resolvedDestination = peer)
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("slack://T123456/user/U123456")),
+            clock,
+        )
+        val service = service(connector, policy)
+        val command = directMessageCommand()
+
+        val prepared = service.prepare(command)
+
+        assertEquals(EmojiReactionProposalStatus.PENDING_REVIEW, prepared.status)
+        assertEquals("slack://T123456/user/D123456", prepared.canonicalDestination)
+        assertEquals(1, connector.resolutionCalls)
+        assertEquals(0, connector.calls, "Preparation resolves identity but never mutates the provider")
+        service.close()
+    }
+
+    @Test
+    fun `DM reaction proposal denies without verified peer even when conversation id is allowlisted`() = runBlocking {
+        val connector = FakeReactionConnector()
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("slack://T123456/user/D123456")),
+            clock,
+        )
+        val service = service(connector, policy)
+
+        val prepared = service.prepare(directMessageCommand())
+
+        assertEquals(EmojiReactionProposalStatus.DENIED, prepared.status)
+        assertEquals("NO_MATCH", prepared.denialReason)
+        assertEquals(1, connector.resolutionCalls)
+        assertEquals(0, connector.calls)
+        service.close()
+    }
+
+    @Test
     fun `cancelled proposal never reaches provider`() = runBlocking {
         val connector = FakeReactionConnector()
         val service = service(connector)
@@ -78,23 +154,33 @@ class EmojiReactionProposalServiceTest {
         service.close()
     }
 
-    private fun service(connector: FakeReactionConnector) = EmojiReactionProposalService(
-        store = MemoryProposalStore(),
-        policy = OutboundAuthorizationPolicy(
+    private fun service(
+        connector: FakeReactionConnector,
+        policy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(
             OutboundAllowlistConfig(listOf("slack://T-TEST/channel/C-TEST")),
             clock,
         ),
+    ) = EmojiReactionProposalService(
+        store = MemoryProposalStore(),
+        policy = policy,
         auditRecorder = OutboundAuditRecorder.NoOp,
         denialNotifier = OutboundDenialNotifier.NoOp,
         connector = connector,
         clock = clock,
     )
 
+    private fun workspace() = WorkspaceReference(
+        provider = ProviderReference(ProviderId("slack"), "Slack"),
+        id = WorkspaceId("T-TEST"),
+    )
+
+    private fun dmWorkspace() = WorkspaceReference(
+        provider = ProviderReference(ProviderId("slack"), "Slack"),
+        id = WorkspaceId("T123456"),
+    )
+
     private fun command(): EmojiReactionCommand {
-        val workspace = WorkspaceReference(
-            provider = ProviderReference(ProviderId("slack"), "Slack"),
-            id = WorkspaceId("T-TEST"),
-        )
+        val workspace = workspace()
         val conversation = ScopedConversationReference(
             workspace = workspace,
             id = ConversationId("C-TEST"),
@@ -108,9 +194,48 @@ class EmojiReactionProposalServiceTest {
         )
     }
 
-    private class FakeReactionConnector : EmojiReactionModifier {
+    private fun channelCommand(): EmojiReactionCommand {
+        val conversation = ScopedConversationReference(
+            workspace = dmWorkspace(),
+            id = ConversationId("C123456"),
+            kind = ConversationKind.PUBLIC_CHANNEL,
+        )
+        return EmojiReactionCommand(
+            message = MessageReference(conversation, MessageId("1794935736.924989")),
+            emoji = "thumbsup",
+            action = EmojiReactionAction.ADD,
+            requestId = "service-channel-name-request-id",
+        )
+    }
+
+    private fun directMessageCommand(): EmojiReactionCommand {
+        val conversation = ScopedConversationReference(
+            workspace = dmWorkspace(),
+            id = ConversationId("D123456"),
+            kind = ConversationKind.DIRECT_MESSAGE,
+        )
+        return EmojiReactionCommand(
+            message = MessageReference(conversation, MessageId("1794935736.924989")),
+            emoji = "thumbsup",
+            action = EmojiReactionAction.ADD,
+            requestId = "service-dm-request-id",
+        )
+    }
+
+    private class FakeReactionConnector(
+        private val resolvedDestination: MessagingDestination? = null,
+    ) : EmojiReactionModifier {
         var calls: Int = 0
             private set
+        var resolutionCalls: Int = 0
+            private set
+
+        override suspend fun resolveReactionAuthorizationDestination(
+            command: EmojiReactionCommand,
+        ): MessagingDestination? {
+            resolutionCalls++
+            return resolvedDestination
+        }
 
         override suspend fun modifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> {
             calls++
