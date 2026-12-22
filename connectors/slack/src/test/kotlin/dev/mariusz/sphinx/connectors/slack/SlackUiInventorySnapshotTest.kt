@@ -398,6 +398,93 @@ class SlackUiInventorySnapshotTest {
     }
 
     @Test
+    fun `snapshot retains group DM route member IDs and composer ownership without participant content`() {
+        val workspaceId = "T0CJ373PAR1"
+        val groupConversationId = "G0CJ46HL6E9"
+        val firstMemberId = "U0CJ98TCXPC"
+        val secondMemberId = "U0CJD7XMS12"
+        val privateFirstMember = "PRIVATE_GROUP_MEMBER_ONE"
+        val privateSecondMember = "PRIVATE_GROUP_MEMBER_TWO"
+        val privateDraft = "PRIVATE_GROUP_DRAFT_4f19"
+        val html = """
+            <html><body>
+              <main style="display:block;width:700px;height:500px">
+                <a href="https://app.slack.com/client/$workspaceId/$groupConversationId"
+                   style="display:block;width:320px;height:36px">
+                  <div data-qa="channel-sidebar-channel"
+                       data-qa-channel-sidebar-channel-id="$groupConversationId"
+                       data-qa-channel-sidebar-channel-type="mpim"
+                       style="display:block;width:300px;height:28px">Private group title</div>
+                </a>
+                <div data-qa="group-participant-list" style="display:block;width:300px;height:80px">
+                  <div data-qa="participant" data-member-id="$firstMemberId"
+                       style="display:block;width:280px;height:30px">$privateFirstMember</div>
+                  <div data-qa="participant" data-member-id="$secondMemberId"
+                       style="display:block;width:280px;height:30px">$privateSecondMember</div>
+                </div>
+                <div data-qa="message_input_container" style="display:block;width:600px;height:140px">
+                  <div data-qa="message_input" data-channel-id="$groupConversationId"
+                       style="display:block;width:560px;height:80px">
+                    <div role="textbox" contenteditable="true" aria-label="Message composer"
+                         style="display:block;width:540px;height:60px">$privateDraft</div>
+                  </div>
+                  <div data-qa="texty_composer_toolbar" style="display:block;width:560px;height:40px">
+                    <button type="button" data-qa="texty_send_button"
+                            aria-label="Send message" aria-disabled="false"
+                            style="display:block;width:80px;height:28px">Send</button>
+                  </div>
+                </div>
+              </main>
+            </body></html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+                val snapshot = SlackUiInventorySnapshot.capture(page, workspaceId)
+                val serialized = snapshot.toString()
+                val nodes = snapshot.getValue("nodes").jsonArray
+                val sendButton = nodes.single { node ->
+                    node.jsonObject["dataQa"]?.jsonPrimitive?.contentOrNull == "texty_send_button"
+                }.jsonObject
+
+                // These are synthetic generic attributes: this verifies what the passive
+                // inventory preserves, not a production Slack participant/composer selector.
+                assertContains(serialized, "/client/$workspaceId/$groupConversationId")
+                assertContains(serialized, "\"data-qa-channel-sidebar-channel-type\":\"mpim\"")
+                assertContains(serialized, "\"data-qa-channel-sidebar-channel-id\":\"$groupConversationId\"")
+                assertContains(serialized, "\"data-member-id\":\"$firstMemberId\"")
+                assertContains(serialized, "\"data-member-id\":\"$secondMemberId\"")
+                assertContains(serialized, "\"data-channel-id\":\"$groupConversationId\"")
+                assertContains(serialized, "\"ariaDisabled\":\"false\"")
+                assertContains(serialized, "\"disabled\":false")
+                assertFalse(serialized.contains(privateFirstMember))
+                assertFalse(serialized.contains(privateSecondMember))
+                assertFalse(serialized.contains(privateDraft))
+
+                var parentIndex = sendButton["parentIndex"]?.jsonPrimitive?.intOrNull
+                var insideGroupComposer = false
+                while (parentIndex != null) {
+                    val parent = nodes[parentIndex].jsonObject
+                    if (parent["dataQa"]?.jsonPrimitive?.contentOrNull == "message_input_container") {
+                        insideGroupComposer = true
+                        break
+                    }
+                    parentIndex = parent["parentIndex"]?.jsonPrimitive?.intOrNull
+                }
+                assertTrue(
+                    insideGroupComposer,
+                    "The Send control must be structurally owned by the exact group composer container.",
+                )
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun snapshotExportsEmojiAliasesOnlyForReactionChipsAndPickerEntries() {
         val privateMessageEmoji = "message_body_private_emoji"
         val privateGenericName = "generic_private_name"
