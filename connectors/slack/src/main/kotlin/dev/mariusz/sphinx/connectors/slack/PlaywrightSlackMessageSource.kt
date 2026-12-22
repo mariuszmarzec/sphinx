@@ -1613,12 +1613,11 @@ class PlaywrightSlackMessageSource(
      * Exact peer evidence from the configured DM introduction row. Display names,
      * message authors and arbitrary member links elsewhere on the page are not used.
      */
-    private fun activeDirectMessagePeer(page: Page): Pair<String, String>? {
+    private fun activeDirectMessagePeer(page: Page): Pair<String, String?>? {
         val selectors = config.selectors
         val rowSelector = selectors.directMessagePeerRowSelector ?: return null
         val memberSelector = selectors.directMessagePeerMemberSelector ?: return null
         val memberIdAttribute = selectors.directMessagePeerMemberIdAttribute ?: return null
-        val usernameSelector = selectors.directMessagePeerUsernameSelector ?: return null
 
         val introRows = page.locator(rowSelector)
         if (introRows.count() != 1) return null
@@ -1633,13 +1632,25 @@ class PlaywrightSlackMessageSource(
         val userId = peerLink.getAttribute(memberIdAttribute)
             ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) }
             ?: return null
-        val usernameNodes = peerLink.locator(usernameSelector)
-        if (usernameNodes.count() != 1) return null
-        val usernameNode = usernameNodes.first()
-        if (!runCatching { usernameNode.isVisible }.getOrDefault(false)) return null
-        val username = runCatching {
-            usernameNode.innerText().trim().removePrefix("@").trim()
-        }.getOrNull()?.takeIf(String::isNotBlank) ?: return null
+
+        // The stable peer ID is sufficient for canonical allowlist rules. Username
+        // is optional metadata used only by typed name rules; a missing/ambiguous
+        // username must not invalidate an otherwise exact U… identity.
+        val username = selectors.directMessagePeerUsernameSelector?.let { usernameSelector ->
+            val usernameNodes = peerLink.locator(usernameSelector)
+            if (usernameNodes.count() != 1) {
+                null
+            } else {
+                val usernameNode = usernameNodes.first()
+                if (!runCatching { usernameNode.isVisible }.getOrDefault(false)) {
+                    null
+                } else {
+                    runCatching {
+                        usernameNode.innerText().trim().removePrefix("@").trim()
+                    }.getOrNull()?.takeIf(String::isNotBlank)
+                }
+            }
+        }
         return userId to username
     }
 
