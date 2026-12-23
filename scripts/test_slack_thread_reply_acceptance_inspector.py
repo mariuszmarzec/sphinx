@@ -321,6 +321,141 @@ class ThreadReplyAcceptanceInspectorTest(unittest.TestCase):
         self.assertFalse(report["assessment"]["retryAllowed"])
         self.assertTrue(report["assessment"]["manualSlackThreadCheckRequired"])
 
+    # ── Typed thread composer preflight code recognition (issue #331, REQ-AUTO-003) ──
+
+    def test_typed_thread_composer_prefault_codes_are_recognized(self):
+        """Each of the 10 new typed codes written to sendResponseError is surfaced by the inspector."""
+        for idx, code in enumerate(_TYPED_PREFAULT_CODES, start=1):
+            filename = f"thread-reply-acceptance-prefault-code-{idx:02d}.json"
+            self.write_evidence(
+                filename,
+                mode="EXECUTE",
+                status="SEND_FAILED",
+                sendAttempted=True,
+                requestId=REQUEST,
+                replyBody=REPLY_BODY,
+                sendResponseError=f"MCP tool sphinx_send_message returned error: {code}",
+                startedAt="2026-12-20T19:45:00Z",
+            )
+
+        self.write_lock()
+        result = self.run_inspector()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+
+        # Artifacts are in filename-sorted order; the evidence filenames sort as
+        # prefault-code-01 … prefault-code-10, matching _TYPED_PREFAULT_CODES order.
+        artifacts = report["evidence"]["validArtifacts"]
+        self.assertEqual(10, len(artifacts))
+        for idx, code in enumerate(_TYPED_PREFAULT_CODES):
+            with self.subTest(code=code):
+                self.assertEqual(code, artifacts[idx]["sendResponseErrorCode"])
+                self.assertEqual("SEND_FAILED", artifacts[idx]["status"])
+                self.assertTrue(artifacts[idx]["sendAttempted"])
+
+        # Read-only invariants
+        self.assertEqual("READ_ONLY", report["inspection"])
+        self.assertFalse(report["assessment"]["retryAllowed"])
+        self.assertTrue(report["assessment"]["manualSlackThreadCheckRequired"])
+
+    def test_success_code_thread_composer_ready_is_not_recognized(self):
+        """THREAD_REPLY_COMPOSER_READY is a success code, not a safe error; sendResponseErrorCode is None."""
+        self.write_evidence(
+            "thread-reply-acceptance-prefault-success.json",
+            mode="EXECUTE",
+            status="SEND_FAILED",
+            sendAttempted=True,
+            requestId=REQUEST,
+            replyBody=REPLY_BODY,
+            sendResponseError=(
+                "MCP tool sphinx_send_message returned error: THREAD_REPLY_COMPOSER_READY"
+            ),
+            startedAt="2026-12-20T19:45:00Z",
+        )
+        self.write_lock()
+
+        result = self.run_inspector()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        artifact = report["evidence"]["validArtifacts"][0]
+
+        self.assertIsNone(artifact["sendResponseErrorCode"])
+        self.assertEqual("READ_ONLY", report["inspection"])
+        self.assertFalse(report["assessment"]["retryAllowed"])
+        self.assertTrue(report["assessment"]["manualSlackThreadCheckRequired"])
+
+    def test_unknown_code_fails_closed_to_none(self):
+        """An unrecognized code such as THREAD_REPLY_UNEXPECTED_BOGUS is not surfaced."""
+        self.write_evidence(
+            "thread-reply-acceptance-prefault-bogus.json",
+            mode="EXECUTE",
+            status="SEND_FAILED",
+            sendAttempted=True,
+            requestId=REQUEST,
+            replyBody=REPLY_BODY,
+            sendResponseError=(
+                "MCP tool sphinx_send_message returned error: THREAD_REPLY_UNEXPECTED_BOGUS"
+            ),
+            startedAt="2026-12-20T19:45:00Z",
+        )
+        self.write_lock()
+
+        result = self.run_inspector()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        artifact = report["evidence"]["validArtifacts"][0]
+
+        self.assertIsNone(artifact["sendResponseErrorCode"])
+        self.assertEqual("READ_ONLY", report["inspection"])
+        self.assertFalse(report["assessment"]["retryAllowed"])
+        self.assertTrue(report["assessment"]["manualSlackThreadCheckRequired"])
+
+    def test_legacy_combined_code_is_still_recognized(self):
+        """THREAD_COMPOSER_NOT_EMPTY_OR_UNSYNCHRONIZED remains in the safe-code set for old evidence."""
+        self.write_evidence(
+            "thread-reply-acceptance-prefault-legacy.json",
+            mode="EXECUTE",
+            status="SEND_FAILED",
+            sendAttempted=True,
+            requestId=REQUEST,
+            replyBody=REPLY_BODY,
+            sendResponseError=(
+                "MCP tool sphinx_send_message returned error: "
+                "THREAD_COMPOSER_NOT_EMPTY_OR_UNSYNCHRONIZED"
+            ),
+            startedAt="2026-12-20T19:45:00Z",
+        )
+        self.write_lock()
+
+        result = self.run_inspector()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        artifact = report["evidence"]["validArtifacts"][0]
+
+        self.assertEqual(
+            "THREAD_COMPOSER_NOT_EMPTY_OR_UNSYNCHRONIZED",
+            artifact["sendResponseErrorCode"],
+        )
+        self.assertEqual("READ_ONLY", report["inspection"])
+        self.assertFalse(report["assessment"]["retryAllowed"])
+        self.assertTrue(report["assessment"]["manualSlackThreadCheckRequired"])
+
+
+# Module-level constant used by test_typed_thread_composer_prefault_codes_are_recognized;
+# resolved at call time, so it may appear after the class definition.
+_TYPED_PREFAULT_CODES = [
+    "THREAD_REPLY_COMPOSER_RENDERINGS_INVALID",
+    "THREAD_REPLY_COMPOSER_EDITOR_VALUE_UNAVAILABLE",
+    "THREAD_REPLY_COMPOSER_NOT_EMPTY",
+    "THREAD_REPLY_COMPOSER_DRAFT_MISMATCH",
+    "THREAD_REPLY_COMPOSER_MIRRORED_DRAFT_MISMATCH",
+    "THREAD_REPLY_SEND_CONTROL_STATE_UNREADABLE",
+    "THREAD_REPLY_SEND_CONTROL_STATE_MISMATCH",
+    "THREAD_REPLY_SEND_READINESS_MISMATCH",
+    "THREAD_REPLY_SEND_READY_WITH_EMPTY_COMPOSER",
+    "THREAD_REPLY_SEND_DISABLED_AFTER_DRAFT",
+]
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
