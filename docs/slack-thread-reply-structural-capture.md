@@ -11,10 +11,12 @@ Run from the Sphinx checkout in WSL/Linux:
   -PslackWorkspaceUrl=https://sphinx-lab.slack.com \
   -PslackWorkspaceId=T0CJ373PAR1 \
   -PslackInventoryProfile="$HOME/.local/share/sphinx/slack-ui-inventory-profile" \
-  -PslackInventoryOutput="$HOME/.local/share/sphinx/slack-thread-reply-evidence"
+  -PslackInventoryOutput="$HOME/.local/share/sphinx/slack-thread-reply-evidence" \
+  -PslackInventoryTargetConversationId=C0CK3QVB8AC \
+  -PslackInventoryTargetRootTimestamp=1794935682.674949
 ```
 
-Open the global Threads view and show the intended test thread's reply composer empty. Do not type a draft or click Send. This confirms selector ownership and the empty-composer state only.
+Open the global Threads view and show the exact target test thread's reply composer empty. Do not type a draft or click Send. The capture fails closed unless the live DOM reader proves an AVAILABLE global Threads content view, exactly one observation of the requested root, exactly one corresponding snapshot entry, and at least one visible matching empty composer. A workspace-shell-only snapshot is rejected and is never labeled as thread-pane evidence.
 
 ## Non-empty draft-state capture (never sends)
 

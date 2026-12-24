@@ -40,6 +40,71 @@ internal data class SlackThreadReplyDraftStateEvidence(
     }
 }
 
+internal data class SlackThreadPaneCaptureEvidence(
+    val conversationId: String, val rootMessageTs: String,
+    val visibleViewMarkerCount: Int, val visibleContentViewMarkerCount: Int,
+    val visibleListCount: Int, val visibleThreadRowCount: Int,
+    val rootObservationCount: Int, val composerRenderingCount: Int,
+    val draftPresent: Boolean,
+) {
+    fun toJson(): JsonObject = buildJsonObject {
+        put("status", "AVAILABLE")
+        put("conversationId", conversationId)
+        put("rootMessageTs", rootMessageTs)
+        put("visibleViewMarkerCount", visibleViewMarkerCount)
+        put("visibleContentViewMarkerCount", visibleContentViewMarkerCount)
+        put("visibleListCount", visibleListCount)
+        put("visibleThreadRowCount", visibleThreadRowCount)
+        put("rootObservationCount", rootObservationCount)
+        put("composerRenderingCount", composerRenderingCount)
+        put("draftPresent", draftPresent)
+    }
+}
+
+/** Fail-closed conversion from live DOM inspection to accepted thread-pane evidence. */
+internal fun validateSlackThreadPaneCapture(
+    viewRead: SlackThreadsViewReadResult,
+    conversationId: String,
+    rootMessageTs: String,
+    composerEvidence: SlackThreadReplyDraftStateEvidence,
+    expectedDraftPresent: Boolean,
+): SlackThreadPaneCaptureEvidence {
+    require(viewRead.status == SlackThreadsViewReadStatus.AVAILABLE) {
+        "The active global Threads view is unavailable; thread-pane capture rejected."
+    }
+    val viewMarkers = viewRead.visibleViewMarkerCount ?: 0
+    val contentMarkers = viewRead.visibleContentViewMarkerCount ?: 0
+    val lists = viewRead.visibleListCount ?: 0
+    val rows = viewRead.visibleThreadRowCount ?: 0
+    require(viewMarkers > 0 && contentMarkers > 0 && lists > 0 && rows > 0) {
+        "The capture contains no verified visible Threads content; workspace-shell-only capture rejected."
+    }
+    val rootObservations = viewRead.rootIdentityCounts
+        .filter { it.conversationId == conversationId && it.rootMessageTs == rootMessageTs }
+        .sumOf { it.observationCount }
+    require(rootObservations == 1) {
+        "The exact target root must be observed exactly once; found $rootObservations."
+    }
+    val snapshotRoots = viewRead.snapshot?.entries
+        ?.count { it.conversationId == conversationId && it.rootMessageTs == rootMessageTs } ?: 0
+    require(snapshotRoots == 1) {
+        "The exact target root is not uniquely represented in the Threads snapshot."
+    }
+    require(composerEvidence.conversationId == conversationId && composerEvidence.rootMessageTs == rootMessageTs) {
+        "The visible reply composer does not belong to the exact target root."
+    }
+    require(composerEvidence.composerRenderingCount > 0) {
+        "The exact target reply composer is not visibly rendered."
+    }
+    require(composerEvidence.draftPresent == expectedDraftPresent) {
+        "The exact target reply composer draft state does not match the requested capture mode."
+    }
+    return SlackThreadPaneCaptureEvidence(
+        conversationId, rootMessageTs, viewMarkers, contentMarkers, lists, rows,
+        rootObservations, composerEvidence.composerRenderingCount, composerEvidence.draftPresent,
+    )
+}
+
 /**
  * Read-only structural inventory of the visible Slack web application.
  *
@@ -118,51 +183,46 @@ object SlackUiInventoryCapture {
                             "Open the Sphinx Lab workspace and type READY again."
                     )
                 }
+                var threadPaneEvidence: SlackThreadPaneCaptureEvidence? = null
                 val draftStateBeforeClear = if (options.capturePurpose == THREAD_REPLY_DRAFT_STATE_PURPOSE) {
-                    println(
-                        "Open the global Threads view and the exact target thread " +
-                            "(${options.targetConversationId} / ${options.targetRootMessageTs})."
-                    )
+                    println("Open the global Threads view and the exact target thread (${options.targetConversationId} / ${options.targetRootMessageTs}).")
                     println("Type a harmless, non-sensitive draft into that reply composer. Do NOT click Send.")
                     if (!confirm("When the exact target composer contains the unsent draft", "CAPTURE")) {
                         println("Capture cancelled.")
                         return
                     }
                     val viewRead = SlackThreadsViewDomReader.inspect(
-                        page = page,
-                        currentPageUrl = page.url(),
-                        selectors = SlackThreadsDomSelectors(),
-                        configuredWorkspaceUrl = options.workspaceUrl,
+                        page = page, currentPageUrl = page.url(),
+                        selectors = SlackThreadsDomSelectors(), configuredWorkspaceUrl = options.workspaceUrl,
                     )
-                    require(viewRead.status == SlackThreadsViewReadStatus.AVAILABLE) {
-                        "The active global Threads view could not be verified " +
-                            "(status=${viewRead.status}, markers=${viewRead.visibleViewMarkerCount}, " +
-                            "navigationMarkers=${viewRead.navigationViewMarkerCount}, " +
-                            "contentMarkers=${viewRead.visibleContentViewMarkerCount}, " +
-                            "lists=${viewRead.visibleListCount}, roots=${viewRead.validRootIdentityCount}); " +
-                            "draft-state capture aborted."
-                    }
-                    val matchingRootCount = viewRead.rootIdentityCounts
-                        .firstOrNull {
-                            it.conversationId == options.targetConversationId &&
-                                it.rootMessageTs == options.targetRootMessageTs
-                        }?.observationCount ?: 0
-                    require(matchingRootCount == 1) {
-                        "The exact target root must be observed once in the current Threads view; found $matchingRootCount."
-                    }
-                    inspectThreadReplyDraftState(
-                        page = page,
-                        conversationId = requireNotNull(options.targetConversationId),
-                        rootMessageTs = requireNotNull(options.targetRootMessageTs),
-                        expectedDraftPresent = true,
+                    val composer = inspectThreadReplyDraftState(
+                        page, requireNotNull(options.targetConversationId),
+                        requireNotNull(options.targetRootMessageTs), expectedDraftPresent = true,
                     )
+                    threadPaneEvidence = validateSlackThreadPaneCapture(
+                        viewRead, requireNotNull(options.targetConversationId),
+                        requireNotNull(options.targetRootMessageTs), composer, true,
+                    )
+                    composer
                 } else {
-                    println("For thread-reply evidence, manually open the global Threads view and leave the target test thread's reply composer visible and empty.")
-                    println("Do not type a draft, click Send, open a message action, or scroll history.")
-                    if (!confirm("When the exact target view is visible and unchanged", "CAPTURE")) {
+                    println("Manually open the global Threads view and the exact target thread.")
+                    println("Leave its reply composer visible and empty. Do not type a draft, click Send, open a message action, or scroll history.")
+                    if (!confirm("When the exact target thread and empty composer are visible", "CAPTURE")) {
                         println("Capture cancelled.")
                         return
                     }
+                    val viewRead = SlackThreadsViewDomReader.inspect(
+                        page = page, currentPageUrl = page.url(),
+                        selectors = SlackThreadsDomSelectors(), configuredWorkspaceUrl = options.workspaceUrl,
+                    )
+                    val composer = inspectThreadReplyDraftState(
+                        page, requireNotNull(options.targetConversationId),
+                        requireNotNull(options.targetRootMessageTs), expectedDraftPresent = false,
+                    )
+                    threadPaneEvidence = validateSlackThreadPaneCapture(
+                        viewRead, requireNotNull(options.targetConversationId),
+                        requireNotNull(options.targetRootMessageTs), composer, false,
+                    )
                     null
                 }
 
@@ -179,7 +239,7 @@ object SlackUiInventoryCapture {
                 saveSnapshot(
                     options,
                     records,
-                    kind = if (draftStateBeforeClear == null) "workspace-shell" else "workspace-shell-draft-state",
+                    kind = if (draftStateBeforeClear == null) "thread-pane-empty-composer" else "thread-pane-draft-state",
                     routePath = currentPath,
                     snapshot = initialSnapshot,
                 )
@@ -243,6 +303,7 @@ object SlackUiInventoryCapture {
                     preview = true,
                     draftStateBeforeClear = draftStateBeforeClear,
                     draftStateAfterClear = draftStateAfterClear,
+                    threadPaneEvidence = threadPaneEvidence,
                 )
                 println()
                 println("Passive capture complete: " + records.size + " snapshots, " + skipped.size + " conversations skipped.")
@@ -484,6 +545,7 @@ object SlackUiInventoryCapture {
         preview: Boolean = false,
         draftStateBeforeClear: SlackThreadReplyDraftStateEvidence? = null,
         draftStateAfterClear: SlackThreadReplyDraftStateEvidence? = null,
+        threadPaneEvidence: SlackThreadPaneCaptureEvidence? = null,
     ) {
         val manifest = buildJsonObject {
             put("schemaVersion", 1)
@@ -497,6 +559,7 @@ object SlackUiInventoryCapture {
             put("capturePurpose", options.capturePurpose)
             put("threadReplyDraftStateBeforeClear", draftStateBeforeClear?.toJson() ?: JsonNull)
             put("threadReplyDraftStateAfterClear", draftStateAfterClear?.toJson() ?: JsonNull)
+            put("threadPaneEvidence", threadPaneEvidence?.toJson() ?: JsonNull)
             put("messageTextExported", false)
             put("formValuesExported", false)
             put("cookiesOrBrowserStorageExported", false)
@@ -538,15 +601,12 @@ object SlackUiInventoryCapture {
         }
         require(options.maxConversations in 1..80) { "--max-conversations must be between 1 and 80." }
         when (options.capturePurpose) {
-            EMPTY_THREAD_REPLY_PURPOSE -> require(
-                options.targetConversationId == null && options.targetRootMessageTs == null,
-            ) { "Target channel/root options are only valid for thread-reply-draft-state capture." }
-            THREAD_REPLY_DRAFT_STATE_PURPOSE -> {
+            EMPTY_THREAD_REPLY_PURPOSE, THREAD_REPLY_DRAFT_STATE_PURPOSE -> {
                 require(options.targetConversationId?.let(SLACK_CONVERSATION_ID::matches) == true) {
-                    "thread-reply-draft-state requires a valid --target-conversation-id."
+                    "${options.capturePurpose} requires a valid --target-conversation-id."
                 }
                 require(options.targetRootMessageTs?.let(SLACK_ROOT_TIMESTAMP::matches) == true) {
-                    "thread-reply-draft-state requires a valid --target-root-timestamp."
+                    "${options.capturePurpose} requires a valid --target-root-timestamp."
                 }
             }
             else -> error("Unsupported --capture-purpose: ${options.capturePurpose}")
@@ -701,9 +761,10 @@ object SlackUiInventoryCapture {
                 [-PslackInventoryProfile=/path/to/dedicated-profile]
                 [-PslackInventoryMaxConversations=40]
                 [-PslackInventoryCapturePurpose=empty-thread-reply|thread-reply-draft-state]
-                [-PslackInventoryTargetConversationId=C...]
-                [-PslackInventoryTargetRootTimestamp=1234567890.123456]
+                -PslackInventoryTargetConversationId=C...
+                -PslackInventoryTargetRootTimestamp=1234567890.123456
 
+            A target conversation ID and root timestamp are mandatory for every capture.
             Passive capture is always used. Open the target Slack view manually before CAPTURE;
             this utility does not click conversation rows, scroll history, type, or send messages.
             For thread-reply-draft-state, the operator manually enters a harmless draft and
