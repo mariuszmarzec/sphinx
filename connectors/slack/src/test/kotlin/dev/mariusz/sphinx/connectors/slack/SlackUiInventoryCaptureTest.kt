@@ -86,8 +86,10 @@ class SlackUiInventoryCaptureTest {
 
     private fun availableThreadsRead(channel: String, root: String) = SlackThreadsViewReadResult(
         status = SlackThreadsViewReadStatus.AVAILABLE,
-        snapshot = SlackThreadsViewSnapshot(Instant.EPOCH,
-            listOf(SlackThreadListEntrySnapshot(channel, null, root))),
+        snapshot = SlackThreadsViewSnapshot(
+            capturedAt = Instant.EPOCH,
+            entries = listOf(SlackThreadListEntrySnapshot(channel, null, root)),
+        ),
         visibleViewMarkerCount = 1, visibleContentViewMarkerCount = 1,
         visibleListCount = 1, matchingListCount = 1, visibleThreadRowCount = 1,
         rootIdentityCounts = listOf(SlackThreadsRootIdentityCount(channel, root, 1)),
