@@ -39,7 +39,7 @@ class SlackUiInventoryCaptureTest {
             read, channel, root, composerEvidence(channel, root, false), false,
         )
         assertEquals(0, evidence.visibleViewMarkerCount)
-        assertEquals(1, evidence.matchingListCount)
+        assertEquals(1, read.matchingListCount)
     }
 
     @Test
