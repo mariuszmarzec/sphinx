@@ -5,9 +5,101 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.test.assertFailsWith
+import java.time.Instant
 
 class SlackUiInventoryCaptureTest {
     private val workspaceId = "T0CJ373PAR1"
+
+
+    @Test
+    fun `thread pane validation accepts exact visible root and empty composer`() {
+        val channel = "C0CK3QVB8AC"
+        val root = "1794935682.674949"
+        val evidence = validateSlackThreadPaneCapture(
+            availableThreadsRead(channel, root), channel, root,
+            composerEvidence(channel, root, false), false,
+        )
+        assertEquals(channel, evidence.conversationId)
+        assertEquals(root, evidence.rootMessageTs)
+        assertEquals(1, evidence.rootObservationCount)
+        assertEquals(1, evidence.composerRenderingCount)
+        assertFalse(evidence.draftPresent)
+    }
+
+    @Test
+    fun `thread pane validation rejects heading fallback without active Threads view marker`() {
+        val channel = "C0CK3QVB8AC"
+        val root = "1794935682.674949"
+        val read = availableThreadsRead(channel, root).copy(
+            visibleViewMarkerCount = 0,
+            visibleContentViewMarkerCount = 0,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            validateSlackThreadPaneCapture(
+                read, channel, root, composerEvidence(channel, root, false), false,
+            )
+        }
+    }
+
+    @Test
+    fun `thread pane validation rejects workspace shell without Threads content`() {
+        assertFailsWith<IllegalArgumentException> {
+            validateSlackThreadPaneCapture(
+                SlackThreadsViewReadResult(SlackThreadsViewReadStatus.VIEW_MARKER_NOT_FOUND),
+                "C0CK3QVB8AC", "1794935682.674949",
+                composerEvidence("C0CK3QVB8AC", "1794935682.674949", false), false,
+            )
+        }
+    }
+
+    @Test
+    fun `thread pane validation rejects missing and ambiguous target roots`() {
+        val channel = "C0CK3QVB8AC"
+        val root = "1794935682.674949"
+        val base = availableThreadsRead(channel, root)
+        assertFailsWith<IllegalArgumentException> {
+            validateSlackThreadPaneCapture(base.copy(rootIdentityCounts = emptyList()), channel, root,
+                composerEvidence(channel, root, false), false)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validateSlackThreadPaneCapture(
+                base.copy(rootIdentityCounts = listOf(SlackThreadsRootIdentityCount(channel, root, 2))),
+                channel, root, composerEvidence(channel, root, false), false,
+            )
+        }
+    }
+
+    @Test
+    fun `thread pane validation rejects non-empty or mismatched composer`() {
+        val channel = "C0CK3QVB8AC"
+        val root = "1794935682.674949"
+        assertFailsWith<IllegalArgumentException> {
+            validateSlackThreadPaneCapture(availableThreadsRead(channel, root), channel, root,
+                composerEvidence(channel, root, true), false)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validateSlackThreadPaneCapture(availableThreadsRead(channel, root), channel, root,
+                composerEvidence("COTHER12345", root, false), false)
+        }
+    }
+
+    private fun availableThreadsRead(channel: String, root: String) = SlackThreadsViewReadResult(
+        status = SlackThreadsViewReadStatus.AVAILABLE,
+        snapshot = SlackThreadsViewSnapshot(
+            capturedAt = Instant.EPOCH,
+            entries = listOf(SlackThreadListEntrySnapshot(channel, null, root)),
+        ),
+        visibleViewMarkerCount = 1, visibleContentViewMarkerCount = 1,
+        visibleListCount = 1, matchingListCount = 1, visibleThreadRowCount = 1,
+        rootIdentityCounts = listOf(SlackThreadsRootIdentityCount(channel, root, 1)),
+    )
+
+    private fun composerEvidence(channel: String, root: String, draft: Boolean) =
+        SlackThreadReplyDraftStateEvidence(
+            channel, root, draft, if (draft) "false" else "true",
+            nativeDisabled = !draft, playwrightEnabled = draft, composerRenderingCount = 1,
+        )
 
     @Test
     fun `channel conversation route is accepted`() {
