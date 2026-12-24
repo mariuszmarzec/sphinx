@@ -28,6 +28,21 @@ class SlackUiInventoryCaptureTest {
     }
 
     @Test
+    fun `thread pane validation accepts reader heading fallback with matched list`() {
+        val channel = "C0CK3QVB8AC"
+        val root = "1794935682.674949"
+        val read = availableThreadsRead(channel, root).copy(
+            visibleViewMarkerCount = 0,
+            visibleContentViewMarkerCount = 0,
+        )
+        val evidence = validateSlackThreadPaneCapture(
+            read, channel, root, composerEvidence(channel, root, false), false,
+        )
+        assertEquals(0, evidence.visibleViewMarkerCount)
+        assertEquals(1, evidence.matchingListCount)
+    }
+
+    @Test
     fun `thread pane validation rejects workspace shell without Threads content`() {
         assertFailsWith<IllegalArgumentException> {
             validateSlackThreadPaneCapture(
@@ -74,7 +89,7 @@ class SlackUiInventoryCaptureTest {
         snapshot = SlackThreadsViewSnapshot(Instant.EPOCH,
             listOf(SlackThreadListEntrySnapshot(channel, null, root))),
         visibleViewMarkerCount = 1, visibleContentViewMarkerCount = 1,
-        visibleListCount = 1, visibleThreadRowCount = 1,
+        visibleListCount = 1, matchingListCount = 1, visibleThreadRowCount = 1,
         rootIdentityCounts = listOf(SlackThreadsRootIdentityCount(channel, root, 1)),
     )
 

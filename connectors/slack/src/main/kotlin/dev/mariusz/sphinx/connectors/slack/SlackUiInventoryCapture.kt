@@ -43,9 +43,9 @@ internal data class SlackThreadReplyDraftStateEvidence(
 internal data class SlackThreadPaneCaptureEvidence(
     val conversationId: String, val rootMessageTs: String,
     val visibleViewMarkerCount: Int, val visibleContentViewMarkerCount: Int,
-    val visibleListCount: Int, val visibleThreadRowCount: Int,
+    val visibleListCount: Int, val matchingListCount: Int, val visibleThreadRowCount: Int,
     val rootObservationCount: Int, val composerRenderingCount: Int,
-    val draftPresent: Boolean,
+    val hasMore: Boolean?, val draftPresent: Boolean,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("status", "AVAILABLE")
@@ -54,7 +54,9 @@ internal data class SlackThreadPaneCaptureEvidence(
         put("visibleViewMarkerCount", visibleViewMarkerCount)
         put("visibleContentViewMarkerCount", visibleContentViewMarkerCount)
         put("visibleListCount", visibleListCount)
+        put("matchingListCount", matchingListCount)
         put("visibleThreadRowCount", visibleThreadRowCount)
+        if (hasMore == null) put("hasMore", JsonNull) else put("hasMore", hasMore)
         put("rootObservationCount", rootObservationCount)
         put("composerRenderingCount", composerRenderingCount)
         put("draftPresent", draftPresent)
@@ -75,8 +77,9 @@ internal fun validateSlackThreadPaneCapture(
     val viewMarkers = viewRead.visibleViewMarkerCount ?: 0
     val contentMarkers = viewRead.visibleContentViewMarkerCount ?: 0
     val lists = viewRead.visibleListCount ?: 0
+    val matchingLists = viewRead.matchingListCount ?: 0
     val rows = viewRead.visibleThreadRowCount ?: 0
-    require(viewMarkers > 0 && contentMarkers > 0 && lists > 0 && rows > 0) {
+    require(lists > 0 && matchingLists > 0 && rows > 0) {
         "The capture contains no verified visible Threads content; workspace-shell-only capture rejected."
     }
     val rootObservations = viewRead.rootIdentityCounts
@@ -100,8 +103,8 @@ internal fun validateSlackThreadPaneCapture(
         "The exact target reply composer draft state does not match the requested capture mode."
     }
     return SlackThreadPaneCaptureEvidence(
-        conversationId, rootMessageTs, viewMarkers, contentMarkers, lists, rows,
-        rootObservations, composerEvidence.composerRenderingCount, composerEvidence.draftPresent,
+        conversationId, rootMessageTs, viewMarkers, contentMarkers, lists, matchingLists, rows,
+        rootObservations, composerEvidence.composerRenderingCount, viewRead.snapshot?.hasMore, composerEvidence.draftPresent,
     )
 }
 
