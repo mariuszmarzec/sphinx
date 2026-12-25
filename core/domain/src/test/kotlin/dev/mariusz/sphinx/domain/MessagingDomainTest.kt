@@ -3,6 +3,7 @@ package dev.mariusz.sphinx.domain
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -52,16 +53,16 @@ class MessagingDomainTest {
         )
         val foreignWorkspace = workspace("slack", "T999")
 
-        kotlin.runCatching {
+        assertFailsWith<IllegalArgumentException> {
             ScopedConversationReference(
                 workspace = workspaceRef,
                 id = ConversationId("G456"),
                 kind = ConversationKind.GROUP_DIRECT_MESSAGE,
                 participants = duplicateId,
             )
-        }.onSuccess { error("Duplicate participant IDs must be rejected") }
+        }
 
-        kotlin.runCatching {
+        assertFailsWith<IllegalArgumentException> {
             ScopedConversationReference(
                 workspace = workspaceRef,
                 id = ConversationId("G456"),
@@ -71,13 +72,13 @@ class MessagingDomainTest {
                     UserReference(foreignWorkspace, UserId("U002")),
                 ),
             )
-        }.onSuccess { error("Foreign-workspace participants must be rejected") }
+        }
     }
 
     @Test
     fun participantSetCannotBeAttachedToNonGroupConversation() {
         val workspaceRef = workspace("slack", "T123")
-        kotlin.runCatching {
+        assertFailsWith<IllegalArgumentException> {
             ScopedConversationReference(
                 workspace = workspaceRef,
                 id = ConversationId("C456"),
@@ -87,7 +88,7 @@ class MessagingDomainTest {
                     UserReference(workspaceRef, UserId("U002")),
                 ),
             )
-        }.onSuccess { error("Participant sets are only valid for group direct messages") }
+        }
     }
 
     @Test
