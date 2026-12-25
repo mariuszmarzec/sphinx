@@ -101,3 +101,13 @@ This registry is deliberately conservative. A requirement is not `implemented` m
 ## Live crawl safety clarification — 2026-12-15
 
 The automated workspace crawl is non-mutating with respect to message content, forms and workspace metadata, but it does open channels/DMs to inspect their rendered views. This can mark conversations read. It must not be described as guaranteed read-state neutral. Final live crawl acceptance is limited to the dedicated synthetic Sphinx Lab after the operator verifies its unread-message preference and accepts this possible read-state side effect. No send/edit/delete/reaction/reply/upload/invite/form submission or deliberate mark-read/mark-unread action is permitted.
+
+## Consolidated Sphinx verification #337 — implementation slices (2026-12-25)
+
+The implementation-first follow-up is delivering offline-safe code fixes separately from live capture/acceptance:
+
+- [PR #339](https://github.com/mariuszmarzec/sphinx/pull/339): global Threads duplicate observations now use the conflict-aware snapshot deduplication contract; conflicting READ/UNREAD observations remain UNKNOWN. A Playwright DOM regression covers the conflict.
+- [PR #340](https://github.com/mariuszmarzec/sphinx/pull/340): group direct-message conversation IDs use a distinct canonical `group` address namespace instead of masquerading as `user` destinations; policy regression covers the separation.
+- [PR #341](https://github.com/mariuszmarzec/sphinx/pull/341): `ScopedConversationReference` can carry an explicit, nullable participant set for group DMs; supplied members must have unique IDs and belong to the exact same provider workspace. Missing participant evidence remains null/unknown.
+
+These PRs are implementation slices, not acceptance passes. Their exact-head Build jobs are queued for the self-hosted runner; no test result is claimed until those jobs execute. Group-DM sending remains unsupported until real participant/composer evidence exists. Sphinx Lab live send/reply/reaction acceptance remains separate and no live Slack mutation was performed.
