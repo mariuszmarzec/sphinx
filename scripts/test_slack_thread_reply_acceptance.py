@@ -235,7 +235,10 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
                     break
                 output.extend(chunk)
                 if not approval_sent and marker in output:
-                    line = output.split(marker, 1)[1].split(b"\n", 1)[0].rstrip(b"\r")
+                    approval_output = output.split(marker, 1)[1]
+                    if b"\n" not in approval_output:
+                        continue
+                    line = approval_output.split(b"\n", 1)[0].rstrip(b"\r")
                     expected_phrase = line.decode("utf-8")
                     if approval is None:
                         os.write(master_fd, b"\x04")
