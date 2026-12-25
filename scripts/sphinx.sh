@@ -229,7 +229,6 @@ print("true" if mcp.get("enabled") is True else "false")
 print(f"http://127.0.0.1:{port}{endpoint}")
 print(f"slack.sendMessagesEnabled={bool_status(slack, 'sendMessagesEnabled')}")
 print(f"slack.threadRepliesEnabled={bool_status(slack, 'threadRepliesEnabled')}")
-print(f"slack.includeGroupDirectMessages={bool_status(slack, 'includeGroupDirectMessages')}")
 print(f"slack.conversationReadStateConfigured={read_state_configured}")
 print(f"slack.messageConversationIdConfigured={message_conversation_id_configured}")
 print(f"slack.reactionsDomSelectorsConfigured={reaction_selectors_configured}")
@@ -244,7 +243,7 @@ PY
 )" || fail "Unable to read or validate the Sphinx runtime configuration."
   MCP_ENABLED="$(sed -n '1p' <<<"$state")"
   MCP_URL="$(sed -n '2p' <<<"$state")"
-  SAFETY_STATUS="$(sed -n '3,15p' <<<"$state")"
+  SAFETY_STATUS="$(sed -n '3,14p' <<<"$state")"
 }
 
 check_runtime() {
