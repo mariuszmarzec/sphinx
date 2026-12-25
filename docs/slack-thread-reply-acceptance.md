@@ -49,10 +49,9 @@ From the Sphinx repository root, with Sphinx Desktop running and the exact root 
 ```bash
 # Read-only preflight; confirms the exact root and latest-reply baseline.
 python3 scripts/slack-thread-reply-acceptance.py
-
-# One live synthetic reply, then exact post-send and SQLite audit verification.
-python3 scripts/slack-thread-reply-acceptance.py --execute
 ```
+
+**Mutating invocation:** `python3 scripts/slack-thread-reply-acceptance.py --execute` is intentionally omitted from the runnable sequence while the current runner lacks a post-preview exact-body confirmation. Do not execute it until that confirmation gap has been fixed and a separate one-shot approval for the exact target and body has been obtained.
 
 When the runner is updated to pause for exact-body authorization, the mutating invocation will generate a unique `Sphinx thread-reply acceptance <UTC timestamp>` body and request ID, require the operator to confirm the exact workspace/channel/root/body once, call `sphinx_send_message` once, and check that the exact body appears as the current user's newer reply beneath the same root. It must then verify that the durable `outbound_audit_records` row contains the returned provider message ID and exact thread-root ID with outcome `SENT`. Until that confirmation gap is fixed and separately approved, `--execute` remains NOT AUTHORIZED for use under this acceptance process.
 
