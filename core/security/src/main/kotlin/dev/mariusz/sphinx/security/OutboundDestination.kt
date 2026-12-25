@@ -25,9 +25,9 @@ value class OutboundAddress(val value: String) {
 
     companion object {
         // <provider>://<workspace-id>/<kind>/<destination-id>
-        // provider and ids are non-empty; kind is user|channel.
+        // provider and ids are non-empty; kind is user|channel|group.
         internal const val CANONICAL_ADDRESS_PATTERN =
-            "^[a-z0-9-]+://[^/]+/(user|channel)/[^/]+$"
+            "^[a-z0-9-]+://[^/]+/(user|channel|group)/[^/]+$"
         private val CANONICAL_ADDRESS_REGEX = Regex(CANONICAL_ADDRESS_PATTERN)
 
         fun of(
@@ -40,6 +40,19 @@ value class OutboundAddress(val value: String) {
             require(destinationId.isNotBlank()) { "Destination ID must not be blank" }
             return OutboundAddress(
                 "${provider.lowercase()}://${workspace.id.value}/${kind.canonicalName()}/${destinationId}",
+            )
+        }
+
+        /** Canonical identity for a group conversation; never masquerades as a user. */
+        fun ofGroupConversation(
+            provider: String,
+            workspace: WorkspaceReference,
+            conversationId: String,
+        ): OutboundAddress {
+            require(provider.isNotBlank()) { "Provider must not be blank" }
+            require(conversationId.isNotBlank()) { "Group conversation ID must not be blank" }
+            return OutboundAddress(
+                "${provider.lowercase()}://${workspace.id.value}/group/$conversationId",
             )
         }
 
@@ -82,17 +95,26 @@ fun ScopedConversationReference.toOutboundAddress(): OutboundAddress =
     toOutboundAddress(provider = workspace.provider.id.value)
 
 fun ScopedConversationReference.toOutboundAddress(provider: String): OutboundAddress =
-    OutboundAddress.of(
-        provider = provider,
-        workspace = workspace,
-        kind = when (kind) {
-            ConversationKind.DIRECT_MESSAGE,
-            ConversationKind.GROUP_DIRECT_MESSAGE -> DestinationKind.USER
-            ConversationKind.PUBLIC_CHANNEL,
-            ConversationKind.PRIVATE_CHANNEL -> DestinationKind.CHANNEL
-        },
-        destinationId = id.value,
-    )
+    when (kind) {
+        ConversationKind.GROUP_DIRECT_MESSAGE -> OutboundAddress.ofGroupConversation(
+            provider = provider,
+            workspace = workspace,
+            conversationId = id.value,
+        )
+        ConversationKind.DIRECT_MESSAGE -> OutboundAddress.of(
+            provider = provider,
+            workspace = workspace,
+            kind = DestinationKind.USER,
+            destinationId = id.value,
+        )
+        ConversationKind.PUBLIC_CHANNEL,
+        ConversationKind.PRIVATE_CHANNEL -> OutboundAddress.of(
+            provider = provider,
+            workspace = workspace,
+            kind = DestinationKind.CHANNEL,
+            destinationId = id.value,
+        )
+    }
 
 private fun DestinationKind.canonicalName(): String = when (this) {
     DestinationKind.USER -> "user"
