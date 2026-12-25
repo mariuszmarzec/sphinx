@@ -3,6 +3,7 @@ package dev.mariusz.sphinx.domain
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -22,6 +23,72 @@ class MessagingDomainTest {
         assertEquals("room-2", secondProvider.reference.conversation.id.value)
         assertEquals("member-3", secondProvider.author.id.value)
         assertEquals("hello", secondProvider.body)
+    }
+
+    @Test
+    fun groupConversationParticipantSetRequiresUniqueWorkspaceScopedUsers() {
+        val workspaceRef = workspace("slack", "T123")
+        val participants = listOf(
+            UserReference(workspaceRef, UserId("U001")),
+            UserReference(workspaceRef, UserId("U002")),
+            UserReference(workspaceRef, UserId("U003")),
+        )
+        val conversation = ScopedConversationReference(
+            workspace = workspaceRef,
+            id = ConversationId("G456"),
+            kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+            participants = participants,
+        )
+
+        assertEquals(participants, conversation.participants)
+        assertTrue(conversation.participants!!.all { it.workspace.id == workspaceRef.id })
+    }
+
+    @Test
+    fun groupConversationParticipantSetRejectsDuplicateAndForeignWorkspaceUsers() {
+        val workspaceRef = workspace("slack", "T123")
+        val duplicateId = listOf(
+            UserReference(workspaceRef, UserId("U001"), displayName = "First"),
+            UserReference(workspaceRef, UserId("U001"), displayName = "Second"),
+        )
+        val foreignWorkspace = workspace("slack", "T999")
+
+        assertFailsWith<IllegalArgumentException> {
+            ScopedConversationReference(
+                workspace = workspaceRef,
+                id = ConversationId("G456"),
+                kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+                participants = duplicateId,
+            )
+        }
+
+        assertFailsWith<IllegalArgumentException> {
+            ScopedConversationReference(
+                workspace = workspaceRef,
+                id = ConversationId("G456"),
+                kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+                participants = listOf(
+                    UserReference(workspaceRef, UserId("U001")),
+                    UserReference(foreignWorkspace, UserId("U002")),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun participantSetCannotBeAttachedToNonGroupConversation() {
+        val workspaceRef = workspace("slack", "T123")
+        assertFailsWith<IllegalArgumentException> {
+            ScopedConversationReference(
+                workspace = workspaceRef,
+                id = ConversationId("C456"),
+                kind = ConversationKind.PUBLIC_CHANNEL,
+                participants = listOf(
+                    UserReference(workspaceRef, UserId("U001")),
+                    UserReference(workspaceRef, UserId("U002")),
+                ),
+            )
+        }
     }
 
     @Test
