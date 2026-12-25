@@ -264,6 +264,38 @@ with open(path, "w", encoding="utf-8") as target:
     json.dump(config, target)
 DOCTOR_REMOVE_LEGACY_STATE
 
+# Legacy strategy cannot hide a partially configured explicit operator-state tuple.
+python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_PARTIAL_OPERATOR_STATE'
+import json
+import sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    config = json.load(source)
+reactions = config["slack"]["selectors"]["reactions"]
+reactions["operatorReactedIndicatorSelector"] = "[data-qa='operator-reacted']"
+reactions.pop("operatorNotReactedValue", None)
+with open(path, "w", encoding="utf-8") as target:
+    json.dump(config, target)
+DOCTOR_PARTIAL_OPERATOR_STATE
+DOCTOR_PARTIAL_STATE_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor)"
+printf '%s\n' "$DOCTOR_PARTIAL_STATE_OUTPUT" > "$TEST_ROOT/doctor-partial-state.out"
+grep -Fq 'slack.reactionsDomSelectorsConfigured=false' "$TEST_ROOT/doctor-partial-state.out" || fail "Doctor accepted a partial explicit operator-state tuple alongside the legacy selector."
+grep -Fq 'slack.emojiReactionsCapabilityConfigured=false' "$TEST_ROOT/doctor-partial-state.out" || fail "Doctor enabled reactions with partial conflicting operator-state configuration."
+
+# Restore a single valid explicit strategy for subsequent independent checks.
+python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_RESTORE_OPERATOR_STATE'
+import json
+import sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    config = json.load(source)
+reactions = config["slack"]["selectors"]["reactions"]
+reactions.pop("operatorReactedIndicatorSelector", None)
+reactions["operatorNotReactedValue"] = "false"
+with open(path, "w", encoding="utf-8") as target:
+    json.dump(config, target)
+DOCTOR_RESTORE_OPERATOR_STATE
+
 # Conversation READ and UNREAD values must be distinct.
 python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_DUPLICATE_READ_STATE'
 import json
