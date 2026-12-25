@@ -814,15 +814,12 @@ internal object SlackThreadsViewDomReader {
     }
 
     /**
-     * A missing Unread divider proves READ only when the rendered list is complete.
-     * Slack may virtualize the viewport without publishing a reliable aria-setsize;
-     * in that case, require every visible root group to end at its matching composer
-     * boundary. A final root/reply group without its composer means the viewport was
-     * cut mid-thread, so even earlier groups remain UNKNOWN when no divider exists.
-     *
-     * If Slack does publish total/position metadata, also require the rendered rows
-     * to cover that total and form a contiguous range from the beginning. This is a
-     * passive DOM inspection and never scrolls or navigates.
+     * A missing Unread divider proves READ only when the rendered global Threads list
+     * has positive terminal evidence. Matching composer boundaries prove that each
+     * visible thread group is structurally closed; they do not prove that a
+     * virtualized list has reached its final row. Require a consistent positive
+     * aria-setsize matching the rendered list items. Without that terminal total,
+     * no-divider entries remain UNKNOWN. This passive check never scrolls or navigates.
      */
     private fun isCompleteThreadList(
         list: Locator,
