@@ -98,7 +98,12 @@ def string_status(section, key):
     value = section[key]
     if not isinstance(value, str):
         return "unknown"
-    return "true" if value.strip() else "false"
+    normalized = value.strip()
+    if not normalized:
+        return "unknown"
+    if "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__" in normalized:
+        return "unknown"
+    return "true"
 
 def complete_fields_status(section, keys):
     states = [string_status(section, key) for key in keys]
@@ -137,9 +142,12 @@ def reaction_selectors_status(section):
         "operatorReactedValue",
         "operatorNotReactedValue",
     ])
+    explicit_values_are_distinct = (
+        reactions.get("operatorReactedValue") != reactions.get("operatorNotReactedValue")
+    )
     if legacy_state == "true" and explicit_state == "false":
         operator_state = "true"
-    elif legacy_state == "false" and explicit_state == "true":
+    elif legacy_state == "false" and explicit_state == "true" and explicit_values_are_distinct:
         operator_state = "true"
     elif "unknown" in (legacy_state, explicit_state):
         operator_state = "unknown"
