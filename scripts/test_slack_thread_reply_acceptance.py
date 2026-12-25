@@ -332,6 +332,25 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         self.assertEqual(2, duplicate.returncode)
         self.assertEqual(1, self.state.send_calls)
 
+    def test_noninteractive_execute_refuses_before_claiming_lock_or_sending(self):
+        command = [
+            sys.executable, str(SCRIPT), "--config", str(self.config),
+            "--audit-db", str(self.database), "--output-dir", str(self.output), "--execute",
+        ]
+        result = subprocess.run(
+            command, input="", text=True, capture_output=True, timeout=30, check=False, env=self.env,
+        )
+        self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Exact-body approval requires an interactive terminal", result.stderr)
+        self.assertEqual(0, self.state.send_calls)
+        self.assertFalse((self.home / ".local" / "share" / "sphinx" /
+                          "thread-reply-acceptance" /
+                          "thread-reply-acceptance-one-shot.lock").exists())
+        record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
+        self.assertEqual("PREFLIGHT_BLOCKED", record["status"])
+        self.assertFalse(record.get("sendAttempted", False))
+        self.assertNotIn("sphinx_send_message", self.state.tools_calls)
+
     def test_wrong_exact_body_approval_refuses_before_claiming_lock_or_sending(self):
         result = self.run_runner("--execute", approval="SEND wrong-target wrong-body")
         self.assertEqual(2, result.returncode, result.stdout)
