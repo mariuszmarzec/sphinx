@@ -2,7 +2,7 @@
 
 **Scope:** post-1.0 follow-up for issue [#193](https://github.com/mariuszmarzec/sphinx/issues/193), implemented in [PR #269](https://github.com/mariuszmarzec/sphinx/pull/269).
 
-**Evidence status:** offline-only. Live mutation is explicitly authorized in the synthetic Sphinx Lab workspace `T0CJ373PAR1`, but no real Slack reaction has yet been added or removed. Live verification remains **NOT RUN / NOT VERIFIED** until a test message is created during the run, its exact identity is captured, and ADD/REMOVE evidence is recorded. See the [live Sphinx E2E runbook](live-slack-e2e-runbook.md).
+**Evidence status:** offline implementation verified; live UI structure is now captured read-only in synthetic workspace `T0CJ373PAR1`. No reaction has been added or removed by Sphinx during acceptance. Live ADD/REMOVE remains **NOT RUN / NOT VERIFIED** until an explicitly authorized test operation has exact target identity, provider result and audit evidence. See the [live Sphinx E2E runbook](live-slack-e2e-runbook.md).
 
 ## Acceptance mapping
 
@@ -34,6 +34,17 @@ Reaction authorization may use `slackNameAllowlist` only when the Playwright sou
 
 Offline fixture tests for channel-name extraction, exact 1:1 DM peer extraction and group-DM rejection passed in PR #309 exact-head Build #1966. This does not prove that the configured selectors match the current live Sphinx Lab DOM; live selector validation remains NOT RUN.
 
+## Read-only Sphinx Lab UI capture — 2026-12-25 review
+
+Two existing sanitized schema-v7 captures were reviewed without performing a Slack mutation:
+
+- The 2026-12-17 capture at `/client/T0CJ373PAR1/C0CJ3899W8K` shows three reaction-chip buttons with `aria-pressed=false`, an `add-reaction` control, a visible `role=dialog` picker and 131 `emoji_list_item` entries. This establishes the captured UI structure for existing chips, the Add reaction affordance and the emoji picker.
+- The 2026-12-24 capture at `/client/T0CJ373PAR1` shows the exact message container `C0CK3QVB8AC / 1794935682.674949` with a reaction button `aria-pressed=true` and child emoji metadata `data-stringify-emoji=100`. The read-only Slack provider lookup for that same message reports one `:100:` reaction held by the connected Sphinx Tester identity.
+
+Both artifacts are sanitized structural metadata only: no message bodies, form values, browser storage/cookies or network requests were exported; no mutating message action was used. The existing positive chip was present before this review. No Sphinx ADD or REMOVE was executed, and no reaction was changed.
+
+**Result:** reaction-chip display, positive/negative pressed-state rendering, Add reaction affordance and picker structure have read-only UI evidence. Sphinx live ADD/REMOVE execution, positive READ gate under the active runtime configuration, durable audit and post-mutation verification remain **NOT RUN / NOT VERIFIED**. Do not mark the live mutation acceptance as PASS based on a pre-existing chip.
+
 ## Operational defaults and limitations
 
 The optional profile is read from `slack.selectors.reactions`. The complete profile includes:
@@ -59,7 +70,7 @@ The reaction capability also requires `slack.selectors.messageConversationIdAttr
 - SQLite proposal rows are retained indefinitely in this implementation; the regression suite verifies that a terminal request remains replayable after 91 days. No automatic deletion is implemented.
 - Offline fixtures prove application behavior against synthetic DOM only. They do not prove compatibility with the current live Slack DOM or verify a live mutation. The operator has authorized live ADD/REMOVE testing in Sphinx Lab; the live acceptance test must still be run and evidenced.
 - Reaction selectors are optional, have no guessed defaults and must be captured from the actual Slack DOM before the capability can register.
-- The live ADD must produce a positive operator-owned `aria-pressed="true"` chip on the exact synthetic test message. Record that post-ADD state and provider/audit evidence before attempting REMOVE. The earlier capture only showed `false`; offline fixture coverage does not substitute for this live positive post-state.
+- The live ADD acceptance must produce a positive operator-owned `aria-pressed="true"` chip on the exact synthetic test message, with matching provider and audit evidence, before attempting REMOVE. The 2026-12-24 read-only capture now shows an existing `aria-pressed="true"` chip for `:100:` on message `C0CK3QVB8AC / 1794935682.674949`; the provider read identifies the connected Sphinx Tester as its owner. This is positive evidence that the UI can render an owned reaction state, but it is **not** evidence that Sphinx ADD created it. The ADD/REMOVE operations remain NOT RUN.
 - Capture a positive READ value for the exact test conversation and a distinct UNREAD value on a known test conversation. Do not equate missing unread markers, normal font weight or generic styling with READ.
 - If the live Slack picker has no message/conversation owner attributes, use `CAUSAL_SINGLETON` only after confirming the pre-click no-visible-picker condition and the unique dialog opened by the exact target's Add reaction control. The same dialog node must remain present through authorization.
 - The outbound allowlist remains deny-all when empty or absent.
