@@ -57,12 +57,62 @@ port = int(mcp.get("port", 38700))
 endpoint = str(mcp.get("endpointPath", "/mcp"))
 if not (1 <= port <= 65535) or not endpoint.startswith("/"):
     raise SystemExit("Invalid Sphinx MCP port or endpointPath.")
+
+slack_value = config.get("slack")
+slack = slack_value if isinstance(slack_value, dict) else None
+outbound_value = config.get("outbound")
+outbound = outbound_value if isinstance(outbound_value, dict) else ({} if outbound_value is None else None)
+automation_value = outbound.get("automation", {}) if isinstance(outbound, dict) else {}
+automation = automation_value if isinstance(automation_value, dict) else {}
+
+def bool_status(section, key):
+    if not isinstance(section, dict):
+        return "unknown"
+    value = section.get(key, False)
+    if value is True:
+        return "true"
+    if value is False or key not in section:
+        return "false"
+    return "unknown"
+
+def nested_enabled(section, key):
+    value = section.get(key, {}) if isinstance(section, dict) else {}
+    if not isinstance(value, dict):
+        return "false"
+    return "true" if value.get("enabled") is True else "false"
+
+def empty_array_status(section, key):
+    if not isinstance(section, dict):
+        return "unknown"
+    if key not in section:
+        return "true"
+    value = section[key]
+    if not isinstance(value, list):
+        return "unknown"
+    return "true" if len(value) == 0 else "false"
+
+regex_empty = empty_array_status(outbound, "allowlistRegex")
+name_allowlist_empty = empty_array_status(outbound, "slackNameAllowlist")
+if "unknown" in (regex_empty, name_allowlist_empty):
+    combined_allowlist_empty = "unknown"
+else:
+    combined_allowlist_empty = "true" if regex_empty == "true" and name_allowlist_empty == "true" else "false"
+
 print("true" if mcp.get("enabled") is True else "false")
 print(f"http://127.0.0.1:{port}{endpoint}")
+print(f"slack.sendMessagesEnabled={bool_status(slack, 'sendMessagesEnabled')}")
+print(f"slack.threadRepliesEnabled={bool_status(slack, 'threadRepliesEnabled')}")
+print(f"outbound.automaticMessagesEnabled={nested_enabled(automation, 'automaticMessages')}")
+print(f"outbound.automaticRepliesEnabled={nested_enabled(automation, 'automaticReplies')}")
+print(f"outbound.emergencyDisable={'true' if automation.get('emergencyDisable') is True else 'false'}")
+print(f"outbound.allowlistRegex.empty={regex_empty}")
+print(f"outbound.slackNameAllowlist.empty={name_allowlist_empty}")
+print(f"outbound.allowlist.empty={combined_allowlist_empty}")
 PY
 )" || fail "Could not read the MCP settings from $CONFIG_FILE."
   MCP_ENABLED="$(sed -n '1p' <<<"$state")"
   MCP_URL="$(sed -n '2p' <<<"$state")"
+  SAFETY_STATUS="$(sed -n '3,10p' <<<"$state")"
 }
 
 check_runtime() {
@@ -126,8 +176,12 @@ case "$ACTION" in
     if [[ "$MCP_ENABLED" == true ]]; then
       say "MCP: enabled at $MCP_URL"
     else
-      say "MCP: disabled in $CONFIG_FILE"
+      say "MCP: disabled"
     fi
+    say "Security settings (values only; no config contents or secrets):"
+    while IFS= read -r setting; do
+      [[ -n "$setting" ]] && say "  $setting"
+    done <<< "$SAFETY_STATUS"
     say "Config: OK"
     say "Java: $(java -version 2>&1 | head -n 1)"
     say "Gradle: $("$GRADLEW" --version | awk '$1 == "Gradle" { print $2; exit }')"
