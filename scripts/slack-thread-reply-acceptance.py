@@ -366,6 +366,25 @@ def write_evidence(output_dir: Path, evidence: dict) -> Path:
     return path
 
 
+def confirm_exact_reply(body: str) -> str:
+    """Require the operator to retype the exact one-shot target and generated body."""
+    approval_phrase = f"SEND {WORKSPACE_ID}/{CHANNEL_ID}/{ROOT_TIMESTAMP} {body}"
+    print("Review the exact Sphinx Lab reply shown above.", flush=True)
+    print("To authorize this single send, type this exact line:", flush=True)
+    print(f"Exact approval phrase: {approval_phrase}", flush=True)
+    try:
+        confirmation = input("Approval: ")
+    except EOFError as exc:
+        raise AcceptanceError(
+            "No exact-body approval was received; refusing to send. No one-shot lock was claimed."
+        ) from exc
+    if confirmation != approval_phrase:
+        raise AcceptanceError(
+            "Exact-body approval did not match the displayed workspace, channel, root and body; refusing to send."
+        )
+    return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true", help="Send exactly one authorized synthetic reply after strict preflight")
@@ -435,7 +454,16 @@ def main() -> int:
         print(f"  channel:   {CHANNEL_ID}")
         print(f"  root:      {ROOT_TIMESTAMP}")
         print(f"  body:      {body}")
-        print("No navigation or send retry will be performed.")
+        print("No navigation or send retry will be performed.", flush=True)
+
+        # Require a fresh, exact one-shot authorization after showing the generated
+        # destination and body, but before claiming the irreversible one-shot lock.
+        evidence["operatorExactBodyConfirmation"] = {
+            "confirmedAt": confirm_exact_reply(body),
+            "workspaceId": WORKSPACE_ID,
+            "channelId": CHANNEL_ID,
+            "rootMessageTimestamp": ROOT_TIMESTAMP,
+        }
 
         # Claim the fixed-target lock with O_EXCL before any provider request.
         # This also closes the race where two runner processes start together.
