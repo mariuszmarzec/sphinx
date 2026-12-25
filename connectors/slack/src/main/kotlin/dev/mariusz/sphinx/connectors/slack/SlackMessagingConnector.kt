@@ -466,9 +466,24 @@ class SlackMessagingConnector(
             return invalidQuery("THREAD_ROOT_IDENTITY_MISMATCH")
         }
 
-        var resolvedRoot = rootSnapshot
+        // Multiple DOM observations can describe the same reply. Collapse exact
+        // duplicates, but never choose one of two conflicting payloads for one ID.
+        // The root itself is not a reply, even when a summary fallback carries its ID.
+        val uniqueThreadReplies = linkedMapOf<String, SlackThreadMessageSnapshot>()
+        for (reply in rootSnapshot.threadMessages) {
+            val replyId = reply.messageId?.takeIf(String::isNotBlank)
+                ?: return invalidQuery("PERMALINK_MATCH_AMBIGUOUS")
+            if (replyId == parsed.threadRootTimestamp) continue
+            val previous = uniqueThreadReplies[replyId]
+            if (previous != null && previous != reply) {
+                return invalidQuery("PERMALINK_MATCH_AMBIGUOUS")
+            }
+            if (previous == null) uniqueThreadReplies[replyId] = reply
+        }
+
+        var resolvedRoot = rootSnapshot.copy(threadMessages = uniqueThreadReplies.values.toList())
         if (parsed.isReply) {
-            val embeddedReplies = rootSnapshot.threadMessages.filter {
+            val embeddedReplies = resolvedRoot.threadMessages.filter {
                 it.messageId == parsed.messageTimestamp
             }
             val standaloneReplySnapshots = loaded.snapshots.filter {
@@ -505,10 +520,10 @@ class SlackMessagingConnector(
                 )
                 else -> return invalidQuery("THREAD_REPLY_NOT_CAPTURED")
             }
-            resolvedRoot = rootSnapshot.copy(
-                threadMessages = (rootSnapshot.threadMessages.filterNot {
+            resolvedRoot = resolvedRoot.copy(
+                threadMessages = (resolvedRoot.threadMessages.filterNot {
                     it.messageId == parsed.messageTimestamp
-                } + observedReply).distinctBy { it.messageId },
+                } + observedReply),
             )
         }
 

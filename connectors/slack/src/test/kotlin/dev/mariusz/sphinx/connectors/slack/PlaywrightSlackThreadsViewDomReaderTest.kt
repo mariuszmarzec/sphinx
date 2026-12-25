@@ -20,7 +20,12 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             val browser = playwright.chromium().launch()
             try {
                 val page = browser.newPage()
-                page.setContent(fixtureHtml())
+                page.setContent(
+                    fixtureHtml().replace(
+                        """<div role="list">""",
+                        """<div role="list" aria-setsize="8">""",
+                    ),
+                )
 
                 val snapshot = SlackThreadsViewDomReader.capture(
                     page = page,
@@ -64,6 +69,34 @@ class PlaywrightSlackThreadsViewDomReaderTest {
         }
     }
 
+
+    @Test
+    fun `global Threads list without terminal total metadata keeps no-divider state unknown`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                // All visible thread groups have matching composer boundaries, but
+                // the list exposes no terminal total. A virtualized subset must not
+                // be promoted to READ merely because its visible groups are closed.
+                page.setContent(fixtureHtml())
+
+                val snapshot = assertNotNull(
+                    SlackThreadsViewDomReader.capture(
+                        page = page,
+                        currentPageUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1",
+                        selectors = SlackThreadsDomSelectors(),
+                    ),
+                )
+
+                assertEquals(2, snapshot.entries.size)
+                assertTrue(snapshot.entries.all { it.unreadState == SlackUnreadState.UNKNOWN })
+                assertNull(snapshot.hasMore)
+            } finally {
+                browser.close()
+            }
+        }
+    }
 
     @Test
     fun `reader distinguishes a selected thread detail pane from the global root list`() {
@@ -1619,7 +1652,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
               <time data-ts="1794935736.924989" datetime="1794935736.924989"></time>
             </div>
             <div role="group" aria-label="Threads"><h1>Threads</h1></div>
-            <div role="list">
+            <div role="list" aria-setsize="4">
               <div role="listitem" data-qa="virtual-list-item">
                 <a href="/archives/C1234567/p1794935736924989">
                   <span data-channel-id="C1234567">#general</span>

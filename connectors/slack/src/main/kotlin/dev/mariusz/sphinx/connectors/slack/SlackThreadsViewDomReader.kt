@@ -814,15 +814,12 @@ internal object SlackThreadsViewDomReader {
     }
 
     /**
-     * A missing Unread divider proves READ only when the rendered list is complete.
-     * Slack may virtualize the viewport without publishing a reliable aria-setsize;
-     * in that case, require every visible root group to end at its matching composer
-     * boundary. A final root/reply group without its composer means the viewport was
-     * cut mid-thread, so even earlier groups remain UNKNOWN when no divider exists.
-     *
-     * If Slack does publish total/position metadata, also require the rendered rows
-     * to cover that total and form a contiguous range from the beginning. This is a
-     * passive DOM inspection and never scrolls or navigates.
+     * A missing Unread divider proves READ only when the rendered global Threads list
+     * has positive terminal evidence. Matching composer boundaries prove that each
+     * visible thread group is structurally closed; they do not prove that a
+     * virtualized list has reached its final row. Require a consistent positive
+     * aria-setsize matching the rendered list items. Without that terminal total,
+     * no-divider entries remain UNKNOWN. This passive check never scrolls or navigates.
      */
     private fun isCompleteThreadList(
         list: Locator,
@@ -840,22 +837,27 @@ internal object SlackThreadsViewDomReader {
                 const parsed = Number.parseInt(value || "", 10);
                 return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
               };
-              const expected = [
+              // A fully closed set of visible root groups is not proof that a
+              // virtualized list has reached its terminal row. Only an explicit,
+              // consistent ARIA set size matching every rendered list item can
+              // establish that the currently rendered list is complete.
+              const setSizes = [
                 element.getAttribute("aria-setsize"),
-                element.getAttribute("data-total-count"),
-                element.getAttribute("data-item-count"),
                 ...rows.map(row => row.getAttribute("aria-setsize"))
               ].map(positiveInt).filter(value => value !== null);
-              const hasPositions = rows.length > 0 &&
-                rows.every(row => positiveInt(row.getAttribute("aria-posinset")) !== null);
-              const positions = hasPositions
-                ? rows.map(row => positiveInt(row.getAttribute("aria-posinset")))
-                : [];
-              const contiguousFromStart = !hasPositions ||
-                (positions[0] === 1 && positions.every((value, index) => value === index + 1));
+              const hasConsistentSetSize = setSizes.length > 0 &&
+                setSizes.every(value => value === setSizes[0]);
+              const expectedRows = hasConsistentSetSize ? setSizes[0] : null;
+              const positionValues = rows.map(row => positiveInt(row.getAttribute("aria-posinset")));
+              const hasAnyPositions = positionValues.some(value => value !== null);
+              const hasAllPositions = positionValues.length > 0 &&
+                positionValues.every(value => value !== null);
+              const contiguousFromStart = !hasAnyPositions ||
+                (hasAllPositions && positionValues[0] === 1 &&
+                  positionValues.every((value, index) => value === index + 1));
               return {
                 renderedRows: rows.length,
-                expectedRows: expected.length ? Math.max(...expected) : null,
+                expectedRows,
                 contiguousFromStart
               };
             }
@@ -864,7 +866,7 @@ internal object SlackThreadsViewDomReader {
         val renderedRows = (facts["renderedRows"] as? Number)?.toInt() ?: return false
         val expectedRows = (facts["expectedRows"] as? Number)?.toInt()
         val contiguousFromStart = facts["contiguousFromStart"] as? Boolean ?: false
-        if ((expectedRows != null && expectedRows > renderedRows) || !contiguousFromStart) return false
+        if (expectedRows == null || expectedRows != renderedRows || !contiguousFromStart) return false
 
         var currentRoot: RootIdentity? = null
         var sawRoot = false
