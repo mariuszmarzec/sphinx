@@ -840,22 +840,27 @@ internal object SlackThreadsViewDomReader {
                 const parsed = Number.parseInt(value || "", 10);
                 return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
               };
-              const expected = [
+              // A fully closed set of visible root groups is not proof that a
+              // virtualized list has reached its terminal row. Only an explicit,
+              // consistent ARIA set size matching every rendered list item can
+              // establish that the currently rendered list is complete.
+              const setSizes = [
                 element.getAttribute("aria-setsize"),
-                element.getAttribute("data-total-count"),
-                element.getAttribute("data-item-count"),
                 ...rows.map(row => row.getAttribute("aria-setsize"))
               ].map(positiveInt).filter(value => value !== null);
-              const hasPositions = rows.length > 0 &&
-                rows.every(row => positiveInt(row.getAttribute("aria-posinset")) !== null);
-              const positions = hasPositions
-                ? rows.map(row => positiveInt(row.getAttribute("aria-posinset")))
-                : [];
-              const contiguousFromStart = !hasPositions ||
-                (positions[0] === 1 && positions.every((value, index) => value === index + 1));
+              const hasConsistentSetSize = setSizes.length > 0 &&
+                setSizes.every(value => value === setSizes[0]);
+              const expectedRows = hasConsistentSetSize ? setSizes[0] : null;
+              const positionValues = rows.map(row => positiveInt(row.getAttribute("aria-posinset")));
+              const hasAnyPositions = positionValues.some(value => value !== null);
+              const hasAllPositions = positionValues.length > 0 &&
+                positionValues.every(value => value !== null);
+              const contiguousFromStart = !hasAnyPositions ||
+                (hasAllPositions && positionValues[0] === 1 &&
+                  positionValues.every((value, index) => value === index + 1));
               return {
                 renderedRows: rows.length,
-                expectedRows: expected.length ? Math.max(...expected) : null,
+                expectedRows,
                 contiguousFromStart
               };
             }
@@ -864,7 +869,7 @@ internal object SlackThreadsViewDomReader {
         val renderedRows = (facts["renderedRows"] as? Number)?.toInt() ?: return false
         val expectedRows = (facts["expectedRows"] as? Number)?.toInt()
         val contiguousFromStart = facts["contiguousFromStart"] as? Boolean ?: false
-        if ((expectedRows != null && expectedRows > renderedRows) || !contiguousFromStart) return false
+        if (expectedRows == null || expectedRows != renderedRows || !contiguousFromStart) return false
 
         var currentRoot: RootIdentity? = null
         var sawRoot = false
