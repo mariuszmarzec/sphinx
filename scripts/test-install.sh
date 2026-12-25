@@ -165,6 +165,40 @@ grep -Fq 'outbound.allowlist.empty=false' "$TEST_ROOT/doctor-enabled.out" || fai
 grep -Fq "T0123456789" "$TEST_ROOT/doctor-enabled.out" && fail "Doctor leaked an allowlist rule value."
 grep -Fq "channel-rule-sentinel" "$TEST_ROOT/doctor-enabled.out" && fail "Doctor leaked an allowlist rule."
 
+# CAUSAL_SINGLETON is valid only when both explicit picker-owner fields are absent.
+python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_CAUSAL_SINGLETON'
+import json
+import sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    config = json.load(source)
+reactions = config["slack"]["selectors"]["reactions"]
+reactions["pickerOwnershipMode"] = "CAUSAL_SINGLETON"
+reactions.pop("pickerMessageIdAttribute", None)
+reactions.pop("pickerConversationIdAttribute", None)
+with open(path, "w", encoding="utf-8") as target:
+    json.dump(config, target)
+DOCTOR_CAUSAL_SINGLETON
+DOCTOR_CAUSAL_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor)"
+printf '%s\n' "$DOCTOR_CAUSAL_OUTPUT" > "$TEST_ROOT/doctor-causal-singleton.out"
+grep -Fq 'slack.reactionsDomSelectorsConfigured=true' "$TEST_ROOT/doctor-causal-singleton.out" || fail "Doctor rejected valid CAUSAL_SINGLETON ownership mode."
+grep -Fq 'slack.emojiReactionsCapabilityConfigured=true' "$TEST_ROOT/doctor-causal-singleton.out" || fail "Doctor rejected fully configured CAUSAL_SINGLETON reaction capability."
+
+# Restore explicit picker ownership before testing the explicit-state XOR contract.
+python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_RESTORE_EXPLICIT_OWNERSHIP'
+import json
+import sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    config = json.load(source)
+reactions = config["slack"]["selectors"]["reactions"]
+reactions["pickerOwnershipMode"] = "EXPLICIT_TARGET_ATTRIBUTES"
+reactions["pickerMessageIdAttribute"] = "data-message-id"
+reactions["pickerConversationIdAttribute"] = "data-channel-id"
+with open(path, "w", encoding="utf-8") as target:
+    json.dump(config, target)
+DOCTOR_RESTORE_EXPLICIT_OWNERSHIP
+
 # Distinct operator ownership values are required by the reaction selector contract.
 python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_DUPLICATE_REACTION_STATE'
 import json
@@ -199,6 +233,22 @@ printf '%s\n' "$DOCTOR_PLACEHOLDER_OUTPUT" > "$TEST_ROOT/doctor-placeholder.out"
 grep -Fq 'slack.reactionsDomSelectorsConfigured=unknown' "$TEST_ROOT/doctor-placeholder.out" || fail "Doctor treated a DOM selector placeholder as configured."
 grep -Fq 'slack.emojiReactionsCapabilityConfigured=unknown' "$TEST_ROOT/doctor-placeholder.out" || fail "Doctor enabled emoji reactions with placeholder DOM evidence."
 
+# The legacy and explicit operator-owned-state strategies are mutually exclusive.
+python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_BOTH_OPERATOR_STATE_STRATEGIES'
+import json
+import sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    config = json.load(source)
+config["slack"]["selectors"]["reactions"]["operatorReactedIndicatorSelector"] = "[data-qa='operator-reacted']"
+with open(path, "w", encoding="utf-8") as target:
+    json.dump(config, target)
+DOCTOR_BOTH_OPERATOR_STATE_STRATEGIES
+DOCTOR_BOTH_STATE_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor)"
+printf '%s\n' "$DOCTOR_BOTH_STATE_OUTPUT" > "$TEST_ROOT/doctor-both-state-strategies.out"
+grep -Fq 'slack.reactionsDomSelectorsConfigured=false' "$TEST_ROOT/doctor-both-state-strategies.out" || fail "Doctor accepted both legacy and explicit operator-state strategies."
+grep -Fq 'slack.emojiReactionsCapabilityConfigured=false' "$TEST_ROOT/doctor-both-state-strategies.out" || fail "Doctor enabled reactions with both operator-state strategies."
+
 # Conversation READ and UNREAD values must be distinct.
 python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_DUPLICATE_READ_STATE'
 import json
@@ -224,6 +274,7 @@ with open(path, encoding="utf-8") as source:
     config = json.load(source)
 selectors = config["slack"]["selectors"]
 selectors["conversationUnreadValue"] = "unread"
+selectors["reactions"]["containerSelector"] = "[data-qa='reactions']"
 selectors["reactions"]["reactionEmojiElementSelector"] = ""
 with open(path, "w", encoding="utf-8") as target:
     json.dump(config, target)
