@@ -113,9 +113,9 @@ with open(path, encoding="utf-8") as source:
 config["slack"]["sendMessagesEnabled"] = True
 config["slack"]["threadRepliesEnabled"] = True
 outbound = config.setdefault("outbound", {})
-outbound["allowlistRegex"] = ["^C[A-Z0-9]+$"]
+outbound["allowlistRegex"] = ["channel-rule-sentinel"]
 outbound["slackNameAllowlist"] = [
-    {"workspaceId": "T0123456789", "destinationKind": "USER", "regex": "^tester$"}
+    {"workspaceId": "T0123456789", "destinationKind": "USER", "regex": "tester"}
 ]
 automation = outbound.setdefault("automation", {})
 automation.setdefault("automaticMessages", {})["enabled"] = True
@@ -134,48 +134,8 @@ grep -Fq 'outbound.emergencyDisable=true' "$TEST_ROOT/doctor-enabled.out" || fai
 grep -Fq 'outbound.allowlistRegex.empty=false' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report a non-empty regex allowlist."
 grep -Fq 'outbound.slackNameAllowlist.empty=false' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report a non-empty Slack-name allowlist."
 grep -Fq 'outbound.allowlist.empty=false' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report a non-empty effective allowlist."
-grep -Fq 'T0123456789' "$TEST_ROOT/doctor-enabled.out" && fail "Doctor leaked an allowlist rule value."
-grep -Fq '^C[A-Z0-9]+
-
-# Exercise sphinx update against an isolated local bare remote.
-command -v git >/dev/null 2>&1 || fail "git is required for update command tests."
-UPDATE_ROOT="$TEST_ROOT/update-test"
-UPDATE_REMOTE="$UPDATE_ROOT/remote.git"
-UPDATE_CHECKOUT="$UPDATE_ROOT/checkout"
-UPDATE_PUBLISHER="$UPDATE_ROOT/publisher"
-mkdir -p "$UPDATE_ROOT"
-git init --bare --initial-branch=main "$UPDATE_REMOTE" >/dev/null
-git clone "$UPDATE_REMOTE" "$UPDATE_CHECKOUT" >/dev/null 2>&1
-git -C "$UPDATE_CHECKOUT" symbolic-ref HEAD refs/heads/main
-mkdir -p "$UPDATE_CHECKOUT/scripts"
-cp "$REPO_ROOT/scripts/sphinx.sh" "$UPDATE_CHECKOUT/scripts/sphinx.sh"
-git -C "$UPDATE_CHECKOUT" config user.name "Sphinx Installer Test"
-git -C "$UPDATE_CHECKOUT" config user.email "sphinx-installer-test@example.invalid"
-git -C "$UPDATE_CHECKOUT" add scripts/sphinx.sh
-git -C "$UPDATE_CHECKOUT" commit -m "initial Sphinx checkout" >/dev/null
-git -C "$UPDATE_CHECKOUT" push -u origin main >/dev/null 2>&1
-git clone "$UPDATE_REMOTE" "$UPDATE_PUBLISHER" >/dev/null 2>&1
-git -C "$UPDATE_PUBLISHER" config user.name "Sphinx Installer Test"
-git -C "$UPDATE_PUBLISHER" config user.email "sphinx-installer-test@example.invalid"
-printf 'updated\n' > "$UPDATE_PUBLISHER/update-marker.txt"
-git -C "$UPDATE_PUBLISHER" add update-marker.txt
-git -C "$UPDATE_PUBLISHER" commit -m "publish update" >/dev/null
-git -C "$UPDATE_PUBLISHER" push origin main >/dev/null 2>&1
-"$UPDATE_CHECKOUT/scripts/sphinx.sh" update >/dev/null
-[[ "$(git -C "$UPDATE_CHECKOUT" rev-parse HEAD)" == "$(git -C "$UPDATE_REMOTE" rev-parse refs/heads/main)" ]] || fail "sphinx update did not fast-forward to origin/main."
-printf 'local change\n' > "$UPDATE_CHECKOUT/local-change.txt"
-UPDATED_SHA="$(git -C "$UPDATE_CHECKOUT" rev-parse HEAD)"
-if "$UPDATE_CHECKOUT/scripts/sphinx.sh" update >/dev/null 2>&1; then
-  fail "sphinx update did not refuse a dirty working tree."
-fi
-[[ "$(git -C "$UPDATE_CHECKOUT" rev-parse HEAD)" == "$UPDATED_SHA" ]] || fail "sphinx update changed HEAD despite local uncommitted changes."
-
-NO_MCP_RUN_LOG="$TEST_ROOT/no-mcp-launcher-gradle.log"
-PATH="$FAKE_BIN:$PATH" HOME="$NO_MCP_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$NO_MCP_RUN_LOG" "$NO_MCP_HOME/.local/bin/sphinx"
-grep -Fq ':app:desktop:run' "$NO_MCP_RUN_LOG" || fail "The sphinx command did not start Desktop when MCP was explicitly disabled."
-
-printf '[sphinx-install-test] Installer and sphinx command tests passed.\n'
- "$TEST_ROOT/doctor-enabled.out" && fail "Doctor leaked an allowlist regex."
+grep -Fq "T0123456789" "$TEST_ROOT/doctor-enabled.out" && fail "Doctor leaked an allowlist rule value."
+grep -Fq "channel-rule-sentinel" "$TEST_ROOT/doctor-enabled.out" && fail "Doctor leaked an allowlist rule."
 
 # Malformed allowlist values must be reported as UNKNOWN, never as safely empty.
 python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_INVALID_CONFIG'
