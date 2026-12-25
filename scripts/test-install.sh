@@ -88,6 +88,18 @@ PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" S
 grep -Fq ':app:desktop:run' "$RUN_LOG" || fail "The sphinx command did not start Desktop through the Gradle Wrapper."
 grep -Fq -- '--no-daemon' "$RUN_LOG" || fail "The sphinx command did not use --no-daemon."
 
+# Group DM intake defaults to true in SlackBrowserConfigLoader when omitted.
+python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_GROUP_DM_DEFAULT'
+import json
+import sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    config = json.load(source)
+config["slack"].pop("includeGroupDirectMessages", None)
+with open(path, "w", encoding="utf-8") as target:
+    json.dump(config, target)
+DOCTOR_GROUP_DM_DEFAULT
+
 DOCTOR_LOG="$TEST_ROOT/doctor-gradle-wrapper.log"
 DOCTOR_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor)"
 grep -Fq -- '--version' "$DOCTOR_LOG" || fail "sphinx doctor did not inspect the Gradle Wrapper."
@@ -95,6 +107,7 @@ grep -Fq 'Gradle: 9.7.0' <<<"$DOCTOR_OUTPUT" || fail "sphinx doctor did not repo
 printf '%s\n' "$DOCTOR_OUTPUT" > "$TEST_ROOT/doctor-default.out"
 grep -Fq 'slack.sendMessagesEnabled=false' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report the disabled default send flag."
 grep -Fq 'slack.threadRepliesEnabled=false' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report the disabled default thread-reply flag."
+grep -Fq 'slack.includeGroupDirectMessages=true' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report the effective default Group DM intake setting."
 grep -Fq 'slack.conversationReadStateConfigured=false' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report the missing READ/UNREAD tuple."
 grep -Fq 'slack.messageConversationIdConfigured=true' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report message conversation-ID binding."
 grep -Fq 'slack.reactionsDomSelectorsConfigured=false' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report unconfigured reaction selectors."
@@ -116,6 +129,7 @@ with open(path, encoding="utf-8") as source:
     config = json.load(source)
 config["slack"]["sendMessagesEnabled"] = True
 config["slack"]["threadRepliesEnabled"] = True
+config["slack"]["includeGroupDirectMessages"] = False
 outbound = config.setdefault("outbound", {})
 outbound["allowlistRegex"] = ["channel-rule-sentinel"]
 outbound["slackNameAllowlist"] = [
@@ -152,6 +166,7 @@ DOCTOR_ENABLED_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRAD
 printf '%s\n' "$DOCTOR_ENABLED_OUTPUT" > "$TEST_ROOT/doctor-enabled.out"
 grep -Fq 'slack.sendMessagesEnabled=true' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report an enabled send flag in the isolated positive fixture."
 grep -Fq 'slack.threadRepliesEnabled=true' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report an enabled thread-reply flag in the isolated positive fixture."
+grep -Fq 'slack.includeGroupDirectMessages=false' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report an explicit disabled Group DM intake setting."
 grep -Fq 'slack.conversationReadStateConfigured=true' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report a configured READ/UNREAD tuple."
 grep -Fq 'slack.messageConversationIdConfigured=true' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report message conversation-ID binding."
 grep -Fq 'slack.reactionsDomSelectorsConfigured=true' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report complete reaction selectors."
