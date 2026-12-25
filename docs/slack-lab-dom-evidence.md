@@ -237,3 +237,37 @@ Branch `feat/global-slack-threads-read` adds an evidence-backed passive reader:
 - `PlaywrightSlackThreadsViewDomReaderTest` adds deterministic DOM fixture coverage for multiple groups, latest reply extraction, mention fields, root-only entries, permalink validation and a non-Threads page.
 
 This completes the global-view capture and structural extraction evidence. Automated navigation to the Threads sidebar item, unread classification and isolated live E2E remain separate follow-ups.
+
+
+## Provider read-only evidence review — 2026-12-25 (UI-capture boundary)
+
+**Source:** read-only evidence collected through the connected Sphinx Lab Slack workspace (team ID `T0CJ373PAR1`; links resolve on `sphinx-lab.slack.com`). This section records **provider/API evidence only**. It is **not** Sphinx Desktop UI acceptance and it is **not** proof of historical completeness, pagination or terminal state beyond the returned terminal response. The provider read was performed with no Slack mutation.
+
+### A / Thread retrieval — provider evidence (not UI acceptance)
+
+- Public channel `#thread-tests` (`C0CJD6AQ5RA`), root `1795900433.979959`: `read_thread` returned the exact root plus two replies (`1795900729.203999`, `1795900733.318719`), each with exact sender ID, timestamp, `thread_ts` and stable order; `has_more=false`; `next_cursor` empty.
+- Public channel `#all-sphinx-lab` (`C0CK3QVB8AC`), root `1794935651.840789`: exact root plus two replies; `has_more=false`.
+- DM `D0CJBB1SMAM`, root `1794935614.816389`: exact root plus two replies; `has_more=false`. This confirms the provider API has real channel **and** DM thread examples, not only fixtures.
+- A second channel thread root `1794935736.924989`: one reply; `has_more=false`.
+
+These are Slack-provider reads. They establish that the provider exposes real thread examples with terminal `has_more=false`, but they do **not** establish Sphinx Desktop UI thread-pane row extraction, reply ordering, sender/timestamp mapping, or completeness/pagination for the UI. Thread UI-acceptance boundary remains **UNKNOWN** (see REQ-SLACK-002 live pending in #12/#59/#60).
+
+### B / Reactions — provider evidence (not UI mutation proof)
+
+- Existing reactions are visible in `#all-sphinx-lab`: message `1794935682.674949` has `:100:` and message `1794940857.378119` has `:eyes:`.
+- A `has:reaction` search returned these existing examples. This proves reaction **state can be read** from the workspace. It does **not** prove the Sphinx UI can add or remove a reaction, and **no reaction was added or removed**. Live reaction ADD/REMOVE remains **NOT RUN / NOT VERIFIED** (see `slack-emoji-reactions-acceptance.md`).
+
+### C / Group DM — UNKNOWN (no usable listing)
+
+- A read-only search for existing MPIM/group-DM evidence returned no conversation. `slack_list_user_conversations` produced no usable result in this connector session.
+- Group DM UI identity, participant set and composer therefore remain **UNKNOWN**. Absence of a group DM **must not be inferred from the failed listing**, and no group DM was created.
+
+### Fresh read-only UI capture — infeasible in this environment
+
+The repository's Playwright harness (`:connectors:slack:captureSlackUiInventory`, `SlackUiInventoryCapture`) is the only capture path for live UI evidence. It is **headed**, runs a **dedicated browser profile**, and is **operator-interactive** (`standardInput = System.in`; READY → CAPTURE → CLEARED prompts; a non-interactive run cancels on `readlnOrNull()` returning null). It supports **thread-pane purposes only** (`empty-thread-reply`, `thread-reply-draft-state`) and has **no reaction display/composer purpose and no Group DM enumeration**. In the current automated runtime there is no operator to complete Slack sign-in in the dedicated profile, and private browser profile/cookie/token inspection is prohibited by the task.
+
+Consequently a fresh read-only UI capture of the live Sphinx Lab workspace **cannot be produced in this environment**, and no B or C UI evidence could be generated even by a successful interactive thread-pane run. The A/B/C UI-acceptance boundaries remain **UNKNOWN** until an operator-interactive capture (dedicated browser, appropriate purpose) or a new reaction / Group DM capture capability is added and separately authorized.
+
+### Safety posture (unchanged)
+
+No send/reply, reaction add/remove, edit/delete, read-state mutation, private profile/cookie/token inspection, or outbound configuration change was performed. `slack.sendMessagesEnabled=false` and `slack.threadRepliesEnabled=false` remain in effect, automatic messaging/replies remain disabled, and the outbound allowlist remains empty (deny-all). This review distinguishes provider evidence from Sphinx UI evidence and claims **no** live PASS.
