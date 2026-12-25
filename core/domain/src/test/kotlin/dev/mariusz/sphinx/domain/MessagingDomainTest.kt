@@ -25,6 +25,72 @@ class MessagingDomainTest {
     }
 
     @Test
+    fun groupConversationParticipantSetRequiresUniqueWorkspaceScopedUsers() {
+        val workspace = workspace("slack", "T123")
+        val participants = listOf(
+            UserReference(workspace, UserId("U001")),
+            UserReference(workspace, UserId("U002")),
+            UserReference(workspace, UserId("U003")),
+        )
+        val conversation = ScopedConversationReference(
+            workspace = workspace,
+            id = ConversationId("G456"),
+            kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+            participants = participants,
+        )
+
+        assertEquals(participants, conversation.participants)
+        assertTrue(conversation.participants!!.all { it.workspace.id == workspace.id })
+    }
+
+    @Test
+    fun groupConversationParticipantSetRejectsDuplicateAndForeignWorkspaceUsers() {
+        val workspace = workspace("slack", "T123")
+        val duplicateId = listOf(
+            UserReference(workspace, UserId("U001"), displayName = "First"),
+            UserReference(workspace, UserId("U001"), displayName = "Second"),
+        )
+        val foreignWorkspace = workspace("slack", "T999")
+
+        kotlin.runCatching {
+            ScopedConversationReference(
+                workspace = workspace,
+                id = ConversationId("G456"),
+                kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+                participants = duplicateId,
+            )
+        }.onSuccess { error("Duplicate participant IDs must be rejected") }
+
+        kotlin.runCatching {
+            ScopedConversationReference(
+                workspace = workspace,
+                id = ConversationId("G456"),
+                kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+                participants = listOf(
+                    UserReference(workspace, UserId("U001")),
+                    UserReference(foreignWorkspace, UserId("U002")),
+                ),
+            )
+        }.onSuccess { error("Foreign-workspace participants must be rejected") }
+    }
+
+    @Test
+    fun participantSetCannotBeAttachedToNonGroupConversation() {
+        val workspace = workspace("slack", "T123")
+        kotlin.runCatching {
+            ScopedConversationReference(
+                workspace = workspace,
+                id = ConversationId("C456"),
+                kind = ConversationKind.PUBLIC_CHANNEL,
+                participants = listOf(
+                    UserReference(workspace, UserId("U001")),
+                    UserReference(workspace, UserId("U002")),
+                ),
+            )
+        }.onSuccess { error("Participant sets are only valid for group direct messages") }
+    }
+
+    @Test
     fun messageCarriesThreadMentionsAttachmentsReadStateAndMutations() {
         val workspace = workspace("slack", "T123")
         val conversation = ScopedConversationReference(
