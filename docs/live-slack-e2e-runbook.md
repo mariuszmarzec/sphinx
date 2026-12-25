@@ -83,7 +83,7 @@ The baseline example config defaults to `sendMessagesEnabled=false` and an empty
 - keep automatic messages and automatic replies disabled;
 - leave `threadRepliesEnabled=false` unless a separate exact thread-reply operation has independently been authorized.
 
-Before preparing the message, the operator must authorize exactly one send to the exact workspace and conversation ID/kind, with the exact body shown for review. The operator then reviews that same destination and body in Desktop and confirms once. No other destination, body, send, reply or reaction is covered by that approval.
+Before clicking Desktop Confirm, the operator must separately approve exactly one send to the exact workspace and conversation ID/kind, with the exact body displayed in the Desktop panel. The operator then confirms that same destination and body once. No other destination, body, send, reply or reaction is covered by that approval. Preparing a local proposal is not permission to send.
 
 Test sequence:
 1. Resolve the exact test destination with `sphinx_resolve_destination`.
@@ -116,7 +116,7 @@ The reaction proposal tool is conditional. It is available only when the complet
 
 **Authorize ADD and REMOVE independently.** Before preparing ADD, obtain approval for the exact workspace, conversation, message and emoji. A successful ADD or its Desktop confirmation does not authorize REMOVE. Before preparing REMOVE, obtain a new approval for that same exact target and emoji. If approval, identity, READ state, selector ownership or provider outcome is ambiguous, stop without mutation.
 
-The all-READ operator attestation means the live Lab workflow does not need to locate or manufacture an UNREAD conversation just to obtain a contrasting sample. For passive capture/manual review, use an already-READ synthetic target and record its exact identity and visible before/after state. Do not infer READ from typography or generic badges.
+A previous all-READ operator attestation is historical and is not proof of the current target state. For passive capture/manual review, use an already-READ synthetic target and record its exact identity and visible state. Do not locate or manufacture an UNREAD conversation just to obtain a contrasting sample. Do not infer READ from typography or generic badges; if the exact target lacks current machine-verifiable positive READ evidence, keep the reaction capability blocked.
 
 This does not satisfy the Sphinx runtime gate by itself. App-driven ADD/REMOVE must still pass the actual code-level positive READ check and final authorization. If the current implementation refuses because `conversationReadStateAttribute`/`conversationReadValue` are unset or because it still requires `conversationUnreadValue`, leave the reaction capability BLOCKED; do not bypass the guard or invent selector values. Any change to support a positive-READ-only signal or a narrowly scoped Lab attestation must be implemented and tested offline first.
 
