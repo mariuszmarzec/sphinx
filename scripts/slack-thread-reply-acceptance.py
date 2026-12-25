@@ -367,7 +367,11 @@ def write_evidence(output_dir: Path, evidence: dict) -> Path:
 
 
 def confirm_exact_reply(body: str) -> str:
-    """Require the operator to retype the exact one-shot target and generated body."""
+    """Require the operator to retype the exact one-shot target and generated body in a TTY."""
+    if not sys.stdin.isatty():
+        raise AcceptanceError(
+            "Exact-body approval requires an interactive terminal; refusing non-interactive execution."
+        )
     approval_phrase = f"SEND {WORKSPACE_ID}/{CHANNEL_ID}/{ROOT_TIMESTAMP} {body}"
     print("Review the exact Sphinx Lab reply shown above.", flush=True)
     print("To authorize this single send, type this exact line:", flush=True)
