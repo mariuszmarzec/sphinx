@@ -39,7 +39,7 @@ MCP_ENABLED=false
 MCP_URL="http://127.0.0.1:38700/mcp"
 
 check_config() {
-  [[ -f "$CONFIG_FILE" ]] || fail "Missing $CONFIG_FILE. Run '$REPO_ROOT/install.sh' first."
+  [[ -f "$CONFIG_FILE" ]] || fail "Missing Sphinx runtime configuration. Run the Sphinx installer first."
   command -v python3 >/dev/null 2>&1 || fail "python3 is required."
   local state
   state="$(python3 - "$CONFIG_FILE" <<'PY'
@@ -48,11 +48,13 @@ import sys
 try:
     with open(sys.argv[1], encoding="utf-8") as source:
         config = json.load(source)
-except Exception as error:
-    raise SystemExit(f"Invalid Sphinx config: {error}")
+except Exception:
+    raise SystemExit("Unable to read or parse Sphinx runtime configuration.")
+if not isinstance(config, dict):
+    raise SystemExit("Sphinx runtime configuration must be a JSON object.")
 mcp = config.get("mcp") or {}
 if not isinstance(mcp, dict):
-    raise SystemExit("Invalid Sphinx config: 'mcp' must be a JSON object.")
+    raise SystemExit("Invalid Sphinx MCP configuration.")
 port = int(mcp.get("port", 38700))
 endpoint = str(mcp.get("endpointPath", "/mcp"))
 if not (1 <= port <= 65535) or not endpoint.startswith("/"):
@@ -60,10 +62,13 @@ if not (1 <= port <= 65535) or not endpoint.startswith("/"):
 
 slack_value = config.get("slack")
 slack = slack_value if isinstance(slack_value, dict) else None
+selectors_value = slack.get("selectors") if isinstance(slack, dict) else None
+selectors = selectors_value if isinstance(selectors_value, dict) else None
+
 outbound_value = config.get("outbound")
 outbound = outbound_value if isinstance(outbound_value, dict) else ({} if outbound_value is None else None)
-automation_value = outbound.get("automation", {}) if isinstance(outbound, dict) else {}
-automation = automation_value if isinstance(automation_value, dict) else {}
+automation_value = outbound.get("automation", {}) if isinstance(outbound, dict) else None
+automation = automation_value if isinstance(automation_value, dict) else None
 
 def bool_status(section, key):
     if not isinstance(section, dict):
@@ -76,10 +81,105 @@ def bool_status(section, key):
     return "unknown"
 
 def nested_enabled(section, key):
-    value = section.get(key, {}) if isinstance(section, dict) else {}
-    if not isinstance(value, dict):
+    if not isinstance(section, dict):
+        return "unknown"
+    if key not in section:
         return "false"
-    return "true" if value.get("enabled") is True else "false"
+    value = section[key]
+    if not isinstance(value, dict):
+        return "unknown"
+    return bool_status(value, "enabled")
+
+def string_status(section, key):
+    if not isinstance(section, dict):
+        return "unknown"
+    if key not in section or section[key] is None:
+        return "false"
+    value = section[key]
+    if not isinstance(value, str):
+        return "unknown"
+    return "true" if value.strip() else "false"
+
+def complete_fields_status(section, keys):
+    states = [string_status(section, key) for key in keys]
+    if "unknown" in states:
+        return "unknown"
+    return "true" if all(state == "true" for state in states) else "false"
+
+def combined_status(*states):
+    if "false" in states:
+        return "false"
+    if "unknown" in states:
+        return "unknown"
+    return "true"
+
+def reaction_selectors_status(section):
+    if not isinstance(section, dict):
+        return "unknown"
+    if "reactions" not in section or section["reactions"] is None:
+        return "false"
+    reactions = section["reactions"]
+    if not isinstance(reactions, dict):
+        return "unknown"
+
+    base = complete_fields_status(reactions, [
+        "containerSelector",
+        "reactionButtonSelector",
+        "reactionEmojiAttribute",
+        "addReactionButtonSelector",
+        "pickerRootSelector",
+        "pickerEmojiSelector",
+        "pickerEmojiAttribute",
+    ])
+    legacy_state = string_status(reactions, "operatorReactedIndicatorSelector")
+    explicit_state = complete_fields_status(reactions, [
+        "operatorReactedAttribute",
+        "operatorReactedValue",
+        "operatorNotReactedValue",
+    ])
+    if legacy_state == "true" and explicit_state == "false":
+        operator_state = "true"
+    elif legacy_state == "false" and explicit_state == "true":
+        operator_state = "true"
+    elif "unknown" in (legacy_state, explicit_state):
+        operator_state = "unknown"
+    else:
+        operator_state = "false"
+
+    ownership_mode = reactions.get("pickerOwnershipMode", "EXPLICIT_TARGET_ATTRIBUTES")
+    if not isinstance(ownership_mode, str):
+        ownership = "unknown"
+    elif ownership_mode == "EXPLICIT_TARGET_ATTRIBUTES":
+        ownership = complete_fields_status(reactions, [
+            "pickerMessageIdAttribute",
+            "pickerConversationIdAttribute",
+        ])
+    elif ownership_mode == "CAUSAL_SINGLETON":
+        owner_fields = [
+            string_status(reactions, "pickerMessageIdAttribute"),
+            string_status(reactions, "pickerConversationIdAttribute"),
+        ]
+        if "unknown" in owner_fields:
+            ownership = "unknown"
+        else:
+            ownership = "true" if all(state == "false" for state in owner_fields) else "false"
+    else:
+        ownership = "unknown"
+
+    return combined_status(base, operator_state, ownership)
+
+read_state_configured = complete_fields_status(selectors, [
+    "conversationReadStateAttribute",
+    "conversationReadValue",
+    "conversationUnreadValue",
+])
+message_conversation_id_configured = string_status(selectors, "messageConversationIdAttribute")
+reaction_selectors_configured = reaction_selectors_status(selectors)
+reaction_capability_configured = combined_status(
+    read_state_configured,
+    message_conversation_id_configured,
+    reaction_selectors_configured,
+)
 
 def empty_array_status(section, key):
     if not isinstance(section, dict):
@@ -93,23 +193,25 @@ def empty_array_status(section, key):
 
 regex_empty = empty_array_status(outbound, "allowlistRegex")
 name_allowlist_empty = empty_array_status(outbound, "slackNameAllowlist")
-if "unknown" in (regex_empty, name_allowlist_empty):
-    combined_allowlist_empty = "unknown"
-else:
-    combined_allowlist_empty = "true" if regex_empty == "true" and name_allowlist_empty == "true" else "false"
+combined_allowlist_empty = combined_status(regex_empty, name_allowlist_empty)
 
 print("true" if mcp.get("enabled") is True else "false")
 print(f"http://127.0.0.1:{port}{endpoint}")
 print(f"slack.sendMessagesEnabled={bool_status(slack, 'sendMessagesEnabled')}")
 print(f"slack.threadRepliesEnabled={bool_status(slack, 'threadRepliesEnabled')}")
+print(f"slack.includeGroupDirectMessages={bool_status(slack, 'includeGroupDirectMessages')}")
+print(f"slack.conversationReadStateConfigured={read_state_configured}")
+print(f"slack.messageConversationIdConfigured={message_conversation_id_configured}")
+print(f"slack.reactionsDomSelectorsConfigured={reaction_selectors_configured}")
+print(f"slack.emojiReactionsCapabilityConfigured={reaction_capability_configured}")
 print(f"outbound.automaticMessagesEnabled={nested_enabled(automation, 'automaticMessages')}")
 print(f"outbound.automaticRepliesEnabled={nested_enabled(automation, 'automaticReplies')}")
-print(f"outbound.emergencyDisable={'true' if automation.get('emergencyDisable') is True else 'false'}")
+print(f"outbound.emergencyDisable={bool_status(automation, 'emergencyDisable')}")
 print(f"outbound.allowlistRegex.empty={regex_empty}")
 print(f"outbound.slackNameAllowlist.empty={name_allowlist_empty}")
 print(f"outbound.allowlist.empty={combined_allowlist_empty}")
 PY
-)" || fail "Could not read the MCP settings from $CONFIG_FILE."
+)" || fail "Unable to read or validate the Sphinx runtime configuration."
   MCP_ENABLED="$(sed -n '1p' <<<"$state")"
   MCP_URL="$(sed -n '2p' <<<"$state")"
   SAFETY_STATUS="$(sed -n '3,10p' <<<"$state")"
@@ -174,7 +276,7 @@ case "$ACTION" in
     check_config
     check_runtime
     if [[ "$MCP_ENABLED" == true ]]; then
-      say "MCP: enabled at $MCP_URL"
+      say "MCP: enabled"
     else
       say "MCP: disabled"
     fi
