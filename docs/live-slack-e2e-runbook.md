@@ -1,13 +1,12 @@
 # Live Slack E2E validation — Sphinx Lab
 
-**Status:** authorized for execution; live evidence is still pending.
+**Status:** procedural runbook only; live mutation acceptance remains pending. This document does **not** grant blanket authorization for any Slack write.
 **Workspace:** synthetic Sphinx Lab, Slack workspace ID `T0CJ373PAR1`.
-**Scope:** Sphinx Desktop, MCP and Playwright integration paths. This authorization applies only to this synthetic workspace, not to personal or production Slack workspaces.
+**Scope:** Sphinx Desktop, MCP and Playwright integration paths. Never use personal or production Slack.
 
-The operator has explicitly authorized testing all supported operations in Sphinx Lab, including creating and sending synthetic messages, thread activity where supported, adding/removing reactions, editing/deleting test content in Slack for setup or cleanup, and changing read state where the product or test setup requires it.
+**Per-operation authorization is mandatory.** Before each send, thread reply, reaction ADD, reaction REMOVE, edit, delete, conversation creation or read-state mutation, obtain a separate, current operator approval for the exact operation, workspace, destination/conversation ID and kind, target message where applicable, and exact message body or emoji. Review those exact values before the operation's Desktop confirmation. Approval for one operation does not authorize another: in particular, ADD does not authorize REMOVE, and a channel send does not authorize a thread reply. A historical broad authorization, this runbook, a test configuration, a non-empty allowlist or a previous Desktop confirmation is not continuing permission. The Desktop Confirm is an additional product gate, not a substitute for the required exact operator approval.
 
-
-**Current test-fixture invariant (operator-attested):** the operator confirms that all conversations in synthetic workspace `T0CJ373PAR1` are currently READ. Do not search for or create an UNREAD conversation merely to satisfy a selector check. This attestation may be used for manual/read-only navigation and passive capture in this synthetic workspace. If the exact target visibly contradicts the attestation or its state is ambiguous, stop. The attestation does **not** configure or bypass Sphinx's machine-verifiable read-state guard for app-driven send/reaction operations.
+**Historical test-fixture note (not a current guarantee):** a previous operator attestation stated that conversations in `T0CJ373PAR1` were READ. Do not treat that statement as current state. Revalidate the exact target using machine-verifiable evidence before any app-driven operation. Do not search for or create an UNREAD conversation merely to satisfy a selector check. An attestation does not configure or bypass Sphinx's machine-verifiable read-state guard.
 
 ## 1. Separate the crawler from product write tests
 
@@ -76,13 +75,15 @@ Do not infer READ/UNREAD from typography, boldness or generic badges. Message-le
 
 ## 3. Live manual-send test through Desktop confirmation
 
-The baseline example config defaults to `sendMessagesEnabled=false` and an empty outbound allowlist. For a dedicated Sphinx Lab test config only:
+The baseline example config defaults to `sendMessagesEnabled=false` and an empty outbound allowlist. A config flag or allowlist is a technical capability gate, **not operator authorization**. For a dedicated Sphinx Lab test config only, and only after the exact one-shot send has been separately authorized:
 - set the workspace ID/URL and the correct test-user ID;
 - use a dedicated Sphinx browser profile;
 - enable manual sending only for the test profile;
 - configure a narrow outbound allowlist for the exact synthetic test destination (not all workspaces/channels);
 - keep automatic messages and automatic replies disabled;
-- leave `threadRepliesEnabled=false` unless you are executing the separate, explicitly authorized thread-reply acceptance below.
+- leave `threadRepliesEnabled=false` unless a separate exact thread-reply operation has independently been authorized.
+
+Before preparing the message, the operator must authorize exactly one send to the exact workspace and conversation ID/kind, with the exact body shown for review. The operator then reviews that same destination and body in Desktop and confirms once. No other destination, body, send, reply or reaction is covered by that approval.
 
 Test sequence:
 1. Resolve the exact test destination with `sphinx_resolve_destination`.
@@ -98,7 +99,7 @@ An ambiguous provider click/result is not retried. Inspect Slack and the durable
 
 Thread replies use the explicit `ThreadReference` path and the dedicated `slack.threadRepliesEnabled` opt-in. The example config keeps it false. Enabling this setting alone does not grant authorization: the shared outbound allowlist, durable audit and final policy recheck still apply.
 
-The remaining live acceptance is automated by [`scripts/slack-thread-reply-acceptance.py`](../scripts/slack-thread-reply-acceptance.py); see [the one-shot runner instructions](slack-thread-reply-acceptance.md). Run it first without `--execute` for a read-only preflight, then once with `--execute` for the one authorized synthetic reply. It verifies the exact before/after Threads entry and the matching durable SQLite audit row. It refuses to send again after any prior send attempt and never retries an ambiguous operation. The repository's Sphinx Lab authorization above covers this synthetic test only; it does not authorize personal or production Slack mutations.
+The remaining live acceptance is described by [`scripts/slack-thread-reply-acceptance.py`](../scripts/slack-thread-reply-acceptance.py); see [the one-shot runner instructions](slack-thread-reply-acceptance.md). Its `--execute` path is a mutating operation against one fixed synthetic target, not a reusable grant. It may be invoked only after separate, current authorization for that exact reply and content. The runner verifies the exact before/after Threads entry and matching durable SQLite audit row, refuses to send again after any prior send attempt and never retries an ambiguous operation. It does not authorize other sends, reactions, destinations, or personal/production Slack operations.
 
 Before enabling it for the dedicated Sphinx Lab test profile:
 1. Use only a synthetic test channel/thread and obtain explicit operator authorization for one exact test reply.
@@ -112,6 +113,8 @@ The current implementation is restricted to channel threads. DM/group-DM thread 
 ## 4. Live emoji reaction ADD/REMOVE test
 
 The reaction proposal tool is conditional. It is available only when the complete live selector profile, exact message/conversation identity, positive READ-state evidence and outbound authorization are configured. The example config deliberately leaves the live read-state tuple unset and does not provide reaction selectors; offline mock selectors are not live Slack evidence.
+
+**Authorize ADD and REMOVE independently.** Before preparing ADD, obtain approval for the exact workspace, conversation, message and emoji. A successful ADD or its Desktop confirmation does not authorize REMOVE. Before preparing REMOVE, obtain a new approval for that same exact target and emoji. If approval, identity, READ state, selector ownership or provider outcome is ambiguous, stop without mutation.
 
 The all-READ operator attestation means the live Lab workflow does not need to locate or manufacture an UNREAD conversation just to obtain a contrasting sample. For passive capture/manual review, use an already-READ synthetic target and record its exact identity and visible before/after state. Do not infer READ from typography or generic badges.
 
@@ -145,7 +148,7 @@ Expected UI action counts are ADD=2 clicks (open picker + choose emoji), REMOVE=
 
 ## 5. Explicit product-scope boundary
 
-The current MCP surface includes reading messages/history/permalinks/Threads, destination resolution, manual-send preparation and emoji-reaction preparation. The verified thread-reply sender is a separately gated connector path; do not report the thread-reply capability as live-accepted until the authorized Sphinx Lab test above has passed. The product still does **not** expose general-purpose edit/delete-message tools or explicit mark-read/mark-unread tools. Native Slack edit/delete actions may be used in Sphinx Lab to prepare or clean up synthetic fixtures, but they are Slack UI actions, not Sphinx feature verification.
+The current MCP surface includes reading messages/history/permalinks/Threads, destination resolution, manual-send preparation and emoji-reaction preparation. The verified thread-reply sender is a separately gated connector path; do not report the thread-reply capability as live-accepted until its exact one-shot Sphinx Lab operation has been separately authorized and passed. The product still does **not** expose general-purpose edit/delete-message tools or explicit mark-read/mark-unread tools. Native Slack edit/delete actions are not implicitly authorized for fixture setup or cleanup; each such operation requires its own exact approval and is not Sphinx feature verification.
 
 ## 6. Evidence and completion criteria
 
