@@ -111,6 +111,13 @@ def complete_fields_status(section, keys):
         return "unknown"
     return "true" if all(state == "true" for state in states) else "false"
 
+def optional_string_status(section, key):
+    if not isinstance(section, dict):
+        return "unknown"
+    if key not in section or section[key] is None:
+        return "true"
+    return string_status(section, key)
+
 def combined_status(*states):
     if "false" in states:
         return "false"
@@ -136,6 +143,10 @@ def reaction_selectors_status(section):
         "pickerEmojiSelector",
         "pickerEmojiAttribute",
     ])
+    base = combined_status(
+        base,
+        optional_string_status(reactions, "reactionEmojiElementSelector"),
+    )
     legacy_state = string_status(reactions, "operatorReactedIndicatorSelector")
     explicit_state = complete_fields_status(reactions, [
         "operatorReactedAttribute",
@@ -181,6 +192,12 @@ read_state_configured = complete_fields_status(selectors, [
     "conversationReadValue",
     "conversationUnreadValue",
 ])
+if read_state_configured == "true":
+    read_state_configured = (
+        "true"
+        if selectors.get("conversationReadValue") != selectors.get("conversationUnreadValue")
+        else "false"
+    )
 message_conversation_id_configured = string_status(selectors, "messageConversationIdAttribute")
 reaction_selectors_configured = reaction_selectors_status(selectors)
 reaction_capability_configured = combined_status(
