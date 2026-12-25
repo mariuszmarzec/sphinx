@@ -173,6 +173,7 @@ path = sys.argv[1]
 with open(path, encoding="utf-8") as source:
     config = json.load(source)
 config["outbound"]["allowlistRegex"] = "not-an-array"
+config["outbound"]["slackNameAllowlist"] = []
 with open(path, "w", encoding="utf-8") as target:
     json.dump(config, target)
 DOCTOR_INVALID_CONFIG
