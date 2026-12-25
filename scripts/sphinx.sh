@@ -70,13 +70,15 @@ outbound = outbound_value if isinstance(outbound_value, dict) else ({} if outbou
 automation_value = outbound.get("automation", {}) if isinstance(outbound, dict) else None
 automation = automation_value if isinstance(automation_value, dict) else None
 
-def bool_status(section, key):
+def bool_status(section, key, default=False):
     if not isinstance(section, dict):
         return "unknown"
-    value = section.get(key, False)
+    if key not in section:
+        return "true" if default is True else "false"
+    value = section[key]
     if value is True:
         return "true"
-    if value is False or key not in section:
+    if value is False:
         return "false"
     return "unknown"
 
@@ -229,6 +231,7 @@ print("true" if mcp.get("enabled") is True else "false")
 print(f"http://127.0.0.1:{port}{endpoint}")
 print(f"slack.sendMessagesEnabled={bool_status(slack, 'sendMessagesEnabled')}")
 print(f"slack.threadRepliesEnabled={bool_status(slack, 'threadRepliesEnabled')}")
+print(f"slack.includeGroupDirectMessages={bool_status(slack, 'includeGroupDirectMessages', default=True)}")
 print(f"slack.conversationReadStateConfigured={read_state_configured}")
 print(f"slack.messageConversationIdConfigured={message_conversation_id_configured}")
 print(f"slack.reactionsDomSelectorsConfigured={reaction_selectors_configured}")
@@ -243,7 +246,7 @@ PY
 )" || fail "Unable to read or validate the Sphinx runtime configuration."
   MCP_ENABLED="$(sed -n '1p' <<<"$state")"
   MCP_URL="$(sed -n '2p' <<<"$state")"
-  SAFETY_STATUS="$(sed -n '3,14p' <<<"$state")"
+  SAFETY_STATUS="$(sed -n '3,15p' <<<"$state")"
 }
 
 check_runtime() {
