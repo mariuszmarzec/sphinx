@@ -2,7 +2,7 @@
 
 **Observed:** 2026-11-17  
 **Workspace:** `sphinx-lab` (`T0CJ373PAR1`)  
-**Capture:** manifest-listed, sanitized Playwright inventory; 32 current snapshots across 8 channels and 3 direct/group DM routes. Two sidebar candidates were conservatively skipped. The archive also contained older JSON files not listed in the manifest; those are not part of this evidence set.
+**Capture:** manifest-listed, sanitized Playwright inventory; 32 current snapshots across 8 channels and 3 direct-message routes. Two sidebar candidates were conservatively skipped. No Group DM route was positively identified. The archive also contained older JSON files not listed in the manifest; those are not part of this evidence set.
 
 This document records only structural/accessibility observations. It intentionally contains no message bodies, user names, email addresses, cookies, browser storage, authentication data or session artifacts. Repeated hover/scroll snapshots can contain the same DOM nodes, so raw node counts are not unique-message counts.
 
@@ -267,6 +267,43 @@ These are Slack-provider reads. They establish that the provider exposes real th
 The repository's Playwright harness (`:connectors:slack:captureSlackUiInventory`, `SlackUiInventoryCapture`) is the only capture path for live UI evidence. It is **headed**, runs a **dedicated browser profile**, and is **operator-interactive** (`standardInput = System.in`; READY → CAPTURE → CLEARED prompts; a non-interactive run cancels on `readlnOrNull()` returning null). It supports **thread-pane purposes only** (`empty-thread-reply`, `thread-reply-draft-state`) and has **no reaction display/composer purpose and no Group DM enumeration**. In the current automated runtime there is no operator to complete Slack sign-in in the dedicated profile, and private browser profile/cookie/token inspection is prohibited by the task.
 
 Consequently a fresh read-only UI capture of the live Sphinx Lab workspace **cannot be produced in this environment**, and no B or C UI evidence could be generated even by a successful interactive thread-pane run. The A/B/C UI-acceptance boundaries remain **UNKNOWN** until an operator-interactive capture (dedicated browser, appropriate purpose) or a new reaction / Group DM capture capability is added and separately authorized.
+
+## Retrospective review of existing Sphinx Lab UI captures — 2026-12-25
+
+The Library contains additional sanitized captures which were not included in the earlier Manul reconciliation. They were reviewed locally without opening a browser profile or performing any workspace interaction. The evidence below is from the exact synthetic workspace `T0CJ373PAR1`; provider reads were independently checked through the connected Slack read-only API.
+
+### A / Global Threads view and short-thread extraction
+
+Capture: `sphinx-slack-thread-evidence-20261224-232858.zip`, schema v7, captured 2026-12-24. The manifest identifies workspace `T0CJ373PAR1`, purpose `empty-thread-reply`, `previewOnly=true`, and reports no message text, form values, browser storage/cookies, network requests or mutating message actions. Its `threadPaneEvidence` is `AVAILABLE` for conversation `C0CK3QVB8AC`, root `1794935682.674949`, with one visible Threads marker, one visible content-view marker, one visible list, 15 visible thread rows, one root observation, one composer rendering and an empty draft.
+
+The snapshot contains three exact root groups in `#all-sphinx-lab` (`C0CK3QVB8AC`), with the following message rows and sender IDs:
+
+| Root timestamp | Visible message timestamps in order (root first) | Sender IDs in the same order |
+|---|---|---|
+| `1794935736.924989` | `1794935736.924989`, `1794936841.942579` | `U0CJD7XMS12`, `U0CJ98TCXPC` |
+| `1794935682.674949` | `1794935682.674949`, `1794935694.518399` | `U0CJD7XMS12`, `U0CJ98TCXPC` |
+| `1794935651.840789` | `1794935651.840789`, `1794935669.458449`, `1794935670.031989` | `U0CJ98TCXPC`, `U0CJD7XMS12`, `U0CJD7XMS12` |
+
+For each group, the snapshot contains `message_container` rows with `data-msg-ts` and `data-msg-channel-id`, sender buttons with `data-message-sender`, timestamp/permalink anchors with `data-ts`, and a `reply_container` containing a `message_input` boundary whose `data-channel-id` and `data-thread-ts` match the root. The matching read-only Slack provider calls returned the same root/reply identities and order, with `has_more=false` and an empty continuation cursor for these short threads.
+
+This is positive UI/provider evidence for **short visible thread groups**, root-to-conversation binding, reply ordering, sender/timestamp mapping and the matching composer boundary. It supersedes the earlier statement that no per-message reply rows were present in any available capture. It does **not** prove long-thread pagination, completeness of virtualized history outside the captured viewport, or a terminal completeness signal for arbitrary threads. Those remain **UNKNOWN**.
+
+The specific #thread-tests root `1795900433.979959` is provider-confirmed (root plus two replies) but is not present in this 2026-12-24 UI snapshot. Do not attribute this exact root to the UI capture.
+
+### B / Emoji reaction UI structure and existing positive chip state
+
+Two existing sanitized captures provide complementary evidence:
+
+- `sphinx-slack-selector-capture-20261217-235037.zip` (schema v7, route `/client/T0CJ373PAR1/C0CJ3899W8K`, channel `#mentions`) records the reaction-chip structure: three buttons with `aria-pressed=false`, an `add-reaction` control, a visible `role=dialog` picker and 131 `emoji_list_item` grid entries. This establishes the captured Add reaction/picker UI structure, not a successful mutation.
+- `sphinx-slack-thread-evidence-20261224-232858.zip` records a reaction chip inside the exact message container for root `1794935682.674949`: the chip button has `aria-pressed=true`; its child `img[data-qa="emoji"]` exposes `data-stringify-emoji="100"`. A separate read-only provider lookup for that same message reports `:100:` held by the connected Sphinx Tester identity (`U0CJ98TCXPC`).
+
+Together these captures prove that the Sphinx Lab UI renders reaction chips, exposes an Add reaction control and emoji picker, and can render a positive operator-owned chip state. **No reaction was added or removed by Sphinx during this evidence review.** Live Sphinx ADD/REMOVE behavior, final authorization, durable audit and post-mutation verification remain **NOT RUN / NOT VERIFIED**. The positive `aria-pressed=true` chip was already present in the captured workspace; it is not evidence that the Sphinx ADD action created it.
+
+### C / Group DM route reconciliation
+
+The mapped 53-state sanitized archive (`sphinx-slack-fixtures-mapped-post247-20261215.tar.gz`) labels four states as `direct-message-conversation` (`dm-01` to `dm-04`) and four as `dm-conversation-panel`; it contains no `group-direct-message` surface. The original operator capture note for the earlier schema-v2 inventory lists four Slack `D…` DM IDs, with three routes opened and captured and one unread route skipped; it explicitly says no Group DM route was positively identified. The later 110-state sanitizer replaced dynamic conversation identifiers and values with fixture references, so it cannot establish a real `G…` route or participant set.
+
+This resolves the wording mismatch: older references to “direct/group DM routes” were imprecise. The available mapped captures establish **1:1 DM routes only**, not a Group DM. They do not prove that no Group DM exists elsewhere in the workspace. Group DM identity, participants and composer remain **UNKNOWN** pending an exact real `G…` route and matching participant/composer evidence.
 
 ### Safety posture (unchanged; active runtime config not verified)
 
