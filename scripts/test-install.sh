@@ -385,6 +385,24 @@ grep -Fq 'outbound.allowlistRegex.empty=unknown' "$TEST_ROOT/doctor-structure.ou
 grep -Fq 'slack.reactionsDomSelectorsConfigured=unknown' "$TEST_ROOT/doctor-structure.out" || fail "Doctor did not mark malformed reaction selectors UNKNOWN."
 grep -Fq 'slack.emojiReactionsCapabilityConfigured=unknown' "$TEST_ROOT/doctor-structure.out" || fail "Doctor did not mark reaction readiness UNKNOWN for malformed selectors."
 
+# Malformed MCP port data must fail closed without echoing the raw config value.
+MCP_CONFIG_HOME="$TEST_ROOT/doctor-malformed-mcp-home"
+mkdir -p "$MCP_CONFIG_HOME/.config/sphinx"
+cat > "$MCP_CONFIG_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_MALFORMED_MCP'
+{
+  "mcp": {
+    "enabled": false,
+    "port": "mcp-port-secret-sentinel",
+    "endpointPath": "/mcp"
+  }
+}
+DOCTOR_MALFORMED_MCP
+if MCP_CONFIG_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$MCP_CONFIG_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor 2>&1)"; then
+  fail "sphinx doctor unexpectedly succeeded with a malformed MCP port."
+fi
+grep -Fq 'Unable to read or validate the Sphinx runtime configuration' <<<"$MCP_CONFIG_OUTPUT" || fail "Doctor did not report the generic malformed-config error for MCP settings."
+grep -Fq 'mcp-port-secret-sentinel' <<<"$MCP_CONFIG_OUTPUT" && fail "Doctor leaked a malformed MCP port value."
+
 # Missing and unreadable configs must fail without revealing the external config path.
 MISSING_CONFIG_HOME="$TEST_ROOT/doctor-missing-home"
 mkdir -p "$MISSING_CONFIG_HOME"
