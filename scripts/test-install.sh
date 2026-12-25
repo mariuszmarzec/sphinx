@@ -92,15 +92,16 @@ DOCTOR_LOG="$TEST_ROOT/doctor-gradle-wrapper.log"
 DOCTOR_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor)"
 grep -Fq -- '--version' "$DOCTOR_LOG" || fail "sphinx doctor did not inspect the Gradle Wrapper."
 grep -Fq 'Gradle: 9.7.0' <<<"$DOCTOR_OUTPUT" || fail "sphinx doctor did not report the wrapper Gradle version."
-grep -Fq 'slack.sendMessagesEnabled=false' <<<"$DOCTOR_OUTPUT" || fail "Doctor did not report the disabled default send flag."
-grep -Fq 'slack.threadRepliesEnabled=false' <<<"$DOCTOR_OUTPUT" || fail "Doctor did not report the disabled default thread-reply flag."
-grep -Fq 'outbound.automaticMessagesEnabled=false' <<<"$DOCTOR_OUTPUT" || fail "Doctor did not report disabled automatic messages."
-grep -Fq 'outbound.automaticRepliesEnabled=false' <<<"$DOCTOR_OUTPUT" || fail "Doctor did not report disabled automatic replies."
-grep -Fq 'outbound.emergencyDisable=false' <<<"$DOCTOR_OUTPUT" || fail "Doctor did not report emergency-disable state."
-grep -Fq 'outbound.allowlistRegex.empty=true' <<<"$DOCTOR_OUTPUT" || fail "Doctor did not report the empty regex allowlist."
-grep -Fq 'outbound.slackNameAllowlist.empty=true' <<<"$DOCTOR_OUTPUT" || fail "Doctor did not report the empty Slack-name allowlist."
-grep -Fq 'outbound.allowlist.empty=true' <<<"$DOCTOR_OUTPUT" || fail "Doctor did not report the effective empty allowlist."
-grep -Fq 'MCP: enabled at http://127.0.0.1:38700/mcp' <<<"$DOCTOR_OUTPUT" || fail "Doctor lost the MCP endpoint status."
+printf '%s\n' "$DOCTOR_OUTPUT" > "$TEST_ROOT/doctor-default.out"
+grep -Fq 'slack.sendMessagesEnabled=false' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report the disabled default send flag."
+grep -Fq 'slack.threadRepliesEnabled=false' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report the disabled default thread-reply flag."
+grep -Fq 'outbound.automaticMessagesEnabled=false' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report disabled automatic messages."
+grep -Fq 'outbound.automaticRepliesEnabled=false' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report disabled automatic replies."
+grep -Fq 'outbound.emergencyDisable=false' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report emergency-disable state."
+grep -Fq 'outbound.allowlistRegex.empty=true' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report the empty regex allowlist."
+grep -Fq 'outbound.slackNameAllowlist.empty=true' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report the empty Slack-name allowlist."
+grep -Fq 'outbound.allowlist.empty=true' "$TEST_ROOT/doctor-default.out" || fail "Doctor did not report the effective empty allowlist."
+grep -Fq 'MCP: enabled at http://127.0.0.1:38700/mcp' "$TEST_ROOT/doctor-default.out" || fail "Doctor lost the MCP endpoint status."
 
 # Positive diagnostic fixture proves doctor reports only booleans, not allowlist rules.
 python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_POSITIVE_CONFIG'
@@ -124,15 +125,16 @@ with open(path, "w", encoding="utf-8") as target:
     json.dump(config, target)
 DOCTOR_POSITIVE_CONFIG
 DOCTOR_ENABLED_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor)"
-grep -Fq 'slack.sendMessagesEnabled=true' <<<"$DOCTOR_ENABLED_OUTPUT" || fail "Doctor did not report an enabled send flag in the isolated positive fixture."
-grep -Fq 'slack.threadRepliesEnabled=true' <<<"$DOCTOR_ENABLED_OUTPUT" || fail "Doctor did not report an enabled thread-reply flag in the isolated positive fixture."
-grep -Fq 'outbound.automaticMessagesEnabled=true' <<<"$DOCTOR_ENABLED_OUTPUT" || fail "Doctor did not report enabled automatic messages in the isolated fixture."
-grep -Fq 'outbound.automaticRepliesEnabled=true' <<<"$DOCTOR_ENABLED_OUTPUT" || fail "Doctor did not report enabled automatic replies in the isolated fixture."
-grep -Fq 'outbound.emergencyDisable=true' <<<"$DOCTOR_ENABLED_OUTPUT" || fail "Doctor did not report emergency-disable in the isolated fixture."
-grep -Fq 'outbound.allowlistRegex.empty=false' <<<"$DOCTOR_ENABLED_OUTPUT" || fail "Doctor did not report a non-empty regex allowlist."
-grep -Fq 'outbound.slackNameAllowlist.empty=false' <<<"$DOCTOR_ENABLED_OUTPUT" || fail "Doctor did not report a non-empty Slack-name allowlist."
-grep -Fq 'outbound.allowlist.empty=false' <<<"$DOCTOR_ENABLED_OUTPUT" || fail "Doctor did not report a non-empty effective allowlist."
-grep -Fq 'T0123456789' <<<"$DOCTOR_ENABLED_OUTPUT" && fail "Doctor leaked an allowlist rule value."
+printf '%s\n' "$DOCTOR_ENABLED_OUTPUT" > "$TEST_ROOT/doctor-enabled.out"
+grep -Fq 'slack.sendMessagesEnabled=true' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report an enabled send flag in the isolated positive fixture."
+grep -Fq 'slack.threadRepliesEnabled=true' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report an enabled thread-reply flag in the isolated positive fixture."
+grep -Fq 'outbound.automaticMessagesEnabled=true' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report enabled automatic messages in the isolated fixture."
+grep -Fq 'outbound.automaticRepliesEnabled=true' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report enabled automatic replies in the isolated fixture."
+grep -Fq 'outbound.emergencyDisable=true' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report emergency-disable in the isolated fixture."
+grep -Fq 'outbound.allowlistRegex.empty=false' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report a non-empty regex allowlist."
+grep -Fq 'outbound.slackNameAllowlist.empty=false' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report a non-empty Slack-name allowlist."
+grep -Fq 'outbound.allowlist.empty=false' "$TEST_ROOT/doctor-enabled.out" || fail "Doctor did not report a non-empty effective allowlist."
+grep -Fq 'T0123456789' "$TEST_ROOT/doctor-enabled.out" && fail "Doctor leaked an allowlist rule value."
 grep -Fq '^C[A-Z0-9]+
 
 # Exercise sphinx update against an isolated local bare remote.
@@ -173,7 +175,7 @@ PATH="$FAKE_BIN:$PATH" HOME="$NO_MCP_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SP
 grep -Fq ':app:desktop:run' "$NO_MCP_RUN_LOG" || fail "The sphinx command did not start Desktop when MCP was explicitly disabled."
 
 printf '[sphinx-install-test] Installer and sphinx command tests passed.\n'
- <<<"$DOCTOR_ENABLED_OUTPUT" && fail "Doctor leaked an allowlist regex."
+ "$TEST_ROOT/doctor-enabled.out" && fail "Doctor leaked an allowlist regex."
 
 # Malformed allowlist values must be reported as UNKNOWN, never as safely empty.
 python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_INVALID_CONFIG'
@@ -187,9 +189,10 @@ with open(path, "w", encoding="utf-8") as target:
     json.dump(config, target)
 DOCTOR_INVALID_CONFIG
 DOCTOR_UNKNOWN_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor)"
-grep -Fq 'outbound.allowlistRegex.empty=unknown' <<<"$DOCTOR_UNKNOWN_OUTPUT" || fail "Doctor did not mark malformed allowlist data UNKNOWN."
-grep -Fq 'outbound.allowlist.empty=unknown' <<<"$DOCTOR_UNKNOWN_OUTPUT" || fail "Doctor did not keep effective allowlist status UNKNOWN for malformed data."
-grep -Fq 'sphinx.json' <<<"$DOCTOR_UNKNOWN_OUTPUT" && fail "Doctor leaked the external config path."
+printf '%s\n' "$DOCTOR_UNKNOWN_OUTPUT" > "$TEST_ROOT/doctor-unknown.out"
+grep -Fq 'outbound.allowlistRegex.empty=unknown' "$TEST_ROOT/doctor-unknown.out" || fail "Doctor did not mark malformed allowlist data UNKNOWN."
+grep -Fq 'outbound.allowlist.empty=unknown' "$TEST_ROOT/doctor-unknown.out" || fail "Doctor did not keep effective allowlist status UNKNOWN for malformed data."
+grep -Fq 'sphinx.json' "$TEST_ROOT/doctor-unknown.out" && fail "Doctor leaked the external config path."
 
 # Exercise sphinx update against an isolated local bare remote.
 command -v git >/dev/null 2>&1 || fail "git is required for update command tests."
