@@ -186,12 +186,50 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         self.thread.join(timeout=2)
         self.temp.cleanup()
 
-    def run_runner(self, *extra: str) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [sys.executable, str(SCRIPT), "--config", str(self.config),
-             "--audit-db", str(self.database), "--output-dir", str(self.output), *extra],
-            text=True, capture_output=True, timeout=30, check=False, env=self.env,
+    def run_runner(self, *extra: str, approval: str | None = "approve") -> subprocess.CompletedProcess:
+        command = [
+            sys.executable, str(SCRIPT), "--config", str(self.config),
+            "--audit-db", str(self.database), "--output-dir", str(self.output), *extra,
+        ]
+        process = subprocess.Popen(
+            command,
+            text=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=1,
+            env=self.env,
         )
+        output: list[str] = []
+        approval_sent = False
+        try:
+            assert process.stdout is not None
+            while True:
+                line = process.stdout.readline()
+                if not line:
+                    break
+                output.append(line)
+                if line.startswith("Exact approval phrase: ") and not approval_sent:
+                    expected_phrase = line.partition(": ")[2].rstrip("\r\n")
+                    response = expected_phrase if approval == "approve" else approval
+                    if process.stdin is not None:
+                        if response is None:
+                            process.stdin.close()
+                        else:
+                            process.stdin.write(response + "\n")
+                            process.stdin.flush()
+                            process.stdin.close()
+                    approval_sent = True
+            return_code = process.wait(timeout=30)
+            return subprocess.CompletedProcess(command, return_code, "".join(output), "")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+            if process.stdin is not None and not process.stdin.closed:
+                process.stdin.close()
+            if process.stdout is not None:
+                process.stdout.close()
 
     def evidence_files(self) -> list[Path]:
         return sorted(self.output.glob("thread-reply-acceptance-*.json"))
@@ -218,6 +256,19 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         self.assertEqual(SENT_ID, record["after"]["replyMessageId"])
         self.assertEqual("SENT", record["audit"]["outcome"])
         self.assertEqual(ROOT, record["audit"]["thread_root_message_id"])
+        self.assertEqual(
+            {
+                "confirmedAt": record["operatorExactBodyConfirmation"]["confirmedAt"],
+                "workspaceId": WORKSPACE,
+                "channelId": CHANNEL,
+                "rootMessageTimestamp": ROOT,
+            },
+            record["operatorExactBodyConfirmation"],
+        )
+        self.assertIn(
+            f"Exact approval phrase: SEND {WORKSPACE}/{CHANNEL}/{ROOT} {record['replyBody']}",
+            result.stdout,
+        )
 
         alternate_output = self.root_dir / "alternate-evidence"
         duplicate = self.run_runner("--execute", "--output-dir", str(alternate_output))
@@ -253,6 +304,33 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         duplicate = self.run_runner("--execute")
         self.assertEqual(2, duplicate.returncode)
         self.assertEqual(1, self.state.send_calls)
+
+    def test_wrong_exact_body_approval_refuses_before_claiming_lock_or_sending(self):
+        result = self.run_runner("--execute", approval="SEND wrong-target wrong-body")
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn("Exact-body approval did not match", result.stdout)
+        self.assertEqual(0, self.state.send_calls)
+        self.assertFalse((self.home / ".local" / "share" / "sphinx" /
+                          "thread-reply-acceptance" /
+                          "thread-reply-acceptance-one-shot.lock").exists())
+        record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
+        self.assertEqual("PREFLIGHT_BLOCKED", record["status"])
+        self.assertFalse(record.get("sendAttempted", False))
+        self.assertNotIn("operatorExactBodyConfirmation", record)
+        self.assertNotIn("sphinx_send_message", self.state.tools_calls)
+
+    def test_missing_exact_body_approval_refuses_before_claiming_lock_or_sending(self):
+        result = self.run_runner("--execute", approval=None)
+        self.assertEqual(2, result.returncode, result.stdout)
+        self.assertIn("No exact-body approval was received", result.stdout)
+        self.assertEqual(0, self.state.send_calls)
+        self.assertFalse((self.home / ".local" / "share" / "sphinx" /
+                          "thread-reply-acceptance" /
+                          "thread-reply-acceptance-one-shot.lock").exists())
+        record = json.loads(self.evidence_files()[-1].read_text(encoding="utf-8"))
+        self.assertEqual("PREFLIGHT_BLOCKED", record["status"])
+        self.assertFalse(record.get("sendAttempted", False))
+        self.assertNotIn("sphinx_send_message", self.state.tools_calls)
 
     def test_existing_one_shot_lock_refuses_before_any_mcp_call(self):
         state_dir = self.home / ".local" / "share" / "sphinx" / "thread-reply-acceptance"
