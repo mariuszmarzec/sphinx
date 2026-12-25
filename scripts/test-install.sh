@@ -240,7 +240,10 @@ import sys
 path = sys.argv[1]
 with open(path, encoding="utf-8") as source:
     config = json.load(source)
-config["slack"]["selectors"]["reactions"]["operatorReactedIndicatorSelector"] = "[data-qa='operator-reacted']"
+reactions = config["slack"]["selectors"]["reactions"]
+reactions["containerSelector"] = "[data-qa='reactions']"
+reactions["operatorNotReactedValue"] = "false"
+reactions["operatorReactedIndicatorSelector"] = "[data-qa='operator-reacted']"
 with open(path, "w", encoding="utf-8") as target:
     json.dump(config, target)
 DOCTOR_BOTH_OPERATOR_STATE_STRATEGIES
@@ -248,6 +251,18 @@ DOCTOR_BOTH_STATE_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_G
 printf '%s\n' "$DOCTOR_BOTH_STATE_OUTPUT" > "$TEST_ROOT/doctor-both-state-strategies.out"
 grep -Fq 'slack.reactionsDomSelectorsConfigured=false' "$TEST_ROOT/doctor-both-state-strategies.out" || fail "Doctor accepted both legacy and explicit operator-state strategies."
 grep -Fq 'slack.emojiReactionsCapabilityConfigured=false' "$TEST_ROOT/doctor-both-state-strategies.out" || fail "Doctor enabled reactions with both operator-state strategies."
+
+# Remove the legacy strategy so subsequent tests exercise their own single failure.
+python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_REMOVE_LEGACY_STATE'
+import json
+import sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    config = json.load(source)
+config["slack"]["selectors"]["reactions"].pop("operatorReactedIndicatorSelector", None)
+with open(path, "w", encoding="utf-8") as target:
+    json.dump(config, target)
+DOCTOR_REMOVE_LEGACY_STATE
 
 # Conversation READ and UNREAD values must be distinct.
 python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_DUPLICATE_READ_STATE'
