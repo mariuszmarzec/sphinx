@@ -11,7 +11,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+
+if os.name != "nt":
+    import pty
+    import select
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -191,45 +196,64 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
             sys.executable, str(SCRIPT), "--config", str(self.config),
             "--audit-db", str(self.database), "--output-dir", str(self.output), *extra,
         ]
-        process = subprocess.Popen(
-            command,
-            text=True,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            bufsize=1,
-            env=self.env,
-        )
-        output: list[str] = []
+        if "--execute" not in extra:
+            return subprocess.run(
+                command, text=True, capture_output=True, timeout=30, check=False, env=self.env,
+            )
+        if os.name == "nt":
+            self.skipTest("The interactive confirmation integration test requires a POSIX pseudo-terminal")
+
+        master_fd, slave_fd = pty.openpty()
+        process = None
+        output = bytearray()
         approval_sent = False
+        deadline = time.monotonic() + 30
         try:
-            assert process.stdout is not None
+            process = subprocess.Popen(
+                command,
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                close_fds=True,
+                env=self.env,
+            )
+            os.close(slave_fd)
+            slave_fd = -1
+            marker = b"Exact approval phrase: "
             while True:
-                line = process.stdout.readline()
-                if not line:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, 30)
+                ready, _, _ = select.select([master_fd], [], [], remaining)
+                if not ready:
+                    raise subprocess.TimeoutExpired(command, 30)
+                try:
+                    chunk = os.read(master_fd, 4096)
+                except OSError:
                     break
-                output.append(line)
-                if line.startswith("Exact approval phrase: ") and not approval_sent:
-                    expected_phrase = line.partition(": ")[2].rstrip("\r\n")
-                    response = expected_phrase if approval == "approve" else approval
-                    if process.stdin is not None:
-                        if response is None:
-                            process.stdin.close()
-                        else:
-                            process.stdin.write(response + "\n")
-                            process.stdin.flush()
-                            process.stdin.close()
+                if not chunk:
+                    break
+                output.extend(chunk)
+                if not approval_sent and marker in output:
+                    line = output.split(marker, 1)[1].split(b"\n", 1)[0].rstrip(b"\r")
+                    expected_phrase = line.decode("utf-8")
+                    if approval is None:
+                        os.write(master_fd, b"\x04")
+                    else:
+                        response = expected_phrase if approval == "approve" else approval
+                        os.write(master_fd, response.encode("utf-8") + b"\n")
                     approval_sent = True
-            return_code = process.wait(timeout=30)
-            return subprocess.CompletedProcess(command, return_code, "".join(output), "")
+            return_code = process.wait(timeout=max(1, deadline - time.monotonic()))
+            return subprocess.CompletedProcess(
+                command, return_code, output.decode("utf-8", errors="replace"), "",
+            )
         finally:
-            if process.poll() is None:
+            if process is not None and process.poll() is None:
                 process.kill()
                 process.wait(timeout=5)
-            if process.stdin is not None and not process.stdin.closed:
-                process.stdin.close()
-            if process.stdout is not None:
-                process.stdout.close()
+            if slave_fd >= 0:
+                os.close(slave_fd)
+            os.close(master_fd)
 
     def evidence_files(self) -> list[Path]:
         return sorted(self.output.glob("thread-reply-acceptance-*.json"))
