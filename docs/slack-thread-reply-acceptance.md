@@ -1,16 +1,21 @@
 # One-shot Slack thread-reply acceptance
 
-This runner completes the remaining live acceptance for issue #293 through the already-running Sphinx Desktop MCP host. It is pinned to the synthetic Sphinx Lab target used by the implementation work:
+This document describes the fixed-target, one-shot runner for the remaining live acceptance associated with issue #293. It is **not** a standing authorization to send or a permission to retry a previous attempt.
 
+Pinned synthetic Sphinx Lab target:
 - Workspace: `T0CJ373PAR1`
 - Channel: `C0CK3QVB8AC`
 - Thread root: `1794935682.674949`
 
 It does not navigate Slack, inspect or reuse a personal browser profile, or call Slack APIs directly. Sphinx Desktop must already be running with its dedicated Sphinx Lab browser profile signed in and the exact target thread visible in the global Threads view.
 
+Before any mutating invocation, a separate current operator approval is required for exactly one reply to this workspace/channel/root and its exact body. This document, the config values below, the allowlist and any historical broad Sphinx Lab authorization do not provide that approval. A reply approval does not authorize a channel send, reaction, second reply or retry.
+
 ## Test-only config gates
 
-Use the active Sphinx config at `~/.config/sphinx/sphinx.json` (macOS/Linux) or `%LOCALAPPDATA%\Sphinx\sphinx.json` (Windows). This must be a dedicated Sphinx Lab test setup, never a personal or production Slack configuration. The `slack` section must contain:
+Use the active Sphinx config at `~/.config/sphinx/sphinx.json` (macOS/Linux) or `%LOCALAPPDATA%\Sphinx\sphinx.json` (Windows). This must be a dedicated Sphinx Lab test setup, never a personal or production Slack configuration. The `true` values shown below are temporary technical gates only; they must remain false unless the exact one-shot reply has been separately approved and is about to be executed. Enabling them, or adding the allowlist entry, never grants operator authorization. Restore both flags to false and remove the test-channel allowlist immediately after an authorized acceptance attempt.
+
+The `slack` section must contain:
 
 ```json
 {
@@ -39,7 +44,7 @@ Keep `mcp.enabled=true`. The runner reads the configured MCP port/path and test-
 
 ## Run
 
-From the Sphinx repository root, with Sphinx Desktop running and the exact root open in the global Threads view:
+From the Sphinx repository root, with Sphinx Desktop running and the exact root open in the global Threads view. The first command is read-only. **Do not run the second command merely because the preflight is ready.** The current `--execute` implementation generates its UTC-timestamped reply body at invocation time, prints it and immediately calls the send tool; it does not pause for a separate review/confirmation of that exact generated body. Therefore this runner, as currently implemented, cannot by itself satisfy a requirement to review and separately authorize the exact body before send. Keep `--execute` blocked until the runner provides an explicit post-preview confirmation step (or otherwise accepts and verifies the exact approved body) and the operator has separately authorized this one fixed-target reply. Preserve the existing one-shot lock and never rerun after an attempted/ambiguous send.
 
 ```bash
 # Read-only preflight; confirms the exact root and latest-reply baseline.
@@ -49,7 +54,7 @@ python3 scripts/slack-thread-reply-acceptance.py
 python3 scripts/slack-thread-reply-acceptance.py --execute
 ```
 
-The second command is the explicit one-shot mutating invocation. It generates a unique `Sphinx thread-reply acceptance <UTC timestamp>` body and request ID, calls `sphinx_send_message` once, and checks that the exact body appears as the current user's newer reply beneath the same root. It then verifies that the durable `outbound_audit_records` row contains the returned provider message ID and exact thread-root ID with outcome `SENT`.
+When the runner is updated to pause for exact-body authorization, the mutating invocation will generate a unique `Sphinx thread-reply acceptance <UTC timestamp>` body and request ID, require the operator to confirm the exact workspace/channel/root/body once, call `sphinx_send_message` once, and check that the exact body appears as the current user's newer reply beneath the same root. It must then verify that the durable `outbound_audit_records` row contains the returned provider message ID and exact thread-root ID with outcome `SENT`. Until that confirmation gap is fixed and separately approved, `--execute` remains NOT AUTHORIZED for use under this acceptance process.
 
 The runner never retries a send. Immediately before the provider call it persists a one-shot lock artifact; even if the process is killed mid-request, another run is blocked. A lost MCP response is treated as potentially sent; the runner performs read-only verification only. It also refuses another run after any send attempt for this exact thread, including a successful or ambiguous prior attempt. A response of `PENDING_REVIEW`, an absent audit row, a changed root, a missing baseline or an ambiguous post-send state is not acceptance PASS.
 
