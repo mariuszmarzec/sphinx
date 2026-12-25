@@ -54,7 +54,29 @@ data class ScopedConversationReference(
     val isStarred: Boolean? = null,
     /** Provider-native sidebar section ID; null when not exposed. */
     val sectionId: String? = null,
-)
+    /**
+     * Exact participant evidence for a group conversation. Null means the
+     * provider has not exposed a trustworthy participant set; display names
+     * are never used to synthesize missing members.
+     */
+    val participants: List<UserReference>? = null,
+) {
+    init {
+        require(participants == null || kind == ConversationKind.GROUP_DIRECT_MESSAGE) {
+            "Participant sets are only valid for group direct messages"
+        }
+        participants?.let { members ->
+            require(members.size >= 2) { "A group direct message requires at least two participants" }
+            require(members.all { member ->
+                member.workspace.provider.id == workspace.provider.id &&
+                    member.workspace.id == workspace.id
+            }) { "Group direct-message participants must belong to the same provider workspace" }
+            require(members.map { it.id }.distinct().size == members.size) {
+                "Group direct-message participant IDs must be unique"
+            }
+        }
+    }
+}
 
 data class MessageReference(
     val conversation: ScopedConversationReference,
