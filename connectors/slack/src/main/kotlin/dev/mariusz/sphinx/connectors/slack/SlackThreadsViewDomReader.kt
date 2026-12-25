@@ -558,12 +558,16 @@ internal object SlackThreadsViewDomReader {
         }
         flush()
 
-        val snapshot = SlackThreadsViewSnapshot(
+        val rawSnapshot = SlackThreadsViewSnapshot(
             capturedAt = Instant.now(),
             navigationUnreadState = SlackUnreadState.UNKNOWN,
-            entries = entries.distinctBy { it.conversationId to it.rootMessageTs },
+            entries = entries,
             hasMore = null,
         )
+        // A virtualized list can repeat the same root observation. Preserve its
+        // first visual position, but never let conflicting duplicate observations
+        // promote an ambiguous thread to READ or UNREAD.
+        val snapshot = rawSnapshot.copy(entries = rawSnapshot.distinctEntries())
         return SlackThreadsViewReadResult(
             status = SlackThreadsViewReadStatus.AVAILABLE,
             snapshot = snapshot,
