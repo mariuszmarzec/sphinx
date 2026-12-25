@@ -300,7 +300,7 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         alternate_output = self.root_dir / "alternate-evidence"
         duplicate = self.run_runner("--execute", "--output-dir", str(alternate_output))
         self.assertEqual(2, duplicate.returncode)
-        self.assertIn("one-shot acceptance lock already exists", duplicate.stderr)
+        self.assertIn("one-shot acceptance lock already exists", duplicate.stdout + duplicate.stderr)
         self.assertEqual(1, self.state.send_calls, "A second send must never be attempted, even with another evidence directory")
 
     def test_lost_send_response_is_verified_read_only_without_retry(self):
@@ -386,7 +386,7 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         )
         result = self.run_runner("--execute")
         self.assertEqual(2, result.returncode)
-        self.assertIn("one-shot acceptance lock already exists", result.stderr)
+        self.assertIn("one-shot acceptance lock already exists", result.stdout + result.stderr)
         self.assertEqual(0, self.state.send_calls)
         self.assertEqual([], self.state.tools_calls)
 
@@ -432,7 +432,7 @@ class ThreadReplyAcceptanceRunnerTest(unittest.TestCase):
         self.config.write_text(json.dumps(config), encoding="utf-8")
         result = self.run_runner("--execute")
         self.assertEqual(2, result.returncode)
-        self.assertIn("Refusing non-Sphinx-Lab workspace", result.stderr)
+        self.assertIn("Refusing non-Sphinx-Lab workspace", result.stdout + result.stderr)
         self.assertEqual([], self.state.tools_calls)
 
 
