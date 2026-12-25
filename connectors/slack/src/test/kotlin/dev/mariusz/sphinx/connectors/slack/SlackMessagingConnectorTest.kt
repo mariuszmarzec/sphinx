@@ -739,6 +739,112 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `root permalink deduplicates identical reply observations and excludes root summary fallback`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val replyTs = "1794935694.518399"
+        val reply = SlackThreadMessageSnapshot(
+            messageId = replyTs,
+            senderId = "U-REPLY",
+            senderName = "Reply Author",
+            sentAt = "2026-12-22T14:01:00Z",
+            text = "Observed reply",
+            permalink = "https://sphinx-lab.slack.com/archives/$conversationId/p1794935694518399",
+        )
+        val rootSummaryFallback = SlackThreadMessageSnapshot(
+            messageId = rootTs,
+            senderId = null,
+            senderName = null,
+            sentAt = null,
+            text = "Thread summary, not a reply",
+            permalink = null,
+        )
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+            threadMessages = listOf(rootSummaryFallback, reply, reply),
+        )
+        val source = FakeReader(listOf(root))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935682674949",
+        )
+        val read = assertIs<ConnectorResult.Success<SlackThreadByPermalinkReadResult>>(result).value
+        val context = assertNotNull(read.rootMessage.threadContext)
+
+        assertEquals(listOf(replyTs), context.replies.map { it.messageId?.value })
+        assertEquals("Observed reply", context.replies.single().body)
+        assertEquals(ThreadContextCompleteness.UNKNOWN, context.completeness)
+        assertEquals(1, source.readCount, "Deduplication must not trigger another provider read.")
+    }
+
+    @Test
+    fun `root permalink rejects conflicting observations for the same reply ID`() = runBlocking {
+        val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
+        val conversationId = "C0CK3QVB8AC"
+        val rootTs = "1794935682.674949"
+        val replyTs = "1794935694.518399"
+        val firstReply = SlackThreadMessageSnapshot(
+            messageId = replyTs,
+            senderId = "U-REPLY",
+            senderName = "Reply Author",
+            sentAt = "2026-12-22T14:01:00Z",
+            text = "Observed reply",
+            permalink = null,
+        )
+        val conflictingReply = firstReply.copy(text = "Conflicting reply payload")
+        val root = message(id = rootTs, conversation = conversationId).copy(
+            workspaceUrl = workspaceUrl,
+            threadRootTs = rootTs,
+            threadMessages = listOf(firstReply, conflictingReply),
+        )
+        val source = FakeReader(listOf(root))
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = workspaceUrl,
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = true,
+        )
+        val conversation = ScopedConversationReference(
+            connector.workspaceReference,
+            ConversationId(conversationId),
+            ConversationKind.PUBLIC_CHANNEL,
+        )
+        assertIs<ConnectorResult.Success<MessagePage>>(
+            connector.getConversationHistory(
+                ConversationHistoryQuery(conversation, MessagePageRequest(limit = 10)),
+            ),
+        )
+
+        val result = connector.readThreadByPermalink(
+            "https://sphinx-lab.slack.com/archives/$conversationId/p1794935682674949",
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertEquals("PERMALINK_MATCH_AMBIGUOUS", (failure.error as ConnectorError.Failed).code)
+        assertEquals(1, source.readCount)
+    }
+
+    @Test
     fun `reply permalink fails closed when the exact reply is absent from root context and cache`() = runBlocking {
         val workspaceUrl = "https://sphinx-lab.slack.com/client/T0CJ373PAR1"
         val conversationId = "C0CK3QVB8AC"
