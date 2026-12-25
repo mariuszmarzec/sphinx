@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Prepare one independently known READ thread and one independently known UNREAD thread in the disposable Sphinx Lab workspace, then capture both in the global Threads view. The setup is a human-operated precondition. The Gradle capture task itself remains passive: it does not click, open, scroll, send, reply, react, or mark anything read.
+Prepare one independently known READ thread and one independently known UNREAD thread in the synthetic Sphinx Lab workspace, then capture both in the global Threads view. This is a human-operated setup procedure, **not blanket authorization** to change Slack read state. Before opening/reading a thread (which may mark it read) obtain separate, current operator approval for that exact conversation/thread; before selecting **Mark unread**, obtain a second separate approval for the exact message. If either approval is absent, do not perform that setup action; use existing evidence and leave the state UNKNOWN. The Gradle capture task itself remains passive: it does not click, open, scroll, send, reply, react, or mark anything read.
 
 ## Important finding from the 2026-11-30 capture
 
@@ -16,12 +16,12 @@ Use the primary Sphinx Lab account in the dedicated capture browser. No second a
 
 1. Start the capture task below and sign in as the primary account in the dedicated Chromium window. At the `READY` prompt, type `READY`. The process then waits at `CAPTURE`; leave it running.
 2. In that browser, manually open the global **Threads** destination.
-3. Choose one of the existing thread entries and open it. Read the latest reply. This is the intentional operator action that creates the READ reference. Since all three current examples belong to `C0CK3QVB8AC`, Slack may clear the unread state for all three; that is expected.
-4. Return to the global **Threads** list. Choose a different thread entry. On one of its visible replies, hover and open the message's **More actions** menu, then select **Mark unread**. This explicitly creates the UNREAD reference on that reply.
+3. Only after separately approving this exact read-state action, choose one existing thread entry and open it to read the latest reply. This may mark the conversation read and is the intended operation that creates the READ reference. Since all three current examples belong to `C0CK3QVB8AC`, Slack may clear unread state for all three; that side effect must be included in the approval.
+4. Return to the global **Threads** list. Only after obtaining a separate approval for the exact second message, open its **More actions** menu and select **Mark unread**. This explicitly mutates that reply's read state; approval for the previous read/open operation does not authorize it.
 5. Do not open the newly marked-unread reply again. Keep the global Threads list visible and make sure both the READ entry and the UNREAD entry are in the visible viewport. Marking a reply unread may move its thread to the top of the list.
 6. Return to the terminal and type `CAPTURE` immediately. The capture utility snapshots the currently visible view without interacting with Slack.
 
-The manual open/read and **Mark unread** actions are deliberate test-data setup in the disposable Sphinx Lab workspace. They are not performed by Sphinx automation. Do not use personal or production conversations.
+The manual open/read and **Mark unread** actions are deliberate test-data mutations in the synthetic Sphinx Lab workspace. They are not performed by Sphinx automation and are **not authorized by this runbook**. Each action requires its own separate, current approval for the exact target and expected side effect. Do not use personal or production conversations.
 
 ## Run command (WSL / Linux)
 
