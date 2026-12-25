@@ -268,6 +268,8 @@ The repository's Playwright harness (`:connectors:slack:captureSlackUiInventory`
 
 Consequently a fresh read-only UI capture of the live Sphinx Lab workspace **cannot be produced in this environment**, and no B or C UI evidence could be generated even by a successful interactive thread-pane run. The A/B/C UI-acceptance boundaries remain **UNKNOWN** until an operator-interactive capture (dedicated browser, appropriate purpose) or a new reaction / Group DM capture capability is added and separately authorized.
 
-### Safety posture (unchanged)
+### Safety posture (unchanged; active runtime config not verified)
 
-No send/reply, reaction add/remove, edit/delete, read-state mutation, private profile/cookie/token inspection, or outbound configuration change was performed. `slack.sendMessagesEnabled=false` and `slack.threadRepliesEnabled=false` remain in effect, automatic messaging/replies remain disabled, and the outbound allowlist remains empty (deny-all). This review distinguishes provider evidence from Sphinx UI evidence and claims **no** live PASS.
+No send/reply, reaction add/remove, edit/delete, read-state mutation, private profile/cookie/token inspection, or outbound configuration change was performed in this review.
+
+**Do not treat the repository example config as proof of the active runtime configuration.** `config/sphinx.example.json` sets `sendMessagesEnabled=false`, `threadRepliesEnabled=false`, both automatic messaging/reply toggles to `false`, and `outbound.allowlistRegex=[]`. However, the preceding read-only reconciliation reported that the operator's separate `sphinx.json` still had `sendMessagesEnabled=true` and `threadRepliesEnabled=true`; those values were not changed or independently re-verified in this review. Therefore the active runtime outbound configuration is **NOT VERIFIED / NOT SAFE TO ASSUME DISABLED**. Before any live outbound acceptance, the operator must confirm the active configuration has both send/reply toggles false, automatic messaging/replies disabled, and an empty outbound allowlist. No live PASS is claimed.
