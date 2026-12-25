@@ -39,26 +39,27 @@ Review the final `manifest.json` before calling the crawl complete. Record:
 
 `coverageComplete=true` means the discovered visit queue drained; it does not prove complete historical message export. `workspaceCoverageComplete=true` is the stronger discovered-workspace coverage signal, but virtualized older history can still be incomplete.
 
-## 1.1 Capture current live UI selectors before write tests
+## 1.1 Capture target-bound thread-pane evidence before write tests
 
-The existing `captureSlackUiInventory` task is the correct read-only preflight for inspecting current Slack composer, message toolbar, reaction chips and picker controls. It exports bounded structural/accessibility metadata only: no message text, form values, cookies/browser storage, network requests or workspace mutations. The operator manually opens the desired visible state; the capture task itself never clicks, hovers, opens conversations or scrolls.
-
-Run it from the repository root in WSL:
+`captureSlackUiInventory` now requires an exact target conversation ID and root message timestamp. The older generic invocation without those arguments is no longer valid and fails closed. Use the target-bound passive flow documented in [`slack-thread-reply-structural-capture.md`](slack-thread-reply-structural-capture.md):
 
 ```bash
 ./gradlew :connectors:slack:captureSlackUiInventory \
   -PslackWorkspaceUrl=https://sphinx-lab.slack.com \
   -PslackWorkspaceId=T0CJ373PAR1 \
   -PslackInventoryProfile="$HOME/.local/share/sphinx/slack-ui-inventory-profile" \
-  -PslackInventoryOutput="$HOME/.local/share/sphinx/slack-ui-inventory-live"
+  -PslackInventoryOutput="$HOME/.local/share/sphinx/slack-thread-reply-evidence" \
+  -PslackInventoryTargetConversationId=C0CK3QVB8AC \
+  -PslackInventoryTargetRootTimestamp=1794935682.674949
 ```
 
-At `READY`, sign in to Sphinx Lab in the visible dedicated Chromium window. When the task asks for `CAPTURE`, manually navigate to a synthetic test conversation and open a test message's hover toolbar, then click its **Add reaction** control to leave the reaction picker open. Do not select an emoji; opening the picker is only selector reconnaissance. Type `CAPTURE` to snapshot that view. If the toolbar/More actions state also needs inspection, run the task a second time with a different output directory and capture that state separately.
+At `READY`, sign in to Sphinx Lab in the visible dedicated Chromium window. In the browser, manually open the global **Threads** view and the exact target root (`C0CK3QVB8AC` / `1794935682.674949`). Leave its matching reply composer visible and empty, then type `CAPTURE` in the terminal. Do not type a draft, click Send, open a message action, scroll history, change read state, or change a reaction. The collector does not navigate, click, hover, scroll, or mutate Slack.
 
-The output directory contains `manifest.json` and one or more JSON snapshots. Confirm the manifest reports `messageTextExported=false`, `formValuesExported=false`, `cookiesOrBrowserStorageExported=false`, `networkRequestsUsed=false` and `mutatingMessageActionsUsed=false`. Share only this structural JSON output (or a tar.gz containing only these JSON files), never the browser profile. These snapshots are evidence for selector mapping; they do not prove that the configured selectors work until the live provider operation is executed.
+The capture fails closed unless the live DOM proves an available global Threads content view, exactly one observation of the requested root, exactly one matching snapshot entry, and at least one visible matching empty composer. Review `manifest.json` and confirm `threadPaneEvidence.status` is `AVAILABLE`, `messageTextExported=false`, `formValuesExported=false`, `cookiesOrBrowserStorageExported=false`, `networkRequestsUsed=false`, and `mutatingMessageActionsUsed=false`. Share only the reviewed structural JSON and manifest; never share the browser profile.
 
-Inspect the snapshot for the message container identity attributes, reaction-chip `ariaPressed`/safe attributes, add-reaction category, picker container identity attributes, composer/send-control categories and exact route. Use observed selectors only. The inventory intentionally redacts arbitrary labels and non-identity attribute values, so it may reveal that a selector family exists without revealing a configurable value; in that case, keep that capability unavailable and collect a narrower, privacy-safe follow-up capture rather than guessing.
+This capture proves only the exact visible thread pane and its empty composer. It does **not** prove long/virtualized history, provider or UI pagination, terminal history completeness, current runtime safety flags, or live reply acceptance.
 
+**Reaction-selector limitation:** this target-bound flow is not a generic toolbar/picker capture and must not be used with the old instructions to open **Add reaction**. The previously reviewed read-only reaction-chip and picker snapshots are summarized in [`slack-emoji-reactions-acceptance.md`](slack-emoji-reactions-acceptance.md). They prove rendered UI structures only; they do not prove live ADD/REMOVE or supply guessed selector values. Keep the reaction capability disabled when any required live selector or READ gate is unknown.
 ## 2. Live read-path tests through Sphinx
 
 Run Sphinx Desktop with a dedicated Sphinx Lab configuration and its own persistent browser profile. Do not reuse the personal Slack browser profile. Keep automatic replies and proactive/automatic messages disabled.
@@ -122,14 +123,13 @@ This does not satisfy the Sphinx runtime gate by itself. App-driven ADD/REMOVE m
 
 ### Capture and configure the live safety gates
 
-Before the first mutation:
+Before any separately authorized mutation:
 
-1. Run `captureSlackUiInventory` against the dedicated Sphinx Lab profile with a synthetic test conversation and message visible. Capture the message container identity attributes, reaction region, chip structure, Add reaction control, picker root and emoji-entry structure. Share only the sanitized inventory JSON; never share the browser profile.
-2. Capture the exact positive READ attribute/value on an already-READ synthetic test conversation and independently verify the target in Slack. Do not seek or create an UNREAD conversation; the operator has confirmed the Lab fixture is all-READ. A missing READ marker, boldness, font weight or generic badge is not positive READ evidence. Any non-matching/unknown state remains UNKNOWN, never READ.
+1. Treat the existing Dec 17/24 sanitized snapshots, summarized in [`slack-emoji-reactions-acceptance.md`](slack-emoji-reactions-acceptance.md), as evidence of rendered reaction chips, the Add reaction affordance and picker structure only. The current target-bound `captureSlackUiInventory` flow in §1.1 verifies one exact Threads root and its empty composer; it is not a generic reaction-picker capture. Do not use the stale unscoped command or open a message action under that flow. The existing snapshots do not establish every live selector value or prove ADD/REMOVE.
+2. For read-state reconnaissance, follow [`slack-read-state-evidence-capture.md`](slack-read-state-evidence-capture.md) in the dedicated Sphinx Lab workspace. Keep its limits explicit: it observes only the already-visible Threads view and does not scroll or open conversations. Its operator `R`/`U` annotations are independent human knowledge, not DOM-derived truth. Do not infer READ from the absence of an unread marker, typography, font weight, or a generic badge. Unless the exact target has a positively observed machine-readable READ signal and the corresponding configured values, keep the reaction capability blocked.
 3. Confirm that the observed chip uses `aria-pressed` and that the current state is interpreted strictly (`true`/`false`; unknown values remain UNKNOWN). The earlier capture showed `false`. The required positive `true` evidence is produced and recorded by the Sphinx ADD post-state below; do not perform a manual reaction mutation just to manufacture it.
 4. The captured Slack picker was a `role="dialog"` with emoji grid entries and did not expose message/conversation owner attributes. In that case configure `pickerOwnershipMode="CAUSAL_SINGLETON"` with both picker owner attributes null. The default `EXPLICIT_TARGET_ATTRIBUTES` mode still requires both exact owner attributes. Do not select the causal mode merely because it is convenient: its pre-click no-visible-picker and same-DOM-node checks must be verified by the live Sphinx Lab operation.
 5. Keep the outbound allowlist narrow to the exact synthetic test workspace and conversation. The example config remains deny-all.
-
 ### ADD/REMOVE sequence
 
 After the evidence gates above pass and the dedicated profile is configured:
