@@ -148,15 +148,20 @@ def reaction_selectors_status(section):
         optional_string_status(reactions, "reactionEmojiElementSelector"),
     )
     legacy_state = string_status(reactions, "operatorReactedIndicatorSelector")
-    explicit_state = complete_fields_status(reactions, [
+    explicit_state_keys = [
         "operatorReactedAttribute",
         "operatorReactedValue",
         "operatorNotReactedValue",
-    ])
+    ]
+    explicit_state = complete_fields_status(reactions, explicit_state_keys)
+    has_any_explicit_state_field = any(
+        isinstance(reactions.get(key), str) and bool(reactions.get(key).strip())
+        for key in explicit_state_keys
+    )
     explicit_values_are_distinct = (
         reactions.get("operatorReactedValue") != reactions.get("operatorNotReactedValue")
     )
-    if legacy_state == "true" and explicit_state == "false":
+    if legacy_state == "true" and explicit_state == "false" and not has_any_explicit_state_field:
         operator_state = "true"
     elif legacy_state == "false" and explicit_state == "true" and explicit_values_are_distinct:
         operator_state = "true"
