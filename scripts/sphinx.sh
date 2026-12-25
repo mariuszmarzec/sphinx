@@ -214,7 +214,7 @@ PY
 )" || fail "Unable to read or validate the Sphinx runtime configuration."
   MCP_ENABLED="$(sed -n '1p' <<<"$state")"
   MCP_URL="$(sed -n '2p' <<<"$state")"
-  SAFETY_STATUS="$(sed -n '3,10p' <<<"$state")"
+  SAFETY_STATUS="$(sed -n '3,15p' <<<"$state")"
 }
 
 check_runtime() {
