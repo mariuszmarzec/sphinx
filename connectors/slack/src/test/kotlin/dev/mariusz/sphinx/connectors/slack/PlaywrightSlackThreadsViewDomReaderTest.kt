@@ -1652,7 +1652,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
               <time data-ts="1794935736.924989" datetime="1794935736.924989"></time>
             </div>
             <div role="group" aria-label="Threads"><h1>Threads</h1></div>
-            <div role="list">
+            <div role="list" aria-setsize="4">
               <div role="listitem" data-qa="virtual-list-item">
                 <a href="/archives/C1234567/p1794935736924989">
                   <span data-channel-id="C1234567">#general</span>
