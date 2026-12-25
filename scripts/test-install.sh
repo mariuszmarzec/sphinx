@@ -199,6 +199,40 @@ printf '%s\n' "$DOCTOR_PLACEHOLDER_OUTPUT" > "$TEST_ROOT/doctor-placeholder.out"
 grep -Fq 'slack.reactionsDomSelectorsConfigured=unknown' "$TEST_ROOT/doctor-placeholder.out" || fail "Doctor treated a DOM selector placeholder as configured."
 grep -Fq 'slack.emojiReactionsCapabilityConfigured=unknown' "$TEST_ROOT/doctor-placeholder.out" || fail "Doctor enabled emoji reactions with placeholder DOM evidence."
 
+# Conversation READ and UNREAD values must be distinct.
+python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_DUPLICATE_READ_STATE'
+import json
+import sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    config = json.load(source)
+config["slack"]["selectors"]["conversationUnreadValue"] = "read"
+with open(path, "w", encoding="utf-8") as target:
+    json.dump(config, target)
+DOCTOR_DUPLICATE_READ_STATE
+DOCTOR_DUPLICATE_READ_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor)"
+printf '%s\n' "$DOCTOR_DUPLICATE_READ_OUTPUT" > "$TEST_ROOT/doctor-duplicate-read.out"
+grep -Fq 'slack.conversationReadStateConfigured=false' "$TEST_ROOT/doctor-duplicate-read.out" || fail "Doctor accepted identical READ and UNREAD values."
+grep -Fq 'slack.emojiReactionsCapabilityConfigured=false' "$TEST_ROOT/doctor-duplicate-read.out" || fail "Doctor enabled reactions with identical READ and UNREAD values."
+
+# Optional reaction emoji-element selector may be absent, but not blank/placeholder.
+python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_INVALID_OPTIONAL_REACTION'
+import json
+import sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    config = json.load(source)
+selectors = config["slack"]["selectors"]
+selectors["conversationUnreadValue"] = "unread"
+selectors["reactions"]["reactionEmojiElementSelector"] = ""
+with open(path, "w", encoding="utf-8") as target:
+    json.dump(config, target)
+DOCTOR_INVALID_OPTIONAL_REACTION
+DOCTOR_OPTIONAL_REACTION_OUTPUT="$(PATH="$FAKE_BIN:$PATH" HOME="$BROWSER_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$DOCTOR_LOG" "$BROWSER_HOME/.local/bin/sphinx" doctor)"
+printf '%s\n' "$DOCTOR_OPTIONAL_REACTION_OUTPUT" > "$TEST_ROOT/doctor-optional-reaction.out"
+grep -Fq 'slack.reactionsDomSelectorsConfigured=unknown' "$TEST_ROOT/doctor-optional-reaction.out" || fail "Doctor accepted a blank optional reaction selector."
+grep -Fq 'slack.emojiReactionsCapabilityConfigured=unknown' "$TEST_ROOT/doctor-optional-reaction.out" || fail "Doctor enabled reactions with a malformed optional selector."
+
 # Malformed allowlist values must be reported as UNKNOWN, never as safely empty.
 python3 - "$BROWSER_HOME/.config/sphinx/sphinx.json" <<'DOCTOR_INVALID_CONFIG'
 import json
