@@ -680,7 +680,7 @@ class PlaywrightSlackThreadsViewDomReaderTest {
                           <span class="c-threads__unread-label">Unread</span>
                           <div role="listitem" data-qa="virtual-list-item">
                             <div data-qa="reply_container">
-                              <div data-channel-id="C1234567" data-thread-ts="1794935736.924989"></div>
+                              <div data-qa="message_input" data-channel-id="C1234567" data-thread-ts="1794935736.924989"></div>
                             </div>
                           </div>
                         </div>
