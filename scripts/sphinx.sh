@@ -55,8 +55,12 @@ if not isinstance(config, dict):
 mcp = config.get("mcp") or {}
 if not isinstance(mcp, dict):
     raise SystemExit("Invalid Sphinx MCP configuration.")
-port = int(mcp.get("port", 38700))
-endpoint = str(mcp.get("endpointPath", "/mcp"))
+port_value = mcp.get("port", 38700)
+endpoint_value = mcp.get("endpointPath", "/mcp")
+if type(port_value) is not int or not isinstance(endpoint_value, str):
+    raise SystemExit("Invalid Sphinx MCP port or endpointPath.")
+port = port_value
+endpoint = endpoint_value
 if not (1 <= port <= 65535) or not endpoint.startswith("/"):
     raise SystemExit("Invalid Sphinx MCP port or endpointPath.")
 
