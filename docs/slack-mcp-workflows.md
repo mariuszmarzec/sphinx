@@ -63,7 +63,7 @@ ADD opens the picker and selects one emoji (two UI clicks); REMOVE clicks the op
 
 Offline regression coverage passes as documented in [the acceptance-to-test mapping](slack-emoji-reactions-acceptance.md). **No real Slack reaction has yet been added or removed during validation.** Live reaction validation remains NOT RUN / NOT VERIFIED. The Sphinx Lab designation only limits the workspace in which a separately approved test may be considered; it is not permission to mutate Slack. Each ADD and each REMOVE requires its own current operator approval for the exact workspace, conversation, message and emoji, followed by review and Desktop confirmation. ADD approval never authorizes REMOVE.
 
-## Live test workspace authorization
+## Live test workspace scope and per-operation authorization
 
 The execution sequence and required evidence for live testing are collected in the [live Sphinx E2E runbook](live-slack-e2e-runbook.md).
 
