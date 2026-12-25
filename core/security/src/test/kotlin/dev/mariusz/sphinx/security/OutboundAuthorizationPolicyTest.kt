@@ -369,6 +369,21 @@ class OutboundAuthorizationPolicyTest {
     }
 
     @Test
+    fun groupDmCanonicalIdentityUsesItsOwnKindAndCannotMatchUserRules() {
+        val command = reactionCommand(ConversationKind.GROUP_DIRECT_MESSAGE, "G123456")
+        val groupPolicy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(rules = listOf("^slack://T123456/group/G123456$")),
+        )
+        val legacyUserPolicy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(rules = listOf("^slack://T123456/user/G123456$")),
+        )
+
+        assertEquals("slack://T123456/group/G123456", command.message.conversation.toOutboundAddress().value)
+        assertAllowed(groupPolicy.evaluate(command))
+        assertDenied(legacyUserPolicy.evaluate(command), DenialReason.NO_MATCH)
+    }
+
+    @Test
     fun reactionCanonicalIdRuleRemainsAvailableWithoutNameMetadata() {
         val policy = OutboundAuthorizationPolicy(
             OutboundAllowlistConfig(
