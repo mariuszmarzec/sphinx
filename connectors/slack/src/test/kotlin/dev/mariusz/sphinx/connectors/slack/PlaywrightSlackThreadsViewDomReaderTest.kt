@@ -651,6 +651,60 @@ class PlaywrightSlackThreadsViewDomReaderTest {
     }
 
     @Test
+    fun `conflicting duplicate root observations downgrade unread state to unknown`() {
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(
+                    """
+                        <div role="group" aria-label="Threads"><h1>Threads</h1></div>
+                        <div role="list">
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#general</span>
+                            </a>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-qa="message_input" data-channel-id="C1234567"
+                                   data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <a href="/archives/C1234567/p1794935736924989">
+                              <span data-channel-id="C1234567">#general</span>
+                            </a>
+                          </div>
+                          <hr class="c-threads__unread-divider" aria-hidden="true">
+                          <span class="c-threads__unread-label">Unread</span>
+                          <div role="listitem" data-qa="virtual-list-item">
+                            <div data-qa="reply_container">
+                              <div data-channel-id="C1234567" data-thread-ts="1794935736.924989"></div>
+                            </div>
+                          </div>
+                        </div>
+                    """.trimIndent(),
+                )
+
+                val result = SlackThreadsViewDomReader.inspect(
+                    page = page,
+                    currentPageUrl = "https://sphinx-lab.slack.com/client/T1234567",
+                    selectors = SlackThreadsDomSelectors(),
+                )
+
+                val entry = assertNotNull(result.snapshot).entries.single()
+                assertEquals("C1234567", entry.conversationId)
+                assertEquals("1794935736.924989", entry.rootMessageTs)
+                assertEquals(SlackUnreadState.UNKNOWN, entry.unreadState)
+                assertEquals(2, result.rootIdentityCounts.single().observationCount)
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
     fun `mismatched composer sentinel does not split the current thread group`() {
         Playwright.create().use { playwright ->
             val browser = playwright.chromium().launch()
