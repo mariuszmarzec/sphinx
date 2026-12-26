@@ -277,7 +277,7 @@ object SlackSidebarReadStateEvidenceCapture {
             const candidate = {
               attributeName: name,
               valueCategory: valueCategory || (exactEnum && nameLooksRelevant ? lower.toUpperCase() : 'VALUE_REDACTED'),
-              exactValue: nameLooksRelevant && exactEnum ? lower : null
+              exactValue: (nameLooksRelevant || labelField) && exactEnum ? lower : null
             };
             if (['data-qa','data-testid','class'].includes(name)) {
               candidate.safeStructuralToken = safeToken(value);
