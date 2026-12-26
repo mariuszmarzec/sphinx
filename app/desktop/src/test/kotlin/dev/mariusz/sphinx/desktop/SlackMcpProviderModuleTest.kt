@@ -189,6 +189,8 @@ class SlackMcpProviderModuleTest {
                         "sphinx_threads_view",
                         "sphinx_navigate_threads_view",
                         "sphinx_prepare_manual_send",
+                        "resolve_destination",
+                        "prepare_manual_send",
                     ),
                     tools.map { it.name }.toSet(),
                 )
@@ -197,6 +199,7 @@ class SlackMcpProviderModuleTest {
                     "sphinx_conversation_history",
                     "sphinx_message_by_permalink",
                     "sphinx_resolve_destination",
+                    "resolve_destination",
                 )
                 tools.filter { it.name in liveScanToolNames }.forEach { tool ->
                     assertEquals(false, tool.annotations?.readOnlyHint, tool.name)
@@ -218,6 +221,8 @@ class SlackMcpProviderModuleTest {
                 assertTrue(historyTool.description.orEmpty().contains("not that Slack's full conversation history is exhausted"))
                 assertTrue(historyTool.description.orEmpty().contains("additional replies that are not loaded"))
                 val prepareDescription = tools.single { it.name == "sphinx_prepare_manual_send" }.description.orEmpty()
+                assertTrue(tools.single { it.name == "prepare_manual_send" }.description.orEmpty().contains("Compatibility alias"))
+                assertTrue(tools.single { it.name == "resolve_destination" }.description.orEmpty().contains("Compatibility alias"))
                 assertTrue(prepareDescription.contains("threadRootTimestamp"))
                 assertTrue(prepareDescription.contains("threadConversationKind"))
                 assertTrue(prepareDescription.contains("already-open global Threads view"))
