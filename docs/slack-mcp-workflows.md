@@ -42,6 +42,8 @@ Sphinx reports READ or UNREAD only when a configured provider attribute has one 
 
 The checked-in production example intentionally leaves the conversation read-state selector and values unset. Therefore production READ_UNREAD_STATE remains unsupported until a real, passive Slack capture establishes the exact selector and values. The mock configuration uses data-unread with false = READ and true = UNREAD; that mock contract is not evidence about live Slack DOM.
 
+For live sidebar reconnaissance, run `:connectors:slack:captureSlackSidebarReadStateEvidence` as documented in [the sidebar READ-state capture runbook](slack-sidebar-read-state-evidence-capture.md). Do not use `captureSlackReadStateEvidence` as a substitute: that separate utility captures the global Threads view, not the sidebar attribute consumed by `conversationReadStateAttribute`. The sidebar utility exports only visible conversation IDs/kinds and sanitized candidate attributes; it does not classify READ or enable a capability by itself. A descendant-only marker also cannot be configured as `conversationReadStateAttribute` until the production reader explicitly supports that descendant selector.
+
 sphinx_unread_conversations only inspects the already-visible sidebar; it does not read the message bodies from unread channels. sphinx_recent_messages(unreadOnly=true) filters messages already available in a passive scan/cache and never opens an unread conversation to fetch additional bodies. To avoid silently treating an incomplete scan as "no unread messages", use the conversation summary and respect UNKNOWN/unavailable results.
 
 ## Sending to a channel or person
