@@ -113,13 +113,13 @@ The current implementation is restricted to channel threads. DM/group-DM thread 
 
 ## 4. Live emoji reaction ADD/REMOVE test
 
-The reaction proposal tool is conditional. It is available only when the complete live selector profile, exact message/conversation identity, positive READ-state evidence and outbound authorization are configured. The example config deliberately leaves the live read-state tuple unset and does not provide reaction selectors; offline mock selectors are not live Slack evidence.
+The reaction proposal tool is conditional. It is available only when the complete live selector profile, exact message/conversation identity, positive READ-state evidence and outbound authorization are configured. The example config deliberately leaves the positive live READ attribute/value pair unset and does not provide reaction selectors; offline mock selectors are not live Slack evidence. An UNREAD value is optional; when absent, non-READ values remain UNKNOWN.
 
 **Authorize ADD and REMOVE independently.** Before preparing ADD, obtain approval for the exact workspace, conversation, message and emoji. A successful ADD or its Desktop confirmation does not authorize REMOVE. Before preparing REMOVE, obtain a new approval for that same exact target and emoji. If approval, identity, READ state, selector ownership or provider outcome is ambiguous, stop without mutation.
 
 A previous all-READ operator attestation is historical and is not proof of the current target state. For passive capture/manual review, use an already-READ synthetic target and record its exact identity and visible state. Do not locate or manufacture an UNREAD conversation just to obtain a contrasting sample. Do not infer READ from typography or generic badges; if the exact target lacks current machine-verifiable positive READ evidence, keep the reaction capability blocked.
 
-This does not satisfy the Sphinx runtime gate by itself. App-driven ADD/REMOVE must still pass the actual code-level positive READ check and final authorization. If the current implementation refuses because `conversationReadStateAttribute`/`conversationReadValue` are unset or because it still requires `conversationUnreadValue`, leave the reaction capability BLOCKED; do not bypass the guard or invent selector values. Any change to support a positive-READ-only signal or a narrowly scoped Lab attestation must be implemented and tested offline first.
+This does not satisfy the Sphinx runtime gate by itself. App-driven ADD/REMOVE must still pass the actual code-level positive READ check and final authorization. The connector accepts a positive-READ-only signal: configure `conversationReadStateAttribute` and its exact `conversationReadValue`; `conversationUnreadValue` is optional and is used only to label an exact UNREAD value. When the optional UNREAD value is absent, every non-READ or missing value remains UNKNOWN and is blocked. Keep the reaction capability BLOCKED until the positive READ attribute/value are captured from the live DOM and configured; do not bypass the guard or invent selector values.
 
 ### Capture and configure the live safety gates
 
