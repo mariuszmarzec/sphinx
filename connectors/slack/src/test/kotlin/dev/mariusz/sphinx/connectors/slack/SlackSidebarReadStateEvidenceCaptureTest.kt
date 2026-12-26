@@ -60,6 +60,7 @@ class SlackSidebarReadStateEvidenceCaptureTest {
                 val rows = evidence["rows"] as JsonArray
 
                 assertEquals(2, rows.size)
+                assertEquals("2", evidence["schemaVersion"]?.jsonPrimitive?.content)
                 assertEquals("TMOCK123", evidence["workspaceId"]?.jsonPrimitive?.content)
                 assertEquals("app.slack.com", evidence["workspaceHost"]?.jsonPrimitive?.content)
                 assertEquals("CCHAN12345", rows[0].jsonObject["conversationId"]?.jsonPrimitive?.content)
