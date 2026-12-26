@@ -110,6 +110,20 @@ class SlackSidebarReadStateEvidenceCaptureTest {
                 "TMOCK123",
             ),
         )
+        assertFalse(
+            SlackSidebarReadStateEvidenceCapture.isWorkspaceRoot(
+                "https://sphinx-lab.slack.com/client/TMOCK123",
+                "TMOCK123",
+                "app.slack.com",
+            ),
+        )
+        assertFalse(
+            SlackSidebarReadStateEvidenceCapture.isWorkspaceRoot(
+                "https://app.slack.com",
+                "TMOCK123",
+                "app.slack.com",
+            ),
+        )
     }
 
     @Test
