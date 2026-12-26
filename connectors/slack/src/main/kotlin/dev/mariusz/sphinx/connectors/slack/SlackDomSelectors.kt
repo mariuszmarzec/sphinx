@@ -34,9 +34,11 @@ data class SlackDomSelectors(
     val attachmentSelector: String? = null,
     val attachmentNameSelector: String? = null,
     val attachmentIdAttribute: String? = null,
-    /** Explicit DOM attribute whose value positively identifies read/unread state. */
+    /** DOM attribute carrying the explicit conversation read state. */
     val conversationReadStateAttribute: String? = null,
+    /** Exact value that positively identifies READ. Required when the attribute is configured. */
     val conversationReadValue: String? = null,
+    /** Optional exact value identifying UNREAD. Other values remain UNKNOWN. */
     val conversationUnreadValue: String? = null,
     /** Evidence-backed selectors for the currently open global Threads view. */
     val threads: SlackThreadsDomSelectors? = SlackThreadsDomSelectors(),
@@ -116,12 +118,19 @@ data class SlackDomSelectors(
         require(directMessagePeerUsernameSelector == null || directMessagePeerFields.all { it != null }) {
             "directMessagePeerUsernameSelector requires the complete direct-message peer identity selector set"
         }
-        val readStateFields = listOf(conversationReadStateAttribute, conversationReadValue, conversationUnreadValue)
-        require(readStateFields.all { it == null } || readStateFields.all { !it.isNullOrBlank() }) {
-            "Conversation read-state attribute and both values must be configured together"
+        val readStateUnconfigured =
+            conversationReadStateAttribute == null &&
+                conversationReadValue == null &&
+                conversationUnreadValue == null
+        val readStatePositiveReadConfigured =
+            !conversationReadStateAttribute.isNullOrBlank() &&
+                !conversationReadValue.isNullOrBlank() &&
+                (conversationUnreadValue == null || conversationUnreadValue.isNotBlank())
+        require(readStateUnconfigured || readStatePositiveReadConfigured) {
+            "Conversation READ evidence requires an attribute and exact READ value; the UNREAD value is optional"
         }
         require(conversationReadValue == null || conversationReadValue != conversationUnreadValue) {
-            "Conversation read and unread values must be different"
+            "Conversation READ and UNREAD values must be different"
         }
         require(conversationStarredAttribute == null || conversationStarredAttribute.isNotBlank()) {
             "conversationStarredAttribute must be null or a non-blank attribute name"
