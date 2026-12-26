@@ -229,9 +229,13 @@ class ProviderNeutralMcpServerFactory(
         ),
         options = ServerOptions(
             capabilities = ServerCapabilities(
-                tools = ServerCapabilities.Tools(),
+                // Sphinx registers a stable per-session tool catalogue; it does not emit
+                // tools/list_changed notifications. The capability object itself is the
+                // protocol declaration, not the catalogue of tool definitions.
+                tools = ServerCapabilities.Tools(listChanged = false),
             ),
         ),
+        instructionsProvider = { MCP_SERVER_INSTRUCTIONS },
     ).also { server ->
         if (includeProvidersHealthTool) {
             server.addTool(
@@ -279,6 +283,17 @@ class ProviderNeutralMcpServerFactory(
         error::class.simpleName?.takeIf { it.matches(FAILURE_CODE_PATTERN) } ?: "PROVIDER_ERROR"
 
     private companion object {
+        const val MCP_SERVER_INSTRUCTIONS =
+            "Sphinx exposes tools through the MCP tools/list method. An empty capabilities.tools object " +
+                "is a valid declaration that the server supports tools; it is not the tool catalogue. " +
+                "Always discover exact tool names with tools/list. The base tool sphinx_providers_health " +
+                "is always registered. Slack tools include concise namespaced-client aliases: " +
+                "resolve_destination, prepare_manual_send, send_message and modify_emoji_reaction. " +
+                "Legacy sphinx_* names remain available for compatibility. Direct sending is exposed " +
+                "only when SEND_MESSAGES is enabled; reaction preparation is separately capability-gated. " +
+                "Some tools are conditional on provider readiness and configured capabilities. " +
+                "Use the exact names returned by tools/list; do not guess wrapper names."
+
         const val PROVIDERS_HEALTH_TOOL = "sphinx_providers_health"
         val PROVIDER_ID_PATTERN = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
         val FAILURE_CODE_PATTERN = Regex("[A-Za-z][A-Za-z0-9_]{0,63}")

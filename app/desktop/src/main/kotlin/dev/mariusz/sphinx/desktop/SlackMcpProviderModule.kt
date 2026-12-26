@@ -149,11 +149,28 @@ class SlackMcpProviderModule(
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(connector, confirmationService, request) }
+                // Compatibility name for MCP clients that already namespace tools by server ID.
+                server.addTool(
+                    name = "send_message",
+                    title = "Send a Slack message",
+                    description = "Compatibility alias for sphinx_send_message. Uses the same workspace allowlist, thread checks, audit gates and exact post-send verification.",
+                    inputSchema = prepareManualSendSchema(),
+                    toolAnnotations = LIVE_SCAN_ANNOTATIONS,
+                ) { request -> callSendMessage(connector, confirmationService, request) }
             }
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
                 title = "Prepare a Slack message for operator review",
                 description = "Prepare a short-lived proposal only for a recipient/channel that does not match the configured outbound allowlist. The allowlist must be valid and non-empty. A destination already allowed by regex must use sphinx_send_message and is sent directly without Desktop confirmation. The proposal shows the exact recipient, message and (for a thread reply) root timestamp in the Sphinx Desktop panel; only the operator can confirm or cancel it. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; this uses the already-open global Threads view without refreshing or navigating and requires slack.threadRepliesEnabled=true plus sendMessagesEnabled=true. Empty or invalid allowlists block both direct sends and approval proposals. The same exact-root, synchronized-composer, post-send-verification and no-blind-retry rules apply.",
+                inputSchema = prepareManualSendSchema(),
+                toolAnnotations = LIVE_SCAN_ANNOTATIONS,
+            ) { request -> callPrepareManualSend(connector, confirmationService, request) }
+            // The server namespace already identifies Sphinx; expose concise names for clients
+            // that translate MCP server/tool pairs into mcp__<server>__<tool>.
+            server.addTool(
+                name = "prepare_manual_send",
+                title = "Prepare a Slack message for operator review",
+                description = "Compatibility alias for sphinx_prepare_manual_send. The destination must be outside the configured allowlist; matching destinations use sphinx_send_message.",
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(connector, confirmationService, request) }
@@ -166,6 +183,13 @@ class SlackMcpProviderModule(
             inputSchema = resolveDestinationSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(connector, request) }
+        server.addTool(
+            name = "resolve_destination",
+            title = "Resolve a Slack recipient or channel",
+            description = "Compatibility alias for sphinx_resolve_destination. Returns exact workspace-scoped candidate destinations; ambiguous matches are never selected automatically.",
+            inputSchema = resolveDestinationSchema(),
+            toolAnnotations = LIVE_SCAN_ANNOTATIONS,
+        ) { request -> callResolveDestination(connector, request) }
 
         emojiReactionProposalServiceProvider()?.let { service ->
             if (connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
@@ -173,6 +197,13 @@ class SlackMcpProviderModule(
                     name = MODIFY_EMOJI_REACTION_TOOL,
                     title = "Prepare an emoji reaction modification for operator review",
                     description = "Prepare an exact Slack emoji reaction proposal for explicit confirmation in the Sphinx Desktop panel. This MCP tool is prepare-only: it does not navigate Slack, click a reaction, or mutate the workspace. The Desktop operator must review the exact workspace, conversation, message, emoji and action. Confirmation is single-use, checks the current outbound allowlist and only acts on the already-open READ conversation. Use a unique requestId; reusing it for different target data is rejected. The tool is registered only when all reaction DOM selectors and the positive read-state gate are configured.",
+                    inputSchema = modifyEmojiReactionSchema(),
+                    toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
+                ) { request -> callPrepareEmojiReactionProposal(connector, service, request) }
+                server.addTool(
+                    name = "modify_emoji_reaction",
+                    title = "Prepare an emoji reaction modification for operator review",
+                    description = "Compatibility alias for sphinx_modify_emoji_reaction. This prepares a proposal only; Desktop confirmation performs the mutation.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callPrepareEmojiReactionProposal(connector, service, request) }

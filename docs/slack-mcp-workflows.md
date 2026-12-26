@@ -2,6 +2,14 @@
 
 This document describes the Slack-only message, conversation and guarded action workflows exposed by Sphinx. The provider has seven baseline MCP tools and up to two conditional proposal tools: manual-send preparation and emoji-reaction preparation. Microsoft Teams is outside the current delivery scope.
 
+## MCP tool discovery and naming
+
+MCP `capabilities.tools` is a capability declaration, not a list of tools. An empty object (`{}`) is valid and means the server supports tools without advertising tool-list change notifications. Clients must discover concrete definitions through `tools/list`; that response is authoritative.
+
+Sphinx retains the legacy `sphinx_*` tool names and additionally registers concise aliases `resolve_destination`, `prepare_manual_send`, `send_message`, and `modify_emoji_reaction` for MCP clients that add the server namespace to raw tool names. The aliases and legacy names call the same handlers and share the same capability, workspace, allowlist, audit and Desktop-confirmation gates. In OpenCode's default Code Mode with server key `sphinx`, use `tools.sphinx.resolve_destination(...)` and `tools.sphinx.prepare_manual_send(...)`. With `codemode: false`, OpenCode flattens the names by adding the server prefix. Always use exact names returned by the connected client's `tools/list`; do not infer missing tools from `initialize`.
+
+`sphinx_providers_health` is registered by the host independently of Slack provider health. If it is missing from `tools/list`, check that the client is connected to the expected Sphinx endpoint and running build, then inspect the MCP transport/handshake and client-side tool catalogue. A missing `sphinx_resolve_destination` entry alone is not evidence that the outbound allowlist or send capability is disabled.
+
 ## Reading messages and threads
 
 - **sphinx_recent_messages** reads recent messages from the configured workspace. The unreadOnly=true option requires an explicitly configured conversation read-state attribute and exact READ/UNREAD values.

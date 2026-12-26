@@ -39,6 +39,7 @@ import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteEmojiReactionProposalStore
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
@@ -76,6 +77,8 @@ class SlackMcpProviderModuleTest {
     @Test
     fun `exposes Slack MCP tools with safety annotations and prepares exact manual send proposals`() = runBlocking {
         var navigationStatus = SlackThreadsNavigationStatus.ALREADY_OPEN
+        val auditDirectory = Files.createTempDirectory("sphinx-mcp-tools-test")
+        val auditStore = SqliteOutboundAuditStore(auditDirectory.resolve("outbound-audit.db"))
         val connector = SlackMessagingConnector(
             source = FakeReader(
                 listOf(
@@ -140,11 +143,15 @@ class SlackMcpProviderModuleTest {
                     ),
                 ),
                 navigationStatus = { navigationStatus },
+                supportsManualSend = true,
             ),
             workspaceName = "Sphinx Test",
             workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
             currentUserId = "U-OPERATOR",
             threadContextSupported = true,
+            sendMessagesEnabled = true,
+            outboundAuditRecorder = auditStore,
+            outboundDenialNotifier = auditStore,
             outboundPolicy = OutboundAuthorizationPolicy(
                 OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/user/U-ALLOWED$")),
             ),
@@ -169,6 +176,14 @@ class SlackMcpProviderModuleTest {
                 url = requireNotNull(diagnostics.endpointUrl),
             )
             try {
+                // A present-but-empty tools capability object is valid MCP metadata:
+                // the concrete tool catalogue is discovered separately with tools/list.
+                val serverCapabilities = requireNotNull(client.serverCapabilities)
+                assertNotNull(serverCapabilities.tools)
+                assertEquals(false, serverCapabilities.tools?.listChanged)
+                val serverInstructions = client.serverInstructions.orEmpty()
+                assertTrue(serverInstructions.contains("tools/list"))
+                assertTrue(serverInstructions.contains("capabilities.tools"))
                 val tools = client.listTools().tools
                 assertEquals(
                     setOf(
@@ -182,6 +197,10 @@ class SlackMcpProviderModuleTest {
                         "sphinx_threads_view",
                         "sphinx_navigate_threads_view",
                         "sphinx_prepare_manual_send",
+                        "sphinx_send_message",
+                        "resolve_destination",
+                        "prepare_manual_send",
+                        "send_message",
                     ),
                     tools.map { it.name }.toSet(),
                 )
@@ -190,6 +209,7 @@ class SlackMcpProviderModuleTest {
                     "sphinx_conversation_history",
                     "sphinx_message_by_permalink",
                     "sphinx_resolve_destination",
+                    "resolve_destination",
                 )
                 tools.filter { it.name in liveScanToolNames }.forEach { tool ->
                     assertEquals(false, tool.annotations?.readOnlyHint, tool.name)
@@ -211,6 +231,9 @@ class SlackMcpProviderModuleTest {
                 assertTrue(historyTool.description.orEmpty().contains("not that Slack's full conversation history is exhausted"))
                 assertTrue(historyTool.description.orEmpty().contains("additional replies that are not loaded"))
                 val prepareDescription = tools.single { it.name == "sphinx_prepare_manual_send" }.description.orEmpty()
+                assertTrue(tools.single { it.name == "prepare_manual_send" }.description.orEmpty().contains("Compatibility alias"))
+                assertTrue(tools.single { it.name == "resolve_destination" }.description.orEmpty().contains("Compatibility alias"))
+                assertTrue(tools.single { it.name == "send_message" }.description.orEmpty().contains("Compatibility alias"))
                 assertTrue(prepareDescription.contains("threadRootTimestamp"))
                 assertTrue(prepareDescription.contains("threadConversationKind"))
                 assertTrue(prepareDescription.contains("already-open global Threads view"))
@@ -698,6 +721,9 @@ class SlackMcpProviderModuleTest {
         } finally {
             httpClient.close()
             host.close()
+            auditStore.close()
+            Files.deleteIfExists(auditDirectory.resolve("outbound-audit.db"))
+            Files.deleteIfExists(auditDirectory)
         }
     }
 
