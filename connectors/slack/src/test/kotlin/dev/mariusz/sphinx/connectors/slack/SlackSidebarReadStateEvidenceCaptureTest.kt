@@ -131,7 +131,13 @@ class SlackSidebarReadStateEvidenceCaptureTest {
                     }
                 val unreadState = checkNotNull(unreadCandidate)
                 assertEquals("unread-badge", unreadState.jsonObject["safeStructuralToken"]?.jsonPrimitive?.content)
-                assertEquals("unread", unreadState.jsonObject["exactValue"]?.jsonPrimitive?.content)
+                val unreadLabelState = descendantCandidates
+                    .flatMap { (it.jsonObject["candidates"] as JsonArray).toList() }
+                    .firstOrNull {
+                        it.jsonObject["attributeName"]?.jsonPrimitive?.content == "aria-label"
+                    }
+                assertEquals("unread", unreadLabelState
+                    ?.jsonObject?.get("exactValue")?.jsonPrimitive?.content)
 
                 assertTrue(serialized.contains("\"messageTextExported\":false"))
                 assertTrue(serialized.contains("\"conversationNamesExported\":false"))
