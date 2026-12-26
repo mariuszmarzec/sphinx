@@ -14,7 +14,7 @@ The output contains:
 - visible sidebar conversation IDs and conversation kinds;
 - attribute names on each sidebar row;
 - candidate state attributes on the row and its descendants;
-- exact values only when the attribute name is explicitly read/unread-related and the value is one of `read`, `unread`, `true`, `false`, `1`, `0`, `yes`, or `no`;
+- exact values only for bounded state-related enum attributes (read/unread, selected, muted, badge/activity flags) when the value is one of `read`, `unread`, `true`, `false`, `1`, `0`, `yes`, or `no`;
 - otherwise, a bounded classification such as `CONTAINS_UNREAD`, `CONTAINS_READ`, `SELECTION_FLAG_FALSE`, or `VALUE_REDACTED`;
 - a bounded `structuralMarkers` inventory containing only tag names, roles, attribute names, and safe CSS/data-qa/data-testid tokens from the row and its descendants;
 - `unreadMarkerDetected` and `badgeMarkerDetected`, with descendant inspection matching the production sidebar marker scan.
