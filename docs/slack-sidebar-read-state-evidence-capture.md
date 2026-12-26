@@ -28,14 +28,14 @@ Run from the Sphinx repository root:
 ./gradlew :connectors:slack:captureSlackSidebarReadStateEvidence \
   -PslackWorkspaceUrl=https://app.slack.com/client/T0CJ373PAR1 \
   -PslackWorkspaceId=T0CJ373PAR1 \
-  -PslackSidebarReadStateProfile="$HOME/.local/share/sphinx/slack-sidebar-readstate-profile" \
+  -PslackSidebarReadStateProfile="$HOME/.local/share/sphinx/slack-browser-profile" \
   -PslackSidebarReadStateOutput="$HOME/.local/share/sphinx/slack-sidebar-readstate-evidence" \
   -PslackSidebarReadStateTargetConversationId=C0D14PH3BG8
 ```
 
 Omit `slackSidebarReadStateTargetConversationId` to capture all visible conversation rows without requiring one particular row to be present.
 
-The task opens a persistent Chromium profile. At startup it navigates to the configured workspace root. Slack may restore the last selected conversation automatically; this is why the capture accepts either the exact workspace-root route or one exact conversation route belonging to the configured workspace. You do not need to edit the URL manually or open/select a conversation yourself.
+The task reuses the established persistent Chromium profile at `~/.local/share/sphinx/slack-browser-profile`; it does not create a second profile or require a new login. Close any other Chromium instance using this profile before running the task, but do not delete, reset, or copy the profile. At startup the task navigates to the configured workspace root. Slack may restore the last selected conversation automatically; this is why the capture accepts either the exact workspace-root route or one exact conversation route belonging to the configured workspace. You do not need to edit the URL manually or open/select a conversation yourself.
 
 At the `READY` prompt, confirm only when the workspace shell and sidebar are visible. The capture itself does not click, hover, scroll, send, react, or deliberately select a conversation. **Important:** when Slack restores a selected conversation, loading that route may have changed its read state as a Slack side effect. The JSON records `selectedConversationId`, `targetConversationIsSelected`, `selectedConversationMayHaveBeenMarkedReadOnPageLoad`, and `readStateMutationAssessment`. Do not use the selected row as evidence of its pre-capture READ state. `readStateMutated` is set to `null` in that case because the side effect cannot be verified from this passive capture.
 
@@ -49,7 +49,7 @@ Default output:
 
 Default profile:
 
-- `~/.local/share/sphinx/slack-sidebar-readstate-profile`
+- `~/.local/share/sphinx/slack-browser-profile`
 
 The JSON is small and contains only allowlisted structural metadata. Review it before sharing. Never share the browser profile.
 
