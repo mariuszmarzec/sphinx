@@ -25,11 +25,11 @@ The utility does **not** export conversation names, accessible-label text, title
 Run from the Sphinx repository root:
 
 ```bash
-./gradlew :connectors:slack:captureSlackSidebarReadStateEvidence \\
-  -PslackWorkspaceUrl=https://app.slack.com/client/T0CJ373PAR1 \\
-  -PslackWorkspaceId=T0CJ373PAR1 \\
-  -PslackSidebarReadStateProfile="$HOME/.local/share/sphinx/slack-sidebar-readstate-profile" \\
-  -PslackSidebarReadStateOutput="$HOME/.local/share/sphinx/slack-sidebar-readstate-evidence" \\
+./gradlew :connectors:slack:captureSlackSidebarReadStateEvidence \
+  -PslackWorkspaceUrl=https://app.slack.com/client/T0CJ373PAR1 \
+  -PslackWorkspaceId=T0CJ373PAR1 \
+  -PslackSidebarReadStateProfile="$HOME/.local/share/sphinx/slack-sidebar-readstate-profile" \
+  -PslackSidebarReadStateOutput="$HOME/.local/share/sphinx/slack-sidebar-readstate-evidence" \
   -PslackSidebarReadStateTargetConversationId=C0D14PH3BG8
 ```
 
