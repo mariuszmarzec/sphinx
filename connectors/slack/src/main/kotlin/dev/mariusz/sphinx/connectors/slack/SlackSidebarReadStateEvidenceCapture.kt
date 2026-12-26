@@ -86,7 +86,7 @@ object SlackSidebarReadStateEvidenceCapture {
                     println("Capture cancelled.")
                     return
                 }
-                require(isWorkspaceRoot(page.url(), options.workspaceId)) {
+                require(isWorkspaceRoot(page.url(), options.workspaceId, URI(options.workspaceUrl).host)) {
                     "Capture requires the workspace root with no selected conversation. " +
                         "Current location: " + safeLocation(page.url()) +
                         ". No evidence was saved."
@@ -129,7 +129,8 @@ object SlackSidebarReadStateEvidenceCapture {
         require(targetConversationId == null || targetConversationId.matches(Regex("^[CDG][A-Z0-9]{4,30}$"))) {
             "Invalid target conversation ID"
         }
-        require(isWorkspaceRoot(currentPageUrl, workspaceId)) {
+        val expectedHost = URI(workspaceUrl).host
+        require(isWorkspaceRoot(currentPageUrl, workspaceId, expectedHost)) {
             "Sidebar capture requires the workspace root with no selected conversation."
         }
         val workspaceHost = URI(workspaceUrl).host.orEmpty()
@@ -155,24 +156,25 @@ object SlackSidebarReadStateEvidenceCapture {
         return result
     }
 
-    internal fun isWorkspaceRoot(url: String, workspaceId: String): Boolean = runCatching {
+    internal fun isWorkspaceRoot(url: String, workspaceId: String, expectedHost: String? = null): Boolean = runCatching {
         val uri = URI(url)
         val host = uri.host.orEmpty().lowercase()
         val isSlackHost = host == "slack.com" || host.endsWith(".slack.com")
-        if (uri.scheme != "https" || !isSlackHost || uri.userInfo != null ||
+        if (uri.scheme != "https" || !isSlackHost ||
+            (expectedHost != null && !host.equals(expectedHost, ignoreCase = true)) || uri.userInfo != null ||
             (uri.port != -1 && uri.port != 443) || uri.rawQuery != null || uri.rawFragment != null
         ) {
             return@runCatching false
         }
         val segments = uri.path.orEmpty().split('/').filter(String::isNotBlank)
-        segments.isEmpty() || segments == listOf("client", workspaceId)
+        segments == listOf("client", workspaceId)
     }.getOrDefault(false)
 
     private fun validate(options: Options) {
         require(options.workspaceId.matches(Regex("^T[A-Z0-9]{6,20}$"))) {
             "Workspace ID must look like a Slack team ID (T...)."
         }
-        require(isWorkspaceRoot(options.workspaceUrl, options.workspaceId)) {
+        require(isWorkspaceRoot(options.workspaceUrl, options.workspaceId, URI(options.workspaceUrl).host)) {
             "Workspace URL must be an HTTPS Slack workspace root without a conversation route."
         }
         require(options.targetConversationId == null ||
