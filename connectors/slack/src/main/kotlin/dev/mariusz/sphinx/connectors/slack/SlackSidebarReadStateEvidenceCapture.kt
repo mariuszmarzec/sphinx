@@ -450,7 +450,7 @@ object SlackSidebarReadStateEvidenceCapture {
             };
           }).filter(row => row.conversationId && row.conversationKind);
           return JSON.stringify({
-            schemaVersion: 1,
+            schemaVersion: 2,
             workspaceId: options.workspaceId,
             workspaceHost: options.workspaceHost,
             capturedAt: new Date().toISOString(),
