@@ -317,22 +317,39 @@ object SlackSidebarReadStateEvidenceCapture {
             if (!value || value.length > 64 || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(value)) return null;
             return value;
           };
+          const stateKindFor = name => {
+            if (/unread/i.test(name)) return 'UNREAD';
+            if (/read/i.test(name)) return 'READ';
+            if (/selected/i.test(name)) return 'SELECTION';
+            if (/muted/i.test(name)) return 'MUTED';
+            if (/badge/i.test(name)) return 'BADGE';
+            return 'ACTIVITY';
+          };
           const candidateFor = (name, value) => {
             const lower = (value || '').trim().toLowerCase();
-            const nameLooksRelevant = /read|unread/i.test(name);
+            const stateName = /(read|unread|selected|muted|badge|notification|mention|alert|activity)/i.test(name);
             const valueCategory = semanticToken(value);
             const exactEnum = ['read','unread','true','false','1','0','yes','no'].includes(lower);
             const labelField = ['aria-label','title','data-qa','data-testid','class'].includes(name);
-            if (!nameLooksRelevant && !(labelField && valueCategory)) return null;
+            if (!stateName && !(labelField && valueCategory)) return null;
+            const stateKind = stateKindFor(name);
             const candidate = {
               attributeName: name,
-              valueCategory: valueCategory || (exactEnum && nameLooksRelevant ? lower.toUpperCase() : 'VALUE_REDACTED'),
-              exactValue: (nameLooksRelevant || labelField) && exactEnum ? lower : null
+              valueCategory: valueCategory || (
+                exactEnum && stateName ? stateKind + '_FLAG_' + lower.toUpperCase() : stateKind + '_VALUE_REDACTED'
+              ),
+              exactValue: (stateName || labelField) && exactEnum ? lower : null
             };
             if (['data-qa','data-testid','class'].includes(name)) {
               candidate.safeStructuralToken = safeToken(value);
             }
             return candidate;
+          };
+          const visible = element => {
+            const rect = element.getBoundingClientRect();
+            const style = window.getComputedStyle(element);
+            return rect.width > 0 && rect.height > 0 &&
+              style.visibility !== 'hidden' && style.display !== 'none';
           };
           const nodeCandidates = (element, depth, isRow) => {
             const candidates = [];
@@ -346,23 +363,60 @@ object SlackSidebarReadStateEvidenceCapture {
               depth,
               rowRoot: isRow,
               tag: element.tagName.toLowerCase(),
-              role: element.getAttribute('role'),
+              role: safeToken(element.getAttribute('role')),
               dataQa,
               candidates
             };
           };
-          const unreadMarkerDetected = element => {
-            let current = element;
-            for (let depth = 0; current && depth < 5; depth += 1, current = current.parentElement) {
-              const marker = [
-                current.getAttribute('aria-label') || '',
-                current.getAttribute('data-qa') || '',
-                current.getAttribute('data-testid') || '',
-                typeof current.className === 'string' ? current.className : ''
-              ].join(' ').toLowerCase();
-              if (/(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/.test(marker)) return true;
+          const structuralNode = (element, depth, isRow) => {
+            const classTokens = typeof element.className === 'string'
+              ? element.className.split(/\s+/).map(safeToken).filter(Boolean).slice(0, 20)
+              : [];
+            const dataQa = safeToken(element.getAttribute('data-qa'));
+            const dataTestId = safeToken(element.getAttribute('data-testid'));
+            const role = safeToken(element.getAttribute('role'));
+            const attributeNames = Array.from(element.attributes)
+              .map(attribute => attribute.name.toLowerCase())
+              .filter(name => /^[a-z][a-z0-9_-]{0,63}$/.test(name))
+              .sort()
+              .slice(0, 40);
+            if (!dataQa && !dataTestId && !role && classTokens.length === 0 && attributeNames.length === 0) return null;
+            return {
+              depth,
+              rowRoot: isRow,
+              tag: element.tagName.toLowerCase(),
+              role,
+              dataQa,
+              dataTestId,
+              classTokens,
+              attributeNames
+            };
+          };
+          const markerMatches = (element, pattern) => {
+            const marker = [
+              element.getAttribute('aria-label') || '',
+              element.getAttribute('data-qa') || '',
+              element.getAttribute('data-testid') || '',
+              typeof element.className === 'string' ? element.className : ''
+            ].join(' ').toLowerCase();
+            return pattern.test(marker);
+          };
+          const markerEvidence = element => {
+            const unreadPattern = /(^|[\s_-])unread([\s_-]|$)|unread[_-](badge|count|indicator)/;
+            const badgePattern = /(^|[\s_-])badge([\s_-]|$)|badge[_-](count|indicator)/;
+            const scope = element.closest('[data-qa="virtual-list-item"]') || element;
+            let unreadMarkerDetected = false;
+            for (let current = element, depth = 0; current && depth < 6; current = current.parentElement, depth += 1) {
+              if (markerMatches(current, unreadPattern)) unreadMarkerDetected = true;
             }
-            return false;
+            let badgeMarkerDetected = false;
+            const descendants = [scope, ...Array.from(scope.querySelectorAll('*'))].slice(0, 250);
+            for (const node of descendants) {
+              if (node !== scope && !visible(node)) continue;
+              if (markerMatches(node, unreadPattern)) unreadMarkerDetected = true;
+              if (markerMatches(node, badgePattern)) badgeMarkerDetected = true;
+            }
+            return { unreadMarkerDetected, badgeMarkerDetected };
           };
           const allRows = Array.from(document.querySelectorAll("[data-qa='channel-sidebar-channel']"));
           const visibleRows = allRows.filter(visible);
@@ -374,6 +428,11 @@ object SlackSidebarReadStateEvidenceCapture {
               .map((node, depth) => nodeCandidates(node, depth, depth === 0))
               .filter(Boolean)
               .slice(0, 50);
+            const structuralMarkers = nodes
+              .map((node, depth) => structuralNode(node, depth, depth === 0))
+              .filter(Boolean)
+              .slice(0, 100);
+            const markers = markerEvidence(row);
             return {
               visibleIndex: index + 1,
               conversationId: validId(conversationId) ? conversationId : null,
@@ -384,12 +443,14 @@ object SlackSidebarReadStateEvidenceCapture {
                 .filter(name => /^[a-z][a-z0-9_-]{0,63}$/.test(name))
                 .sort(),
               descendantCount: Math.max(0, row.querySelectorAll('*').length),
-              unreadMarkerDetected: unreadMarkerDetected(row),
-              stateAttributeCandidates: candidates
+              unreadMarkerDetected: markers.unreadMarkerDetected,
+              badgeMarkerDetected: markers.badgeMarkerDetected,
+              stateAttributeCandidates: candidates,
+              structuralMarkers
             };
           }).filter(row => row.conversationId && row.conversationKind);
           return JSON.stringify({
-            schemaVersion: 1,
+            schemaVersion: 2,
             workspaceId: options.workspaceId,
             workspaceHost: options.workspaceHost,
             capturedAt: new Date().toISOString(),
