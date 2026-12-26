@@ -65,7 +65,7 @@ Enable only the capability that has been deliberately approved:
 
 Both require a matching, non-empty shared `outbound.allowlistRegex`, durable audit and denial-notification sinks, a complete capture-backed Playwright composer/send/peer selector profile, and persistent atomic guardrails. The default guardrails are 5 sends per destination per 60 seconds, 3 per conversation per 60 seconds, a 5-minute idempotency window and a 10-minute inbound/outbound echo-correlation window. Set `outbound.automation.emergencyDisable=true` to deny both automation types. Configuration is loaded at desktop runtime startup; restart Sphinx after changing these settings.
 
-Group DMs and thread sends are not supported. `slack.sendMessagesEnabled` is a separate switch for manual sends; it does not enable or disable the automatic-reply/message switches. The checked-in example keeps both automatic switches `false`, manual sending `false`, and the shared allowlist empty.
+Automatic replies and proactive sends do not operate in Group DMs or threads. `slack.sendMessagesEnabled` is a separate switch for manual sends; it does not enable or disable the automatic-reply/message switches. The checked-in example keeps both automatic switches `false`, manual sending `false`, and the shared allowlist empty.
 
 ### Manual send and guarded thread replies
 
