@@ -35,9 +35,11 @@ Run from the Sphinx repository root:
 
 Omit `slackSidebarReadStateTargetConversationId` to capture all visible conversation rows without requiring one particular row to be present.
 
-The task opens a dedicated persistent Chromium profile. Sign in in the browser if necessary. Do not reuse the personal Chrome profile or the Sphinx runtime profile. At the `READY` prompt, confirm only when the workspace shell and its sidebar are visible. Do not select or open a conversation, use Mark unread, hover, scroll, or otherwise interact with Slack.
+The task opens a persistent Chromium profile. At startup it navigates to the configured workspace root. Slack may restore the last selected conversation automatically; this is why the capture accepts either the exact workspace-root route or one exact conversation route belonging to the configured workspace. You do not need to edit the URL manually or open/select a conversation yourself.
 
-The capture fails closed unless the current route is the workspace root (no selected conversation), the sidebar has visible rows, and the optional target ID is present in those rows. It never clicks, opens, hovers, scrolls, sends, reacts, or changes read state.
+At the `READY` prompt, confirm only when the workspace shell and sidebar are visible. The capture itself does not click, hover, scroll, send, react, or deliberately select a conversation. **Important:** when Slack restores a selected conversation, loading that route may have changed its read state as a Slack side effect. The JSON records `selectedConversationId`, `targetConversationIsSelected`, `selectedConversationMayHaveBeenMarkedReadOnPageLoad`, and `readStateMutationAssessment`. Do not use the selected row as evidence of its pre-capture READ state. `readStateMutated` is set to `null` in that case because the side effect cannot be verified from this passive capture.
+
+The capture still fails closed for a different workspace/host, an invalid route, an empty sidebar, or a target ID that is not present in the visible rows. It never performs a Slack click, hover, scroll, send, or reaction.
 
 ## Output
 
