@@ -143,3 +143,32 @@ tasks.register<JavaExec>("captureSlackReadStateEvidence") {
         setArgs(cliArgs)
     }
 }
+
+
+tasks.register<JavaExec>("captureSlackSidebarReadStateEvidence") {
+    group = "playwright"
+    description = "Passively inspect visible Slack sidebar read-state attribute evidence without exporting conversation names or message content."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("dev.mariusz.sphinx.connectors.slack.SlackSidebarReadStateEvidenceCapture")
+    standardInput = System.`in`
+
+    doFirst {
+        val cliArgs = mutableListOf<String>()
+        project.providers.gradleProperty("slackWorkspaceUrl").orNull?.let {
+            cliArgs += listOf("--workspace-url", it)
+        }
+        project.providers.gradleProperty("slackWorkspaceId").orNull?.let {
+            cliArgs += listOf("--workspace-id", it)
+        }
+        project.providers.gradleProperty("slackSidebarReadStateProfile").orNull?.let {
+            cliArgs += listOf("--profile-dir", it)
+        }
+        project.providers.gradleProperty("slackSidebarReadStateOutput").orNull?.let {
+            cliArgs += listOf("--output-dir", it)
+        }
+        project.providers.gradleProperty("slackSidebarReadStateTargetConversationId").orNull?.let {
+            cliArgs += listOf("--target-conversation-id", it)
+        }
+        setArgs(cliArgs)
+    }
+}
