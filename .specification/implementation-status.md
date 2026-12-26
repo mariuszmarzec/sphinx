@@ -111,3 +111,10 @@ The implementation-first follow-up is delivering offline-safe code fixes separat
 - [PR #341](https://github.com/mariuszmarzec/sphinx/pull/341): `ScopedConversationReference` can carry an explicit, nullable participant set for group DMs; supplied members must have unique IDs and belong to the exact same provider workspace. Missing participant evidence remains null/unknown.
 
 These PRs are implementation slices, not acceptance passes. Their exact-head Build jobs are queued for the self-hosted runner; no test result is claimed until those jobs execute. Group-DM sending remains unsupported until real participant/composer evidence exists. Sphinx Lab live send/reply/reaction acceptance remains separate and no live Slack mutation was performed.
+
+
+## Sphinx #349 acceptance implementation slice — 2026-12-26
+
+- [PR #350](https://github.com/mariuszmarzec/sphinx/pull/350) merged to `main` at `e7a6e84f2e6eca63622e91bc19cdf0d875ceceb2`. The Slack reaction capability now accepts an exact positive READ attribute/value pair without requiring an UNREAD value. When UNREAD is not configured, all non-READ or missing values remain UNKNOWN and the mutation gate stays closed. Partial selector configuration is still rejected.
+- Offline regression coverage: `SlackBrowserConfigLoaderTest` verifies READ-only configuration; `PlaywrightSlackUiEmojiReactionTest` verifies a positive READ value permits the guarded path and an unrecognized value remains blocked. PR-head Build run `51983203602` passed, including `check assemble`, Chromium installation, Desktop packaging and launcher smoke test.
+- This implementation slice does **not** claim live Sphinx Lab acceptance. Group DM UI evidence, live READ selector/value discovery, separately authorized live reaction ADD/REMOVE, the single disposable outbound message, and the Chromium external-protocol prompt remain test/evidence work tracked by [#351](https://github.com/mariuszmarzec/sphinx/issues/351). No live Slack mutation was performed by this PR.
