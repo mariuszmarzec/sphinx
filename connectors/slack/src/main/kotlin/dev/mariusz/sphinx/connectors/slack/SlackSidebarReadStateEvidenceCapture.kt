@@ -7,8 +7,8 @@ import com.microsoft.playwright.options.WaitUntilState
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -123,7 +123,8 @@ object SlackSidebarReadStateEvidenceCapture {
 
     /**
      * Captures only already-rendered sidebar rows. The target conversation is optional:
-     * if supplied, it is highlighted in metadata but is never opened or selected.
+     * if supplied, it is highlighted in metadata. This method never opens or selects it;
+     * Slack may already have restored it as the current route before capture begins.
      */
     internal fun captureVisibleSidebar(
         page: Page,
@@ -403,8 +404,6 @@ object SlackSidebarReadStateEvidenceCapture {
             clicked: false,
             hovered: false,
             scrolled: false,
-            conversationsOpened: false,
-            readStateMutated: false,
             totalSidebarRowCount: allRows.length,
             visibleSidebarRowCount: visibleRows.length,
             validConversationRowCount: rows.length,
