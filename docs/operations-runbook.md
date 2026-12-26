@@ -186,6 +186,28 @@ The listener is hard-coded to `127.0.0.1`; there is no option for `0.0.0.0`, LAN
 
 The `mcp.providers` array contains provider IDs, for example `["slack", "calendar"]`. The desktop runtime includes a built-in `slack` provider; additional provider implementations are discovered through Java `ServiceLoader`. Each additional provider package contributes the service file `META-INF/services/dev.mariusz.sphinx.mcp.McpProviderModule` containing its implementation class name. A provider module owns its dependencies, start/stop lifecycle, safe health snapshot and tool registration. The MCP host does not contain provider-specific conditionals.
 
+### OpenCode V2 client configuration
+
+Sphinx currently uses the Kotlin MCP SDK 0.16 Streamable HTTP implementation and the classic session-based MCP handshake. Configure OpenCode to use `protocol: "legacy"` so it skips the newer 2026-07-28 discovery probe. For direct tools, use concise server/tool aliases:
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "sphinx": {
+        "type": "remote",
+        "url": "http://127.0.0.1:38700/mcp",
+        "protocol": "legacy",
+        "codemode": false,
+        "oauth": false
+      }
+    }
+  }
+}
+```
+
+With `codemode: false`, OpenCode exposes the concise aliases under its normalized server prefix (for example, `sphinx_resolve_destination`, `sphinx_prepare_manual_send`, and `sphinx_send_message` when sending is enabled). With the default Code Mode (`codemode: true` or omitted), call them inside `execute` as `tools.sphinx.resolve_destination(...)`, `tools.sphinx.prepare_manual_send(...)`, and `tools.sphinx.send_message(...)`. The legacy raw `sphinx_*` names remain available as well. Use `opencode mcp list` and the connected server's actual tool catalogue to confirm readiness; `capabilities.tools: {}` is not that catalogue.
+
 At startup, modules are started independently. A module that fails startup is best-effort stopped and marked `FAILED`; other modules continue. Tools are registered only for modules that report `READY`. During shutdown, ready modules are stopped in reverse startup order after active MCP sessions and the HTTP listener are closed. The Inbox exposes only:
 - provider ID;
 - state: `STOPPED`, `STARTING`, `READY`, `DEGRADED` or `FAILED`;
