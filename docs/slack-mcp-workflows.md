@@ -1,20 +1,21 @@
 # Slack MCP workflows
 
-This document describes the Slack-only message, conversation and guarded action workflows exposed by Sphinx. The provider has seven baseline MCP tools and up to two conditional proposal tools: manual-send preparation and emoji-reaction preparation. Microsoft Teams is outside the current delivery scope.
+This document describes the Slack-only message, conversation and guarded action workflows exposed by Sphinx. The host always registers `sphinx_providers_health`; when the Slack provider is `READY`, it registers eight baseline Slack tools plus up to three conditional guarded tools (`sphinx_send_message`, `sphinx_prepare_manual_send`, and `sphinx_modify_emoji_reaction`). Microsoft Teams is outside the current delivery scope.
 
 ## MCP tool discovery and naming
 
 MCP `capabilities.tools` is a capability declaration, not a list of tools. An empty object (`{}`) is valid and means the server supports tools without advertising tool-list change notifications. Clients must discover concrete definitions through `tools/list`; that response is authoritative.
 
-Sphinx retains the legacy `sphinx_*` tool names and additionally registers concise aliases `resolve_destination`, `prepare_manual_send`, `send_message`, and `modify_emoji_reaction` for MCP clients that add the server namespace to raw tool names. The aliases and legacy names call the same handlers and share the same capability, workspace, allowlist, audit and Desktop-confirmation gates. In OpenCode's default Code Mode with server key `sphinx`, use `tools.sphinx.resolve_destination(...)` and `tools.sphinx.prepare_manual_send(...)`. With `codemode: false`, OpenCode flattens the names by adding the server prefix. Always use exact names returned by the connected client's `tools/list`; do not infer missing tools from `initialize`.
+Sphinx retains the legacy `sphinx_*` tool names and additionally registers concise aliases `resolve_destination`, `prepare_manual_send`, `send_message`, and `modify_emoji_reaction` for MCP clients that add the server namespace to raw tool names. The aliases and legacy names call the same handlers and share the same capability, workspace, allowlist, audit and confirmation gates. In OpenCode's default Code Mode with server key `sphinx`, invoke tools through `tools.sphinx`: for example, `tools.sphinx.sphinx_providers_health()`, `tools.sphinx.sphinx_recent_messages(...)`, `tools.sphinx.sphinx_conversation_history(...)`, `tools.sphinx.resolve_destination(...)`, and `tools.sphinx.modify_emoji_reaction(...)`. Use the exact function names and schemas exposed in the current client tool catalogue. With `codemode: false`, OpenCode flattens the names by adding the server prefix. Always use exact names returned by the connected client's `tools/list`; do not infer missing tools from `initialize`.
 
-`sphinx_providers_health` is registered by the host independently of Slack provider health. If it is missing from `tools/list`, check that the client is connected to the expected Sphinx endpoint and running build, then inspect the MCP transport/handshake and client-side tool catalogue. A missing `sphinx_resolve_destination` entry alone is not evidence that the outbound allowlist or send capability is disabled.
+`sphinx_providers_health` is registered by the host independently of Slack provider health and remains available when the Slack provider fails to start or register its tools. Call it first when diagnosing missing Slack tools; it reports each configured provider's safe lifecycle state and stable failure category. If it is missing from the actual server `tools/list`, check the endpoint/build/transport and client connection. If the server reports `slack READY` but the baseline Slack tools are missing or partial, treat that as a provider-registration/build mismatch and inspect the running build and provider diagnostics. If the tool exists on the server but is not exposed as a callable `tools.sphinx.*` wrapper to the agent, that is a client-side tool-surface/reconnection issue; do not describe it as an empty server tool list. A missing `sphinx_resolve_destination` entry alone is not evidence that the outbound allowlist or send capability is disabled. `capabilities.tools: {}` is valid and is not the tool catalogue.
 
 ## Reading messages and threads
 
 - **sphinx_recent_messages** reads recent messages from the configured workspace. The unreadOnly=true option requires an explicitly configured conversation read-state attribute and exact READ/UNREAD values.
 - **sphinx_conversation_history** reads a bounded page for an exact conversation ID and kind. It includes normalized thread context when the configured provider selectors support it.
 - **sphinx_message_by_permalink** resolves one exact archive permalink and returns the matching message with all thread replies available in the provider snapshot.
+- **sphinx_thread_by_permalink** resolves an exact observed root/reply permalink from the in-memory provider cache and returns the captured thread root and replies. It is cache-only: it does not refresh Playwright, navigate, scroll or change read state. A cache miss is not proof that the thread is absent from Slack.
 - **sphinx_threads_view** reads the already-open global Threads view. The operator must select it manually.
 - **sphinx_navigate_threads_view** is a separate navigation action. It is subject to the same fail-closed read-state safety gate as other browser navigation.
 - **sphinx_unread_conversations** inspects the already-visible sidebar and returns conversations with explicit UNREAD state plus an UNKNOWN count. It never opens a conversation, scrolls, marks messages read or advances the watcher cursor.
@@ -46,20 +47,20 @@ sphinx_unread_conversations only inspects the already-visible sidebar; it does n
 
 ## Sending to a channel or person
 
-The sending workflow is deliberately split into preparation, operator review and the final provider click:
+The send interface has two distinct paths:
 
-1. sphinx_resolve_destination resolves an exact provider ID or returns candidates. Ambiguous names are never auto-selected.
-2. sphinx_prepare_manual_send creates a short-lived proposal. It does not send, schedule or confirm a message.
-3. The desktop Sphinx review panel shows the exact recipient, canonical destination and exact message body. The operator may Confirm or Cancel.
-4. Only the desktop Confirm action consumes the one-time token and proceeds to the UI sender. There is no MCP confirm/send tool.
+1. `sphinx_resolve_destination` resolves an exact provider ID or returns candidates. Ambiguous names are never auto-selected.
+2. `sphinx_send_message` is registered only when the manual-send proposal service and `SEND_MESSAGES` capability are available. For an exact destination covered by the configured allowlist, it sends the supplied body directly. For a non-matching destination, it may create a `PENDING_REVIEW` proposal when the allowlist is valid and non-empty; the Sphinx Desktop Inbox then owns the one-time Confirm/Cancel action. An empty or malformed allowlist denies the operation.
+3. `sphinx_prepare_manual_send` is proposal-only for destinations outside the allowlist. If the destination is already allowlisted, it returns `DESTINATION_ALREADY_ALLOWLISTED` and directs the caller to `sphinx_send_message`. It never sends or confirms.
+4. A direct allowlisted send does **not** wait for Desktop Confirm. Before either path, the agent must have a separate, current operator instruction authorizing the exact workspace, destination and message body. A configured allowlist or feature flag is a technical gate, not operator permission. Verify the resulting message and matching durable audit record; never retry an ambiguous outcome.
 
 The outbound allowlist uses full-match canonical addresses:
 - user / 1:1 DM: slack://{workspaceId}/user/{userId}
 - channel: slack://{workspaceId}/channel/{channelId}
 
-Both destinations must have a matching explicit allowlist rule. Missing, empty or malformed allowlists deny all sends. The common policy is checked before preparation reaches the sender and rechecked immediately before the single UI click. An existing draft is never overwritten; the confirmed body is preserved exactly; ambiguous send outcomes are never retried. Durable audit is required before and after the provider result.
+Both direct sends and proposals require a valid, non-empty allowlist policy; a direct send additionally requires the resolved destination to match an exact canonical-ID or typed name rule. The policy is rechecked immediately before the single provider click. Channel/1:1 DM sends require the complete capture-backed composer/send/peer selector profile. A thread reply is a separate guarded path: pass `threadRootTimestamp` and `threadConversationKind` with `destinationKind=CHANNEL`; it uses only the already-open global Threads view and requires `slack.threadRepliesEnabled=true`, `sendMessagesEnabled=true`, a unique exact root and a known latest-reply baseline. Group DMs are rejected. An existing draft is never overwritten; the supplied body is preserved exactly; ambiguous send outcomes are never retried. Durable audit is required before and after the provider result.
 
-Production defaults remain slack.sendMessagesEnabled=false and outbound.allowlistRegex=[]. Do not enable sending or populate the production allowlist merely to run offline E2E tests. Mock tests prove the workflow contract only; they are not evidence of a live Slack send.
+Production defaults remain `slack.sendMessagesEnabled=false` and `outbound.allowlistRegex=[]`. Do not enable sending or populate the production allowlist merely to run offline E2E tests. Mock tests prove the workflow contract only; they are not evidence of a live Slack send.
 
 ## Emoji reaction ADD / REMOVE (post-1.0)
 
