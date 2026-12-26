@@ -123,18 +123,21 @@ object SlackSidebarReadStateEvidenceCapture {
         workspaceUrl: String,
         workspaceId: String,
         targetConversationId: String? = null,
+        currentPageUrl: String = page.url(),
     ): JsonObject {
         require(workspaceId.matches(Regex("^T[A-Z0-9]{6,20}$"))) { "Invalid workspace ID" }
         require(targetConversationId == null || targetConversationId.matches(Regex("^[CDG][A-Z0-9]{4,30}$"))) {
             "Invalid target conversation ID"
         }
-        require(isWorkspaceRoot(page.url(), workspaceId)) {
+        require(isWorkspaceRoot(currentPageUrl, workspaceId)) {
             "Sidebar capture requires the workspace root with no selected conversation."
         }
+        val workspaceHost = URI(workspaceUrl).host.orEmpty()
         val raw = page.evaluate(
             CAPTURE_SCRIPT,
             mapOf(
                 "workspaceId" to workspaceId,
+                "workspaceHost" to workspaceHost,
                 "targetConversationId" to targetConversationId,
             ),
         ) as? String ?: error("Slack sidebar capture did not return JSON.")
@@ -339,6 +342,7 @@ object SlackSidebarReadStateEvidenceCapture {
           return JSON.stringify({
             schemaVersion: 1,
             workspaceId: options.workspaceId,
+            workspaceHost: options.workspaceHost,
             currentRoute: 'workspace-root',
             capturedAt: new Date().toISOString(),
             captureMode: 'passive-visible-sidebar-structure',
