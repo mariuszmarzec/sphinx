@@ -39,6 +39,7 @@ import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteEmojiReactionProposalStore
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
@@ -76,6 +77,8 @@ class SlackMcpProviderModuleTest {
     @Test
     fun `exposes Slack MCP tools with safety annotations and prepares exact manual send proposals`() = runBlocking {
         var navigationStatus = SlackThreadsNavigationStatus.ALREADY_OPEN
+        val auditDirectory = Files.createTempDirectory("sphinx-mcp-tools-test")
+        val auditStore = SqliteOutboundAuditStore(auditDirectory.resolve("outbound-audit.db"))
         val connector = SlackMessagingConnector(
             source = FakeReader(
                 listOf(
@@ -147,6 +150,8 @@ class SlackMcpProviderModuleTest {
             currentUserId = "U-OPERATOR",
             threadContextSupported = true,
             sendMessagesEnabled = true,
+            outboundAuditRecorder = auditStore,
+            outboundDenialNotifier = auditStore,
             outboundPolicy = OutboundAuthorizationPolicy(
                 OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/user/U-ALLOWED$")),
             ),
@@ -716,6 +721,9 @@ class SlackMcpProviderModuleTest {
         } finally {
             httpClient.close()
             host.close()
+            auditStore.close()
+            Files.deleteIfExists(auditDirectory.resolve("outbound-audit.db"))
+            Files.deleteIfExists(auditDirectory)
         }
     }
 
