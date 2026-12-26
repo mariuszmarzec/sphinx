@@ -6,13 +6,13 @@ import com.microsoft.playwright.Playwright
 import com.microsoft.playwright.options.WaitUntilState
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.Instant
 
 /**
  * Passive, privacy-filtered reconnaissance for the Slack conversation-sidebar READ gate.
@@ -101,7 +101,7 @@ object SlackSidebarReadStateEvidenceCapture {
                 val output = options.outputDirectory.resolve("sidebar-read-state-evidence.json")
                 Files.writeString(output, json.encodeToString(evidence))
 
-                val rowCount = evidence["rows"]?.let { it.jsonArrayOrEmpty().size } ?: 0
+                val rowCount = (evidence["rows"] as? JsonArray)?.size ?: 0
                 println()
                 println("Captured " + rowCount + " visible sidebar conversation row(s).")
                 println("Evidence saved: " + output)
@@ -142,7 +142,7 @@ object SlackSidebarReadStateEvidenceCapture {
             ),
         ) as? String ?: error("Slack sidebar capture did not return JSON.")
         val result = json.parseToJsonElement(raw).jsonObject
-        val rows = result["rows"]?.jsonArrayOrEmpty().orEmpty()
+        val rows = (result["rows"] as? JsonArray).orEmpty()
         require(rows.isNotEmpty()) {
             "No visible Slack conversation sidebar rows were found. No evidence was saved."
         }
@@ -231,9 +231,6 @@ object SlackSidebarReadStateEvidenceCapture {
     private fun Array<String>.valueAfter(index: Int, argument: String): String =
         getOrNull(index + 1)?.takeIf(String::isNotBlank)
             ?: error("Missing value after " + argument)
-
-    private fun kotlinx.serialization.json.JsonElement.jsonArrayOrEmpty() =
-        (this as? kotlinx.serialization.json.JsonArray).orEmpty()
 
     private data class Options(
         val workspaceUrl: String,
