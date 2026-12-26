@@ -162,7 +162,7 @@ object SlackUiInventoryCapture {
                 val page = context.pages().firstOrNull() ?: context.newPage()
                 page.setDefaultTimeout(8_000.0)
                 page.navigate(
-                    options.workspaceUrl,
+                    canonicalWorkspaceUrl(options),
                     Page.NavigateOptions()
                         .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
                         .setTimeout(90_000.0),
@@ -637,6 +637,15 @@ object SlackUiInventoryCapture {
             uri.rawQuery == null &&
             uri.rawFragment == null
     }.getOrDefault(false)
+
+    /**
+     * Slack's vanity workspace host can render an application-level glitch page
+     * even when the persistent browser profile is authenticated. Enter through
+     * Slack's canonical client route so the app shell and workspace are resolved
+     * by the same host used by Slack's own navigation.
+     */
+    private fun canonicalWorkspaceUrl(options: Options): String =
+        "https://app.slack.com/client/" + options.workspaceId
 
     private fun normalizeWorkspacePage(page: Page, options: Options) {
         val current = runCatching { URI(page.url()) }.getOrNull() ?: return
