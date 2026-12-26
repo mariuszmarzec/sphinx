@@ -2,7 +2,9 @@
 
 **Scope:** post-1.0 follow-up for issue [#193](https://github.com/mariuszmarzec/sphinx/issues/193), implemented in [PR #269](https://github.com/mariuszmarzec/sphinx/pull/269).
 
-**Evidence status:** offline implementation verified; live UI structure is now captured read-only in synthetic workspace `T0CJ373PAR1`. No reaction has been added or removed by Sphinx during acceptance. Live ADD/REMOVE remains **NOT RUN / NOT VERIFIED** until an explicitly authorized test operation has exact target identity, provider result and audit evidence. See the [live Sphinx E2E runbook](live-slack-e2e-runbook.md).
+**Evidence status:** offline implementation verified; live UI structure is captured read-only in synthetic workspace `T0CJ373PAR1`. The positive READ code gate was completed in PR [#350](https://github.com/mariuszmarzec/sphinx/pull/350), merged as `e7a6e84f2e6eca63622e91bc19cdf0d875ceceb2`. This is an implementation fix, not live selector or mutation evidence. No reaction has been added or removed by Sphinx during acceptance. Live ADD/REMOVE remains **NOT RUN / NOT VERIFIED** until exact target identity, current READ evidence, live selectors, separate operation approval, provider result and audit evidence are captured. See the [live Sphinx E2E runbook](live-slack-e2e-runbook.md).
+
+**Current continuation fixture (2026-12-26):** Sphinx Lab workspace `T0CJ373PAR1`; already-existing Group DM `C0D14PH3BG8`; authenticated runtime browser profile `~/.local/share/sphinx/playwright-slack-profile`. For continuation issue #351, prove the previous worker is stopped and the profile is not in use before touching it. Preserve the profile and its browser storage. The separate capture-utility profiles are not substitutes for this runtime profile.
 
 ## Acceptance mapping
 
