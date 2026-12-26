@@ -146,6 +146,7 @@ class SlackMcpProviderModuleTest {
             workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
             currentUserId = "U-OPERATOR",
             threadContextSupported = true,
+            sendMessagesEnabled = true,
             outboundPolicy = OutboundAuthorizationPolicy(
                 OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/user/U-ALLOWED$")),
             ),
