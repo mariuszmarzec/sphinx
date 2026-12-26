@@ -52,7 +52,7 @@ object SlackSidebarReadStateEvidenceCapture {
 
         println("Sphinx Slack sidebar READ-state evidence capture")
         println("Workspace: " + options.workspaceUrl + " (" + options.workspaceId + ")")
-        println("Dedicated browser profile: " + options.profileDirectory)
+        println("Persistent browser profile: " + options.profileDirectory)
         println("Output directory: " + options.outputDirectory)
         options.targetConversationId?.let { println("Target conversation: " + it) }
         println()
@@ -82,7 +82,7 @@ object SlackSidebarReadStateEvidenceCapture {
                 page.waitForTimeout(2_000.0)
 
                 println()
-                println("Sign in in the opened Chromium window if necessary.")
+                println("Reusing the configured persistent browser profile; no new profile is created.")
                 println("Slack may restore the last selected conversation after opening the workspace URL.")
                 println("A restored conversation is recorded in the evidence; its read state may have changed on page load.")
                 val initialRoute = workspaceRoute(page.url(), options.workspaceId, URI(options.workspaceUrl).host)
@@ -250,7 +250,7 @@ object SlackSidebarReadStateEvidenceCapture {
         var workspaceUrl = DEFAULT_WORKSPACE_URL
         var workspaceId = DEFAULT_WORKSPACE_ID
         var profileDirectory = Path.of(
-            System.getProperty("user.home"), ".local", "share", "sphinx", "slack-sidebar-readstate-profile",
+            System.getProperty("user.home"), ".local", "share", "sphinx", "slack-browser-profile",
         )
         var outputDirectory = Path.of(
             System.getProperty("user.home"), ".local", "share", "sphinx", "slack-sidebar-readstate-evidence",
