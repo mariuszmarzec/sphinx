@@ -1,0 +1,146 @@
+package dev.mariusz.sphinx.connectors.slack
+
+import com.microsoft.playwright.Playwright
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.test.assertFailsWith
+
+class SlackSidebarReadStateEvidenceCaptureTest {
+    @Test
+    fun capturesSafeReadStateCandidatesWithoutExportingConversationNames() {
+        val privateChannelName = "PRIVATE_CHANNEL_NAME_MUST_NOT_BE_EXPORTED"
+        val privateDmName = "PRIVATE_DM_NAME_MUST_NOT_BE_EXPORTED"
+        val html = """
+            <html>
+              <body>
+                <aside style="display:block;width:320px;height:400px">
+                  <div data-qa="channel-sidebar-channel"
+                       data-qa-channel-sidebar-channel-id="CCHAN12345"
+                       data-qa-channel-sidebar-channel-type="channel"
+                       data-read-state="false"
+                       style="display:block;width:300px;height:40px">
+                    <span>$privateChannelName</span>
+                  </div>
+                  <div data-qa="channel-sidebar-channel"
+                       data-qa-channel-sidebar-channel-id="DUSER12345"
+                       data-qa-channel-sidebar-channel-type="im"
+                       style="display:block;width:300px;height:40px">
+                    <span data-qa="unread-badge" aria-label="Unread"
+                          style="display:inline-block;width:10px;height:10px"></span>
+                    <span>$privateDmName</span>
+                  </div>
+                </aside>
+              </body>
+            </html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+
+                val evidence = SlackSidebarReadStateEvidenceCapture.captureVisibleSidebar(
+                    page = page,
+                    workspaceUrl = "https://app.slack.com/client/TMOCK123",
+                    workspaceId = "TMOCK123",
+                    targetConversationId = "CCHAN12345",
+                    currentPageUrl = "https://app.slack.com/client/TMOCK123",
+                )
+                val serialized = evidence.toString()
+                val rows = evidence["rows"] as JsonArray
+
+                assertEquals(2, rows.size)
+                assertEquals("TMOCK123", evidence["workspaceId"]?.jsonPrimitive?.content)
+                assertEquals("app.slack.com", evidence["workspaceHost"]?.jsonPrimitive?.content)
+                assertEquals("CCHAN12345", rows[0].jsonObject["conversationId"]?.jsonPrimitive?.content)
+                assertEquals("channel", rows[0].jsonObject["conversationKind"]?.jsonPrimitive?.content)
+                assertEquals("true", rows[0].jsonObject["isTarget"]?.jsonPrimitive?.content)
+
+                val directCandidates = rows[0].jsonObject["stateAttributeCandidates"] as JsonArray
+                val directStateCandidate = directCandidates
+                    .flatMap { (it.jsonObject["candidates"] as JsonArray).toList() }
+                    .firstOrNull {
+                        it.jsonObject["attributeName"]?.jsonPrimitive?.content == "data-read-state"
+                    }
+                assertNotNull(directStateCandidate)
+                assertEquals("false", directStateCandidate.jsonObject["exactValue"]?.jsonPrimitive?.content)
+
+                val descendantCandidates = rows[1].jsonObject["stateAttributeCandidates"] as JsonArray
+                val unreadCandidate = descendantCandidates
+                    .flatMap { (it.jsonObject["candidates"] as JsonArray).toList() }
+                    .firstOrNull {
+                        it.jsonObject["valueCategory"]?.jsonPrimitive?.content == "CONTAINS_UNREAD"
+                    }
+                assertNotNull(unreadCandidate)
+                assertEquals("unread-badge", unreadCandidate.jsonObject["safeStructuralToken"]?.jsonPrimitive?.content)
+
+                assertTrue(serialized.contains("\"messageTextExported\":false"))
+                assertTrue(serialized.contains("\"conversationNamesExported\":false"))
+                assertFalse(serialized.contains(privateChannelName))
+                assertFalse(serialized.contains(privateDmName))
+            } finally {
+                browser.close()
+            }
+        }
+    }
+
+    @Test
+    fun requiresWorkspaceRootAndRejectsSelectedConversationRoute() {
+        assertTrue(
+            SlackSidebarReadStateEvidenceCapture.isWorkspaceRoot(
+                "https://app.slack.com/client/TMOCK123",
+                "TMOCK123",
+            ),
+        )
+        assertFalse(
+            SlackSidebarReadStateEvidenceCapture.isWorkspaceRoot(
+                "https://app.slack.com/client/TMOCK123/CCHAN12345",
+                "TMOCK123",
+            ),
+        )
+        assertFalse(
+            SlackSidebarReadStateEvidenceCapture.isWorkspaceRoot(
+                "https://example.invalid/client/TMOCK123",
+                "TMOCK123",
+            ),
+        )
+    }
+
+    @Test
+    fun rejectsTargetConversationThatIsNotPresentInVisibleSidebar() {
+        val html = """
+            <html><body>
+              <div data-qa="channel-sidebar-channel"
+                   data-qa-channel-sidebar-channel-id="CCHAN12345"
+                   data-qa-channel-sidebar-channel-type="channel"
+                   style="display:block;width:300px;height:40px"></div>
+            </body></html>
+        """.trimIndent()
+
+        Playwright.create().use { playwright ->
+            val browser = playwright.chromium().launch()
+            try {
+                val page = browser.newPage()
+                page.setContent(html)
+                assertFailsWith<IllegalArgumentException> {
+                    SlackSidebarReadStateEvidenceCapture.captureVisibleSidebar(
+                        page = page,
+                        workspaceUrl = "https://app.slack.com/client/TMOCK123",
+                        workspaceId = "TMOCK123",
+                        targetConversationId = "GDM1234567",
+                        currentPageUrl = "https://app.slack.com/client/TMOCK123",
+                    )
+                }
+            } finally {
+                browser.close()
+            }
+        }
+    }
+}
