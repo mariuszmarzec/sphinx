@@ -34,6 +34,16 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `positive READ selector loads without an optional UNREAD value`() {
+        val selectors = loadSettings(null, includeUnreadStateValue = false).browser.selectors
+
+        assertEquals("data-read-state", selectors.conversationReadStateAttribute)
+        assertEquals("read", selectors.conversationReadValue)
+        assertEquals(null, selectors.conversationUnreadValue)
+        selectors.validate()
+    }
+
+    @Test
     fun `macOS background launch is disabled by default`() {
         assertEquals(false, loadSettings(null).browser.macOsBackgroundLaunch)
     }
@@ -263,11 +273,14 @@ class SlackBrowserConfigLoaderTest {
         reactionProperties: String? = null,
         macOsBackgroundLaunch: Boolean = false,
         threadRepliesEnabled: Boolean = false,
+        includeUnreadStateValue: Boolean = true,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
         val macOsBackgroundLaunchProperty = if (macOsBackgroundLaunch) "\"macOsBackgroundLaunch\": true," else ""
         val threadRepliesEnabledProperty = if (threadRepliesEnabled) "\"threadRepliesEnabled\": true," else ""
+        val conversationUnreadValueProperty =
+            if (includeUnreadStateValue) "\"conversationUnreadValue\": \"unread\"," else ""
         val sendSelectorProperties = if (includeSendSelectors) {
             ",\n" + """
                   "sendComposerRootSelector": "[role='group']",
@@ -301,7 +314,7 @@ class SlackBrowserConfigLoaderTest {
                   "conversationTitle": "h1",
                   "conversationReadStateAttribute": "data-read-state",
                   "conversationReadValue": "read",
-                  "conversationUnreadValue": "unread",
+                  $conversationUnreadValueProperty
                   "messageContainers": "article",
                   "messageIdAttribute": "data-message-id",
                   "messageText": ".text",
