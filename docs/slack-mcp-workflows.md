@@ -2,6 +2,14 @@
 
 This document describes the Slack-only message, conversation and guarded action workflows exposed by Sphinx. The provider has seven baseline MCP tools and up to two conditional proposal tools: manual-send preparation and emoji-reaction preparation. Microsoft Teams is outside the current delivery scope.
 
+## MCP tool discovery and naming
+
+MCP `capabilities.tools` is a capability declaration, not a list of tools. An empty object (`{}`) is valid and means the server supports tools without advertising tool-list change notifications. Clients must discover concrete definitions through `tools/list`; that response is authoritative.
+
+The raw names returned by Sphinx currently use the `sphinx_` prefix (for example, `sphinx_resolve_destination`, `sphinx_prepare_manual_send`, and `sphinx_send_message`). MCP clients may namespace raw names with the configured server key. OpenCode also has a Code Mode that groups MCP tools under the server namespace; direct exposure applies its server prefix to the raw tool name. Agents must use the exact names returned by the connected client and must not infer that a tool is absent because an unprefixed wrapper such as `mcp__sphinx__resolve_destination` is not present.
+
+`sphinx_providers_health` is registered by the host independently of Slack provider health. If it is missing from `tools/list`, check that the client is connected to the expected Sphinx endpoint and running build, then inspect the MCP transport/handshake and client-side tool catalogue. A missing `sphinx_resolve_destination` entry alone is not evidence that the outbound allowlist or send capability is disabled.
+
 ## Reading messages and threads
 
 - **sphinx_recent_messages** reads recent messages from the configured workspace. The unreadOnly=true option requires an explicitly configured conversation read-state attribute and exact READ/UNREAD values.
