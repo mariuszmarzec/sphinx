@@ -173,8 +173,9 @@ class SlackMcpProviderModuleTest {
             try {
                 // A present-but-empty tools capability object is valid MCP metadata:
                 // the concrete tool catalogue is discovered separately with tools/list.
-                assertNotNull(client.serverCapabilities.tools)
-                assertEquals(false, client.serverCapabilities.tools?.listChanged)
+                val serverCapabilities = requireNotNull(client.serverCapabilities)
+                assertNotNull(serverCapabilities.tools)
+                assertEquals(false, serverCapabilities.tools?.listChanged)
                 val serverInstructions = client.serverInstructions.orEmpty()
                 assertTrue(serverInstructions.contains("tools/list"))
                 assertTrue(serverInstructions.contains("capabilities.tools"))
