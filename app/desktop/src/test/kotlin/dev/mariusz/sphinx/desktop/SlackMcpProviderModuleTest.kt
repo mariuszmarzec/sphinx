@@ -140,6 +140,7 @@ class SlackMcpProviderModuleTest {
                     ),
                 ),
                 navigationStatus = { navigationStatus },
+                supportsManualSend = true,
             ),
             workspaceName = "Sphinx Test",
             workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
@@ -189,8 +190,10 @@ class SlackMcpProviderModuleTest {
                         "sphinx_threads_view",
                         "sphinx_navigate_threads_view",
                         "sphinx_prepare_manual_send",
+                        "sphinx_send_message",
                         "resolve_destination",
                         "prepare_manual_send",
+                        "send_message",
                     ),
                     tools.map { it.name }.toSet(),
                 )
@@ -223,6 +226,7 @@ class SlackMcpProviderModuleTest {
                 val prepareDescription = tools.single { it.name == "sphinx_prepare_manual_send" }.description.orEmpty()
                 assertTrue(tools.single { it.name == "prepare_manual_send" }.description.orEmpty().contains("Compatibility alias"))
                 assertTrue(tools.single { it.name == "resolve_destination" }.description.orEmpty().contains("Compatibility alias"))
+                assertTrue(tools.single { it.name == "send_message" }.description.orEmpty().contains("Compatibility alias"))
                 assertTrue(prepareDescription.contains("threadRootTimestamp"))
                 assertTrue(prepareDescription.contains("threadConversationKind"))
                 assertTrue(prepareDescription.contains("already-open global Threads view"))
