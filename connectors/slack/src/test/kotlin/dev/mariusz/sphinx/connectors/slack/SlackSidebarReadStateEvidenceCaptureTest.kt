@@ -23,7 +23,9 @@ class SlackSidebarReadStateEvidenceCaptureTest {
                   <div data-qa="channel-sidebar-channel"
                        data-qa-channel-sidebar-channel-id="CCHAN12345"
                        data-qa-channel-sidebar-channel-type="channel"
+                       data-qa-channel-sidebar-channel-is-selected="false"
                        data-read-state="false"
+                       class="p-channel_sidebar__channel p-channel_sidebar__channel--selected"
                        style="display:block;width:300px;height:40px">
                     <span>$privateChannelName</span>
                   </div>
@@ -32,6 +34,7 @@ class SlackSidebarReadStateEvidenceCaptureTest {
                        data-qa-channel-sidebar-channel-type="im"
                        style="display:block;width:300px;height:40px">
                     <span data-qa="unread-badge" aria-label="Unread"
+                          class="p-channel_sidebar__badge"
                           style="display:inline-block;width:10px;height:10px"></span>
                     <span>$privateDmName</span>
                   </div>
@@ -66,6 +69,25 @@ class SlackSidebarReadStateEvidenceCaptureTest {
                 assertEquals(JsonNull, evidence["selectedConversationId"])
                 assertEquals("false", evidence["readStateMutated"]?.jsonPrimitive?.content)
 
+                assertEquals("false", rows[0].jsonObject["unreadMarkerDetected"]?.jsonPrimitive?.content)
+                assertEquals("false", rows[0].jsonObject["badgeMarkerDetected"]?.jsonPrimitive?.content)
+
+                val rowCandidates = rows[0].jsonObject["stateAttributeCandidates"] as JsonArray
+                val selectedCandidate = rowCandidates
+                    .flatMap { (it.jsonObject["candidates"] as JsonArray).toList() }
+                    .firstOrNull {
+                        it.jsonObject["attributeName"]?.jsonPrimitive?.content ==
+                            "data-qa-channel-sidebar-channel-is-selected"
+                    }
+                assertEquals("SELECTION_FLAG_FALSE", selectedCandidate
+                    ?.jsonObject?.get("valueCategory")?.jsonPrimitive?.content)
+                assertEquals("false", selectedCandidate
+                    ?.jsonObject?.get("exactValue")?.jsonPrimitive?.content)
+
+                val structuralMarkers = rows[0].jsonObject["structuralMarkers"] as JsonArray
+                val rowClassTokens = structuralMarkers.first().jsonObject["classTokens"] as JsonArray
+                assertTrue(rowClassTokens.any { it.jsonPrimitive.content == "p-channel_sidebar__channel--selected" })
+
                 val selectedRouteEvidence = SlackSidebarReadStateEvidenceCapture.captureVisibleSidebar(
                     page = page,
                     workspaceUrl = "https://app.slack.com/client/TMOCK123",
@@ -91,6 +113,14 @@ class SlackSidebarReadStateEvidenceCaptureTest {
                     }
                 val directState = checkNotNull(directStateCandidate)
                 assertEquals("false", directState.jsonObject["exactValue"]?.jsonPrimitive?.content)
+
+                assertEquals("true", rows[1].jsonObject["unreadMarkerDetected"]?.jsonPrimitive?.content)
+                assertEquals("true", rows[1].jsonObject["badgeMarkerDetected"]?.jsonPrimitive?.content)
+                val unreadStructure = rows[1].jsonObject["structuralMarkers"] as JsonArray
+                assertTrue(unreadStructure.any {
+                    val classes = it.jsonObject["classTokens"] as JsonArray
+                    classes.any { token -> token.jsonPrimitive.content == "p-channel_sidebar__badge" }
+                })
 
                 val descendantCandidates = rows[1].jsonObject["stateAttributeCandidates"] as JsonArray
                 val unreadCandidate = descendantCandidates
