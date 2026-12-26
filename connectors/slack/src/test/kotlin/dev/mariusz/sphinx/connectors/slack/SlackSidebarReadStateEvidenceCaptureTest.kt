@@ -7,7 +7,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFailsWith
 
@@ -69,8 +68,8 @@ class SlackSidebarReadStateEvidenceCaptureTest {
                     .firstOrNull {
                         it.jsonObject["attributeName"]?.jsonPrimitive?.content == "data-read-state"
                     }
-                assertNotNull(directStateCandidate)
-                assertEquals("false", directStateCandidate.jsonObject["exactValue"]?.jsonPrimitive?.content)
+                val directState = checkNotNull(directStateCandidate)
+                assertEquals("false", directState.jsonObject["exactValue"]?.jsonPrimitive?.content)
 
                 val descendantCandidates = rows[1].jsonObject["stateAttributeCandidates"] as JsonArray
                 val unreadCandidate = descendantCandidates
@@ -78,8 +77,8 @@ class SlackSidebarReadStateEvidenceCaptureTest {
                     .firstOrNull {
                         it.jsonObject["valueCategory"]?.jsonPrimitive?.content == "CONTAINS_UNREAD"
                     }
-                assertNotNull(unreadCandidate)
-                assertEquals("unread-badge", unreadCandidate.jsonObject["safeStructuralToken"]?.jsonPrimitive?.content)
+                val unreadState = checkNotNull(unreadCandidate)
+                assertEquals("unread-badge", unreadState.jsonObject["safeStructuralToken"]?.jsonPrimitive?.content)
 
                 assertTrue(serialized.contains("\"messageTextExported\":false"))
                 assertTrue(serialized.contains("\"conversationNamesExported\":false"))
