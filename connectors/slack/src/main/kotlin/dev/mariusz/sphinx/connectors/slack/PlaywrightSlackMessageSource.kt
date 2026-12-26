@@ -194,8 +194,7 @@ class PlaywrightSlackMessageSource(
                 hasOperatorStateStrategy &&
                 pickerFields.all { !it.isNullOrBlank() } &&
                 hasPickerOwnershipProof &&
-                !config.selectors.messageConversationIdAttribute.isNullOrBlank() &&
-                supportsConversationReadState
+                !config.selectors.messageConversationIdAttribute.isNullOrBlank()
         }
 
     override val sourceName: String = "slack-playwright"
@@ -1681,7 +1680,6 @@ class PlaywrightSlackMessageSource(
      */
     private fun activeConversationIsRead(page: Page, conversationId: String): Boolean {
         val selectors = config.selectors
-        if (!supportsConversationReadState) return false
         val rows = page.locator(selectors.conversationItems)
         val matchingRows = buildList {
             for (index in 0 until rows.count()) {
@@ -1694,7 +1692,14 @@ class PlaywrightSlackMessageSource(
         // Duplicate visible navigation rows are ambiguous evidence, not a reason to
         // select the first matching conversation and authorize a provider mutation.
         val row = matchingRows.singleOrNull() ?: return false
-        return explicitConversationReadState(row, selectors) == SlackConversationReadState.READ
+        if (supportsConversationReadState) {
+            return explicitConversationReadState(row, selectors) == SlackConversationReadState.READ
+        }
+        // Slack marks a conversation as read when it is opened. Without an explicit
+        // read-state attribute, require the exact target row to be positively selected.
+        return runCatching {
+            row.getAttribute("data-qa-channel-sidebar-channel-is-selected") == "true"
+        }.getOrDefault(false)
     }
 
     /**
