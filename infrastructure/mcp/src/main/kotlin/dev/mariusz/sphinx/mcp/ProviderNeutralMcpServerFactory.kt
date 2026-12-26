@@ -39,6 +39,17 @@ data class McpProviderDiagnostics(
     }
 
     private companion object {
+        const val MCP_SERVER_INSTRUCTIONS =
+            "Sphinx exposes tools through the MCP tools/list method. An empty capabilities.tools object " +
+                "is a valid declaration that the server supports tools; it is not the tool catalogue. " +
+                "Always discover exact tool names with tools/list. The base tool sphinx_providers_health " +
+                "is always registered. Slack tools use their exact sphinx_* names; destination resolution " +
+                "is sphinx_resolve_destination, manual-send preparation is sphinx_prepare_manual_send, " +
+                "and direct sending is sphinx_send_message when SEND_MESSAGES is enabled. " +
+                "Some tools are conditional on provider readiness and configured capabilities. " +
+                "MCP clients may add their own server namespace to these names; use the discovered names " +
+                "rather than guessing wrapper names."
+
         const val PROVIDERS_HEALTH_TOOL = "sphinx_providers_health"
         val PROVIDER_ID_PATTERN = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
         val FAILURE_CODE_PATTERN = Regex("[A-Za-z][A-Za-z0-9_]{0,63}")
@@ -229,9 +240,13 @@ class ProviderNeutralMcpServerFactory(
         ),
         options = ServerOptions(
             capabilities = ServerCapabilities(
-                tools = ServerCapabilities.Tools(),
+                // Sphinx registers a stable per-session tool catalogue; it does not emit
+                // tools/list_changed notifications. The capability object itself is the
+                // protocol declaration, not the catalogue of tool definitions.
+                tools = ServerCapabilities.Tools(listChanged = false),
             ),
         ),
+        instructionsProvider = { MCP_SERVER_INSTRUCTIONS },
     ).also { server ->
         if (includeProvidersHealthTool) {
             server.addTool(
