@@ -7,7 +7,9 @@ import com.microsoft.playwright.options.WaitUntilState
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.URI
@@ -50,7 +52,7 @@ object SlackSidebarReadStateEvidenceCapture {
 
         println("Sphinx Slack sidebar READ-state evidence capture")
         println("Workspace: " + options.workspaceUrl + " (" + options.workspaceId + ")")
-        println("Dedicated browser profile: " + options.profileDirectory)
+        println("Persistent browser profile: " + options.profileDirectory)
         println("Output directory: " + options.outputDirectory)
         options.targetConversationId?.let { println("Target conversation: " + it) }
         println()
@@ -80,16 +82,21 @@ object SlackSidebarReadStateEvidenceCapture {
                 page.waitForTimeout(2_000.0)
 
                 println()
-                println("Sign in in the opened dedicated Chromium window if necessary.")
-                println("Do not open, select, or mark any channel/DM as read or unread.")
-                if (!confirm("When the expected workspace shell and its sidebar are visible", "READY")) {
+                println("Reusing the configured persistent browser profile; no new profile is created.")
+                println("Slack may restore the last selected conversation after opening the workspace URL.")
+                println("A restored conversation is recorded in the evidence; its read state may have changed on page load.")
+                val initialRoute = workspaceRoute(page.url(), options.workspaceId, URI(options.workspaceUrl).host)
+                    ?: error(
+                        "Capture requires the configured Slack workspace root or one conversation route. " +
+                            "Current location: " + safeLocation(page.url()) + ". No evidence was saved."
+                    )
+                initialRoute.selectedConversationId?.let {
+                    println("Slack restored selected conversation: " + it)
+                    println("Do not use this selected row as evidence of its pre-capture READ state.")
+                }
+                if (!confirm("When the workspace shell and sidebar are visible", "READY")) {
                     println("Capture cancelled.")
                     return
-                }
-                require(isWorkspaceRoot(page.url(), options.workspaceId, URI(options.workspaceUrl).host)) {
-                    "Capture requires the workspace root with no selected conversation. " +
-                        "Current location: " + safeLocation(page.url()) +
-                        ". No evidence was saved."
                 }
 
                 val evidence = captureVisibleSidebar(
@@ -116,7 +123,8 @@ object SlackSidebarReadStateEvidenceCapture {
 
     /**
      * Captures only already-rendered sidebar rows. The target conversation is optional:
-     * if supplied, it is highlighted in metadata but is never opened or selected.
+     * if supplied, it is highlighted in metadata. This method never opens or selects it;
+     * Slack may already have restored it as the current route before capture begins.
      */
     internal fun captureVisibleSidebar(
         page: Page,
@@ -130,9 +138,8 @@ object SlackSidebarReadStateEvidenceCapture {
             "Invalid target conversation ID"
         }
         val expectedHost = URI(workspaceUrl).host
-        require(isWorkspaceRoot(currentPageUrl, workspaceId, expectedHost)) {
-            "Sidebar capture requires the workspace root with no selected conversation."
-        }
+        val route = workspaceRoute(currentPageUrl, workspaceId, expectedHost)
+            ?: throw IllegalArgumentException("Sidebar capture requires the configured Slack workspace route.")
         val workspaceHost = URI(workspaceUrl).host.orEmpty()
         val raw = page.evaluate(
             CAPTURE_SCRIPT,
@@ -153,10 +160,44 @@ object SlackSidebarReadStateEvidenceCapture {
         require(targetFound) {
             "The requested target conversation is not visible in the sidebar. No evidence was saved."
         }
-        return result
+        val routeMetadata = mapOf(
+            "currentRoute" to JsonPrimitive(route.kind),
+            "selectedConversationId" to (route.selectedConversationId?.let(::JsonPrimitive) ?: JsonNull),
+            "targetConversationIsSelected" to JsonPrimitive(
+                route.selectedConversationId != null && route.selectedConversationId == targetConversationId
+            ),
+            "selectedConversationMayHaveBeenMarkedReadOnPageLoad" to JsonPrimitive(
+                route.selectedConversationId != null
+            ),
+            "conversationsOpened" to JsonPrimitive(route.selectedConversationId != null),
+            "readStateMutated" to (if (route.selectedConversationId == null) JsonPrimitive(false) else JsonNull),
+            "readStateMutationAssessment" to JsonPrimitive(
+                if (route.selectedConversationId == null) {
+                    "NO_CONVERSATION_ROUTE_SELECTED"
+                } else {
+                    "POSSIBLE_SLACK_SIDE_EFFECT_ON_SELECTED_ROUTE"
+                }
+            ),
+        )
+        return JsonObject(result + routeMetadata)
     }
 
-    internal fun isWorkspaceRoot(url: String, workspaceId: String, expectedHost: String? = null): Boolean = runCatching {
+    internal data class WorkspaceRoute(
+        val kind: String,
+        val selectedConversationId: String?,
+    )
+
+    /**
+     * Slack may restore the last selected conversation when the workspace root is opened.
+     * Accept only the exact configured workspace root or one exact conversation route on
+     * the same HTTPS Slack host. A selected route is flagged because Slack may mark it read
+     * as a page-load side effect; it must not be used as evidence of its prior state.
+     */
+    internal fun workspaceRoute(
+        url: String,
+        workspaceId: String,
+        expectedHost: String? = null,
+    ): WorkspaceRoute? = runCatching {
         val uri = URI(url)
         val host = uri.host.orEmpty().lowercase()
         val isSlackHost = host == "slack.com" || host.endsWith(".slack.com")
@@ -164,18 +205,27 @@ object SlackSidebarReadStateEvidenceCapture {
             (expectedHost != null && !host.equals(expectedHost, ignoreCase = true)) || uri.userInfo != null ||
             (uri.port != -1 && uri.port != 443) || uri.rawQuery != null || uri.rawFragment != null
         ) {
-            return@runCatching false
+            return@runCatching null
         }
         val segments = uri.path.orEmpty().split('/').filter(String::isNotBlank)
-        segments == listOf("client", workspaceId)
-    }.getOrDefault(false)
+        when {
+            segments == listOf("client", workspaceId) -> WorkspaceRoute("workspace-root", null)
+            segments.size == 3 && segments[0] == "client" && segments[1] == workspaceId &&
+                segments[2].matches(Regex("^[CDG][A-Z0-9]{4,30}$")) ->
+                WorkspaceRoute("conversation-selected", segments[2])
+            else -> null
+        }
+    }.getOrNull()
 
     private fun validate(options: Options) {
         require(options.workspaceId.matches(Regex("^T[A-Z0-9]{6,20}$"))) {
             "Workspace ID must look like a Slack team ID (T...)."
         }
-        require(isWorkspaceRoot(options.workspaceUrl, options.workspaceId, URI(options.workspaceUrl).host)) {
-            "Workspace URL must be an HTTPS Slack workspace root without a conversation route."
+        require(
+            workspaceRoute(options.workspaceUrl, options.workspaceId, URI(options.workspaceUrl).host)?.kind ==
+                "workspace-root"
+        ) {
+            "Workspace URL must be an HTTPS Slack workspace root."
         }
         require(options.targetConversationId == null ||
             options.targetConversationId.matches(Regex("^[CDG][A-Z0-9]{4,30}$"))
@@ -200,7 +250,7 @@ object SlackSidebarReadStateEvidenceCapture {
         var workspaceUrl = DEFAULT_WORKSPACE_URL
         var workspaceId = DEFAULT_WORKSPACE_ID
         var profileDirectory = Path.of(
-            System.getProperty("user.home"), ".local", "share", "sphinx", "slack-sidebar-readstate-profile",
+            System.getProperty("user.home"), ".local", "share", "sphinx", "slack-browser-profile",
         )
         var outputDirectory = Path.of(
             System.getProperty("user.home"), ".local", "share", "sphinx", "slack-sidebar-readstate-evidence",
@@ -342,7 +392,6 @@ object SlackSidebarReadStateEvidenceCapture {
             schemaVersion: 1,
             workspaceId: options.workspaceId,
             workspaceHost: options.workspaceHost,
-            currentRoute: 'workspace-root',
             capturedAt: new Date().toISOString(),
             captureMode: 'passive-visible-sidebar-structure',
             messageTextExported: false,
@@ -355,8 +404,6 @@ object SlackSidebarReadStateEvidenceCapture {
             clicked: false,
             hovered: false,
             scrolled: false,
-            conversationsOpened: false,
-            readStateMutated: false,
             totalSidebarRowCount: allRows.length,
             visibleSidebarRowCount: visibleRows.length,
             validConversationRowCount: rows.length,
