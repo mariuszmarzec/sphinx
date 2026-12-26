@@ -2,6 +2,7 @@ package dev.mariusz.sphinx.connectors.slack
 
 import com.microsoft.playwright.Playwright
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
@@ -61,6 +62,26 @@ class SlackSidebarReadStateEvidenceCaptureTest {
                 assertEquals("CCHAN12345", rows[0].jsonObject["conversationId"]?.jsonPrimitive?.content)
                 assertEquals("channel", rows[0].jsonObject["conversationKind"]?.jsonPrimitive?.content)
                 assertEquals("true", rows[0].jsonObject["isTarget"]?.jsonPrimitive?.content)
+                assertEquals("workspace-root", evidence["currentRoute"]?.jsonPrimitive?.content)
+                assertEquals(JsonNull, evidence["selectedConversationId"])
+                assertEquals("false", evidence["readStateMutated"]?.jsonPrimitive?.content)
+
+                val selectedRouteEvidence = SlackSidebarReadStateEvidenceCapture.captureVisibleSidebar(
+                    page = page,
+                    workspaceUrl = "https://app.slack.com/client/TMOCK123",
+                    workspaceId = "TMOCK123",
+                    targetConversationId = "CCHAN12345",
+                    currentPageUrl = "https://app.slack.com/client/TMOCK123/CCHAN12345",
+                )
+                assertEquals("conversation-selected", selectedRouteEvidence["currentRoute"]?.jsonPrimitive?.content)
+                assertEquals("CCHAN12345", selectedRouteEvidence["selectedConversationId"]?.jsonPrimitive?.content)
+                assertEquals("true", selectedRouteEvidence["targetConversationIsSelected"]?.jsonPrimitive?.content)
+                assertEquals("true", selectedRouteEvidence["selectedConversationMayHaveBeenMarkedReadOnPageLoad"]?.jsonPrimitive?.content)
+                assertEquals(JsonNull, selectedRouteEvidence["readStateMutated"])
+                assertEquals(
+                    "POSSIBLE_SLACK_SIDE_EFFECT_ON_SELECTED_ROUTE",
+                    selectedRouteEvidence["readStateMutationAssessment"]?.jsonPrimitive?.content,
+                )
 
                 val directCandidates = rows[0].jsonObject["stateAttributeCandidates"] as JsonArray
                 val directStateCandidate = directCandidates
@@ -92,35 +113,59 @@ class SlackSidebarReadStateEvidenceCaptureTest {
     }
 
     @Test
-    fun requiresWorkspaceRootAndRejectsSelectedConversationRoute() {
-        assertTrue(
-            SlackSidebarReadStateEvidenceCapture.isWorkspaceRoot(
-                "https://app.slack.com/client/TMOCK123",
-                "TMOCK123",
-            ),
+    fun acceptsWorkspaceRootAndSameWorkspaceConversationRouteButRejectsOtherRoutes() {
+        val root = SlackSidebarReadStateEvidenceCapture.workspaceRoute(
+            "https://app.slack.com/client/TMOCK123",
+            "TMOCK123",
+            "app.slack.com",
         )
-        assertFalse(
-            SlackSidebarReadStateEvidenceCapture.isWorkspaceRoot(
-                "https://app.slack.com/client/TMOCK123/CCHAN12345",
-                "TMOCK123",
-            ),
+        assertEquals("workspace-root", root?.kind)
+        assertEquals(null, root?.selectedConversationId)
+
+        val selected = SlackSidebarReadStateEvidenceCapture.workspaceRoute(
+            "https://app.slack.com/client/TMOCK123/GDM1234567",
+            "TMOCK123",
+            "app.slack.com",
         )
-        assertFalse(
-            SlackSidebarReadStateEvidenceCapture.isWorkspaceRoot(
+        assertEquals("conversation-selected", selected?.kind)
+        assertEquals("GDM1234567", selected?.selectedConversationId)
+
+        assertEquals(
+            null,
+            SlackSidebarReadStateEvidenceCapture.workspaceRoute(
                 "https://example.invalid/client/TMOCK123",
                 "TMOCK123",
+                "app.slack.com",
             ),
         )
-        assertFalse(
-            SlackSidebarReadStateEvidenceCapture.isWorkspaceRoot(
+        assertEquals(
+            null,
+            SlackSidebarReadStateEvidenceCapture.workspaceRoute(
                 "https://sphinx-lab.slack.com/client/TMOCK123",
                 "TMOCK123",
                 "app.slack.com",
             ),
         )
-        assertFalse(
-            SlackSidebarReadStateEvidenceCapture.isWorkspaceRoot(
-                "https://app.slack.com",
+        assertEquals(
+            null,
+            SlackSidebarReadStateEvidenceCapture.workspaceRoute(
+                "https://app.slack.com/client/TOTHER123/CCHAN12345",
+                "TMOCK123",
+                "app.slack.com",
+            ),
+        )
+        assertEquals(
+            null,
+            SlackSidebarReadStateEvidenceCapture.workspaceRoute(
+                "https://app.slack.com/client/TMOCK123/not-a-conversation",
+                "TMOCK123",
+                "app.slack.com",
+            ),
+        )
+        assertEquals(
+            null,
+            SlackSidebarReadStateEvidenceCapture.workspaceRoute(
+                "https://app.slack.com/client/TMOCK123/CCHAN12345?query=1",
                 "TMOCK123",
                 "app.slack.com",
             ),
