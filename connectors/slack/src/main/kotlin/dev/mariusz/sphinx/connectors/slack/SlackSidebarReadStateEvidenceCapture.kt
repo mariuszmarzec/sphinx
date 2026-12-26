@@ -345,12 +345,6 @@ object SlackSidebarReadStateEvidenceCapture {
             }
             return candidate;
           };
-          const visible = element => {
-            const rect = element.getBoundingClientRect();
-            const style = window.getComputedStyle(element);
-            return rect.width > 0 && rect.height > 0 &&
-              style.visibility !== 'hidden' && style.display !== 'none';
-          };
           const nodeCandidates = (element, depth, isRow) => {
             const candidates = [];
             for (const attribute of Array.from(element.attributes)) {
