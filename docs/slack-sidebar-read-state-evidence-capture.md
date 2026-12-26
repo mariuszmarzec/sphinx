@@ -4,7 +4,7 @@
 
 This utility inspects the **already-visible conversation sidebar** to find candidate DOM attributes that could provide the positive READ signal required by emoji reactions.
 
-This is different from \`captureSlackReadStateEvidence\`, which inspects the global Threads list and exports visible thread/message content. A READ annotation on a Threads entry is not a substitute for a machine-readable READ attribute on the conversation sidebar row used by \`conversationReadStateAttribute\`.
+This is different from `captureSlackReadStateEvidence`, which inspects the global Threads list and exports visible thread/message content. A READ annotation on a Threads entry is not a substitute for a machine-readable READ attribute on the conversation sidebar row used by `conversationReadStateAttribute`.
 
 ## What it captures
 
@@ -14,9 +14,9 @@ The output contains:
 - visible sidebar conversation IDs and conversation kinds;
 - attribute names on each sidebar row;
 - candidate state attributes on the row and its descendants;
-- exact values only when the attribute name is explicitly read/unread-related and the value is one of \`read\`, \`unread\`, \`true\`, \`false\`, \`1\`, \`0\`, \`yes\`, or \`no\`;
-- otherwise, a bounded classification such as \`CONTAINS_UNREAD\`, \`CONTAINS_READ\`, or \`VALUE_REDACTED\`;
-- a boolean \`unreadMarkerDetected\` for bounded marker reconnaissance.
+- exact values only when the attribute name is explicitly read/unread-related and the value is one of `read`, `unread`, `true`, `false`, `1`, `0`, `yes`, or `no`;
+- otherwise, a bounded classification such as `CONTAINS_UNREAD`, `CONTAINS_READ`, or `VALUE_REDACTED`;
+- a boolean `unreadMarkerDetected` for bounded marker reconnaissance.
 
 The utility does **not** export conversation names, accessible-label text, title text, message text, screenshots, cookies, browser storage, or network traffic. It does not derive READ from the absence of an unread marker. Candidate attributes are observations, not an accepted production selector until the exact row/attribute/value semantics have been independently confirmed.
 
@@ -24,18 +24,18 @@ The utility does **not** export conversation names, accessible-label text, title
 
 Run from the Sphinx repository root:
 
-\`\`\`bash
+```bash
 ./gradlew :connectors:slack:captureSlackSidebarReadStateEvidence \\
   -PslackWorkspaceUrl=https://app.slack.com/client/T0CJ373PAR1 \\
   -PslackWorkspaceId=T0CJ373PAR1 \\
   -PslackSidebarReadStateProfile="$HOME/.local/share/sphinx/slack-sidebar-readstate-profile" \\
   -PslackSidebarReadStateOutput="$HOME/.local/share/sphinx/slack-sidebar-readstate-evidence" \\
   -PslackSidebarReadStateTargetConversationId=C0D14PH3BG8
-\`\`\`
+```
 
-Omit \`slackSidebarReadStateTargetConversationId\` to capture all visible conversation rows without requiring one particular row to be present.
+Omit `slackSidebarReadStateTargetConversationId` to capture all visible conversation rows without requiring one particular row to be present.
 
-The task opens a dedicated persistent Chromium profile. Sign in in the browser if necessary. Do not reuse the personal Chrome profile or the Sphinx runtime profile. At the \`READY\` prompt, confirm only when the workspace shell and its sidebar are visible. Do not select or open a conversation, use Mark unread, hover, scroll, or otherwise interact with Slack.
+The task opens a dedicated persistent Chromium profile. Sign in in the browser if necessary. Do not reuse the personal Chrome profile or the Sphinx runtime profile. At the `READY` prompt, confirm only when the workspace shell and its sidebar are visible. Do not select or open a conversation, use Mark unread, hover, scroll, or otherwise interact with Slack.
 
 The capture fails closed unless the current route is the workspace root (no selected conversation), the sidebar has visible rows, and the optional target ID is present in those rows. It never clicks, opens, hovers, scrolls, sends, reacts, or changes read state.
 
@@ -43,20 +43,20 @@ The capture fails closed unless the current route is the workspace root (no sele
 
 Default output:
 
-- \`~/.local/share/sphinx/slack-sidebar-readstate-evidence/sidebar-read-state-evidence.json\`
+- `~/.local/share/sphinx/slack-sidebar-readstate-evidence/sidebar-read-state-evidence.json`
 
 Default profile:
 
-- \`~/.local/share/sphinx/slack-sidebar-readstate-profile\`
+- `~/.local/share/sphinx/slack-sidebar-readstate-profile`
 
 The JSON is small and contains only allowlisted structural metadata. Review it before sharing. Never share the browser profile.
 
 ## How to interpret the result
 
 1. Find the exact target conversation ID and verify its conversation kind.
-2. Check whether a candidate attribute is present directly on the row or only on a descendant. The current production reader reads \`conversationReadStateAttribute\` from the row itself; a descendant-only marker cannot be configured without a corresponding reader change.
-3. For a boolean candidate such as \`data-read-state=false\`, establish which value means READ using independently known current state. Do not infer it from boldness, color, typography, or the absence of an unread badge.
+2. Check whether a candidate attribute is present directly on the row or only on a descendant. The current production reader reads `conversationReadStateAttribute` from the row itself; a descendant-only marker cannot be configured without a corresponding reader change.
+3. For a boolean candidate such as `data-read-state=false`, establish which value means READ using independently known current state. Do not infer it from boldness, color, typography, or the absence of an unread badge.
 4. If the only candidate is a descendant unread badge, that is evidence for UNREAD detection only. It does not establish a positive READ value.
-5. Keep \`conversationReadStateAttribute\` and \`conversationReadValue\` unset until a stable, machine-readable positive READ signal is established. If the capture finds no such signal, the reaction capability must remain unavailable rather than weakening the safety gate.
+5. Keep `conversationReadStateAttribute` and `conversationReadValue` unset until a stable, machine-readable positive READ signal is established. If the capture finds no such signal, the reaction capability must remain unavailable rather than weakening the safety gate.
 
 The artifact does not itself configure Sphinx. After reviewing it, update the runtime config only with the exact evidence-backed selector/value and restart Sphinx Desktop so the connector reloads the configuration.
