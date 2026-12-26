@@ -287,12 +287,12 @@ class ProviderNeutralMcpServerFactory(
             "Sphinx exposes tools through the MCP tools/list method. An empty capabilities.tools object " +
                 "is a valid declaration that the server supports tools; it is not the tool catalogue. " +
                 "Always discover exact tool names with tools/list. The base tool sphinx_providers_health " +
-                "is always registered. Slack tools use their exact sphinx_* names; destination resolution " +
-                "is sphinx_resolve_destination, manual-send preparation is sphinx_prepare_manual_send, " +
-                "and direct sending is sphinx_send_message when SEND_MESSAGES is enabled. " +
+                "is always registered. Slack tools include concise namespaced-client aliases: " +
+                "resolve_destination, prepare_manual_send, send_message and modify_emoji_reaction. " +
+                "Legacy sphinx_* names remain available for compatibility. Direct sending is exposed " +
+                "only when SEND_MESSAGES is enabled; reaction preparation is separately capability-gated. " +
                 "Some tools are conditional on provider readiness and configured capabilities. " +
-                "MCP clients may add their own server namespace to these names; use the discovered names " +
-                "rather than guessing wrapper names."
+                "Use the exact names returned by tools/list; do not guess wrapper names."
 
         const val PROVIDERS_HEALTH_TOOL = "sphinx_providers_health"
         val PROVIDER_ID_PATTERN = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
