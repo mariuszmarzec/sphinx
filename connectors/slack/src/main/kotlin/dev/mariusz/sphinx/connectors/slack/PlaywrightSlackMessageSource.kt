@@ -155,9 +155,8 @@ class PlaywrightSlackMessageSource(
             config.selectors.threads?.let { runCatching { it.validate() }.isSuccess } == true
 
     override val supportsConversationReadState: Boolean
-        get() = config.selectors.conversationReadStateAttribute != null &&
-            config.selectors.conversationReadValue != null &&
-            config.selectors.conversationUnreadValue != null
+        get() = !config.selectors.conversationReadStateAttribute.isNullOrBlank() &&
+            !config.selectors.conversationReadValue.isNullOrBlank()
 
     /**
      * True only when the complete evidence-backed reaction selector set and the

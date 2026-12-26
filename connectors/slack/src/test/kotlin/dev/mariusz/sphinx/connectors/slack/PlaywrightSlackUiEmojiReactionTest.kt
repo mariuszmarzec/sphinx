@@ -778,6 +778,33 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
     @Test
+    fun `positive READ evidence alone enables reactions but other values stay blocked`() = runBlocking {
+        val readSession = session(withUnreadStateValue = false, readState = "read")
+        try {
+            readSession.source.readSnapshotsNow()
+            assertTrue(readSession.source.supportsEmojiReactions)
+
+            val result = readSession.source.modifyReactionFromActiveConversation(command()) { null }
+            assertIs<ConnectorResult.Success<EmojiReactionResult>>(result)
+        } finally {
+            readSession.close()
+        }
+
+        val unknownSession = session(withUnreadStateValue = false, readState = "unread")
+        try {
+            unknownSession.source.readSnapshotsNow()
+            assertTrue(unknownSession.source.supportsEmojiReactions)
+
+            val result = unknownSession.source.modifyReactionFromActiveConversation(command()) { null }
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.SlackReactionTargetNotConfirmed>(failure.error)
+            assertEquals("SLACK_REACTION_CONVERSATION_NOT_READ", error.reason)
+        } finally {
+            unknownSession.close()
+        }
+    }
+
+    @Test
     fun `reaction capability requires the complete selector set and the read-state gate`() {
         val directory = Files.createTempDirectory("sphinx-slack-reaction-capability")
         try {
@@ -839,6 +866,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         peerUserId: String? = null,
         peerUsername: String? = null,
         readState: String = "read",
+        withUnreadStateValue: Boolean = true,
         initialReactionsJson: String = DEFAULT_INITIAL_REACTIONS,
         pickerEntriesHtml: String = DEFAULT_PICKER_ENTRIES,
         duplicateMessageHtml: String = "",
@@ -894,6 +922,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                     addReactionButtonSelector = addReactionButtonSelector,
                     capturedReactionChipShape = capturedReactionChipShape,
                     causalPickerOwnership = causalPickerOwnership,
+                    withUnreadStateValue = withUnreadStateValue,
                 ),
                 mockFixturePath = fixture,
                 emitExistingMessagesOnFirstScan = true,
@@ -925,6 +954,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         addReactionButtonSelector: String = "[data-qa='add_reaction']",
         capturedReactionChipShape: Boolean = false,
         causalPickerOwnership: Boolean = false,
+        withUnreadStateValue: Boolean = true,
     ) = SlackDomSelectors(
         conversationItems = "[data-qa='channel-sidebar-channel']",
         conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
@@ -946,7 +976,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         directMessagePeerUsernameSelector = "[data-qa='peer-username']",
         conversationReadStateAttribute = if (withReadState) "data-read-state" else null,
         conversationReadValue = if (withReadState) "read" else null,
-        conversationUnreadValue = if (withReadState) "unread" else null,
+        conversationUnreadValue = if (withReadState && withUnreadStateValue) "unread" else null,
         mentionTargetSelector = "[data-member-id]",
         mentionTargetAttribute = "data-member-id",
         reactions = if (withReactions) {
