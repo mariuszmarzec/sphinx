@@ -13,6 +13,12 @@
 - Do not commit credentials, workspace captures containing secrets, or
   machine-specific runtime state.
 
+## MCP tool discovery
+- Treat the presence of `capabilities.tools` as the server's declaration that it supports tools; its object contents are capability metadata, not the tool catalogue. An empty `capabilities.tools: {}` is valid and does not mean there are no tools.
+- Always call MCP `tools/list` and use the exact returned `tools[].name` values. Do not infer the catalogue from `initialize` or invent names such as `mcp__sphinx__resolve_destination`.
+- Sphinx's raw Slack tool names currently include the `sphinx_` prefix (for example `sphinx_resolve_destination`, `sphinx_prepare_manual_send`, and conditionally `sphinx_send_message`). OpenCode may add the server namespace as well; with a server key `sphinx`, direct-exposure names can therefore contain a doubled prefix. Default Code Mode groups tools under the server namespace.
+- `sphinx_providers_health` is the always-registered baseline tool. If it is absent from `tools/list`, investigate the endpoint, running Sphinx build, MCP transport/handshake or client-side catalogue rather than blaming the outbound allowlist.
+
 ## Documentation sync
 For every implementation change, check whether the existing specification,
 decision records, implementation status, architecture guide, runbooks, or
