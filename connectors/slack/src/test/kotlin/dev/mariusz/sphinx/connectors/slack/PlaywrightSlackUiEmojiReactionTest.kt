@@ -805,7 +805,7 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
     @Test
-    fun `reaction capability requires the complete selector set and the read-state gate`() {
+    fun `reaction capability requires complete reaction selectors but not optional read-state classification`()  {
         val directory = Files.createTempDirectory("sphinx-slack-reaction-capability")
         try {
             val withoutReactions = PlaywrightSlackMessageSource(
@@ -817,7 +817,7 @@ class PlaywrightSlackUiEmojiReactionTest {
             val withoutReadState = PlaywrightSlackMessageSource(
                 config = baseConfig(directory, selectors(withReadState = false)),
             )
-            assertFalse(withoutReadState.supportsEmojiReactions)
+            assertTrue(withoutReadState.supportsEmojiReactions)
             withoutReadState.close()
 
             val withoutMessageConversationScope = PlaywrightSlackMessageSource(
@@ -1061,6 +1061,7 @@ class PlaywrightSlackUiEmojiReactionTest {
               <a data-qa="channel-sidebar-channel"
                  data-qa-channel-sidebar-channel-id="$conversationId"
                  data-qa-channel-sidebar-channel-type="$conversationKindValue"
+                 data-qa-channel-sidebar-channel-is-selected="true"
                  data-read-state="$readState"
                  href="#/client/TMOCK123/$conversationId">Sphinx Tester</a>
             </nav>
