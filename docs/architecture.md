@@ -50,7 +50,7 @@ The Desktop runtime hosts a loopback-only, authenticated Streamable HTTP MCP ser
 - `sphinx_navigate_threads_view` is a separate explicit navigation action with a read-state side-effect warning and a default-deny preference gate.
 - `sphinx_prepare_manual_send` creates a pending proposal only; the Sphinx Desktop UI owns the one-shot Confirm/Cancel decision.
 
-Browser operations share the Playwright profile lock. On-demand MCP reads do not call the intake service, advance the watcher cursor or create Todo tasks; this boundary is covered by offline regression tests. Refresh-capable reads may navigate only under the configured, positive READ-state policy. Slack's leave-unseen preference is best-effort, not a guarantee.
+Browser operations share the Playwright profile lock. On-demand MCP reads do not call the intake service, advance the watcher cursor or create Todo tasks; this boundary is covered by offline regression tests. Refresh-capable reads may navigate only under the configured, positive READ-state policy. Slack's leave-unseen preference is best-effort, not a guarantee. The polling watcher uses a dedicated tab in that same authenticated persistent context, marked with `window.name`; it must never adopt or navigate an operator-owned Slack tab. The watcher may navigate its own tab while scanning, leaving the operator's selected conversation and view untouched.
 
 The generic `sphinx_providers_health` tool exposes safe provider status without credentials or message contents. The MCP host binds to loopback and requires a bearer token supplied through the process environment.
 
