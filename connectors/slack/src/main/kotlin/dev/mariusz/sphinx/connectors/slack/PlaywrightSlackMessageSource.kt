@@ -2791,6 +2791,26 @@ class PlaywrightSlackMessageSource(
     private fun scanOnceOnPage(traceId: String, activePage: Page): SlackScanResult {
         val scanStartedAt = System.nanoTime()
         emitDiagnostic(traceId, "BROWSER_READY", "SUCCEEDED")
+        if (config.mockFixturePath == null && isSlackAuthenticationOrChallengePage(activePage)) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "BROWSER_AUTHENTICATION_GATE",
+                outcome = "BLOCKED",
+                reasonCode = "SLACK_SIGN_IN_OR_CHALLENGE",
+            )
+            // Leave the operator's sign-in/CAPTCHA page untouched until authentication
+            // completes. In particular, do not inspect sidebar selectors or click rows.
+            return SlackScanResult(emptySet(), emptyList())
+        }
+        if (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url())) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "BROWSER_WORKSPACE_GATE",
+                outcome = "BLOCKED",
+                reasonCode = "NOT_CONFIGURED_WORKSPACE",
+            )
+            return SlackScanResult(emptySet(), emptyList())
+        }
         val selectors = config.selectors
         config.mockFixturePath?.let { fixture ->
             require(Files.isRegularFile(fixture)) { "Configured Slack mock fixture does not exist: $fixture" }
@@ -3460,6 +3480,30 @@ class PlaywrightSlackMessageSource(
         val path = runCatching { URI(url).path.orEmpty().trimEnd('/') }.getOrDefault("")
         val expectedPath = "/client/$expectedWorkspaceId/threads"
         return path == expectedPath || path.startsWith("$expectedPath/")
+    }
+
+    private fun isSlackAuthenticationOrChallengePage(candidate: Page): Boolean {
+        if (isReusableSlackLandingUrl(candidate.url()) && !isConfiguredWorkspacePage(candidate.url())) return true
+        return runCatching {
+            candidate.evaluate(
+                """
+                () => {
+                  const visible = node => {
+                    const style = getComputedStyle(node);
+                    return style.display !== 'none' && style.visibility !== 'hidden' &&
+                      node.getClientRects().length > 0;
+                  };
+                  const text = [
+                    document.title || '',
+                    (document.body?.innerText || '').slice(0, 10000),
+                    ...[...document.querySelectorAll('iframe')].filter(visible)
+                      .map(frame => [frame.title, frame.src].join(' '))
+                  ].join(' ').toLowerCase();
+                  return /captcha|verify (that )?you are human|prove you are human|security challenge|checking your browser|sign in to your workspace|enter your workspace.s slack url|recaptcha|hcaptcha/.test(text);
+                }
+                """.trimIndent(),
+            ) as? Boolean ?: true
+        }.getOrDefault(true)
     }
 
     /**
