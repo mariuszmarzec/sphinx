@@ -1292,8 +1292,8 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
-    fun `landing surface policy preserves global Threads but rejects conversations and other workspaces`() {
-        val directory = Files.createTempDirectory("sphinx-slack-landing-policy-test")
+    fun `watcher only initializes a newly claimed blank tab and never forces auth redirects back to Slack`() {
+        val directory = Files.createTempDirectory("sphinx-slack-watcher-initial-navigation-test")
         val config = PlaywrightSlackConfig(
             workspaceName = "Sphinx Lab",
             workspaceUrl = "https://app.slack.com/client/T1234567",
@@ -1305,17 +1305,11 @@ class PlaywrightSlackDomFixtureTest {
         )
         val source = PlaywrightSlackMessageSource(config)
         try {
-            val globalThreads = "https://app.slack.com/client/T1234567/threads"
-            val conversation = "https://app.slack.com/client/T1234567/C12345678"
-            val otherWorkspace = "https://app.slack.com/client/T7654321/threads"
-
-            assertTrue(source.isConfiguredWorkspacePage(globalThreads))
-            assertTrue(source.isSafeLandingPage(globalThreads))
-            assertTrue(source.isConfiguredWorkspacePage(conversation))
-            assertFalse(source.isSafeLandingPage(conversation))
-            assertFalse(source.isConfiguredWorkspacePage(otherWorkspace))
-            assertFalse(source.isConfiguredWorkspacePage("https://example.com/client/T1234567/threads"))
-            assertFalse(source.isConfiguredWorkspacePage("https://app.slack.com.evil.example/client/T1234567/threads"))
+            assertTrue(source.shouldNavigateToWorkspace("about:blank"))
+            assertFalse(source.shouldNavigateToWorkspace("https://slack.com/signin"))
+            assertFalse(source.shouldNavigateToWorkspace("https://app.slack.com/client/T1234567"))
+            assertFalse(source.shouldNavigateToWorkspace("https://app.slack.com/client/T1234567/C12345678"))
+            assertFalse(source.shouldNavigateToWorkspace("https://example.com/"))
         } finally {
             source.close()
         }
