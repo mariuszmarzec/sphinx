@@ -2778,7 +2778,6 @@ class PlaywrightSlackMessageSource(
 
     private fun scanOnce(traceId: String): SlackScanResult {
         val activePage = ensureBrowser(traceId)
-        val originalPageUrl = runCatching { activePage.url() }.getOrDefault(config.workspaceUrl)
         scanInProgress = true
         currentScanTraceId = traceId
         return try {
@@ -2786,7 +2785,6 @@ class PlaywrightSlackMessageSource(
         } finally {
             scanInProgress = false
             currentScanTraceId = null
-            restoreOriginalWorkspacePage(activePage, originalPageUrl, traceId)
         }
     }
 
@@ -3306,9 +3304,7 @@ class PlaywrightSlackMessageSource(
                     )
                     emitDiagnostic(it, "BROWSER_SESSION_REUSED", "SUCCEEDED")
                 }
-                if (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url())) {
-                    activePage.navigate(config.workspaceUrl)
-                }
+                initializeWorkspacePageIfBlank(activePage, traceId)
                 page = activePage
                 installUnexpectedPopupGuard(activePage)
                 return activePage
@@ -3398,9 +3394,7 @@ class PlaywrightSlackMessageSource(
                     },
                 )
             }
-            if (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url())) {
-                activePage.navigate(config.workspaceUrl)
-            }
+            initializeWorkspacePageIfBlank(activePage, traceId)
 
             context = browserContext
             page = activePage
@@ -3462,40 +3456,29 @@ class PlaywrightSlackMessageSource(
     }
 
     /**
-     * A safe landing surface belongs to this workspace and is not a conversation route.
-     * This allows global Threads/workspace views to be restored without reopening a
-     * conversation whose current read state may be unknown.
+     * Only a newly claimed blank tab may be navigated to the configured workspace.
+     * Existing watcher tabs are left exactly where Slack (including its sign-in flow)
+     * has placed them. Re-navigating an auth redirect every polling cycle creates a
+     * reload loop when the operator is signed out.
      */
-    internal fun isSafeLandingPage(url: String): Boolean {
-        val expectedWorkspaceId = config.workspaceId
-            ?: extractSlackWorkspaceId(config.workspaceUrl)
-            ?: return false
-        return isConfiguredWorkspacePage(url) &&
-            currentSlackConversationId(url, expectedWorkspaceId) == null
-    }
+    internal fun shouldNavigateToWorkspace(url: String): Boolean = url == "about:blank"
 
-    /**
-     * Restore the non-conversation page that was active when the watcher scan began.
-     * If the original page was a conversation, fall back to workspace home rather than
-     * reopening it after the scan.
-     */
-    private fun restoreOriginalWorkspacePage(activePage: Page, originalPageUrl: String, traceId: String) {
+    private fun initializeWorkspacePageIfBlank(activePage: Page, traceId: String?) {
         if (config.mockFixturePath != null) return
-        val restoreUrl = originalPageUrl.takeIf(::isSafeLandingPage) ?: config.workspaceUrl
         val currentUrl = runCatching { activePage.url() }.getOrNull() ?: return
-        if (currentUrl == restoreUrl) return
+        if (!shouldNavigateToWorkspace(currentUrl)) return
 
-        val navigation = runCatching { activePage.navigate(restoreUrl) }
-        emitDiagnostic(
-            traceId = traceId,
-            stage = "BROWSER_LANDING_SURFACE_RESTORED",
-            outcome = if (navigation.isSuccess) "SUCCEEDED" else "FAILED",
-            reasonCode = if (navigation.isSuccess) {
-                if (restoreUrl == originalPageUrl) "ORIGINAL_PAGE" else "WORKSPACE_FALLBACK"
-            } else {
-                navigation.exceptionOrNull()?.let { it::class.simpleName } ?: "RESTORE_FAILED"
-            },
-        )
+        val navigation = runCatching { activePage.navigate(config.workspaceUrl) }
+        traceId?.let {
+            emitDiagnostic(
+                traceId = it,
+                stage = "BROWSER_WORKSPACE_INITIAL_NAVIGATION",
+                outcome = if (navigation.isSuccess) "SUCCEEDED" else "FAILED",
+                reasonCode = if (navigation.isSuccess) "NEW_BLANK_PAGE" else
+                    navigation.exceptionOrNull()?.let { error -> error::class.simpleName } ?: "NAVIGATION_FAILED",
+            )
+        }
+        navigation.getOrThrow()
     }
 
     /**
