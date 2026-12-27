@@ -117,7 +117,8 @@ data class PlaywrightSlackConfig(
             val segments = uri.path.orEmpty().split('/').filter(String::isNotBlank)
             uri.scheme == "https" && uri.host == "app.slack.com" &&
                 segments.size == 3 && segments[0] == "client" &&
-                segments[1] == (workspaceId ?: extractSlackWorkspaceId(workspaceUrl)) &&
+                segments[1] == (workspaceId ?: Regex("^/client/(T[A-Z0-9]{6,30})(?:/.*)?$")
+                    .matchEntire(URI(workspaceUrl).path.orEmpty())?.groupValues?.get(1)) &&
                 segments[2].matches(Regex("^[CDG][A-Z0-9]{4,30}$"))
         }.getOrDefault(false)) {
             "initialConversationUrl must be a Slack channel/DM route in the configured workspace"
