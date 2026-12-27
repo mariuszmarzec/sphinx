@@ -219,6 +219,9 @@ class PlaywrightSlackMessageSource(
     // every scan would erase simulated UI effects (and make post-click verification
     // inspect a freshly reset document instead of the page that received the click).
     private var mockFixtureLoadedPage: Page? = null
+    // window.name survives navigation and app restarts, allowing the watcher to
+    // recover its own tab without ever selecting an operator-owned Slack tab.
+    private val watcherPageMarker = "sphinx-slack-watcher:${config.workspaceId ?: URI(config.workspaceUrl).path.orEmpty()}"
 
     /**
      * A lock is shared by every source instance targeting the same persistent
@@ -3267,24 +3270,19 @@ class PlaywrightSlackMessageSource(
                 val openPageUrls = openPages.map { candidate ->
                     runCatching { if (candidate.isClosed) null else candidate.url() }.getOrNull()
                 }
-                // Prefer a safe landing page, but reuse a same-workspace conversation page
-                // when necessary. This prevents a new tab being created on each poll when
-                // the persistent Slack profile was last left inside a channel.
-                // Reuse the page already owned by this source first. Only recover a
-                // different page when the managed page has actually been closed.
-                val existingManagedPage = existingPage?.takeIf { candidate ->
-                    runCatching { !candidate.isClosed }.getOrDefault(false)
-                }
-                val selectedManagedPageIndex = selectManagedWorkspacePageIndex(openPageUrls)
-                val selectedManagedPage = selectedManagedPageIndex?.let(openPages::get)
+                val openPageNames = openPages.map(::readPageWindowName)
+                // Never commandeer an operator tab. The watcher owns a dedicated tab
+                // identified by window.name; a blank startup tab is safe to claim.
+                val watcherPageIndex = selectWatcherPageIndex(openPageNames)
+                val watcherPage = watcherPageIndex?.let(openPages::get)
                 val blankPage = openPages.firstOrNull { candidate ->
                     runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
                         .getOrDefault(false)
                 }
-                val activePage = existingManagedPage
-                    ?: selectedManagedPage
+                val activePage = watcherPage
                     ?: blankPage
                     ?: existingContext.newPage()
+                markWatcherPage(activePage)
                 activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
                 activePage to openPageUrls.getOrNull(openPages.indexOf(activePage))
             }.getOrNull()
@@ -3297,9 +3295,9 @@ class PlaywrightSlackMessageSource(
                         stage = "BROWSER_LANDING_SURFACE_SELECTED",
                         outcome = "SUCCEEDED",
                         reasonCode = when {
+                            watcherPageIndex != null -> "EXISTING_WATCHER_PAGE"
                             selectedLandingUrl == null -> "NEW_OR_BLANK_PAGE"
-                            isGlobalThreadsPage(selectedLandingUrl) -> "EXISTING_GLOBAL_THREADS"
-                            else -> "EXISTING_SAFE_WORKSPACE_PAGE"
+                            else -> "CLAIMED_BLANK_PAGE"
                         },
                     )
                     emitDiagnostic(it, "BROWSER_SESSION_REUSED", "SUCCEEDED")
@@ -3371,27 +3369,28 @@ class PlaywrightSlackMessageSource(
             val openPageUrls = openPages.map { candidate ->
                 runCatching { if (candidate.isClosed) null else candidate.url() }.getOrNull()
             }
-            // Prefer a restored global Threads/workspace page, but reuse a conversation
-            // page in the configured workspace instead of opening another tab.
-            val selectedManagedPageIndex = selectManagedWorkspacePageIndex(openPageUrls)
-            val selectedManagedPage = selectedManagedPageIndex?.let(openPages::get)
-            val activePage = selectedManagedPage
-                ?: openPages.firstOrNull { candidate ->
-                    runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
-                        .getOrDefault(false)
-                }
-                ?: browserContext.newPage()
+            val openPageNames = openPages.map(::readPageWindowName)
+            // Reuse only the page explicitly marked as Sphinx's watcher tab. Never
+            // navigate an existing Slack tab belonging to the operator.
+            val watcherPageIndex = selectWatcherPageIndex(openPageNames)
+            val watcherPage = watcherPageIndex?.let(openPages::get)
+            val blankPage = openPages.firstOrNull { candidate ->
+                runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
+                    .getOrDefault(false)
+            }
+            val activePage = watcherPage ?: blankPage ?: browserContext.newPage()
+            markWatcherPage(activePage)
             activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
-            val selectedLandingUrl = selectedManagedPageIndex?.let(openPageUrls::getOrNull)
+            val selectedLandingUrl = watcherPageIndex?.let(openPageUrls::getOrNull)
             traceId?.let {
                 emitDiagnostic(
                     traceId = it,
                     stage = "BROWSER_LANDING_SURFACE_SELECTED",
                     outcome = "SUCCEEDED",
                     reasonCode = when {
+                        watcherPageIndex != null -> "EXISTING_WATCHER_PAGE"
                         selectedLandingUrl == null -> "NEW_OR_BLANK_PAGE"
-                        isGlobalThreadsPage(selectedLandingUrl) -> "EXISTING_GLOBAL_THREADS"
-                        else -> "EXISTING_SAFE_WORKSPACE_PAGE"
+                        else -> "CLAIMED_BLANK_PAGE"
                     },
                 )
             }
@@ -3447,22 +3446,16 @@ class PlaywrightSlackMessageSource(
         return path == expectedPath || path.startsWith("$expectedPath/")
     }
 
-    /**
-     * Select a reusable page without disturbing conversation tabs. Global Threads
-     * wins over other safe workspace pages; otherwise use the first safe workspace
-     * page. Conversation pages are deliberately not eligible for reuse.
-     */
-    internal fun selectLandingSurfaceIndex(urls: List<String?>): Int? =
-        urls.indexOfFirst { it != null && isGlobalThreadsPage(it) }
-            .takeIf { it >= 0 }
-            ?: urls.indexOfFirst { it != null && isSafeLandingPage(it) }
-                .takeIf { it >= 0 }
+    /** Select only a tab explicitly marked as owned by this Slack watcher. */
+    internal fun selectWatcherPageIndex(windowNames: List<String?>): Int? =
+        windowNames.indexOfFirst { it == watcherPageMarker }.takeIf { it >= 0 }
 
-    /** Prefer a safe landing page, then reuse a conversation page in this workspace. */
-    internal fun selectManagedWorkspacePageIndex(urls: List<String?>): Int? =
-        selectLandingSurfaceIndex(urls)
-            ?: urls.indexOfFirst { url -> url != null && isConfiguredWorkspacePage(url) }
-                .takeIf { it >= 0 }
+    private fun readPageWindowName(candidate: Page): String? =
+        runCatching { candidate.evaluate("() => window.name") as? String }.getOrNull()
+
+    private fun markWatcherPage(candidate: Page) {
+        candidate.evaluate("marker => { window.name = marker; return window.name; }", watcherPageMarker)
+    }
 
     /**
      * A safe landing surface belongs to this workspace and is not a conversation route.
