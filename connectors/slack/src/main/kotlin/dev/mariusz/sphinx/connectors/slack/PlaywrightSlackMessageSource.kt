@@ -93,6 +93,8 @@ data class PlaywrightSlackConfig(
     val macOsBackgroundLaunch: Boolean = false,
     /** Explicit team ID when workspaceUrl is a workspace slug/root without /client/{teamId}. */
     val workspaceId: String? = null,
+    /** Optional channel route to return to after Slack's sign-in redirect. */
+    val initialConversationUrl: String? = null,
     /** Explicit opt-in; remains false until synthetic-workspace live acceptance is complete. */
     val threadRepliesEnabled: Boolean = false,
 ) {
@@ -109,6 +111,16 @@ data class PlaywrightSlackConfig(
         require(currentUserId.isNotBlank()) { "currentUserId must be configured" }
         require(workspaceId == null || workspaceId.matches(Regex("^T[A-Z0-9]{6,30}$"))) {
             "workspaceId must be a Slack team ID such as T0123456789"
+        }
+        require(initialConversationUrl == null || runCatching {
+            val uri = URI(initialConversationUrl)
+            val segments = uri.path.orEmpty().split('/').filter(String::isNotBlank)
+            uri.scheme == "https" && uri.host == "app.slack.com" &&
+                segments.size == 3 && segments[0] == "client" &&
+                segments[1] == (workspaceId ?: extractSlackWorkspaceId(workspaceUrl)) &&
+                segments[2].matches(Regex("^[CDG][A-Z0-9]{4,30}$"))
+        }.getOrDefault(false)) {
+            "initialConversationUrl must be a Slack channel/DM route in the configured workspace"
         }
         require(pollIntervalMillis in 5_000L..3_600_000L) { "pollIntervalMillis must be between 5000 and 3600000 milliseconds (inclusive); got $pollIntervalMillis" }
         require(maxConversationsPerCycle > 0)
@@ -3337,6 +3349,7 @@ class PlaywrightSlackMessageSource(
                     emitDiagnostic(it, "BROWSER_SESSION_REUSED", "SUCCEEDED")
                 }
                 initializeWorkspacePageIfBlank(activePage, traceId)
+                repairMismatchedWorkspaceSignIn(activePage, traceId)
                 page = activePage
                 installUnexpectedPopupGuard(activePage)
                 return activePage
@@ -3433,6 +3446,7 @@ class PlaywrightSlackMessageSource(
                 )
             }
             initializeWorkspacePageIfBlank(activePage, traceId)
+            repairMismatchedWorkspaceSignIn(activePage, traceId)
 
             context = browserContext
             page = activePage
@@ -3529,6 +3543,58 @@ class PlaywrightSlackMessageSource(
 
     private fun markWatcherPage(candidate: Page) {
         candidate.evaluate("marker => { window.name = marker; return window.name; }", watcherPageMarker)
+    }
+
+    /**
+     * Slack can persist an obsolete workspace ID inside the nested return_to query
+     * of /workspace-signin. If it points at a different team, restart the sign-in
+     * handoff at the explicitly configured destination instead of preserving the
+     * stale redirect forever. Do not touch CAPTCHA/challenge pages or valid redirects.
+     */
+    private fun repairMismatchedWorkspaceSignIn(activePage: Page, traceId: String?) {
+        if (config.mockFixturePath != null) return
+        val currentUrl = runCatching { activePage.url() }.getOrNull() ?: return
+        val uri = runCatching { URI(currentUrl) }.getOrNull() ?: return
+        if (!isSlackPage(currentUrl) || !uri.path.equals("/workspace-signin", ignoreCase = true)) return
+        val expectedWorkspaceId = config.workspaceId
+            ?: extractSlackWorkspaceId(config.workspaceUrl)
+            ?: return
+        val returnTarget = uri.rawQuery.orEmpty()
+            .split('&')
+            .firstOrNull { it.substringBefore('=').equals("redir", ignoreCase = true) }
+            ?.substringAfter('=', "")
+            ?.let(::decodeNestedQueryValue)
+            ?: return
+        val returnedWorkspaceId = Regex("""/client/(T[A-Z0-9]{6,30})(?:/|$)""")
+            .find(returnTarget)?.groupValues?.get(1)
+            ?: return
+        if (returnedWorkspaceId == expectedWorkspaceId) return
+
+        val destination = config.initialConversationUrl ?: config.workspaceUrl
+        val navigation = runCatching {
+            activePage.navigate(destination)
+        }
+        traceId?.let {
+            emitDiagnostic(
+                traceId = it,
+                stage = "BROWSER_SIGNIN_REDIRECT_REPAIRED",
+                outcome = if (navigation.isSuccess) "SUCCEEDED" else "FAILED",
+                reasonCode = "STALE_RETURN_TO_WORKSPACE_ID",
+            )
+        }
+        navigation.getOrThrow()
+    }
+
+    private fun decodeNestedQueryValue(value: String): String {
+        var decoded = value
+        repeat(3) {
+            val next = runCatching {
+                java.net.URLDecoder.decode(decoded, Charsets.UTF_8)
+            }.getOrDefault(decoded)
+            if (next == decoded) return decoded
+            decoded = next
+        }
+        return decoded
     }
 
     /**
