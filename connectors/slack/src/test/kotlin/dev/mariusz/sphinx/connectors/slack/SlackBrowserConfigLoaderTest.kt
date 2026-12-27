@@ -34,6 +34,33 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `initial conversation URL is loaded for the configured Slack workspace`() {
+        val settings = loadSettings(
+            pollInterval = null,
+            workspaceUrl = "https://app.slack.com/client/T0CJ373PAR1",
+            workspaceId = "T0CJ373PAR1",
+            initialConversationUrl = "https://app.slack.com/client/T0CJ373PAR1/C0CK3QVB8AC",
+        )
+
+        assertEquals(
+            "https://app.slack.com/client/T0CJ373PAR1/C0CK3QVB8AC",
+            settings.browser.initialConversationUrl,
+        )
+    }
+
+    @Test
+    fun `initial conversation URL for another workspace is rejected`() {
+        assertFailsWith<IllegalArgumentException> {
+            loadSettings(
+                pollInterval = null,
+                workspaceUrl = "https://app.slack.com/client/T0CJ373PAR1",
+                workspaceId = "T0CJ373PAR1",
+                initialConversationUrl = "https://app.slack.com/client/T0CCP373PAR1/C0CK3QVB8AC",
+            )
+        }
+    }
+
+    @Test
     fun `positive READ selector loads without an optional UNREAD value`() {
         val selectors = loadSettings(null, includeUnreadStateValue = false).browser.selectors
 
@@ -274,6 +301,9 @@ class SlackBrowserConfigLoaderTest {
         macOsBackgroundLaunch: Boolean = false,
         threadRepliesEnabled: Boolean = false,
         includeUnreadStateValue: Boolean = true,
+        workspaceUrl: String = "https://mock.invalid/client/T-TEST",
+        workspaceId: String? = null,
+        initialConversationUrl: String? = null,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
@@ -302,8 +332,10 @@ class SlackBrowserConfigLoaderTest {
             {
               "slack": {
                 "workspaceName": "Sphinx Test",
-                "workspaceUrl": "https://mock.invalid/client/T-TEST",
+                "workspaceUrl": "$workspaceUrl",
                 "currentUserId": "U-TEST",
+                ${workspaceId?.let { "\"workspaceId\": \"$it\"," } ?: ""}
+                ${initialConversationUrl?.let { "\"initialConversationUrl\": \"$it\"," } ?: ""}
                 $pollProperty
                 $macOsBackgroundLaunchProperty
                 $threadRepliesEnabledProperty
