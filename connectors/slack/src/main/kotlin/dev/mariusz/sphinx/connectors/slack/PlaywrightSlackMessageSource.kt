@@ -3284,18 +3284,22 @@ class PlaywrightSlackMessageSource(
                     ?: existingContext.newPage()
                 markWatcherPage(activePage)
                 activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
-                activePage to openPageUrls.getOrNull(openPages.indexOf(activePage))
+                Triple(
+                    activePage,
+                    openPageUrls.getOrNull(openPages.indexOf(activePage)),
+                    watcherPageIndex != null,
+                )
             }.getOrNull()
 
             if (reusableSelection != null) {
-                val (activePage, selectedLandingUrl) = reusableSelection
+                val (activePage, selectedLandingUrl, reusedWatcherPage) = reusableSelection
                 traceId?.let {
                     emitDiagnostic(
                         traceId = it,
                         stage = "BROWSER_LANDING_SURFACE_SELECTED",
                         outcome = "SUCCEEDED",
                         reasonCode = when {
-                            watcherPageIndex != null -> "EXISTING_WATCHER_PAGE"
+                            reusedWatcherPage -> "EXISTING_WATCHER_PAGE"
                             selectedLandingUrl == null -> "NEW_OR_BLANK_PAGE"
                             else -> "CLAIMED_BLANK_PAGE"
                         },
