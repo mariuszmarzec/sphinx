@@ -2791,6 +2791,26 @@ class PlaywrightSlackMessageSource(
     private fun scanOnceOnPage(traceId: String, activePage: Page): SlackScanResult {
         val scanStartedAt = System.nanoTime()
         emitDiagnostic(traceId, "BROWSER_READY", "SUCCEEDED")
+        if (config.mockFixturePath == null && isSlackAuthenticationOrChallengePage(activePage)) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "BROWSER_AUTHENTICATION_GATE",
+                outcome = "BLOCKED",
+                reasonCode = "SLACK_SIGN_IN_OR_CHALLENGE",
+            )
+            // Leave the operator's sign-in/CAPTCHA page untouched until authentication
+            // completes. In particular, do not inspect sidebar selectors or click rows.
+            return SlackScanResult(emptySet(), emptyList())
+        }
+        if (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url())) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "BROWSER_WORKSPACE_GATE",
+                outcome = "BLOCKED",
+                reasonCode = "NOT_CONFIGURED_WORKSPACE",
+            )
+            return SlackScanResult(emptySet(), emptyList())
+        }
         val selectors = config.selectors
         config.mockFixturePath?.let { fixture ->
             require(Files.isRegularFile(fixture)) { "Configured Slack mock fixture does not exist: $fixture" }
@@ -3273,12 +3293,24 @@ class PlaywrightSlackMessageSource(
                 // identified by window.name; a blank startup tab is safe to claim.
                 val watcherPageIndex = selectWatcherPageIndex(openPageNames)
                 val watcherPage = watcherPageIndex?.let(openPages::get)
+                // window.name is not a durable ownership marker: Chromium may clear it
+                // on cross-origin authentication redirects. The Page handle is the
+                // strongest ownership signal while this source instance is alive.
+                val previouslyOwnedPage = existingPage?.takeIf { owned ->
+                    runCatching { !owned.isClosed && openPages.any { it === owned } }.getOrDefault(false)
+                }
                 val blankPage = openPages.firstOrNull { candidate ->
                     runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
                         .getOrDefault(false)
                 }
-                val activePage = watcherPage
+                val existingSlackPage = openPages.firstOrNull { candidate ->
+                    runCatching { !candidate.isClosed && isReusableSlackLandingUrl(candidate.url()) }
+                        .getOrDefault(false)
+                }
+                val activePage = previouslyOwnedPage
+                    ?: watcherPage
                     ?: blankPage
+                    ?: existingSlackPage
                     ?: existingContext.newPage()
                 markWatcherPage(activePage)
                 activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
@@ -3374,11 +3406,17 @@ class PlaywrightSlackMessageSource(
             // navigate an existing Slack tab belonging to the operator.
             val watcherPageIndex = selectWatcherPageIndex(openPageNames)
             val watcherPage = watcherPageIndex?.let(openPages::get)
+            val existingSlackPage = openPages.firstOrNull { candidate ->
+                runCatching { !candidate.isClosed && isReusableSlackLandingUrl(candidate.url()) }
+                    .getOrDefault(false)
+            }
             val blankPage = openPages.firstOrNull { candidate ->
                 runCatching { !candidate.isClosed && candidate.url() == "about:blank" }
                     .getOrDefault(false)
             }
-            val activePage = watcherPage ?: blankPage ?: browserContext.newPage()
+            // On process restart the in-memory Page handle is gone; recover the
+            // existing Slack tab (including the sign-in page) before creating one.
+            val activePage = watcherPage ?: existingSlackPage ?: blankPage ?: browserContext.newPage()
             markWatcherPage(activePage)
             activePage.setDefaultNavigationTimeout(config.navigationTimeoutMillis)
             val selectedLandingUrl = watcherPageIndex?.let(openPageUrls::getOrNull)
@@ -3443,6 +3481,44 @@ class PlaywrightSlackMessageSource(
         val expectedPath = "/client/$expectedWorkspaceId/threads"
         return path == expectedPath || path.startsWith("$expectedPath/")
     }
+
+    private fun isSlackAuthenticationOrChallengePage(candidate: Page): Boolean {
+        if (isReusableSlackLandingUrl(candidate.url()) && !isConfiguredWorkspacePage(candidate.url())) return true
+        return runCatching {
+            candidate.evaluate(
+                """
+                () => {
+                  const visible = node => {
+                    const style = getComputedStyle(node);
+                    return style.display !== 'none' && style.visibility !== 'hidden' &&
+                      node.getClientRects().length > 0;
+                  };
+                  const text = [
+                    document.title || '',
+                    (document.body?.innerText || '').slice(0, 10000),
+                    ...[...document.querySelectorAll('iframe')].filter(visible)
+                      .map(frame => [frame.title, frame.src].join(' '))
+                  ].join(' ').toLowerCase();
+                  return /captcha|verify (that )?you are human|prove you are human|security challenge|checking your browser|sign in to your workspace|enter your workspace.s slack url|recaptcha|hcaptcha/.test(text);
+                }
+                """.trimIndent(),
+            ) as? Boolean ?: true
+        }.getOrDefault(true)
+    }
+
+    /**
+     * The persistent profile is dedicated to this watcher. Reuse its Slack page
+     * even if the browser cleared window.name during Slack's auth redirect.
+     */
+    private fun isReusableSlackLandingUrl(url: String): Boolean = runCatching {
+        val uri = URI(url)
+        isSlackPage(url) && (
+            isConfiguredWorkspacePage(url) ||
+                uri.path.orEmpty().equals("/workspace-signin", ignoreCase = true) ||
+                uri.path.orEmpty().contains("signin", ignoreCase = true) ||
+                uri.path.orEmpty().contains("login", ignoreCase = true)
+            )
+    }.getOrDefault(false)
 
     /** Select only a tab explicitly marked as owned by this Slack watcher. */
     internal fun selectWatcherPageIndex(windowNames: List<String?>): Int? =
