@@ -1322,8 +1322,8 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
-    fun `landing surface selection prefers global Threads and never takes over a conversation tab`() {
-        val directory = Files.createTempDirectory("sphinx-slack-landing-selection-test")
+    fun watcherPageSelectionOnlyReusesItsOwnMarkedTab() {
+        val directory = Files.createTempDirectory("sphinx-slack-watcher-page-selection-test")
         val config = PlaywrightSlackConfig(
             workspaceName = "Sphinx Lab",
             workspaceUrl = "https://app.slack.com/client/T1234567",
@@ -1335,52 +1335,14 @@ class PlaywrightSlackDomFixtureTest {
         )
         val source = PlaywrightSlackMessageSource(config)
         try {
-            val conversation = "https://app.slack.com/client/T1234567/C12345678"
-            val workspaceHome = "https://app.slack.com/client/T1234567"
-            val globalThreads = "https://app.slack.com/client/T1234567/threads"
-            val otherWorkspaceThreads = "https://app.slack.com/client/T7654321/threads"
-
-            assertTrue(source.isGlobalThreadsPage(globalThreads))
-            assertFalse(source.isGlobalThreadsPage(conversation))
-            assertFalse(source.isGlobalThreadsPage(otherWorkspaceThreads))
-            // The watcher may already be running when the operator opens Threads.
-            // Re-evaluating the current page list on the next poll must select it.
-            val initialTabs = listOf(conversation)
-            assertEquals(null, source.selectLandingSurfaceIndex(initialTabs))
-            assertEquals(1, source.selectLandingSurfaceIndex(initialTabs + globalThreads))
-            assertEquals(2, source.selectLandingSurfaceIndex(listOf(conversation, workspaceHome, globalThreads)))
-            assertEquals(1, source.selectLandingSurfaceIndex(listOf(conversation, workspaceHome)))
-            assertEquals(null, source.selectLandingSurfaceIndex(listOf(conversation, otherWorkspaceThreads)))
-            assertEquals(0, source.selectLandingSurfaceIndex(listOf(globalThreads, conversation)))
-        } finally {
-            source.close()
-        }
-    }
-
-    @Test
-    fun `managed page selection reuses a same-workspace conversation instead of requiring a new tab`() {
-        val directory = Files.createTempDirectory("sphinx-slack-managed-page-selection-test")
-        val config = PlaywrightSlackConfig(
-            workspaceName = "Sphinx Lab",
-            workspaceUrl = "https://app.slack.com/client/T1234567",
-            currentUserId = "U-MARIUSZ",
-            profileDirectory = directory.resolve("browser-profile"),
-            selectors = fixtureSelectors(),
-            workspaceId = "T1234567",
-            headless = true,
-        )
-        val source = PlaywrightSlackMessageSource(config)
-        try {
-            val conversation = "https://app.slack.com/client/T1234567/C12345678"
-            val workspaceHome = "https://app.slack.com/client/T1234567"
-            val globalThreads = "https://app.slack.com/client/T1234567/threads"
-            val otherWorkspace = "https://app.slack.com/client/T7654321/C76543210"
-
-            assertEquals(0, source.selectManagedWorkspacePageIndex(listOf(conversation)))
-            assertEquals(1, source.selectManagedWorkspacePageIndex(listOf(otherWorkspace, conversation)))
-            assertEquals(2, source.selectManagedWorkspacePageIndex(listOf(conversation, workspaceHome, globalThreads)))
-            assertEquals(1, source.selectManagedWorkspacePageIndex(listOf(otherWorkspace, workspaceHome)))
-            assertEquals(null, source.selectManagedWorkspacePageIndex(listOf(otherWorkspace)))
+            val marker = "sphinx-slack-watcher:T1234567"
+            assertEquals(null, source.selectWatcherPageIndex(listOf(
+                "operator-slack-tab", "another-tab", null,
+            )))
+            assertEquals(1, source.selectWatcherPageIndex(listOf(
+                "operator-slack-tab", marker, "another-tab",
+            )))
+            assertEquals(0, source.selectWatcherPageIndex(listOf(marker, "operator-slack-tab")))
         } finally {
             source.close()
         }
