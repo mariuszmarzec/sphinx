@@ -264,7 +264,7 @@ class PlaywrightSlackUiMessageSenderTest {
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("SLACK_DESTINATION_NOT_CONFIRMED", error.code)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
             assertFalse(session.source.readSnapshotsNow().any { it.text == "Must not be sent to a different group" })
         } finally {
             session.close()
@@ -291,7 +291,7 @@ class PlaywrightSlackUiMessageSenderTest {
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("SLACK_DESTINATION_NOT_CONFIRMED", error.code)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
             assertFalse(session.source.readSnapshotsNow().any { it.text == "Must not be sent with incomplete membership" })
         } finally {
             session.close()
@@ -323,7 +323,7 @@ class PlaywrightSlackUiMessageSenderTest {
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("SLACK_DESTINATION_NOT_CONFIRMED", error.code)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
             assertFalse(session.source.readSnapshotsNow().any { it.text == "Must not be sent to a different membership" })
         } finally {
             session.close()
