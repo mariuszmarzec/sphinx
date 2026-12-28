@@ -91,6 +91,31 @@ class EmojiReactionProposalServiceTest {
     }
 
     @Test
+    fun `same emoji can be added to different messages on one allowlisted destination`() = runBlocking {
+        val connector = FakeReactionConnector()
+        val service = service(connector)
+        val firstCommand = command()
+        val secondCommand = firstCommand.copy(
+            message = MessageReference(
+                conversation = firstCommand.message.conversation,
+                id = MessageId("1794935736.924990"),
+            ),
+            requestId = "service-second-message-request-id",
+        )
+
+        val first = service.executeIfAllowlisted(firstCommand)
+        val second = service.executeIfAllowlisted(secondCommand)
+
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, first.status)
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, second.status)
+        assertEquals(first.emoji, second.emoji)
+        assertEquals(first.message.id.value, "1794935736.924989")
+        assertEquals(second.message.id.value, "1794935736.924990")
+        assertEquals(2, connector.calls, "A different exact message/requestId is a distinct allowed operation")
+        service.close()
+    }
+
+    @Test
     fun `legacy pending reaction is hidden from Desktop and a fresh MCP request executes it`() = runBlocking {
         val connector = FakeReactionConnector()
         val service = service(connector)
