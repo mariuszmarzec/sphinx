@@ -195,18 +195,18 @@ class SlackMcpProviderModule(
             if (connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
                 server.addTool(
                     name = MODIFY_EMOJI_REACTION_TOOL,
-                    title = "Prepare an emoji reaction modification for operator review",
+                    title = "Modify a Slack emoji reaction",
                     description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is registered only when all reaction DOM selectors and the positive read-state gate are configured.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
-                ) { request -> callPrepareEmojiReactionProposal(connector, service, request) }
+                ) { request -> callModifyEmojiReaction(connector, service, request) }
                 server.addTool(
                     name = "modify_emoji_reaction",
-                    title = "Prepare an emoji reaction modification for operator review",
+                    title = "Modify a Slack emoji reaction",
                     description = "Compatibility alias for sphinx_modify_emoji_reaction. Exact allowlisted targets are mutated directly without Desktop confirmation.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
-                ) { request -> callPrepareEmojiReactionProposal(connector, service, request) }
+                ) { request -> callModifyEmojiReaction(connector, service, request) }
             }
         }
     }
@@ -790,7 +790,7 @@ class SlackMcpProviderModule(
         }
     }
 
-    private suspend fun callPrepareEmojiReactionProposal(
+    private suspend fun callModifyEmojiReaction(
         connector: SlackMessagingConnector,
         service: EmojiReactionProposalService,
         request: CallToolRequest,
