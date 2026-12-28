@@ -6,14 +6,18 @@ import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
 
 /**
- * Sends only through the already-open Slack UI session.
+ * Sends through a verified Slack UI session.
  *
- * Implementations must not navigate to a different conversation, retry after
- * an ambiguous click outcome, or bypass the application outbound policy.
+ * The generic sender contract remains conservative. Group-DM support is independent and
+ * stays disabled until complete participant and composer-boundary evidence is configured.
  */
 fun interface SlackUiMessageSender {
-    /** True only when the complete evidence-backed channel/DM composer and peer selectors are configured. */
+    /** True only when the complete evidence-backed channel/1:1-DM composer profile is configured. */
     val supportsManualSend: Boolean
+        get() = false
+
+    /** True only when the full group participant set and a composer bound to the exact group ID are proven. */
+    val supportsGroupDirectMessageSend: Boolean
         get() = false
 
     /**
@@ -31,7 +35,6 @@ fun interface SlackUiMessageSender {
     /**
      * Invoked after a unique provider message is confirmed but before the UI sender releases
      * its browser-profile lock. Implementations should persist echo/idempotency correlation here.
-     * The default supports test/fake senders; Playwright overrides it to run under the lock.
      */
     suspend fun sendFromActiveConversation(
         command: SendMessageCommand,
