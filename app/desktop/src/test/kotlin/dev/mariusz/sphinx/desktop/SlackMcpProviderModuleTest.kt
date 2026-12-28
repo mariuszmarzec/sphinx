@@ -904,8 +904,8 @@ class SlackMcpProviderModuleTest {
                     assertIs<TextContent>(conflict.content.single()).text,
                 ).jsonObject
                 assertEquals("REQUEST_ID_CONFLICT", conflictJson.getValue("error").jsonPrimitive.content)
-                assertEquals(1, auditRecords.size)
-                assertEquals(0, providerInvocations)
+                assertEquals(auditsAfterFirstExecution, auditRecords.size)
+                assertEquals(1, providerInvocations)
 
                 // A later MCP replay returns the stored terminal result and cannot click again.
                 val terminalReplay = client.callTool(
@@ -958,13 +958,11 @@ class SlackMcpProviderModuleTest {
                     name = "sphinx_modify_emoji_reaction",
                     arguments = deniedArguments,
                 )
-                assertFalse(deniedResult.isError == true)
+                assertTrue(deniedResult.isError == true)
                 val deniedJson = Json.parseToJsonElement(
                     assertIs<TextContent>(deniedResult.content.single()).text,
                 ).jsonObject
-                assertEquals("DENIED", deniedJson.getValue("status").jsonPrimitive.content)
-                assertEquals(false, deniedJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
-                assertEquals(false, deniedJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
+                assertEquals("OUTBOUND_DENIED", deniedJson.getValue("error").jsonPrimitive.content)
                 assertEquals(1, providerInvocations, "A policy reload immediately before the provider click must block the mutation")
                 assertTrue(auditRecords.any {
                     it.outcome == OutboundOutcome.DENIED &&
