@@ -163,6 +163,11 @@ class PlaywrightSlackMessageSource(
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
 ) : MessageSource, SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, AutoCloseable {
+    /**
+     * Global SEND_MESSAGES capability means the exact composer/send-control profile exists.
+     * Recipient identity is validated separately for each typed destination in resolveSendTarget:
+     * 1:1 DMs require their own peer selectors, while Group DMs require the complete group header.
+     */
     override val supportsManualSend: Boolean
         get() = config.selectors.sendComposerRootSelector != null &&
             config.selectors.sendComposerSelector != null &&
@@ -170,10 +175,7 @@ class PlaywrightSlackMessageSource(
             config.selectors.sendComposerEditorSelector != null &&
             config.selectors.sendButtonSelector != null &&
             config.selectors.sendButtonLabelAttribute != null &&
-            config.selectors.sendButtonExactLabels.isNotEmpty() &&
-            config.selectors.directMessagePeerRowSelector != null &&
-            config.selectors.directMessagePeerMemberSelector != null &&
-            config.selectors.directMessagePeerMemberIdAttribute != null
+            config.selectors.sendButtonExactLabels.isNotEmpty()
 
     override val supportsGroupDirectMessageSend: Boolean
         get() = supportsManualSend && listOf(
