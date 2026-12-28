@@ -71,6 +71,41 @@ class EmojiReactionProposalServiceTest {
     }
 
     @Test
+    fun `allowlisted MCP reaction executes immediately without Desktop confirmation and replays once`() = runBlocking {
+        val connector = FakeReactionConnector()
+        val service = service(connector)
+        val command = command()
+
+        val executed = service.executeIfAllowlisted(command)
+
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, executed.status)
+        assertEquals(true, executed.outcome?.changed)
+        assertEquals(1, connector.calls)
+        assertTrue(service.proposalsForOperator().isEmpty(), "Allowlisted MCP requests must not remain in the Desktop review queue")
+
+        val replay = service.executeIfAllowlisted(command)
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, replay.status)
+        assertEquals(true, replay.outcome?.changed)
+        assertEquals(1, connector.calls, "An identical requestId must never invoke the provider twice")
+        service.close()
+    }
+
+    @Test
+    fun `non allowlisted MCP reaction is denied without Desktop review or provider invocation`() = runBlocking {
+        val connector = FakeReactionConnector()
+        val policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing(), clock)
+        val service = service(connector, policy)
+
+        val denied = service.executeIfAllowlisted(command())
+
+        assertEquals(EmojiReactionProposalStatus.DENIED, denied.status)
+        assertEquals("NO_RULES_CONFIGURED", denied.denialReason)
+        assertEquals(0, connector.calls)
+        assertTrue(service.proposalsForOperator().isEmpty())
+        service.close()
+    }
+
+    @Test
     fun `channel reaction proposal resolves channel name before applying typed name allowlist`() = runBlocking {
         val destination = MessagingDestination.Channel(
             workspace = dmWorkspace(),
