@@ -48,6 +48,52 @@ import kotlin.test.assertTrue
 
 class SlackMessagingConnectorTest {
     @Test
+    fun `group direct message resolver keeps exact conversation identity distinct from users and channels`() = runBlocking {
+        val group = message(
+            id = "1798313796.826799",
+            conversation = "C0D14PH3BG8",
+            kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+            conversationName = "MarcuTester, Mariusz (3 osoby)",
+        )
+        val connector = SlackMessagingConnector(
+            source = FakeReader(listOf(group)),
+            workspaceName = "Sphinx Lab",
+            workspaceUrl = "https://app.slack.com/client/T0CJ373PAR1",
+            currentUserId = "U0CJD7XMS12",
+        )
+
+        val groups = assertDestinationSuccess(
+            connector.resolveDestination(
+                DestinationQuery(
+                    workspace = connector.workspaceReference,
+                    kind = DestinationKind.GROUP_DIRECT_MESSAGE,
+                    searchTerm = "C0D14PH3BG8",
+                ),
+            ),
+        ).candidates
+
+        val target = assertIs<MessagingDestination.GroupDirectMessage>(groups.single())
+        assertEquals("C0D14PH3BG8", target.conversationId.value)
+        assertEquals("MarcuTester, Mariusz (3 osoby)", target.displayName)
+        assertNull(target.participants, "Message authors are not proof of the complete group participant set")
+        assertTrue(
+            connector.descriptor.capabilities.supports(
+                dev.mariusz.sphinx.domain.ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES,
+            ),
+        )
+        val channelCandidates = assertDestinationSuccess(
+            connector.resolveDestination(
+                DestinationQuery(
+                    workspace = connector.workspaceReference,
+                    kind = DestinationKind.CHANNEL,
+                    searchTerm = "C0D14PH3BG8",
+                ),
+            ),
+        ).candidates
+        assertTrue(channelCandidates.isEmpty(), "A group DM must never be reported as a channel")
+    }
+
+    @Test
     fun `generic connector send rejects a thread before invoking the UI adapter`() = runBlocking {
         val source = AutomatedFakeSource()
         val connector = SlackMessagingConnector(

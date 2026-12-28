@@ -82,23 +82,27 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 
 ## REQ-MCP-004 — Resolve recipients and channels
 
-**Requirement:** Resolve human-readable user/channel references to canonical destinations before sending.
+**Requirement:** Resolve human-readable user, channel and group direct-message references to canonical destinations before sending.
 
 **Acceptance criteria**
 - Resolution is scoped to provider and workspace.
 - Stable provider IDs are preferred; names are secondary.
 - Ambiguous/incomplete matches return candidates and MUST NOT pick one automatically.
-- Canonical destination contains provider, workspace, destination kind (user/channel) and stable ID.
+- Canonical destination contains provider, workspace, destination kind (user/channel/group) and stable ID.
+- Slack group direct messages are represented as a distinct `GROUP_DIRECT_MESSAGE` destination using the exact observed conversation ID and kind. A group ID prefix MUST NOT be used to guess its kind, and a group conversation MUST NOT be converted to one participant USER.
+- Group-DM participant metadata is populated only from the complete, exact group header membership; message authors or display names are not a substitute.
 - Display names are never used as authorization identity.
 
 **Verification:** exact IDs/names, ambiguous names, no matches and provider disconnect.
 
 ## REQ-MCP-005 — Manual send with explicit confirmation
 
-**Requirement:** Support operator-requested messages to a user or channel via MCP. Sending MUST use prepare then confirm; preparing has no provider side effect.
+**Requirement:** Support operator-requested messages to a user, channel or group direct-message via MCP. Sending MUST use prepare then confirm; preparing has no provider side effect.
 
 **Acceptance criteria**
-- Prepare accepts user/channel destination, body and optional thread reference.
+- Prepare accepts user/channel/group-DM destination, body and optional thread reference.
+- Self-DM is valid: a USER destination that equals the configured current user is not rejected solely due to that equality.
+- Group-DM sending is capability-gated until live structural evidence proves exact route/sidebar identity, complete stable participant set, composer-bound conversation ID and uniquely owned Send control. Missing/partial evidence returns typed unsupported/failed-closed status.
 - Preparation validates destination/limits/capabilities and evaluates allowlist; returns a pending-send reference.
 - Sphinx UI shows exact provider, workspace, destination, thread and body.
 - Only a confirmation action originating in Sphinx UI can authorize a send; an LLM/tool call alone cannot manufacture approval.
@@ -119,6 +123,7 @@ Canonical form: `<provider>://<workspace-id>/<destination-kind>/<destination-id>
 Examples:
 - `slack://T123456/channel/C123456`
 - `slack://T123456/user/U123456`
+- `slack://T123456/group/C123456`
 - Future provider: `teams://<tenant-id>/channel/<channel-id>`
 
 **Acceptance criteria**

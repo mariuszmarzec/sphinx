@@ -182,10 +182,12 @@ class OutboundAuthorizationPolicy(
         val name = when (destination) {
             is MessagingDestination.User -> destination.username
             is MessagingDestination.Channel -> destination.channelName
+            is MessagingDestination.GroupDirectMessage -> null
         }?.trim()?.takeIf(String::isNotEmpty) ?: return -1
         val kind = when (destination) {
             is MessagingDestination.User -> SlackNameDestinationKind.USER
             is MessagingDestination.Channel -> SlackNameDestinationKind.CHANNEL
+            is MessagingDestination.GroupDirectMessage -> return -1
         }
         if (destination.workspace.provider.id.value != "slack") return -1
         val workspaceId = destination.workspace.id.value

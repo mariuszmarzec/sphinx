@@ -56,6 +56,15 @@ data class SlackDomSelectors(
     val directMessagePeerRowSelector: String? = null,
     val directMessagePeerMemberSelector: String? = null,
     val directMessagePeerMemberIdAttribute: String? = null,
+    /** Sidebar-row member identity used to locate an exact 1:1 DM by USER ID. */
+    val directMessageSidebarPeerSelector: String? = null,
+    val directMessageSidebarPeerMemberIdAttribute: String? = null,
+    /** Complete group-DM participant evidence, scoped to an exact conversation ID. */
+    val groupDmParticipantsContainerSelector: String? = null,
+    val groupDmParticipantsConversationIdAttribute: String? = null,
+    val groupDmParticipantsCountAttribute: String? = null,
+    val groupDmParticipantMemberSelector: String? = null,
+    val groupDmParticipantMemberIdAttribute: String? = null,
     /** Optional captured username node inside each sender message; never infer from display name. */
     val senderUsernameSelector: String? = null,
     /** Optional captured username node inside the exact DM peer link. */
@@ -108,6 +117,29 @@ data class SlackDomSelectors(
         )
         require(directMessagePeerFields.all { it == null } || directMessagePeerFields.all { !it.isNullOrBlank() }) {
             "Direct-message peer selectors must be configured as a complete set"
+        }
+        val directMessageSidebarPeerFields = listOf(
+            directMessageSidebarPeerSelector,
+            directMessageSidebarPeerMemberIdAttribute,
+        )
+        require(
+            directMessageSidebarPeerFields.all { it == null } ||
+                directMessageSidebarPeerFields.all { !it.isNullOrBlank() },
+        ) {
+            "Direct-message sidebar peer selectors must be configured as a complete set"
+        }
+        val groupDmParticipantFields = listOf(
+            groupDmParticipantsContainerSelector,
+            groupDmParticipantsConversationIdAttribute,
+            groupDmParticipantsCountAttribute,
+            groupDmParticipantMemberSelector,
+            groupDmParticipantMemberIdAttribute,
+        )
+        require(
+            groupDmParticipantFields.all { it == null } ||
+                groupDmParticipantFields.all { !it.isNullOrBlank() },
+        ) {
+            "Group-DM participant selectors must be configured as a complete set"
         }
         require(senderUsernameSelector == null || senderUsernameSelector.isNotBlank()) {
             "senderUsernameSelector must be null or a non-blank captured selector"
