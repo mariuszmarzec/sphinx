@@ -277,7 +277,7 @@ class PlaywrightSlackUiMessageSenderTest {
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("SLACK_DESTINATION_NOT_CONFIRMED", error.code)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
             assertFalse(
                 session.source.readSnapshotsNow().any {
                     it.text == "Must not send without verifying the supplied member set"
