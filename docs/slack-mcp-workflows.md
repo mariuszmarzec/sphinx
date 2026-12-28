@@ -19,7 +19,7 @@ Sphinx retains the legacy `sphinx_*` tool names and additionally registers conci
 - **sphinx_threads_view** reads the already-open global Threads view. The operator must select it manually.
 - **sphinx_navigate_threads_view** is a separate navigation action. It is subject to the same fail-closed read-state safety gate as other browser navigation.
 - **sphinx_unread_conversations** inspects the already-visible sidebar and returns conversations with explicit UNREAD state plus an UNKNOWN count. It never opens a conversation, scrolls, marks messages read or advances the watcher cursor.
-- **sphinx_resolve_destination** resolves a workspace-scoped name or exact provider ID to zero, one or multiple candidates. Ambiguous names are never auto-selected; a refresh may navigate only under the read-state safety gate.
+- **sphinx_resolve_destination** resolves a workspace-scoped user, channel or group direct message by exact provider ID or name to zero, one or multiple candidates. A group DM is returned as a distinct conversation destination with its own `slack://<workspace>/group/<conversation-id>` canonical identity; it is never mapped to one participant or misreported as a channel. Ambiguous names are never auto-selected; a refresh may navigate only under the read-state safety gate.
 - **sphinx_prepare_manual_send** is conditionally registered when the confirmation service is available. It prepares an exact message proposal for Desktop review; it does not send, schedule or confirm a message.
 - **sphinx_modify_emoji_reaction** is conditionally registered only when reaction support is configured. It prepares an exact-message ADD/REMOVE proposal for Desktop confirmation; the MCP call itself never clicks Slack or navigates.
 
@@ -47,7 +47,7 @@ For live sidebar reconnaissance, run `:connectors:slack:captureSlackSidebarReadS
 
 sphinx_unread_conversations only inspects the already-visible sidebar; it does not read the message bodies from unread channels. sphinx_recent_messages(unreadOnly=true) filters messages already available in a passive scan/cache and never opens an unread conversation to fetch additional bodies. To avoid silently treating an incomplete scan as "no unread messages", use the conversation summary and respect UNKNOWN/unavailable results.
 
-## Sending to a channel or person
+## Sending to a channel, person or group DM
 
 The send interface has two distinct paths:
 
@@ -56,9 +56,12 @@ The send interface has two distinct paths:
 3. `sphinx_prepare_manual_send` is proposal-only for destinations outside the allowlist. If the destination is already allowlisted, it returns `DESTINATION_ALREADY_ALLOWLISTED` and directs the caller to `sphinx_send_message`. It never sends or confirms.
 4. A direct allowlisted send does **not** wait for Desktop Confirm. Before either path, the agent must have a separate, current operator instruction authorizing the exact workspace, destination and message body. A configured allowlist or feature flag is a technical gate, not operator permission. Verify the resulting message and matching durable audit record; never retry an ambiguous outcome.
 
+Group-DM destinations are now resolved and represented distinctly, but provider sending remains typed unsupported until the real Slack UI capture proves the exact group route, complete stable participant set, composer-bound conversation ID and uniquely owned Send control. Missing/partial evidence must not be bypassed.
+
 The outbound allowlist uses full-match canonical addresses:
 - user / 1:1 DM: slack://{workspaceId}/user/{userId}
 - channel: slack://{workspaceId}/channel/{channelId}
+- group direct message: slack://{workspaceId}/group/{conversationId}
 
 Both direct sends and proposals require a valid, non-empty allowlist policy; a direct send additionally requires the resolved destination to match an exact canonical-ID or typed name rule. The policy is rechecked immediately before the single provider click. Channel/1:1 DM sends require the complete capture-backed composer/send/peer selector profile. A thread reply is a separate guarded path: pass `threadRootTimestamp` and `threadConversationKind` with `destinationKind=CHANNEL`; it uses only the already-open global Threads view and requires `slack.threadRepliesEnabled=true`, `sendMessagesEnabled=true`, a unique exact root and a known latest-reply baseline. Group DMs are rejected. An existing draft is never overwritten; the supplied body is preserved exactly; ambiguous send outcomes are never retried. Durable audit is required before and after the provider result.
 

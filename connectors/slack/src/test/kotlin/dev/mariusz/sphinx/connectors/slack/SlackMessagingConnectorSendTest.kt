@@ -297,6 +297,39 @@ class SlackMessagingConnectorSendTest {
     }
 
     @Test
+    fun `group direct message send remains typed unsupported until participant and composer evidence is configured`() = runBlocking {
+        val source = FakeSendSource { command ->
+            ConnectorResult.Success(sentMessage(command.body))
+        }
+        val destination = MessagingDestination.GroupDirectMessage(
+            workspace = workspace,
+            conversationId = ConversationId("C0D14PH3BG8"),
+            displayName = "MarcuTester, Mariusz (3 osoby)",
+        )
+        val connector = connector(
+            source = source,
+            sendMessagesEnabled = true,
+            policy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(listOf("^slack://T-TEST/group/C0D14PH3BG8$")),
+            ),
+            audit = OutboundAuditRecorder { },
+            notifier = OutboundDenialNotifier { },
+        )
+
+        val result = connector.sendMessage(
+            SendMessageCommand(
+                destination = destination,
+                body = "Must stay unsent without a verified group composer",
+                requestId = "group-dm-evidence-gate",
+            ),
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        assertIs<ConnectorError.UnsupportedCapability>(failure.error)
+        assertEquals(0, source.uiSendCalls)
+    }
+
+    @Test
     fun `operator approval cannot bypass an empty allowlist`() = runBlocking {
         val records = mutableListOf<OutboundAuditRecord>()
         val notifications = mutableListOf<OutboundAuditRecord>()

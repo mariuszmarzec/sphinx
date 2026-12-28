@@ -88,7 +88,9 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 - Resolution is scoped to provider and workspace.
 - Stable provider IDs are preferred; names are secondary.
 - Ambiguous/incomplete matches return candidates and MUST NOT pick one automatically.
-- Canonical destination contains provider, workspace, destination kind (user/channel) and stable ID.
+- Canonical destination contains provider, workspace, destination kind (user/channel/group) and stable ID.
+- Slack group direct messages are resolved as a distinct `GROUP_DIRECT_MESSAGE` destination using the exact observed conversation ID and kind. A group conversation MUST NOT be converted to USER or CHANNEL based on an ID prefix or one participant.
+- Group-DM sends remain unsupported until live structural evidence proves the exact conversation route, complete stable participant set, composer-bound conversation ID and uniquely owned Send control. Missing/partial participant or composer evidence MUST return typed unsupported/failed-closed status.
 - Display names are never used as authorization identity.
 
 **Verification:** exact IDs/names, ambiguous names, no matches and provider disconnect.
@@ -264,7 +266,9 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 - Resolution is scoped to provider and workspace.
 - Stable provider IDs are preferred; names are secondary.
 - Ambiguous/incomplete matches return candidates and MUST NOT pick one automatically.
-- Canonical destination contains provider, workspace, destination kind (user/channel) and stable ID.
+- Canonical destination contains provider, workspace, destination kind (user/channel/group) and stable ID.
+- Slack group direct messages are resolved as a distinct `GROUP_DIRECT_MESSAGE` destination using the exact observed conversation ID and kind. A group conversation MUST NOT be converted to USER or CHANNEL based on an ID prefix or one participant.
+- Group-DM sends remain unsupported until live structural evidence proves the exact conversation route, complete stable participant set, composer-bound conversation ID and uniquely owned Send control. Missing/partial participant or composer evidence MUST return typed unsupported/failed-closed status.
 - Display names are never used as authorization identity.
 
 **Verification:** exact IDs/names, ambiguous names, no matches and provider disconnect.

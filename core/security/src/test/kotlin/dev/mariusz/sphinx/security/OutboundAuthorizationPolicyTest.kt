@@ -124,6 +124,28 @@ class OutboundAuthorizationPolicyTest {
     }
 
     @Test
+    fun `group direct message uses its own canonical group identity`() {
+        val destination = MessagingDestination.GroupDirectMessage(
+            workspace = workspaceRef,
+            conversationId = ConversationId("C0D14PH3BG8"),
+            displayName = "MarcuTester, Mariusz (3 osoby)",
+        )
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("^slack://T123456/group/C0D14PH3BG8$")),
+        )
+
+        val decision = policy.evaluate(destination)
+        assertAllowed(decision)
+        assertEquals("slack://T123456/group/C0D14PH3BG8", decision.canonicalAddress)
+        assertDenied(
+            policy.evaluate(userDest("U0CJD7XMS12")),
+            DenialReason.NO_MATCH,
+            { "A group allowlist rule must not authorize one of its members" },
+        )
+        assertAllowed(policy.evaluate(reactionCommand(ConversationKind.GROUP_DIRECT_MESSAGE, "C0D14PH3BG8")))
+    }
+
+    @Test
     fun channelRuleAllowsChannelDestination() {
         val policy = OutboundAuthorizationPolicy(
             OutboundAllowlistConfig(listOf("slack://T123456/channel/C123456")),
