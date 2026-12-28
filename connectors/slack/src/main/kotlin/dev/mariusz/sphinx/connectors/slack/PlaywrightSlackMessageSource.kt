@@ -1329,6 +1329,7 @@ class PlaywrightSlackMessageSource(
                 }
             }
             is MessagingDestination.User -> null
+            is MessagingDestination.GroupDirectMessage -> null
         }
     }
 
