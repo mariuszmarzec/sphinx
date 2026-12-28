@@ -27,7 +27,7 @@ For an isolated synthetic workspace whose operator has verified that every conve
 - **sphinx_prepare_manual_send** is conditionally registered when the confirmation service is available. It prepares an exact message proposal for Desktop review; it does not send, schedule or confirm a message.
 - **sphinx_modify_emoji_reaction** is conditionally registered only when reaction support is configured. It prepares an exact-message ADD/REMOVE proposal for Desktop confirmation; the MCP call itself never clicks Slack or navigates.
 
-All history and recent-message reads are bounded by the provider's configured capture/paging limits. A permalink lookup searches the bounded provider snapshots after a read-safe refresh; it does not jump directly to a message URL or open an unread conversation. A link outside the captured history range returns MESSAGE_NOT_FOUND. It never guesses a nearby message.
+All history and recent-message reads are bounded by the provider's configured capture/paging limits. The conversation-history MCP response also marks `historyCoverage=BOUNDED_CAPTURED_DOM_WINDOW`, `searchExhaustive=false`, `olderSlackHistoryLoaded=false`, and `absenceConclusion=NOT_FOUND_IN_CAPTURED_WINDOW_ONLY`; agents must never report that a message does not exist based only on this result. The current reader does not scroll the conversation to load older virtualized messages. A permalink lookup searches the bounded provider snapshots after a read-safe refresh; it does not jump directly to a message URL or open an unread conversation. A link outside the captured history range returns MESSAGE_NOT_FOUND. It never guesses a nearby message.
 
 ### Permalink restrictions
 
@@ -72,6 +72,8 @@ Both direct sends and proposals require a valid, non-empty allowlist policy; a d
 Production defaults remain `slack.sendMessagesEnabled=false` and `outbound.allowlistRegex=[]`. Do not enable sending or populate the production allowlist merely to run offline E2E tests. Mock tests prove the workflow contract only; they are not evidence of a live Slack send.
 
 ## Emoji reaction ADD / REMOVE (post-1.0)
+
+For Slack 1:1 DM reactions, the canonical allowlist identity is the verified peer user (`slack://{workspaceId}/user/{peerUserId}`), not the `D…` conversation ID. The configured DM introduction-row selectors must resolve exactly one peer member ID. Never add a `slack://{workspaceId}/dm/{conversationId}` rule; if peer identity is unavailable, the correct result is a fail-closed identity/configuration diagnostic, not a broader allowlist.
 
 `sphinx_modify_emoji_reaction` is a prepare-only MCP operation. It accepts an exact workspace identity, nested message/conversation identity (including conversation kind), emoji, ADD/REMOVE action and a unique request ID. It creates a durable proposal for the Desktop panel; the MCP call does not open a browser, navigate Slack or mutate the workspace. A group-DM reaction uses the exact `slack://{workspaceId}/group/{conversationId}` canonical address and never maps the group conversation ID to an individual user. The exact group conversation and message must already be open and positively READ at Desktop confirmation; group reactions do not navigate or infer participant identity.
 
