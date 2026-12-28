@@ -59,6 +59,13 @@ class AutomationOrchestratorTest {
     private fun destination(userId: String = "U-SENDER") =
         MessagingDestination.User(workspace, UserId(userId), "Sender")
 
+    private fun groupDestination(conversationId: String) =
+        MessagingDestination.GroupDirectMessage(
+            workspace = workspace,
+            conversationId = ConversationId(conversationId),
+            displayName = "Group $conversationId",
+        )
+
     @Test
     fun `missing and disabled switches deny automated operations`() = runBlocking {
         val orchestrator = createOrchestrator(
@@ -145,6 +152,45 @@ class AutomationOrchestratorTest {
             trigger(eventId="event-echo", messageId="reply-2", authorId="U-CURRENT", threadRootMessageId="outbound-1"),
         )
         assertEquals(DenialReason.LOOP_DETECTED, (echo as AutomationDecision.Denied).reason)
+    }
+
+    @Test
+    fun `group direct messages have independent canonical automation rate limit keys`() = runBlocking {
+        val orchestrator = createOrchestrator(
+            config = AutomationConfig(
+                automaticReplies = AutomationConfig.FeatureToggle.ENABLED,
+                rateLimitPerDestination = AutomationConfig.RateLimitConfig(1, 60_000),
+                rateLimitPerConversation = AutomationConfig.RateLimitConfig(5, 60_000),
+            ),
+            allowlist = listOf("^slack://T-TEST/group/C-GROUP-[AB]$"),
+        )
+
+        val firstGroup = orchestrator.evaluate(
+            AutomationType.AUTOMATIC_REPLY,
+            groupDestination("C-GROUP-A"),
+            "first",
+            trigger(eventId = "group-a-1", messageId = "1712345678.000401"),
+        )
+        assertTrue(firstGroup.isAllowed())
+
+        val repeatedGroup = orchestrator.evaluate(
+            AutomationType.AUTOMATIC_REPLY,
+            groupDestination("C-GROUP-A"),
+            "second",
+            trigger(eventId = "group-a-2", messageId = "1712345678.000402"),
+        )
+        assertEquals(
+            DenialReason.RATE_LIMIT_EXCEEDED,
+            (repeatedGroup as AutomationDecision.Denied).reason,
+        )
+
+        val differentGroup = orchestrator.evaluate(
+            AutomationType.AUTOMATIC_REPLY,
+            groupDestination("C-GROUP-B"),
+            "independent",
+            trigger(eventId = "group-b-1", messageId = "1712345678.000403"),
+        )
+        assertTrue(differentGroup.isAllowed())
     }
 
     private fun AutomationDecision.isAllowed() = this is AutomationDecision.Allowed
