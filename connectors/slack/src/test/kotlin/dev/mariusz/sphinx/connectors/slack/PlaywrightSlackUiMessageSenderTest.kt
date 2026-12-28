@@ -200,7 +200,7 @@ class PlaywrightSlackUiMessageSenderTest {
 
 
     @Test
-    fun \`one-to-one DM send still fails closed when its peer identity selectors are absent\`() = runBlocking {
+    fun `one-to-one DM send still fails closed when its peer identity selectors are absent`() = runBlocking {
         val session = session(directMessagePeerSelectorsConfigured = false)
         try {
             session.source.readSnapshotsNow()
