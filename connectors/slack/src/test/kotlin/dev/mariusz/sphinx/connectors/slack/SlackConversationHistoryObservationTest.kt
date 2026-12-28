@@ -25,7 +25,7 @@ class SlackConversationHistoryObservationTest {
             ),
         )
 
-        val result = connector.readConversationHistory(query(connector))
+        val result = connector.getConversationHistory(query(connector))
 
         val failure = assertIs<ConnectorResult.Failure>(result)
         val error = assertIs<ConnectorError.Failed>(failure.error)
@@ -43,7 +43,7 @@ class SlackConversationHistoryObservationTest {
             ),
         )
 
-        val result = connector.readConversationHistory(query(connector))
+        val result = connector.getConversationHistory(query(connector))
 
         val success = assertIs<ConnectorResult.Success<MessagePage>>(result)
         assertEquals(emptyList(), success.value.messages)

@@ -1429,7 +1429,7 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
-    fun `landing surface policy derives workspace identity from configured workspace URL`() {
+    fun `watcher only initializes a newly claimed blank tab and never forces auth redirects back to Slack`() {
         val directory = Files.createTempDirectory("sphinx-slack-derived-landing-policy-test")
         val config = PlaywrightSlackConfig(
             workspaceName = "Sphinx Lab",
@@ -1441,8 +1441,11 @@ class PlaywrightSlackDomFixtureTest {
         )
         val source = PlaywrightSlackMessageSource(config)
         try {
-            assertTrue(source.isSafeLandingPage("https://app.slack.com/client/T1234567/threads"))
-            assertFalse(source.isSafeLandingPage("https://app.slack.com/client/T1234567/D12345678"))
+            assertTrue(source.shouldNavigateToWorkspace("about:blank"))
+            assertFalse(source.shouldNavigateToWorkspace("https://slack.com/signin"))
+            assertFalse(source.shouldNavigateToWorkspace("https://app.slack.com/client/T1234567"))
+            assertFalse(source.shouldNavigateToWorkspace("https://app.slack.com/client/T1234567/C12345678"))
+            assertFalse(source.shouldNavigateToWorkspace("https://example.com/"))
         } finally {
             source.close()
         }
