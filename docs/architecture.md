@@ -43,7 +43,7 @@ The first observation of a conversation establishes a baseline. Subsequent messa
 
 ## On-demand MCP flow
 
-The Desktop runtime hosts a loopback-only, authenticated Streamable HTTP MCP server. The Slack provider exposes six tools:
+The Desktop runtime hosts a loopback-only Streamable HTTP MCP server. The Slack provider exposes six tools:
 
 - `sphinx_recent_messages`, `sphinx_conversation_history`, and `sphinx_resolve_destination` perform refresh-capable browser reads by default; `refresh=false` uses cached data.
 - `sphinx_threads_view` is a passive reader for the already-open global Threads view.
@@ -52,7 +52,7 @@ The Desktop runtime hosts a loopback-only, authenticated Streamable HTTP MCP ser
 
 Browser operations share the Playwright profile lock. On-demand MCP reads do not call the intake service, advance the watcher cursor or create Todo tasks; this boundary is covered by offline regression tests. Refresh-capable reads may navigate only under the configured, positive READ-state policy. Slack's leave-unseen preference is best-effort, not a guarantee. The polling watcher uses a dedicated tab in that same authenticated persistent context, marked with `window.name`; it must never adopt or navigate an operator-owned Slack tab. The watcher may navigate its own tab while scanning, leaving the operator's selected conversation and view untouched.
 
-The generic `sphinx_providers_health` tool exposes safe provider status without credentials or message contents. The MCP host binds to loopback and requires a bearer token supplied through the process environment.
+The generic `sphinx_providers_health` tool exposes safe provider status without credential or message contents. The MCP host binds to loopback; MCP clients connect directly without application-level credentials.
 
 ## Desktop and outbound capabilities
 
@@ -82,4 +82,4 @@ Do not commit browser profiles, cookies, local configuration, tokens, databases,
 
 ## Runtime recovery
 
-The Desktop runtime includes an authenticated local MCP lifecycle, persistent run-state/heartbeat markers, a shutdown hook, bounded diagnostic log rotation, crash diagnostics and a support ZIP exporter. Native package process smoke tests cover startup, MCP authentication/health, SIGTERM cleanup, restart markers and secret redaction. The original historical exit-code-1 incident remains root-cause unknown; issue #155 was closed by operator choice on 2026-12-17 as a known limitation, not as a root-cause fix. The added diagnostics and regression signature test do not retroactively identify its cause.
+The Desktop runtime includes a local MCP lifecycle, persistent run-state/heartbeat markers, a shutdown hook, bounded diagnostic log rotation, crash diagnostics and a support ZIP exporter. Native package process smoke tests cover startup, MCP health, SIGTERM cleanup, restart markers and secret redaction. The original historical exit-code-1 incident remains root-cause unknown; issue #155 was closed by operator choice on 2026-12-17 as a known limitation, not as a root-cause fix. The added diagnostics and regression signature test do not retroactively identify its cause.
