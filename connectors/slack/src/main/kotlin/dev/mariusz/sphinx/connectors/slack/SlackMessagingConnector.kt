@@ -248,7 +248,6 @@ class SlackMessagingConnector(
     )
     private val cacheMutex = Mutex()
     private var cachedSnapshots: List<SlackMessageSnapshot>? = null
-    private var cachedObservation: SlackSnapshotObservation? = null
     /**
      * Keys whose duplicate provider observations disagree on message identity. Keep one
      * representative snapshot for ordinary history reads, but never trust these keys for an
@@ -349,47 +348,8 @@ class SlackMessagingConnector(
             diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
             return unavailableReadResult()
         }
-        val requestedConversationId = query.conversation.id.value
-        val observation = loaded.observation
-        if (observation != null && requestedConversationId !in observation.observedConversationIds) {
-            val blockedReason = observation.blockedConversationReasons[requestedConversationId]
-            val failureCode = when {
-                blockedReason != null -> "CONVERSATION_NAVIGATION_BLOCKED"
-                observation.globalBlockReason != null -> "SLACK_OBSERVATION_BLOCKED"
-                requestedConversationId in observation.discoveredConversationIds -> "CONVERSATION_NOT_OBSERVED"
-                else -> "CONVERSATION_NOT_FOUND"
-            }
-            val detail = when {
-                blockedReason != null ->
-                    "Slack did not open the requested conversation because navigation was blocked by $blockedReason."
-                observation.globalBlockReason != null ->
-                    "Slack observation was blocked before conversations could be inspected: ${observation.globalBlockReason}."
-                requestedConversationId in observation.discoveredConversationIds ->
-                    "The requested conversation was discovered but was not observed in this bounded scan."
-                else ->
-                    "The requested conversation was not present in the discovered Slack sidebar candidates."
-            }
-            diagnosticRead(
-                traceId = traceId,
-                operation = operation,
-                outcome = if (blockedReason != null || observation.globalBlockReason != null) "BLOCKED" else "NOT_OBSERVED",
-                sourceMode = loaded.sourceMode,
-                sourceTraceId = loaded.sourceTraceId,
-                reasonCode = blockedReason ?: observation.globalBlockReason ?: failureCode,
-                conversationCount = 0,
-                messageCount = 0,
-                durationMillis = elapsedMillis(startedAt),
-            )
-            return ConnectorResult.Failure(
-                ConnectorError.Failed(
-                    code = failureCode,
-                    detail = detail,
-                    retryable = failureCode != "CONVERSATION_NOT_FOUND",
-                ),
-            )
-        }
         val history = loaded.snapshots.asSequence()
-            .filter { it.conversationId == requestedConversationId }
+            .filter { it.conversationId == query.conversation.id.value }
             .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name, query.includeThreadContext) }
             .distinctBy { it.reference }
             .toList()
@@ -408,7 +368,7 @@ class SlackMessagingConnector(
             sourceMode = loaded.sourceMode,
             sourceTraceId = loaded.sourceTraceId,
             reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
-            conversationCount = 1,
+            conversationCount = if (history.isEmpty()) 0 else 1,
             messageCount = history.size,
             durationMillis = elapsedMillis(startedAt),
         )
@@ -1286,9 +1246,7 @@ class SlackMessagingConnector(
         return try {
             cacheMutex.withLock {
                 if (refresh) {
-                    val observation = source.readSnapshotObservationNow(traceId)
-                    val scanned = observation?.snapshots ?: source.readSnapshotsNow(traceId)
-                    cachedObservation = observation
+                    val scanned = source.readSnapshotsNow(traceId)
                     val grouped = scanned.groupBy { snapshotCacheKey(it.conversationId, it.messageTs) }
                     cachedAmbiguousSnapshotKeys = grouped.mapNotNull { (key, observations) ->
                         val identities = observations.map {
@@ -1316,7 +1274,6 @@ class SlackMessagingConnector(
                 SnapshotRead(
                     snapshots = snapshots,
                     ambiguousSnapshotKeys = cachedAmbiguousSnapshotKeys,
-                    observation = cachedObservation,
                     sourceMode = cachedSourceMode,
                     sourceTraceId = cachedSourceTraceId,
                     freshness = MessageReadFreshness(
@@ -1598,7 +1555,6 @@ class SlackMessagingConnector(
     private data class SnapshotRead(
         val snapshots: List<SlackMessageSnapshot>,
         val ambiguousSnapshotKeys: Set<String>,
-        val observation: SlackSnapshotObservation?,
         val sourceMode: String,
         val sourceTraceId: String?,
         val freshness: MessageReadFreshness,

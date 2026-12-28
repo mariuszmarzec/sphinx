@@ -13,16 +13,12 @@ Sphinx retains the legacy `sphinx_*` tool names and additionally registers conci
 ## Reading messages and threads
 
 - **sphinx_recent_messages** reads recent messages from the configured workspace. The unreadOnly=true option requires an explicitly configured conversation read-state attribute and exact READ/UNREAD values.
-- **sphinx_conversation_history** reads a bounded page for an exact conversation ID and kind. It includes normalized thread context when the configured provider selectors support it. When a Playwright refresh is used, Sphinx returns an explicit failure if navigation to that conversation was blocked, the target was discovered but not observed, or it was not present in the sidebar. Only a route that was actually opened and inspected may return an empty message page; blocked navigation is never represented as empty history.
+- **sphinx_conversation_history** reads a bounded page for an exact conversation ID and kind. It includes normalized thread context when the configured provider selectors support it.
 - **sphinx_message_by_permalink** resolves one exact archive permalink and returns the matching message with all thread replies available in the provider snapshot.
 - **sphinx_thread_by_permalink** resolves an exact observed root/reply permalink from the in-memory provider cache and returns the captured thread root and replies. It is cache-only: it does not refresh Playwright, navigate, scroll or change read state. A cache miss is not proof that the thread is absent from Slack.
 - **sphinx_threads_view** reads the already-open global Threads view. The operator must select it manually.
 - **sphinx_navigate_threads_view** is a separate navigation action. It is subject to the same fail-closed read-state safety gate as other browser navigation.
 - **sphinx_unread_conversations** inspects the already-visible sidebar and returns conversations with explicit UNREAD state plus an UNKNOWN count. It never opens a conversation, scrolls, marks messages read or advances the watcher cursor.
-
-### Read-only navigation in an operator-attested all-READ workspace
-
-For an isolated synthetic workspace whose operator has verified that every conversation is currently READ, `slack.readOnlyNavigationAttestationWorkspaceId` may be set to the exact same value as `slack.workspaceId`. This is a read-only observation aid: it permits navigation for UNKNOWN sidebar rows only when the row has no explicit unread/badge marker. A positively identified UNREAD row remains blocked. The attestation is rejected unless it matches an explicit configured workspace ID. It does not configure or imply the separate Slack leave-unseen preference and it does not authorize message sends or emoji reactions; mutation authorization continues to require its own exact active-target checks, approval and outbound policy.
 - **sphinx_resolve_destination** resolves a workspace-scoped name or exact provider ID to zero, one or multiple candidates. Ambiguous names are never auto-selected; a refresh may navigate only under the read-state safety gate.
 - **sphinx_prepare_manual_send** is conditionally registered when the confirmation service is available. It prepares an exact message proposal for Desktop review; it does not send, schedule or confirm a message.
 - **sphinx_modify_emoji_reaction** is conditionally registered only when reaction support is configured. It prepares an exact-message ADD/REMOVE proposal for Desktop confirmation; the MCP call itself never clicks Slack or navigates.

@@ -16,19 +16,6 @@ data class SlackConversationReadStateSnapshot(
 )
 
 /**
- * Outcome of a bounded Slack sidebar observation. A candidate is not considered observed
- * until its exact route has been confirmed and its message containers have been inspected.
- * This lets history distinguish a genuinely empty conversation from a blocked navigation.
- */
-data class SlackSnapshotObservation(
-    val snapshots: List<SlackMessageSnapshot>,
-    val discoveredConversationIds: Set<String>,
-    val observedConversationIds: Set<String>,
-    val blockedConversationReasons: Map<String, String> = emptyMap(),
-    val globalBlockReason: String? = null,
-)
-
-/**
  * Reads only the already-rendered conversation/sidebar rows. Implementations must not
  * click, scroll, open unread conversations, or change provider read state.
  */
@@ -46,9 +33,6 @@ fun interface SlackSnapshotReader {
         get() = false
 
     suspend fun readSnapshotsNow(): List<SlackMessageSnapshot>
-
-    /** Optional observation metadata. Legacy readers may return null and keep their old contract. */
-    suspend fun readSnapshotObservationNow(traceId: String): SlackSnapshotObservation? = null
 
     /** Optional correlation hook; readers that do not support it keep their original behavior. */
     suspend fun readSnapshotsNow(traceId: String): List<SlackMessageSnapshot> = readSnapshotsNow()

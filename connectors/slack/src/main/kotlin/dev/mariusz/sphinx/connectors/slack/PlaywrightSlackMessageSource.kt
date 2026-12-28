@@ -93,12 +93,6 @@ data class PlaywrightSlackConfig(
     val macOsBackgroundLaunch: Boolean = false,
     /** Explicit team ID when workspaceUrl is a workspace slug/root without /client/{teamId}. */
     val workspaceId: String? = null,
-    /**
-     * Explicit operator attestation that every conversation in this workspace is currently READ.
-     * This permits read-only observation navigation for rows with UNKNOWN state only; visible
-     * unread/badge markers still block navigation. It never authorizes sends or reactions.
-     */
-    val readOnlyNavigationAttestationWorkspaceId: String? = null,
     /** Optional channel route to return to after Slack's sign-in redirect. */
     val initialConversationUrl: String? = null,
     /** Explicit opt-in; remains false until synthetic-workspace live acceptance is complete. */
@@ -117,12 +111,6 @@ data class PlaywrightSlackConfig(
         require(currentUserId.isNotBlank()) { "currentUserId must be configured" }
         require(workspaceId == null || workspaceId.matches(Regex("^T[A-Z0-9]{6,30}$"))) {
             "workspaceId must be a Slack team ID such as T0123456789"
-        }
-        require(
-            readOnlyNavigationAttestationWorkspaceId == null ||
-                (workspaceId != null && readOnlyNavigationAttestationWorkspaceId == workspaceId),
-        ) {
-            "readOnlyNavigationAttestationWorkspaceId must exactly match an explicit workspaceId"
         }
         require(initialConversationUrl == null || runCatching {
             val uri = URI(initialConversationUrl)
@@ -294,10 +282,7 @@ class PlaywrightSlackMessageSource(
     override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> =
         readSnapshotsNow(UUID.randomUUID().toString())
 
-    override suspend fun readSnapshotsNow(traceId: String): List<SlackMessageSnapshot> =
-        readSnapshotObservationNow(traceId).snapshots
-
-    override suspend fun readSnapshotObservationNow(traceId: String): SlackSnapshotObservation {
+    override suspend fun readSnapshotsNow(traceId: String): List<SlackMessageSnapshot> {
         require(traceId.isNotBlank()) { "traceId must not be blank" }
         val startedAt = System.nanoTime()
         reportScanStarted()
@@ -316,13 +301,7 @@ class PlaywrightSlackMessageSource(
                 cursorPersisted = false,
                 durationMillis = elapsedMillis(startedAt),
             )
-            SlackSnapshotObservation(
-                snapshots = scan.messages,
-                discoveredConversationIds = scan.discoveredConversationIds,
-                observedConversationIds = scan.conversationIds,
-                blockedConversationReasons = scan.blockedConversationReasons,
-                globalBlockReason = scan.globalBlockReason,
-            )
+            scan.messages
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -2834,12 +2813,7 @@ class PlaywrightSlackMessageSource(
             )
             // Leave the operator's sign-in/CAPTCHA page untouched until authentication
             // completes. In particular, do not inspect sidebar selectors or click rows.
-            return SlackScanResult(
-                conversationIds = emptySet(),
-                messages = emptyList(),
-                discoveredConversationIds = emptySet(),
-                globalBlockReason = "SLACK_SIGN_IN_OR_CHALLENGE",
-            )
+            return SlackScanResult(emptySet(), emptyList())
         }
         if (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url())) {
             emitDiagnostic(
@@ -2848,12 +2822,7 @@ class PlaywrightSlackMessageSource(
                 outcome = "BLOCKED",
                 reasonCode = "NOT_CONFIGURED_WORKSPACE",
             )
-            return SlackScanResult(
-                conversationIds = emptySet(),
-                messages = emptyList(),
-                discoveredConversationIds = emptySet(),
-                globalBlockReason = "NOT_CONFIGURED_WORKSPACE",
-            )
+            return SlackScanResult(emptySet(), emptyList())
         }
         val selectors = config.selectors
         config.mockFixturePath?.let { fixture ->
@@ -2936,7 +2905,6 @@ class PlaywrightSlackMessageSource(
 
         val collected = ArrayList<SlackMessageSnapshot>()
         val visitedConversationIds = linkedSetOf<String>()
-        val blockedConversationReasons = linkedMapOf<String, String>()
         val expectedWorkspaceId = if (config.mockFixturePath == null) {
             extractSlackWorkspaceId(config.workspaceUrl) ?: extractSlackWorkspaceId(activePage.url())
         } else {
@@ -3021,7 +2989,6 @@ class PlaywrightSlackMessageSource(
                     routeConversationMismatch -> "ROUTE_CONVERSATION_MISMATCH"
                     else -> "ROUTE_NOT_VERIFIED_OR_CLICK_FAILED"
                 }
-                blockedConversationReasons[target.id] = reasonCode
                 emitDiagnostic(
                     traceId = traceId,
                     stage = "CONVERSATION_NAVIGATION",
@@ -3275,17 +3242,12 @@ class PlaywrightSlackMessageSource(
         return SlackScanResult(
             conversationIds = visitedConversationIds,
             messages = collected,
-            discoveredConversationIds = uniqueTargets.mapTo(linkedSetOf()) { it.id },
-            blockedConversationReasons = blockedConversationReasons,
         )
     }
 
     private data class SlackScanResult(
         val conversationIds: Set<String>,
         val messages: List<SlackMessageSnapshot>,
-        val discoveredConversationIds: Set<String> = conversationIds,
-        val blockedConversationReasons: Map<String, String> = emptyMap(),
-        val globalBlockReason: String? = null,
     )
 
     private fun loadCursor(): MutableMap<String, LinkedHashSet<String>> {
@@ -3862,9 +3824,6 @@ class PlaywrightSlackMessageSource(
         SlackObservationSafetyPolicy.mayNavigateToConversation(
             readState = conversationReadState(item, selectors),
             leaveUnseenMessagesUnreadPreferenceConfirmed = config.leaveUnseenMessagesUnreadPreferenceConfirmed,
-            workspaceReadAttestationMatches =
-                config.readOnlyNavigationAttestationWorkspaceId != null &&
-                    config.readOnlyNavigationAttestationWorkspaceId == config.workspaceId,
         )
 
     /**

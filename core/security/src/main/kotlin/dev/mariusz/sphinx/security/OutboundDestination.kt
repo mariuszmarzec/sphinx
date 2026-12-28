@@ -71,18 +71,19 @@ fun MessagingDestination.toOutboundAddress(): OutboundAddress =
     toOutboundAddress(provider = workspace.provider.id.value)
 
 fun MessagingDestination.toOutboundAddress(provider: String): OutboundAddress =
-    OutboundAddress.of(
-        provider = provider,
-        workspace = workspace,
-        kind = when (this) {
-            is MessagingDestination.User -> DestinationKind.USER
-            is MessagingDestination.Channel -> DestinationKind.CHANNEL
-        },
-        destinationId = when (this) {
-            is MessagingDestination.User -> userId.value
-            is MessagingDestination.Channel -> conversationId.value
-        },
-    )
+    when (this) {
+        is MessagingDestination.User -> OutboundAddress.of(
+            provider = provider, workspace = workspace,
+            kind = DestinationKind.USER, destinationId = userId.value,
+        )
+        is MessagingDestination.Channel -> OutboundAddress.of(
+            provider = provider, workspace = workspace,
+            kind = DestinationKind.CHANNEL, destinationId = conversationId.value,
+        )
+        is MessagingDestination.GroupDirectMessage -> OutboundAddress.ofGroupConversation(
+            provider = provider, workspace = workspace, conversationId = conversationId.value,
+        )
+    }
 
 /**
  * Resolve a [ScopedConversationReference] to its canonical [OutboundAddress].
@@ -119,4 +120,5 @@ fun ScopedConversationReference.toOutboundAddress(provider: String): OutboundAdd
 private fun DestinationKind.canonicalName(): String = when (this) {
     DestinationKind.USER -> "user"
     DestinationKind.CHANNEL -> "channel"
+    DestinationKind.GROUP_DIRECT_MESSAGE -> "group"
 }
