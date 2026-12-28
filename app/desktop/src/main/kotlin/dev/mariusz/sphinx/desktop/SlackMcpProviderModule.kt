@@ -668,6 +668,9 @@ class SlackMcpProviderModule(
                     candidate.userId.value == destinationId
                 kind == DestinationKind.CHANNEL && candidate is MessagingDestination.Channel ->
                     candidate.conversationId.value == destinationId
+                kind == DestinationKind.GROUP_DIRECT_MESSAGE &&
+                    candidate is MessagingDestination.GroupDirectMessage ->
+                    candidate.conversationId.value == destinationId
                 else -> false
             }
         }
@@ -734,6 +737,7 @@ class SlackMcpProviderModule(
         val (kind, id) = when (destination) {
             is MessagingDestination.User -> "user" to destination.userId.value
             is MessagingDestination.Channel -> "channel" to destination.conversationId.value
+            is MessagingDestination.GroupDirectMessage -> "group" to destination.conversationId.value
         }
         return success(
             buildJsonObject {
@@ -1118,15 +1122,21 @@ class SlackMcpProviderModule(
                 put("kind", "CHANNEL")
                 put("id", destination.conversationId.value)
             }
+            is MessagingDestination.GroupDirectMessage -> {
+                put("kind", "GROUP_DIRECT_MESSAGE")
+                put("id", destination.conversationId.value)
+            }
         }
         put("displayName", destination.displayName?.let(::JsonPrimitive) ?: JsonNull)
         val kind = when (destination) {
             is MessagingDestination.User -> "user"
             is MessagingDestination.Channel -> "channel"
+            is MessagingDestination.GroupDirectMessage -> "group"
         }
         val id = when (destination) {
             is MessagingDestination.User -> destination.userId.value
             is MessagingDestination.Channel -> destination.conversationId.value
+            is MessagingDestination.GroupDirectMessage -> destination.conversationId.value
         }
         put("canonicalDestination", "${destination.workspace.provider.id.value}://${destination.workspace.id.value}/$kind/$id")
     }
@@ -1221,7 +1231,7 @@ class SlackMcpProviderModule(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
             put("workspaceId", stringSchema("Configured workspace ID"))
-            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER or CHANNEL"))
+            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER, CHANNEL or GROUP_DIRECT_MESSAGE"))
             put("destinationId", stringSchema("Exact Slack user or channel ID; display-name resolution is not accepted for sending"))
             put("body", stringSchema("Exact message text to be reviewed by the operator"))
             put("requestId", stringSchema("Caller-generated idempotency key; a key cannot be reused for different content or after cancellation/confirmation"))
@@ -1235,7 +1245,7 @@ class SlackMcpProviderModule(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
             put("workspaceId", stringSchema("Configured workspace ID"))
-            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER or CHANNEL"))
+            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER, CHANNEL or GROUP_DIRECT_MESSAGE"))
             put("query", stringSchema("Exact provider ID or display-name search"))
             put("limit", integerSchema("Maximum candidates to return from 1 to 100", 1, 100, 20))
             put("refresh", booleanSchema("Refresh Slack through the browser before resolving; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable."))
