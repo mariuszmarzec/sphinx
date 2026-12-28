@@ -91,6 +91,23 @@ class EmojiReactionProposalServiceTest {
     }
 
     @Test
+    fun `legacy pending reaction is hidden from Desktop and a fresh MCP request executes it`() = runBlocking {
+        val connector = FakeReactionConnector()
+        val service = service(connector)
+        val command = command()
+
+        val legacyPending = service.prepare(command)
+        assertEquals(EmojiReactionProposalStatus.PENDING_REVIEW, legacyPending.status)
+        assertTrue(service.proposalsForOperator().isEmpty(), "Legacy pending rows are no longer Desktop confirmation tasks")
+
+        val executed = service.executeIfAllowlisted(command)
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, executed.status)
+        assertEquals(true, executed.outcome?.changed)
+        assertEquals(1, connector.calls)
+        service.close()
+    }
+
+    @Test
     fun `non allowlisted MCP reaction is denied without Desktop review or provider invocation`() = runBlocking {
         val connector = FakeReactionConnector()
         val policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing(), clock)
