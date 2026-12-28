@@ -60,6 +60,8 @@ The send interface has two distinct paths:
 3. `sphinx_prepare_manual_send` is proposal-only for destinations outside the allowlist. If the destination is already allowlisted, it returns `DESTINATION_ALREADY_ALLOWLISTED` and directs the caller to `sphinx_send_message`. It never sends or confirms.
 4. A direct allowlisted send does **not** wait for Desktop Confirm. Before either path, the agent must have a separate, current operator instruction authorizing the exact workspace, destination and message body. A configured allowlist or feature flag is a technical gate, not operator permission. Verify the resulting message and matching durable audit record; never retry an ambiguous outcome.
 
+The global `SEND_MESSAGES` capability requires the configured composer/editor and uniquely-owned Send control. Recipient identity remains destination-specific: 1:1 DMs require an exact peer USER ID, channels require the exact channel ID/kind, and group DMs require an exact group conversation ID/kind plus a complete unique participant set from a header bound to that conversation. Group sending does not depend on 1:1 DM peer selectors, and the 1:1 peer guard is not weakened by this separation.
+
 The outbound allowlist uses full-match canonical addresses:
 - user / 1:1 DM: slack://{workspaceId}/user/{userId}
 - channel: slack://{workspaceId}/channel/{channelId}
