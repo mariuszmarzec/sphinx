@@ -92,7 +92,7 @@ The baseline example config defaults to `sendMessagesEnabled=false` and an empty
 - keep automatic messages and automatic replies disabled;
 - leave `threadRepliesEnabled=false` unless a separate exact thread-reply operation has independently been authorized.
 
-Before clicking Desktop Confirm, the operator must separately approve exactly one send to the exact workspace and conversation ID/kind, with the exact body displayed in the Desktop panel. The operator then confirms that same destination and body once. No other destination, body, send, reply or reaction is covered by that approval. Preparing a local proposal is not permission to send.
+Before clicking Desktop Confirm, the operator must separately approve exactly one send to the exact workspace and conversation ID/kind, with the exact body displayed in the Desktop panel. The operator then confirms that same destination and body once. No other destination, body, send or reply is covered by that approval. Preparing a local proposal is not permission to send.
 
 Test sequence:
 1. Resolve the exact test destination with `sphinx_resolve_destination`.

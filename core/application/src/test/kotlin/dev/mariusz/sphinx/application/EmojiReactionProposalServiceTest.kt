@@ -71,6 +71,83 @@ class EmojiReactionProposalServiceTest {
     }
 
     @Test
+    fun `allowlisted MCP reaction executes immediately without Desktop confirmation and replays once`() = runBlocking {
+        val connector = FakeReactionConnector()
+        val service = service(connector)
+        val command = command()
+
+        val executed = service.executeIfAllowlisted(command)
+
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, executed.status)
+        assertEquals(true, executed.outcome?.changed)
+        assertEquals(1, connector.calls)
+        assertTrue(service.proposalsForOperator().isEmpty(), "Allowlisted MCP requests must not remain in the Desktop review queue")
+
+        val replay = service.executeIfAllowlisted(command)
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, replay.status)
+        assertEquals(true, replay.outcome?.changed)
+        assertEquals(1, connector.calls, "An identical requestId must never invoke the provider twice")
+        service.close()
+    }
+
+    @Test
+    fun `same emoji can be added to different messages on one allowlisted destination`() = runBlocking {
+        val connector = FakeReactionConnector()
+        val service = service(connector)
+        val firstCommand = command()
+        val secondCommand = firstCommand.copy(
+            message = MessageReference(
+                conversation = firstCommand.message.conversation,
+                id = MessageId("1794935736.924990"),
+            ),
+            requestId = "service-second-message-request-id",
+        )
+
+        val first = service.executeIfAllowlisted(firstCommand)
+        val second = service.executeIfAllowlisted(secondCommand)
+
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, first.status)
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, second.status)
+        assertEquals(first.emoji, second.emoji)
+        assertEquals(first.message.id.value, "1794935736.924989")
+        assertEquals(second.message.id.value, "1794935736.924990")
+        assertEquals(2, connector.calls, "A different exact message/requestId is a distinct allowed operation")
+        service.close()
+    }
+
+    @Test
+    fun `legacy pending reaction is hidden from Desktop and a fresh MCP request executes it`() = runBlocking {
+        val connector = FakeReactionConnector()
+        val service = service(connector)
+        val command = command()
+
+        val legacyPending = service.prepare(command)
+        assertEquals(EmojiReactionProposalStatus.PENDING_REVIEW, legacyPending.status)
+        assertTrue(service.proposalsForOperator().isEmpty(), "Legacy pending rows are no longer Desktop confirmation tasks")
+
+        val executed = service.executeIfAllowlisted(command)
+        assertEquals(EmojiReactionProposalStatus.CONSUMED, executed.status)
+        assertEquals(true, executed.outcome?.changed)
+        assertEquals(1, connector.calls)
+        service.close()
+    }
+
+    @Test
+    fun `non allowlisted MCP reaction is denied without Desktop review or provider invocation`() = runBlocking {
+        val connector = FakeReactionConnector()
+        val policy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing(), clock)
+        val service = service(connector, policy)
+
+        val denied = service.executeIfAllowlisted(command())
+
+        assertEquals(EmojiReactionProposalStatus.DENIED, denied.status)
+        assertEquals("NO_RULES_CONFIGURED", denied.denialReason)
+        assertEquals(0, connector.calls)
+        assertTrue(service.proposalsForOperator().isEmpty())
+        service.close()
+    }
+
+    @Test
     fun `channel reaction proposal resolves channel name before applying typed name allowlist`() = runBlocking {
         val destination = MessagingDestination.Channel(
             workspace = dmWorkspace(),

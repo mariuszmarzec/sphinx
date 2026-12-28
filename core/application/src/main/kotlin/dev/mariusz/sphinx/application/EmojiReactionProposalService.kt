@@ -18,10 +18,11 @@ import java.time.Clock
 import java.time.Duration
 
 /**
- * Prepare/confirm lifecycle for Slack reactions. The connector is the enforcement boundary:
- * CapabilityAwareMessagingConnector performs the durable audit, policy re-check and final
- * authorization immediately before the single UI action. This service owns only proposal state
- * and its cross-instance single-use claim.
+ * Durable execution lifecycle for Slack reactions. The MCP path executes exact allowlisted
+ * requests directly; Desktop confirmation is not an additional authorization gate. The connector
+ * remains the enforcement boundary and rechecks policy, READ state and exact message identity
+ * immediately before the single UI action. This service owns durable request identity and the
+ * cross-instance single-use claim.
  */
 class EmojiReactionProposalService(
     private val store: EmojiReactionProposalStore,
@@ -41,7 +42,9 @@ class EmojiReactionProposalService(
     }
 
     /**
-     * Evaluates policy and writes the prepare audit before making a proposal visible to the UI.
+     * Evaluates preflight policy and persists the request payload/decision before execution.
+     * Allowed MCP requests immediately claim this row through [executeIfAllowlisted]; a
+     * PENDING_REVIEW row is retained only for compatibility with older persisted records.
      * Identical request IDs replay their stored state; conflicting payloads are rejected.
      */
     suspend fun prepare(command: EmojiReactionCommand): EmojiReactionProposal {
@@ -109,10 +112,36 @@ class EmojiReactionProposalService(
     }
 
     /**
-     * The successful store CAS is the sole authority to call the connector. A second click,
-     * another Desktop instance, or a stale UI refresh cannot invoke the provider again.
+     * Executes an explicit MCP reaction request immediately when its exact destination is
+     * covered by the outbound allowlist. The allowlist is the authorization; Desktop Confirm
+     * is not an additional gate. The connector re-evaluates policy and exact target/read-state
+     * evidence at the provider boundary. The durable CAS still guarantees at most one click.
+     *
+     * Non-allowlisted requests are persisted as DENIED by [prepare] and never reach the provider.
+     * A pending row from an older app version is executed only after this fresh explicit MCP call,
+     * and only if the connector's final authorization still allows it.
+     */
+    suspend fun executeIfAllowlisted(command: EmojiReactionCommand): EmojiReactionProposal {
+        val proposal = prepare(command)
+        if (proposal.status != EmojiReactionProposalStatus.PENDING_REVIEW) return proposal
+        return executePending(
+            workspaceId = command.message.conversation.workspace.id.value,
+            requestId = command.requestId,
+        ) ?: proposal
+    }
+
+    /**
+     * Backward-compatible entry point for legacy pending rows. New allowlisted MCP operations
+     * use [executeIfAllowlisted] and do not require a separate Desktop confirmation.
      */
     suspend fun confirmFromOperatorUi(workspaceId: String, requestId: String): EmojiReactionProposal? =
+        executePending(workspaceId, requestId)
+
+    /**
+     * The successful store CAS is the sole authority to call the connector. Concurrent MCP
+     * requests, legacy Desktop clicks or duplicate delivery cannot invoke the provider twice.
+     */
+    private suspend fun executePending(workspaceId: String, requestId: String): EmojiReactionProposal? =
         localConfirmMutex.withLock {
             val claim = store.claimForConfirmation(workspaceId, requestId, clock.instant())
             val proposal = claim.proposal ?: return@withLock null
@@ -163,8 +192,15 @@ class EmojiReactionProposalService(
     suspend fun getProposal(workspaceId: String, requestId: String): EmojiReactionProposal? =
         store.find(workspaceId, requestId)
 
+    /**
+     * Desktop no longer reviews allowlisted reactions. Do not surface legacy PENDING_REVIEW
+     * rows created by older versions: they can be executed only by a fresh exact MCP request,
+     * which rechecks the current allowlist and provider target before any click. Keep
+     * CONFIRMING rows visible as non-retryable in-flight/unknown outcomes.
+     */
     suspend fun proposalsForOperator(): List<EmojiReactionProposal> =
         store.proposalsForOperator(clock.instant())
+            .filter { it.status == EmojiReactionProposalStatus.CONFIRMING }
 
     override fun close() {
         (store as? AutoCloseable)?.close()
