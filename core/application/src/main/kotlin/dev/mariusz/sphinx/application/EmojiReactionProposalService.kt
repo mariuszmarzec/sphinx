@@ -189,8 +189,15 @@ class EmojiReactionProposalService(
     suspend fun getProposal(workspaceId: String, requestId: String): EmojiReactionProposal? =
         store.find(workspaceId, requestId)
 
+    /**
+     * Desktop no longer reviews allowlisted reactions. Do not surface legacy PENDING_REVIEW
+     * rows created by older versions: they can be executed only by a fresh exact MCP request,
+     * which rechecks the current allowlist and provider target before any click. Keep
+     * CONFIRMING rows visible as non-retryable in-flight/unknown outcomes.
+     */
     suspend fun proposalsForOperator(): List<EmojiReactionProposal> =
         store.proposalsForOperator(clock.instant())
+            .filter { it.status == EmojiReactionProposalStatus.CONFIRMING }
 
     override fun close() {
         (store as? AutoCloseable)?.close()
