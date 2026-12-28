@@ -206,8 +206,8 @@ class OutboundAuthorizationPolicy(
      * the exact peer for every configured DM policy so reactions use the same
      * canonical destination as message sends. Channels already share the same C…
      * identity and require a lookup only when a configured channel-name rule may
-     * authorize an otherwise unmatched destination. Group DMs remain canonical-ID
-     * only until their own destination contract is implemented.
+     * authorize an otherwise unmatched destination. Group DMs use their exact group
+     * conversation ID and never require member-name resolution.
      */
     fun requiresReactionAuthorizationDestinationResolution(command: EmojiReactionCommand): Boolean {
         val conversation = command.message.conversation
@@ -320,7 +320,10 @@ class OutboundAuthorizationPolicy(
                     userId.value.matches(Regex("^U[A-Z0-9]{4,30}$")) &&
                     conversation.id.value.matches(Regex("^D[A-Z0-9]{4,30}$"))
             }
-            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> false
+            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE ->
+                this is MessagingDestination.GroupDirectMessage &&
+                    conversationId.value == conversation.id.value &&
+                    conversationId.value.matches(Regex("^[CG][A-Z0-9]{4,30}$"))
         }
     }
 

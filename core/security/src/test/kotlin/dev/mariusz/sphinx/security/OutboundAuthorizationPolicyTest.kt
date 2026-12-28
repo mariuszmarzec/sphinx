@@ -402,9 +402,15 @@ class OutboundAuthorizationPolicyTest {
             OutboundAllowlistConfig(rules = listOf("^slack://T123456/user/G123456$")),
         )
 
+        val groupDestination = dev.mariusz.sphinx.domain.MessagingDestination.GroupDirectMessage(
+            workspace = workspaceRef,
+            conversationId = ConversationId("G123456"),
+        )
         assertEquals("slack://T123456/group/G123456", command.message.conversation.toOutboundAddress().value)
         assertAllowed(groupPolicy.evaluate(command))
+        assertAllowed(groupPolicy.evaluate(command, groupDestination))
         assertDenied(legacyUserPolicy.evaluate(command), DenialReason.NO_MATCH)
+        assertDenied(legacyUserPolicy.evaluate(command, groupDestination), DenialReason.NO_MATCH)
     }
 
     @Test

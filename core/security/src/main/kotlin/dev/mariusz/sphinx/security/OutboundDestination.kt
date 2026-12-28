@@ -90,7 +90,7 @@ fun MessagingDestination.toOutboundAddress(provider: String): OutboundAddress =
  *
  * Used for emoji reactions which are scoped to a conversation rather than
  * a destination kind. Maps conversation kinds to destination kinds:
- * DIRECT_MESSAGE, GROUP_DIRECT_MESSAGE -> user; PUBLIC_CHANNEL, PRIVATE_CHANNEL -> channel.
+ * DIRECT_MESSAGE -> user; GROUP_DIRECT_MESSAGE -> group; PUBLIC_CHANNEL, PRIVATE_CHANNEL -> channel.
  */
 fun ScopedConversationReference.toOutboundAddress(): OutboundAddress =
     toOutboundAddress(provider = workspace.provider.id.value)
