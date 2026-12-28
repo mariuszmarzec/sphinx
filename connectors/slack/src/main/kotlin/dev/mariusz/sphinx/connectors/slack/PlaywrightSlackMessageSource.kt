@@ -282,7 +282,10 @@ class PlaywrightSlackMessageSource(
     override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> =
         readSnapshotsNow(UUID.randomUUID().toString())
 
-    override suspend fun readSnapshotsNow(traceId: String): List<SlackMessageSnapshot> {
+    override suspend fun readSnapshotsNow(traceId: String): List<SlackMessageSnapshot> =
+        readSnapshotObservationNow(traceId).snapshots
+
+    override suspend fun readSnapshotObservationNow(traceId: String): SlackSnapshotObservation {
         require(traceId.isNotBlank()) { "traceId must not be blank" }
         val startedAt = System.nanoTime()
         reportScanStarted()
@@ -301,7 +304,13 @@ class PlaywrightSlackMessageSource(
                 cursorPersisted = false,
                 durationMillis = elapsedMillis(startedAt),
             )
-            scan.messages
+            SlackSnapshotObservation(
+                snapshots = scan.messages,
+                discoveredConversationIds = scan.discoveredConversationIds,
+                observedConversationIds = scan.conversationIds,
+                blockedConversationReasons = scan.blockedConversationReasons,
+                globalBlockReason = scan.globalBlockReason,
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -2813,7 +2822,12 @@ class PlaywrightSlackMessageSource(
             )
             // Leave the operator's sign-in/CAPTCHA page untouched until authentication
             // completes. In particular, do not inspect sidebar selectors or click rows.
-            return SlackScanResult(emptySet(), emptyList())
+            return SlackScanResult(
+                conversationIds = emptySet(),
+                messages = emptyList(),
+                discoveredConversationIds = emptySet(),
+                globalBlockReason = "SLACK_SIGN_IN_OR_CHALLENGE",
+            )
         }
         if (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url())) {
             emitDiagnostic(
@@ -2822,7 +2836,12 @@ class PlaywrightSlackMessageSource(
                 outcome = "BLOCKED",
                 reasonCode = "NOT_CONFIGURED_WORKSPACE",
             )
-            return SlackScanResult(emptySet(), emptyList())
+            return SlackScanResult(
+                conversationIds = emptySet(),
+                messages = emptyList(),
+                discoveredConversationIds = emptySet(),
+                globalBlockReason = "NOT_CONFIGURED_WORKSPACE",
+            )
         }
         val selectors = config.selectors
         config.mockFixturePath?.let { fixture ->
@@ -2905,6 +2924,7 @@ class PlaywrightSlackMessageSource(
 
         val collected = ArrayList<SlackMessageSnapshot>()
         val visitedConversationIds = linkedSetOf<String>()
+        val blockedConversationReasons = linkedMapOf<String, String>()
         val expectedWorkspaceId = if (config.mockFixturePath == null) {
             extractSlackWorkspaceId(config.workspaceUrl) ?: extractSlackWorkspaceId(activePage.url())
         } else {
@@ -2989,6 +3009,7 @@ class PlaywrightSlackMessageSource(
                     routeConversationMismatch -> "ROUTE_CONVERSATION_MISMATCH"
                     else -> "ROUTE_NOT_VERIFIED_OR_CLICK_FAILED"
                 }
+                blockedConversationReasons[target.id] = reasonCode
                 emitDiagnostic(
                     traceId = traceId,
                     stage = "CONVERSATION_NAVIGATION",
@@ -3242,12 +3263,17 @@ class PlaywrightSlackMessageSource(
         return SlackScanResult(
             conversationIds = visitedConversationIds,
             messages = collected,
+            discoveredConversationIds = uniqueTargets.mapTo(linkedSetOf()) { it.id },
+            blockedConversationReasons = blockedConversationReasons,
         )
     }
 
     private data class SlackScanResult(
         val conversationIds: Set<String>,
         val messages: List<SlackMessageSnapshot>,
+        val discoveredConversationIds: Set<String> = conversationIds,
+        val blockedConversationReasons: Map<String, String> = emptyMap(),
+        val globalBlockReason: String? = null,
     )
 
     private fun loadCursor(): MutableMap<String, LinkedHashSet<String>> {

@@ -13,7 +13,7 @@ Sphinx retains the legacy `sphinx_*` tool names and additionally registers conci
 ## Reading messages and threads
 
 - **sphinx_recent_messages** reads recent messages from the configured workspace. The unreadOnly=true option requires an explicitly configured conversation read-state attribute and exact READ/UNREAD values.
-- **sphinx_conversation_history** reads a bounded page for an exact conversation ID and kind. It includes normalized thread context when the configured provider selectors support it.
+- **sphinx_conversation_history** reads a bounded page for an exact conversation ID and kind. It includes normalized thread context when the configured provider selectors support it. When a Playwright refresh is used, Sphinx returns an explicit failure if navigation to that conversation was blocked, the target was discovered but not observed, or it was not present in the sidebar. Only a route that was actually opened and inspected may return an empty message page; blocked navigation is never represented as empty history.
 - **sphinx_message_by_permalink** resolves one exact archive permalink and returns the matching message with all thread replies available in the provider snapshot.
 - **sphinx_thread_by_permalink** resolves an exact observed root/reply permalink from the in-memory provider cache and returns the captured thread root and replies. It is cache-only: it does not refresh Playwright, navigate, scroll or change read state. A cache miss is not proof that the thread is absent from Slack.
 - **sphinx_threads_view** reads the already-open global Threads view. The operator must select it manually.
