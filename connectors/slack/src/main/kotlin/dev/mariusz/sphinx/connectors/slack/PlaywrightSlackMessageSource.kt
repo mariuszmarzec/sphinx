@@ -2306,9 +2306,20 @@ class PlaywrightSlackMessageSource(
         ) return false
         val currentUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
         val currentId = currentConversationIdForSend(page, expectedWorkspaceId, currentUrl)
-        if (currentId != null &&
-            resolveSendTarget(page, command, expectedWorkspaceId, currentUrl) != null
-        ) return true
+        if (currentId != null) {
+            if (resolveSendTarget(page, command, expectedWorkspaceId, currentUrl) != null) return true
+
+            // If the exact requested channel/group is already open but its live identity
+            // evidence is incomplete or inconsistent, fail closed in place. Clicking the
+            // same sidebar row cannot repair a missing peer/member proof and may change
+            // read state as a side effect.
+            val requestedConversationId = when (destination) {
+                is MessagingDestination.Channel -> destination.conversationId.value
+                is MessagingDestination.GroupDirectMessage -> destination.conversationId.value
+                is MessagingDestination.User -> null
+            }
+            if (requestedConversationId != null && currentId == requestedConversationId) return false
+        }
 
         val selectors = config.selectors
         val rows = page.locator(selectors.conversationItems)
