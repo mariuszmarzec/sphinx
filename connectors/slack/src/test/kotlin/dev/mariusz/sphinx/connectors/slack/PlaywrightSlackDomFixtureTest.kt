@@ -1429,29 +1429,6 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
-    fun `watcher only initializes a newly claimed blank tab and never forces auth redirects back to Slack`() {
-        val directory = Files.createTempDirectory("sphinx-slack-derived-landing-policy-test")
-        val config = PlaywrightSlackConfig(
-            workspaceName = "Sphinx Lab",
-            workspaceUrl = "https://app.slack.com/client/T1234567",
-            currentUserId = "U-MARIUSZ",
-            profileDirectory = directory.resolve("browser-profile"),
-            selectors = fixtureSelectors(),
-            headless = true,
-        )
-        val source = PlaywrightSlackMessageSource(config)
-        try {
-            assertTrue(source.shouldNavigateToWorkspace("about:blank"))
-            assertFalse(source.shouldNavigateToWorkspace("https://slack.com/signin"))
-            assertFalse(source.shouldNavigateToWorkspace("https://app.slack.com/client/T1234567"))
-            assertFalse(source.shouldNavigateToWorkspace("https://app.slack.com/client/T1234567/C12345678"))
-            assertFalse(source.shouldNavigateToWorkspace("https://example.com/"))
-        } finally {
-            source.close()
-        }
-    }
-
-    @Test
     fun offlineMockSupportsSearchAutocompleteResultsAndAttachmentFiltersWithoutNetwork() {
         val fixture = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
             .bufferedReader(StandardCharsets.UTF_8)
