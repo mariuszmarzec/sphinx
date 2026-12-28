@@ -163,11 +163,11 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
-    fun `group DM send requires the complete captured participant selector profile`() {
+    fun `group DM send requires the composer while member selectors are optional`() {
         val withoutEvidence = PlaywrightSlackMessageSource(
             loadSettings(pollInterval = null, includeSendSelectors = true).browser,
         )
-        assertFalse(withoutEvidence.supportsGroupDirectMessageSend)
+        assertTrue(withoutEvidence.supportsGroupDirectMessageSend)
 
         val selectors = loadSettings(pollInterval = null, includeSendSelectors = true).browser.selectors.copy(
             groupDmParticipantsContainerSelector = "[data-qa='group-members'][data-conversation-id]",
