@@ -729,7 +729,7 @@ class SlackMcpProviderModuleTest {
 
 
     @Test
-    fun `reaction MCP tool prepares only and confirmation rechecks a reloaded allowlist`() = runBlocking {
+    fun `reaction MCP tool executes allowlisted targets directly and rechecks allowlist at click boundary`() = runBlocking {
         val directory = Files.createTempDirectory("sphinx-mcp-reactions")
         val auditRecords = mutableListOf<OutboundAuditRecord>()
         val denialNotifications = mutableListOf<OutboundAuditRecord>()
@@ -744,9 +744,16 @@ class SlackMcpProviderModuleTest {
             explicitReadStateSupported = true,
             supportsEmojiReactions = true,
             reactionHandler = { command, authorize ->
-                providerInvocations += 1
-                authorize()?.let { ConnectorResult.Failure(it) }
-                    ?: ConnectorResult.Success(
+                if (command.action == dev.mariusz.sphinx.domain.EmojiReactionAction.REMOVE) {
+                    // Simulate a policy change after MCP preflight but before the provider click.
+                    policy.reload(OutboundAllowlistConfig.missing())
+                }
+                val denial = authorize()
+                if (denial != null) {
+                    ConnectorResult.Failure(denial)
+                } else {
+                    providerInvocations += 1
+                    ConnectorResult.Success(
                         EmojiReactionResult(
                             message = command.message,
                             emoji = command.emoji,
@@ -759,6 +766,7 @@ class SlackMcpProviderModuleTest {
                             },
                         ),
                     )
+                }
             },
         )
         val connector = SlackMessagingConnector(
@@ -803,7 +811,7 @@ class SlackMcpProviderModuleTest {
                 assertEquals(true, reactionTool.annotations?.destructiveHint)
                 assertEquals(true, reactionTool.annotations?.idempotentHint)
                 assertEquals(true, reactionTool.annotations?.openWorldHint)
-                assertTrue(reactionTool.description.orEmpty().contains("prepare-only"))
+                assertTrue(reactionTool.description.orEmpty().contains("without Desktop confirmation"))
                 assertFalse(tools.any { it.name == "sphinx_confirm_emoji_reaction" })
 
                 val arguments = mapOf(
@@ -849,34 +857,34 @@ class SlackMcpProviderModuleTest {
                 assertTrue(auditRecords.isEmpty(), "Mismatched nested MessageReference identity must fail before proposal audit")
                 assertTrue(proposalService.proposalsForOperator().isEmpty())
 
-                val prepared = client.callTool(
+                val executed = client.callTool(
                     name = "sphinx_modify_emoji_reaction",
                     arguments = arguments,
                 )
-                assertFalse(prepared.isError == true)
-                val preparedJson = Json.parseToJsonElement(
-                    assertIs<TextContent>(prepared.content.single()).text,
+                assertFalse(executed.isError == true)
+                val executedJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(executed.content.single()).text,
                 ).jsonObject
-                assertEquals("PENDING_REVIEW", preparedJson.getValue("status").jsonPrimitive.content)
-                assertEquals("T-TEST", preparedJson.getValue("workspaceId").jsonPrimitive.content)
-                assertEquals("C-TEST", preparedJson.getValue("conversationId").jsonPrimitive.content)
-                assertEquals("1794935736.924989", preparedJson.getValue("messageId").jsonPrimitive.content)
-                assertEquals(true, preparedJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
-                assertEquals(false, preparedJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
-                assertEquals(1, auditRecords.size)
-                assertEquals(OutboundOutcome.ALLOWED, auditRecords.single().outcome)
-                assertEquals(OutboundOperationType.EMOJI_REACTION_ADD, auditRecords.single().operationType)
-                assertEquals(0, providerInvocations)
-                assertEquals(1, proposalService.proposalsForOperator().size)
+                assertEquals("CONSUMED", executedJson.getValue("status").jsonPrimitive.content)
+                assertEquals("T-TEST", executedJson.getValue("workspaceId").jsonPrimitive.content)
+                assertEquals("C-TEST", executedJson.getValue("conversationId").jsonPrimitive.content)
+                assertEquals("1794935736.924989", executedJson.getValue("messageId").jsonPrimitive.content)
+                assertEquals(false, executedJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
+                assertEquals(true, executedJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
+                assertEquals(true, executedJson.getValue("changed").jsonPrimitive.content.toBoolean())
+                assertTrue(auditRecords.any { it.outcome == OutboundOutcome.ALLOWED && it.operationType == OutboundOperationType.EMOJI_REACTION_ADD })
+                assertEquals(1, providerInvocations)
+                assertTrue(proposalService.proposalsForOperator().isEmpty(), "Allowlisted reaction must not enter the Desktop review queue")
+                val auditsAfterFirstExecution = auditRecords.size
 
                 val replay = client.callTool(
                     name = "sphinx_modify_emoji_reaction",
                     arguments = arguments,
                 )
                 assertFalse(replay.isError == true)
-                assertEquals(1, auditRecords.size, "An identical requestId replay must not create another prepare audit")
-                assertEquals(1, proposalService.proposalsForOperator().size)
-                assertEquals(0, providerInvocations)
+                assertEquals(auditsAfterFirstExecution, auditRecords.size, "An identical requestId replay must not create new audit records")
+                assertTrue(proposalService.proposalsForOperator().isEmpty())
+                assertEquals(1, providerInvocations)
 
                 val conflict = client.callTool(
                     name = "sphinx_modify_emoji_reaction",
@@ -899,13 +907,7 @@ class SlackMcpProviderModuleTest {
                 assertEquals(1, auditRecords.size)
                 assertEquals(0, providerInvocations)
 
-                // Only the Desktop panel consumes the proposal. A later MCP replay
-                // returns the stored terminal result and must not click a second time.
-                val confirmed = proposalService.confirmFromOperatorUi("T-TEST", "reaction-mcp-request-1")
-                assertEquals(EmojiReactionProposalStatus.CONSUMED, confirmed?.status)
-                assertEquals(true, confirmed?.outcome?.changed)
-                assertEquals(1, providerInvocations)
-
+                // A later MCP replay returns the stored terminal result and cannot click again.
                 val terminalReplay = client.callTool(
                     name = "sphinx_modify_emoji_reaction",
                     arguments = arguments,
@@ -938,8 +940,8 @@ class SlackMcpProviderModuleTest {
                 assertEquals(false, terminalJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
                 assertEquals(1, providerInvocations, "Terminal MCP replay must return the saved result without invoking the provider again")
 
-                // A second, distinct request is prepared while the allowlist still allows it.
-                // Reloading to deny-all before Desktop Confirm must block the provider call.
+                // The second request starts while allowlisted. The fake provider reloads the
+                // policy immediately before the final authorization callback; that boundary must deny it.
                 val deniedArguments = arguments + mapOf(
                     "requestId" to "reaction-mcp-denied-request",
                     "message" to mapOf(
@@ -952,21 +954,18 @@ class SlackMcpProviderModuleTest {
                     ),
                     "action" to "REMOVE",
                 )
-                val deniedPrepared = client.callTool(
+                val deniedResult = client.callTool(
                     name = "sphinx_modify_emoji_reaction",
                     arguments = deniedArguments,
                 )
-                assertFalse(deniedPrepared.isError == true)
-                val deniedPreparedJson = Json.parseToJsonElement(
-                    assertIs<TextContent>(deniedPrepared.content.single()).text,
+                assertFalse(deniedResult.isError == true)
+                val deniedJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(deniedResult.content.single()).text,
                 ).jsonObject
-                assertEquals("PENDING_REVIEW", deniedPreparedJson.getValue("status").jsonPrimitive.content)
-
-                policy.reload(OutboundAllowlistConfig.missing())
-                val denied = proposalService.confirmFromOperatorUi("T-TEST", "reaction-mcp-denied-request")
-                assertEquals(EmojiReactionProposalStatus.DENIED, denied?.status)
-                assertEquals("NO_RULES_CONFIGURED", denied?.denialReason)
-                assertEquals(1, providerInvocations, "A policy reload to deny-all must block the provider adapter")
+                assertEquals("DENIED", deniedJson.getValue("status").jsonPrimitive.content)
+                assertEquals(false, deniedJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
+                assertEquals(false, deniedJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
+                assertEquals(1, providerInvocations, "A policy reload immediately before the provider click must block the mutation")
                 assertTrue(auditRecords.any {
                     it.outcome == OutboundOutcome.DENIED &&
                         it.operationType == OutboundOperationType.EMOJI_REACTION_REMOVE
