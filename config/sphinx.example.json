@@ -54,16 +54,20 @@
       "attachmentSelector": "[data-file-id]",
       "attachmentNameSelector": null,
       "attachmentIdAttribute": "data-file-id",
-      "sendComposerRootSelector": "[role='group']",
+      "sendComposerRootSelector": "[data-qa='message_input_container']",
       "sendComposerSelector": "[data-qa='message_input'][data-channel-id]",
       "sendComposerConversationIdAttribute": "data-channel-id",
       "sendComposerEditorSelector": "[role='textbox'][contenteditable='true']",
       "sendButtonSelector": "button[aria-label]",
       "sendButtonLabelAttribute": "aria-label",
-      "sendButtonExactLabels": ["Send", "Send message", "Send now"],
-      "directMessagePeerRowSelector": "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
-      "directMessagePeerMemberSelector": "[data-member-id]",
-      "directMessagePeerMemberIdAttribute": "data-member-id",
+      "sendButtonExactLabels": [
+        "Send",
+        "Send message",
+        "Send now"
+      ],
+      "directMessagePeerRowSelector": null,
+      "directMessagePeerMemberSelector": null,
+      "directMessagePeerMemberIdAttribute": null,
       "directMessageSidebarPeerSelector": null,
       "directMessageSidebarPeerMemberIdAttribute": null,
       "groupDmParticipantsContainerSelector": null,
@@ -72,7 +76,21 @@
       "groupDmParticipantMemberSelector": null,
       "groupDmParticipantMemberIdAttribute": null,
       "senderUsernameSelector": null,
-      "directMessagePeerUsernameSelector": null
+      "directMessagePeerUsernameSelector": null,
+      "reactions": {
+        "containerSelector": "[role='group'][aria-label]",
+        "reactionButtonSelector": "button[aria-pressed]",
+        "reactionEmojiAttribute": "data-stringify-emoji",
+        "reactionEmojiElementSelector": "[data-qa='emoji']",
+        "operatorReactedAttribute": "aria-pressed",
+        "operatorReactedValue": "true",
+        "operatorNotReactedValue": "false",
+        "addReactionButtonSelector": "[role='group'][aria-label] > div[aria-owns] > button[aria-label][aria-keyshortcuts]",
+        "pickerRootSelector": "[role='grid']",
+        "pickerEmojiSelector": "button[role='gridcell'][data-qa='emoji_list_item'][data-name]",
+        "pickerEmojiAttribute": "data-name",
+        "pickerOwnershipMode": "CAUSAL_SINGLETON"
+      }
     }
   },
   "manul": {
