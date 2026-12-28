@@ -23,7 +23,7 @@ On Linux/WSL, fresh install is one command:
 git clone git@github.com:mariuszmarzec/sphinx.git "$HOME/.local/opt/sphinx" && "$HOME/.local/opt/sphinx/install.sh"
 ```
 
-The installer creates the user config and persistent MCP token, enables the local MCP host, installs Playwright Chromium and registers the `sphinx` command in `~/.local/bin`. It also adds `~/.local/bin` to the active Bash/Zsh startup file. Open a new terminal (or run `source ~/.zshrc`) and start the application with one command:
+The installer creates the user config, enables the local MCP host, installs Playwright Chromium and registers the `sphinx` command in `~/.local/bin`. It also adds `~/.local/bin` to the active Bash/Zsh startup file. Open a new terminal (or run `source ~/.zshrc`) and start the application with one command:
 
 ```bash
 sphinx
@@ -31,7 +31,7 @@ sphinx
 
 This starts Compose Desktop and its local MCP Streamable HTTP host in the same process. Use `sphinx update` to fast-forward a clean checkout from `origin/main`; it refuses to overwrite local changes or rewrite divergent history. Use `sphinx doctor` to check Java, Gradle and configuration. From an existing checkout, rerun `./install.sh`; it preserves workspace settings while enabling MCP. `./install.sh --no-mcp` is the explicit opt-out. `./install.sh --skip-browser` skips Chromium installation; `./install.sh --mock` selects the synthetic no-Slack config on a fresh install.
 
-On Linux/WSL, config and token live under `~/.config/sphinx`; Inbox DB, logs, browser profile and cursor live under `~/.local/share/sphinx`. On Windows, run the installer from Git Bash; it uses `%LOCALAPPDATA%\\Sphinx`.
+On Linux/WSL, configuration lives under `~/.config/sphinx`; Inbox DB, logs, browser profile and cursor live under `~/.local/share/sphinx`. On Windows, run the installer from Git Bash; it uses `%LOCALAPPDATA%\\Sphinx`.
 
 Before the first live run, set `slack.workspaceName`, `slack.workspaceUrl`, `slack.workspaceId` and `slack.currentUserId` in the user config. Inspect the actual Slack DOM and replace selector placeholders with verified values. Do not assume the checked-in sample selectors match live Slack. Sphinx opens its own persistent Chromium profile; sign in manually there. Do not reuse the everyday Chrome profile. The first observation of each conversation establishes a baseline; it does not forward old history to Manul. Subsequent newly observed messages are collected according to the configured trigger policy.
 
@@ -215,7 +215,7 @@ At startup, modules are started independently. A module that fails startup is be
 
 A configured provider ID with no installed ServiceLoader implementation appears as `FAILED` with a safe category; it does not stop the local MCP host or other providers. Arbitrary exception messages, tokens, cookies, conversation identifiers, headers and payloads are not accepted into provider diagnostics.
 
-The local MCP host binds only to loopback and does not use a Bearer token. Do not configure an `Authorization` header or `SPHINX_MCP_AUTH_TOKEN` for the default local Sphinx endpoint. Clients can call `sphinx_providers_health` to retrieve the safe provider ID/state/failure-category report over MCP. The host always registers this health tool independently of provider readiness; concrete tool definitions are retrieved with MCP `tools/list`.
+The local MCP host binds only to loopback. Configure the client for Streamable HTTP at the endpoint shown by Sphinx. `sphinx_providers_health` is available independently of Slack provider readiness. The host always registers this health tool independently of provider readiness; concrete tool definitions are retrieved with MCP `tools/list`.
 
 When `"slack"` is selected and the provider is `READY`, it registers eight baseline Slack tools. The recent-message, history, destination-resolution and Threads-navigation tools may perform browser-backed navigation and therefore are not all read-only; the already-open Threads-view reader is passive. The cache-only thread-permalink reader does not launch or navigate the browser:
 - `sphinx_recent_messages` — incoming DMs/group DMs, explicit mentions and qualifying @here requests for the configured operator. It supports `since`, `limit`, `unreadOnly`, provider/conversation filters, an opaque cursor and `refresh`. The default refresh scans Slack through Playwright and may navigate between conversations; this can affect read state. The scanner requires positive READ evidence and `slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true` before switching (Slack's preference is best-effort only). Set `refresh=false` to use cached data without a new scan.
