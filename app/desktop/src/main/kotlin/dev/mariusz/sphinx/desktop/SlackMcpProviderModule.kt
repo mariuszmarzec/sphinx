@@ -196,14 +196,14 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = MODIFY_EMOJI_REACTION_TOOL,
                     title = "Prepare an emoji reaction modification for operator review",
-                    description = "Prepare an exact Slack emoji reaction proposal for explicit confirmation in the Sphinx Desktop panel. This MCP tool is prepare-only: it does not navigate Slack, click a reaction, or mutate the workspace. The Desktop operator must review the exact workspace, conversation, message, emoji and action. Confirmation is single-use, checks the current outbound allowlist and only acts on the already-open READ conversation. Use a unique requestId; reusing it for different target data is rejected. The tool is registered only when all reaction DOM selectors and the positive read-state gate are configured.",
+                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is registered only when all reaction DOM selectors and the positive read-state gate are configured.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callPrepareEmojiReactionProposal(connector, service, request) }
                 server.addTool(
                     name = "modify_emoji_reaction",
                     title = "Prepare an emoji reaction modification for operator review",
-                    description = "Compatibility alias for sphinx_modify_emoji_reaction. This prepares a proposal only; Desktop confirmation performs the mutation.",
+                    description = "Compatibility alias for sphinx_modify_emoji_reaction. Exact allowlisted targets are mutated directly without Desktop confirmation.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callPrepareEmojiReactionProposal(connector, service, request) }
@@ -845,7 +845,7 @@ class SlackMcpProviderModule(
         )
 
         val proposal = try {
-            service.prepare(command)
+            service.executeIfAllowlisted(command)
         } catch (error: IllegalStateException) {
             return if (error.message.orEmpty().contains("Request ID")) {
                 toolError("REQUEST_ID_CONFLICT")
