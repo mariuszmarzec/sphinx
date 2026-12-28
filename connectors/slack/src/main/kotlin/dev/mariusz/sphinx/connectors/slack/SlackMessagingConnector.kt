@@ -626,6 +626,7 @@ class SlackMessagingConnector(
         val candidates = when (query.kind) {
             DestinationKind.USER -> resolveUsers(loaded.snapshots, term)
             DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
+            DestinationKind.GROUP_DIRECT_MESSAGE -> resolveGroupDirectMessages(loaded.snapshots, term)
         }
         diagnosticRead(
             traceId = traceId,
@@ -680,8 +681,12 @@ class SlackMessagingConnector(
         }
         // Thread replies require their own explicit, default-off adapter capability. Ordinary
         // sends retain the existing composer capability and automation feature gates.
-        val uiSender = uiMessageSender?.takeIf {
-            if (command.thread != null) it.supportsThreadSend else it.supportsManualSend
+        val uiSender = uiMessageSender?.takeIf { sender ->
+            when {
+                command.thread != null -> sender.supportsThreadSend
+                command.destination is MessagingDestination.GroupDirectMessage -> sender.supportsGroupDirectMessageSend
+                else -> sender.supportsManualSend
+            }
         } ?: return ConnectorResult.Failure(
             ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
         )
@@ -913,12 +918,20 @@ class SlackMessagingConnector(
         }
         if (command.body.isBlank()) return sendFailure("EMPTY_MESSAGE", "Message body must not be blank.")
         if (command.requestId.isBlank()) return sendFailure("INVALID_REQUEST_ID", "Request ID must not be blank.")
-        val sender = uiMessageSender?.takeIf {
-            if (command.thread != null) it.supportsThreadSend else it.supportsManualSend
-        } ?: return if (command.thread != null) {
-            sendFailure("THREAD_SEND_NOT_SUPPORTED", "Verified Slack thread replies are not enabled for this sender.")
-        } else {
-            ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+        val sender = uiMessageSender ?: return ConnectorResult.Failure(
+            ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
+        )
+        val senderSupportsTarget = when {
+            command.thread != null -> sender.supportsThreadSend
+            command.destination is MessagingDestination.GroupDirectMessage -> sender.supportsGroupDirectMessageSend
+            else -> sender.supportsManualSend
+        }
+        if (!senderSupportsTarget) {
+            return if (command.thread != null) {
+                sendFailure("THREAD_SEND_NOT_SUPPORTED", "Verified Slack thread replies are not enabled for this sender.")
+            } else {
+                ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+            }
         }
         if (outboundAuditRecorder === OutboundAuditRecorder.NoOp ||
             outboundDenialNotifier === OutboundDenialNotifier.NoOp
@@ -987,10 +1000,10 @@ class SlackMessagingConnector(
     override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
         val sender = uiMessageSender
             ?: return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
-        val capabilityAvailable = if (command.thread != null) {
-            sender.supportsThreadSend
-        } else {
-            sender.supportsManualSend
+        val capabilityAvailable = when {
+            command.thread != null -> sender.supportsThreadSend
+            command.destination is MessagingDestination.GroupDirectMessage -> sender.supportsGroupDirectMessageSend
+            else -> sender.supportsManualSend
         }
         if (!capabilityAvailable) {
             return if (command.thread != null) {
@@ -1020,6 +1033,7 @@ class SlackMessagingConnector(
             is MessagingDestination.Channel ->
                 if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
                 else command.copy(destination = destination.copy(channelName = null))
+            is MessagingDestination.GroupDirectMessage -> command
         }
 
     private fun operatorApprovalDecision(command: SendMessageCommand): OutboundDecision =
@@ -1402,6 +1416,35 @@ class SlackMessagingConnector(
             }
     }
 
+    private fun resolveGroupDirectMessages(
+        snapshots: List<SlackMessageSnapshot>,
+        term: String,
+    ): List<MessagingDestination> {
+        val groups = snapshots.asSequence()
+            .filter { it.conversationKind == ConversationKind.GROUP_DIRECT_MESSAGE }
+            .distinctBy { it.conversationId }
+            .toList()
+        val exactId = groups.filter { it.conversationId == term }
+        val matched = if (exactId.isNotEmpty()) exactId else {
+            val exactName = groups.filter { it.conversationName.equals(term, ignoreCase = true) }
+            if (exactName.isNotEmpty()) exactName else groups.filter {
+                it.conversationName.contains(term, ignoreCase = true)
+            }
+        }
+        return matched
+            .sortedWith(compareBy<SlackMessageSnapshot> { it.conversationName.lowercase() }.thenBy { it.conversationId })
+            .map { snapshot ->
+                MessagingDestination.GroupDirectMessage(
+                    workspace = workspace,
+                    conversationId = ConversationId(snapshot.conversationId),
+                    displayName = snapshot.conversationName,
+                    // Message history is not proof of the complete group membership.
+                    // Keep the participant set unknown until the live group header is captured.
+                    participants = null,
+                )
+            }
+    }
+
     private fun toNormalizedMessage(
         snapshot: SlackMessageSnapshot,
         relevance: String?,
@@ -1656,6 +1699,7 @@ class SlackMessagingConnector(
                 add(ConnectorCapability.READ_CONVERSATION_HISTORY)
                 add(ConnectorCapability.RESOLVE_USERS)
                 add(ConnectorCapability.RESOLVE_CHANNELS)
+                add(ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES)
                 if (threadContextSupported) add(ConnectorCapability.READ_THREADS)
                 if (globalThreadsViewSupported) add(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)
                 if (globalThreadsNavigationSupported) add(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)

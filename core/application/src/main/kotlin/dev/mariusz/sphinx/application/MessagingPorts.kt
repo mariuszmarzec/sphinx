@@ -117,6 +117,7 @@ abstract class CapabilityAwareMessagingConnector(
             when (query.kind) {
                 DestinationKind.USER -> ConnectorCapability.RESOLVE_USERS
                 DestinationKind.CHANNEL -> ConnectorCapability.RESOLVE_CHANNELS
+                DestinationKind.GROUP_DIRECT_MESSAGE -> ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES
             },
         ) { resolve(query) }
 
@@ -173,6 +174,7 @@ abstract class CapabilityAwareMessagingConnector(
             when (query.kind) {
                 DestinationKind.USER -> ConnectorCapability.RESOLVE_USERS
                 DestinationKind.CHANNEL -> ConnectorCapability.RESOLVE_CHANNELS
+                DestinationKind.GROUP_DIRECT_MESSAGE -> ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES
             },
         )
 

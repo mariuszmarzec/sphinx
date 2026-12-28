@@ -182,10 +182,12 @@ class OutboundAuthorizationPolicy(
         val name = when (destination) {
             is MessagingDestination.User -> destination.username
             is MessagingDestination.Channel -> destination.channelName
+            is MessagingDestination.GroupDirectMessage -> null
         }?.trim()?.takeIf(String::isNotEmpty) ?: return -1
         val kind = when (destination) {
             is MessagingDestination.User -> SlackNameDestinationKind.USER
             is MessagingDestination.Channel -> SlackNameDestinationKind.CHANNEL
+            is MessagingDestination.GroupDirectMessage -> return -1
         }
         if (destination.workspace.provider.id.value != "slack") return -1
         val workspaceId = destination.workspace.id.value
@@ -204,8 +206,8 @@ class OutboundAuthorizationPolicy(
      * the exact peer for every configured DM policy so reactions use the same
      * canonical destination as message sends. Channels already share the same C…
      * identity and require a lookup only when a configured channel-name rule may
-     * authorize an otherwise unmatched destination. Group DMs remain canonical-ID
-     * only until their own destination contract is implemented.
+     * authorize an otherwise unmatched destination. Group DMs use their exact group
+     * conversation ID and never require member-name resolution.
      */
     fun requiresReactionAuthorizationDestinationResolution(command: EmojiReactionCommand): Boolean {
         val conversation = command.message.conversation
@@ -318,7 +320,10 @@ class OutboundAuthorizationPolicy(
                     userId.value.matches(Regex("^U[A-Z0-9]{4,30}$")) &&
                     conversation.id.value.matches(Regex("^D[A-Z0-9]{4,30}$"))
             }
-            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> false
+            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE ->
+                this is MessagingDestination.GroupDirectMessage &&
+                    conversationId.value == conversation.id.value &&
+                    conversationId.value.matches(Regex("^[CG][A-Z0-9]{4,30}$"))
         }
     }
 

@@ -124,6 +124,39 @@ class OutboundAuthorizationPolicyTest {
     }
 
     @Test
+    fun `group destination has its own canonical address and cannot match a participant user rule`() {
+        val group = MessagingDestination.GroupDirectMessage(
+            workspace = workspaceRef,
+            conversationId = ConversationId("C0D14PH3BG8"),
+            displayName = "Group",
+        )
+        val groupPolicy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                rules = listOf("^slack://T123456/group/C0D14PH3BG8$"),
+            ),
+        )
+        val memberPolicy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                rules = listOf("^slack://T123456/user/U0CJD7XMS12$"),
+            ),
+        )
+
+        assertEquals("slack://T123456/group/C0D14PH3BG8", group.toOutboundAddress().value)
+        assertAllowed(groupPolicy.evaluate(group))
+        assertDenied(groupPolicy.evaluate(userDest("U0CJD7XMS12")), DenialReason.NO_MATCH)
+        assertDenied(memberPolicy.evaluate(group), DenialReason.NO_MATCH)
+
+        val cShapedGroup = MessagingDestination.GroupDirectMessage(
+            workspace = workspaceRef,
+            conversationId = ConversationId("C0D14PH3BG8"),
+        )
+        val cGroupPolicy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(rules = listOf("^slack://T123456/group/C0D14PH3BG8$")),
+        )
+        assertAllowed(cGroupPolicy.evaluate(cShapedGroup))
+    }
+
+    @Test
     fun channelRuleAllowsChannelDestination() {
         val policy = OutboundAuthorizationPolicy(
             OutboundAllowlistConfig(listOf("slack://T123456/channel/C123456")),
@@ -378,9 +411,15 @@ class OutboundAuthorizationPolicyTest {
             OutboundAllowlistConfig(rules = listOf("^slack://T123456/user/G123456$")),
         )
 
+        val groupDestination = dev.mariusz.sphinx.domain.MessagingDestination.GroupDirectMessage(
+            workspace = workspaceRef,
+            conversationId = ConversationId("G123456"),
+        )
         assertEquals("slack://T123456/group/G123456", command.message.conversation.toOutboundAddress().value)
         assertAllowed(groupPolicy.evaluate(command))
+        assertAllowed(groupPolicy.evaluate(command, groupDestination))
         assertDenied(legacyUserPolicy.evaluate(command), DenialReason.NO_MATCH)
+        assertDenied(legacyUserPolicy.evaluate(command, groupDestination), DenialReason.NO_MATCH)
     }
 
     @Test

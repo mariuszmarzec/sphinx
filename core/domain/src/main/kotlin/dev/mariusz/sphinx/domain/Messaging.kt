@@ -218,6 +218,7 @@ enum class ConnectorCapability {
     READ_MESSAGE_MUTATIONS,
     RESOLVE_USERS,
     RESOLVE_CHANNELS,
+    RESOLVE_GROUP_DIRECT_MESSAGES,
     SEND_MESSAGES,
     MODIFY_EMOJI_REACTIONS,
 }
@@ -283,6 +284,7 @@ data class ConversationHistoryQuery(
 enum class DestinationKind {
     USER,
     CHANNEL,
+    GROUP_DIRECT_MESSAGE,
 }
 
 data class DestinationQuery(
@@ -314,6 +316,28 @@ sealed interface MessagingDestination {
         /** Provider-resolved Slack channel name; not the canonical destination identity. */
         val channelName: String? = null,
     ) : MessagingDestination
+
+    /** A group direct message is a conversation destination, never an individual participant. */
+    data class GroupDirectMessage(
+        override val workspace: WorkspaceReference,
+        val conversationId: ConversationId,
+        override val displayName: String? = null,
+        /** Complete participants only when proven by the provider's exact group header. */
+        val participants: List<UserReference>? = null,
+    ) : MessagingDestination {
+        init {
+            participants?.let { members ->
+                require(members.size >= 2) { "A group direct message requires at least two participants" }
+                require(members.all { member ->
+                    member.workspace.provider.id == workspace.provider.id &&
+                        member.workspace.id == workspace.id
+                }) { "Group direct-message participants must belong to the same provider workspace" }
+                require(members.map { it.id }.distinct().size == members.size) {
+                    "Group direct-message participant IDs must be unique"
+                }
+            }
+        }
+    }
 }
 
 /** Zero, one or multiple candidates are represented explicitly; ambiguity is not auto-resolved. */

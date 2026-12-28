@@ -162,6 +162,29 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `group DM send requires the complete captured participant selector profile`() {
+        val withoutEvidence = PlaywrightSlackMessageSource(
+            loadSettings(pollInterval = null, includeSendSelectors = true).browser,
+        )
+        assertFalse(withoutEvidence.supportsGroupDirectMessageSend)
+
+        val selectors = loadSettings(pollInterval = null, includeSendSelectors = true).browser.selectors.copy(
+            groupDmParticipantsContainerSelector = "[data-qa='group-members'][data-conversation-id]",
+            groupDmParticipantsConversationIdAttribute = "data-conversation-id",
+            groupDmParticipantsCountAttribute = "data-member-count",
+            groupDmParticipantMemberSelector = "[data-qa='group-member'][data-member-id]",
+            groupDmParticipantMemberIdAttribute = "data-member-id",
+        )
+        val enabled = PlaywrightSlackMessageSource(
+            loadSettings(pollInterval = null, includeSendSelectors = true).browser.copy(selectors = selectors),
+        )
+        assertTrue(enabled.supportsGroupDirectMessageSend)
+
+        val partial = selectors.copy(groupDmParticipantMemberIdAttribute = null)
+        assertFailsWith<IllegalArgumentException> { partial.validate() }
+    }
+
+    @Test
     fun `partial send selector configuration is rejected rather than guessed`() {
         val selectors = loadSettings(null).browser.selectors.copy(
             sendComposerRootSelector = "[role='group']",
