@@ -26,7 +26,7 @@ Open a new terminal (or run `source ~/.zshrc` once). Start Desktop and MCP toget
 sphinx
 ```
 
-The same command can be run as `sphinx run`. Use `sphinx update` to fast-forward a clean checkout from `origin/main` (it refuses local modifications or diverged history), and `sphinx doctor` to check Java, Gradle, config and the local token. From an existing checkout, rerun setup with `./install.sh`; the installer preserves workspace settings and tokens while enabling MCP. Pass `--no-mcp` only when the local MCP host should remain disabled.
+The same command can be run as `sphinx run`. Use `sphinx update` to fast-forward a clean checkout from `origin/main` (it refuses local modifications or diverged history), and `sphinx doctor` to check Java, Gradle and runtime configuration. From an existing checkout, rerun setup with `./install.sh`; the installer preserves workspace settings while enabling MCP. Pass `--no-mcp` only when the local MCP host should remain disabled.
 
 The MCP host is part of the Desktop process, not a separate service. Its default endpoint is `http://127.0.0.1:38700/mcp`; configure an MCP client with Streamable HTTP and no Authorization header. The host binds only to `127.0.0.1` and retains DNS-rebinding, Host and Origin checks. Local processes on the same machine can access it.
 
