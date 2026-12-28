@@ -103,7 +103,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = CONVERSATION_HISTORY_TOOL,
             title = "Conversation history",
-            description = "Read a bounded page of provider-neutral messages and available thread context for one Slack conversation. The page cursor only paginates the currently captured DOM snapshot; this tool does not scroll the conversation to load older history. maxMessagesPerConversation limits the per-conversation window, and a PARTIAL diagnostic is emitted when that cap is hit. A null nextCursor means the captured window is exhausted, not that Slack's full conversation history is exhausted. Thread context contains only replies present in the captured DOM and exposes completeness as COMPLETE, PARTIAL or UNKNOWN plus an optional opaque continuation cursor; the current Slack DOM reader returns UNKNOWN unless it has positive terminal evidence. A root message can have additional replies that are not loaded. This tool never sends or edits message content. Its default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
+            description = "Read a bounded page of provider-neutral messages and available thread context for one Slack conversation. IMPORTANT: this is not a full-history search. The cursor only paginates messages already present in the bounded captured DOM snapshot; Sphinx does not scroll the conversation to load older virtualized history. Every result explicitly returns historyCoverage=BOUNDED_CAPTURED_DOM_WINDOW, searchExhaustive=false, olderSlackHistoryLoaded=false and absenceConclusion=NOT_FOUND_IN_CAPTURED_WINDOW_ONLY. A null nextCursor means only that the captured window has no more pages; it never proves the requested message is absent from Slack. maxMessagesPerConversation further limits the per-conversation window. Thread context contains only replies present in the captured DOM and exposes completeness as COMPLETE, PARTIAL or UNKNOWN plus an optional opaque continuation cursor; the current Slack DOM reader returns UNKNOWN unless it has positive terminal evidence. A root message can have additional replies that are not loaded. This tool never sends or edits message content. Its default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
             inputSchema = conversationHistorySchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callConversationHistory(connector, request) }
@@ -196,7 +196,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = MODIFY_EMOJI_REACTION_TOOL,
                     title = "Modify a Slack emoji reaction",
-                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is registered only when all reaction DOM selectors and the positive read-state gate are configured.",
+                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID; the DM introduction-row peer selectors must resolve exactly one U… member. Never add a /dm/{conversationId} allowlist rule. If the peer cannot be resolved, report the missing selector/identity evidence instead of editing the allowlist. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is registered only when all reaction DOM selectors and the positive read-state gate are configured.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callModifyEmojiReaction(connector, service, request) }
@@ -314,7 +314,7 @@ class SlackMcpProviderModule(
             includeThreadContext = args.bool("includeThreadContext") ?: true,
         )
         return when (val result = connector.getConversationHistory(query)) {
-            is ConnectorResult.Success -> pageResult(result.value)
+            is ConnectorResult.Success -> conversationHistoryPageResult(result.value)
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
@@ -969,6 +969,34 @@ class SlackMcpProviderModule(
         }
         return null
     }
+
+    /**
+     * History cursors paginate only the bounded Slack DOM snapshot already captured by
+     * the provider. They do not prove that older virtualized Slack messages were loaded.
+     * Keep this limitation machine-readable so an agent cannot turn a cache miss into
+     * a claim that a message does not exist in the conversation.
+     */
+    private fun conversationHistoryPageResult(page: MessagePage): CallToolResult = success(
+        buildJsonObject {
+            put("messages", JsonArray(page.messages.map(::messageJson)))
+            put("nextCursor", page.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
+            put("historyCoverage", "BOUNDED_CAPTURED_DOM_WINDOW")
+            put("searchExhaustive", false)
+            put("olderSlackHistoryLoaded", false)
+            put("absenceConclusion", "NOT_FOUND_IN_CAPTURED_WINDOW_ONLY")
+            page.freshness?.let { freshness ->
+                put(
+                    "freshness",
+                    buildJsonObject {
+                        put("sourceState", freshness.sourceState)
+                        put("lastSuccessfulScanAt", freshness.lastSuccessfulScanAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                        put("refreshedAt", freshness.refreshedAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                        put("stale", freshness.stale)
+                    },
+                )
+            }
+        },
+    )
 
     private fun pageResult(page: MessagePage): CallToolResult = success(
         buildJsonObject {
