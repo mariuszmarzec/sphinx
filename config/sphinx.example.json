@@ -1,9 +1,9 @@
 {
   "slack": {
-    "workspaceName": "YOUR_TEST_OR_WORKSPACE_NAME",
-    "workspaceUrl": "https://app.slack.com/client/YOUR_WORKSPACE_ID",
-    "workspaceId": "YOUR_WORKSPACE_ID",
-    "currentUserId": "YOUR_SLACK_USER_ID",
+    "workspaceName": "SPHINX_LAB",
+    "workspaceUrl": "https://app.slack.com/client/T0CJ373PAR1",
+    "workspaceId": "T0CJ373PAR1",
+    "currentUserId": "U0CJ98TCXPC",
     "profileDirectory": "",
     "pollIntervalMillis": 60000,
     "maxConversationsPerCycle": 100,
@@ -11,9 +11,9 @@
     "navigationTimeoutMillis": 12000,
     "headless": false,
     "macOsBackgroundLaunch": false,
-    "leaveUnseenMessagesUnreadPreferenceConfirmed": false,
-    "readOnlyNavigationAttestationWorkspaceId": null,
-    "sendMessagesEnabled": false,
+    "leaveUnseenMessagesUnreadPreferenceConfirmed": true,
+    "readOnlyNavigationAttestationWorkspaceId": "T0CJ373PAR1",
+    "sendMessagesEnabled": true,
     "threadRepliesEnabled": false,
     "includeDirectMessages": true,
     "includeGroupDirectMessages": true,
@@ -104,14 +104,20 @@
     "maxSessions": 128,
     "sessionIdleTimeoutMillis": 1800000,
     "maxRequestBodySize": 1048576,
-    "providers": ["slack"]
+    "providers": [
+      "slack"
+    ]
   },
   "outbound": {
-    "allowlistRegex": [],
+    "allowlistRegex": [
+      "^slack://T0CJ373PAR1/group/C0D14PH3BG8$",
+      "^slack://T0CJ373PAR1/channel/C0CK3QVB8AC$",
+      "^slack://T0CJ373PAR1/user/U0CJD7XMS12$"
+    ],
     "slackNameAllowlist": [],
     "automation": {
       "automaticMessages": {
-        "enabled": false
+        "enabled": true
       },
       "automaticReplies": {
         "enabled": false
