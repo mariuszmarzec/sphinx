@@ -244,7 +244,7 @@ class PlaywrightSlackUiMessageSenderTest {
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("SLACK_DESTINATION_NOT_CONFIRMED", error.code)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
         } finally {
             session.close()
         }
@@ -260,7 +260,7 @@ class PlaywrightSlackUiMessageSenderTest {
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("SLACK_DESTINATION_NOT_CONFIRMED", error.code)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
         } finally {
             session.close()
         }
