@@ -166,7 +166,9 @@ class PlaywrightSlackMessageSource(
     /**
      * Global SEND_MESSAGES capability means the exact composer/send-control profile exists.
      * Recipient identity is validated separately for each typed destination in resolveSendTarget:
-     * 1:1 DMs require their own peer selectors, while Group DMs require the complete group header.
+     * 1:1 DMs require their own peer selectors; Group DMs use the canonical conversation ID,
+     * exact active route/kind and a composer bound to that same conversation. A configured
+     * participant profile adds an optional exact-membership check when the destination supplies it.
      */
     override val supportsManualSend: Boolean
         get() = config.selectors.sendComposerRootSelector != null &&
@@ -177,14 +179,17 @@ class PlaywrightSlackMessageSource(
             config.selectors.sendButtonLabelAttribute != null &&
             config.selectors.sendButtonExactLabels.isNotEmpty()
 
-    override val supportsGroupDirectMessageSend: Boolean
-        get() = supportsManualSend && listOf(
+    private val supportsGroupDirectMessageParticipantEvidence: Boolean
+        get() = listOf(
             config.selectors.groupDmParticipantsContainerSelector,
             config.selectors.groupDmParticipantsConversationIdAttribute,
             config.selectors.groupDmParticipantsCountAttribute,
             config.selectors.groupDmParticipantMemberSelector,
             config.selectors.groupDmParticipantMemberIdAttribute,
         ).all { !it.isNullOrBlank() }
+
+    override val supportsGroupDirectMessageSend: Boolean
+        get() = supportsManualSend
 
     override val supportsThreadSend: Boolean
         get() = config.threadRepliesEnabled &&
@@ -2382,9 +2387,11 @@ class PlaywrightSlackMessageSource(
     }
 
     /**
-     * Returns a complete, stable, unique member set only when the captured group header is
-     * bound to the exact conversation and its explicit member count matches every visible
-     * participant ID. Any hidden/duplicate/missing member keeps group sending unavailable.
+     * Optional defense-in-depth check for destinations that carry an approved member set.
+     * When configured, the complete member list must be visible, unique, count-matched and
+     * bound to the exact conversation. Canonical-ID group sends do not require this optional
+     * profile: the exact workspace conversation ID, active route/kind, READ gate and composer
+     * binding identify the recipient without inferring members from message authors or names.
      */
     private fun readGroupDirectMessageParticipantIds(page: Page, conversationId: String): List<String>? {
         val selectors = config.selectors
@@ -2475,8 +2482,14 @@ class PlaywrightSlackMessageSource(
                     conversationId != destination.conversationId.value ||
                     kind != ConversationKind.GROUP_DIRECT_MESSAGE
                 ) return null
-                val actualParticipants = readGroupDirectMessageParticipantIds(page, conversationId) ?: return null
+                val actualParticipants = if (supportsGroupDirectMessageParticipantEvidence) {
+                    readGroupDirectMessageParticipantIds(page, conversationId) ?: return null
+                } else {
+                    null
+                }
                 val expectedParticipants = destination.participants?.map { it.id.value }?.sorted()
+                // If the caller supplied an approved participant set, it must still be
+                // verifiable; absence of the optional DOM profile never overrides that claim.
                 if (expectedParticipants != null && expectedParticipants != actualParticipants) return null
                 SendTarget(conversationId, kind, actualParticipants)
             }
