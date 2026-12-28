@@ -761,11 +761,16 @@ class PlaywrightSlackMessageSource(
 
 
     /**
-     * Sends through the currently open, already authenticated Slack conversation.
+     * Sends through the already authenticated Slack UI session.
      *
-     * This deliberately never launches a browser, navigates, opens a conversation,
-     * or retries. The application connector applies the shared outbound policy and
-     * durable audit immediately before this method is called from the operator UI.
+     * Before composing, this may switch to the exact requested conversation only through
+     * a unique visible sidebar row matched by stable provider identity (conversation ID and
+     * kind for channels/groups, peer USER ID for a 1:1 DM). Every actual switch passes the
+     * configured read-state / leave-unseen navigation safety gate; the active route, peer or
+     * complete group membership, READ state and composer binding are then revalidated.
+     * This never launches a browser, guesses from labels or retries an ambiguous send.
+     * The application connector applies the shared outbound policy and durable audit before
+     * the provider click.
      */
     override suspend fun sendFromActiveConversation(
         command: SendMessageCommand,
