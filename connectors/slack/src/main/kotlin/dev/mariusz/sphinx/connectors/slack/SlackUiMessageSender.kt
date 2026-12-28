@@ -20,10 +20,6 @@ fun interface SlackUiMessageSender {
     val supportsGroupDirectMessageSend: Boolean
         get() = false
 
-    /** True only when the exact group route, full member set and group-bound composer are proven. */
-    val supportsGroupDirectMessageSend: Boolean
-        get() = false
-
     /**
      * Thread replies use a separately verified composer and post-send verifier. Keep this
      * independent from ordinary message sending and default it off for every adapter.
