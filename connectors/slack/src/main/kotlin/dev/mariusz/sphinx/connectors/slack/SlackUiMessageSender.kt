@@ -6,14 +6,21 @@ import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
 
 /**
- * Sends only through the already-open Slack UI session.
+ * Sends through the already-authenticated Slack UI session.
  *
- * Implementations must not navigate to a different conversation, retry after
- * an ambiguous click outcome, or bypass the application outbound policy.
+ * An implementation may switch conversations only when the requested workspace-scoped
+ * destination is matched by exact provider identity from captured UI structure and the
+ * navigation safety policy permits that target. It must not choose a destination by
+ * display name, row position or inferred participant, retry an ambiguous click outcome,
+ * or bypass the application outbound policy and durable audit gates.
  */
 fun interface SlackUiMessageSender {
     /** True only when the complete evidence-backed channel/DM composer and peer selectors are configured. */
     val supportsManualSend: Boolean
+        get() = false
+
+    /** True only when the exact group route, full member set and group-bound composer are proven. */
+    val supportsGroupDirectMessageSend: Boolean
         get() = false
 
     /**

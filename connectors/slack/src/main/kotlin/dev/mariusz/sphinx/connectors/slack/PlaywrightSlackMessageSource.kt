@@ -163,6 +163,11 @@ class PlaywrightSlackMessageSource(
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
 ) : MessageSource, SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, AutoCloseable {
+    /**
+     * Global SEND_MESSAGES capability means the exact composer/send-control profile exists.
+     * Recipient identity is validated separately for each typed destination in resolveSendTarget:
+     * 1:1 DMs require their own peer selectors, while Group DMs require the complete group header.
+     */
     override val supportsManualSend: Boolean
         get() = config.selectors.sendComposerRootSelector != null &&
             config.selectors.sendComposerSelector != null &&
@@ -170,10 +175,16 @@ class PlaywrightSlackMessageSource(
             config.selectors.sendComposerEditorSelector != null &&
             config.selectors.sendButtonSelector != null &&
             config.selectors.sendButtonLabelAttribute != null &&
-            config.selectors.sendButtonExactLabels.isNotEmpty() &&
-            config.selectors.directMessagePeerRowSelector != null &&
-            config.selectors.directMessagePeerMemberSelector != null &&
-            config.selectors.directMessagePeerMemberIdAttribute != null
+            config.selectors.sendButtonExactLabels.isNotEmpty()
+
+    override val supportsGroupDirectMessageSend: Boolean
+        get() = supportsManualSend && listOf(
+            config.selectors.groupDmParticipantsContainerSelector,
+            config.selectors.groupDmParticipantsConversationIdAttribute,
+            config.selectors.groupDmParticipantsCountAttribute,
+            config.selectors.groupDmParticipantMemberSelector,
+            config.selectors.groupDmParticipantMemberIdAttribute,
+        ).all { !it.isNullOrBlank() }
 
     override val supportsThreadSend: Boolean
         get() = config.threadRepliesEnabled &&
@@ -752,11 +763,16 @@ class PlaywrightSlackMessageSource(
 
 
     /**
-     * Sends through the currently open, already authenticated Slack conversation.
+     * Sends through the already authenticated Slack UI session.
      *
-     * This deliberately never launches a browser, navigates, opens a conversation,
-     * or retries. The application connector applies the shared outbound policy and
-     * durable audit immediately before this method is called from the operator UI.
+     * Before composing, this may switch to the exact requested conversation only through
+     * a unique visible sidebar row matched by stable provider identity (conversation ID and
+     * kind for channels/groups, peer USER ID for a 1:1 DM). Every actual switch passes the
+     * configured read-state / leave-unseen navigation safety gate; the active route, peer or
+     * complete group membership, READ state and composer binding are then revalidated.
+     * This never launches a browser, guesses from labels or retries an ambiguous send.
+     * The application connector applies the shared outbound policy and durable audit before
+     * the provider click.
      */
     override suspend fun sendFromActiveConversation(
         command: SendMessageCommand,
@@ -790,6 +806,18 @@ class PlaywrightSlackMessageSource(
                     val expectedWorkspaceId = config.workspaceId
                         ?: extractSlackWorkspaceId(config.workspaceUrl)
                         ?: return@withContext sendFailure("SLACK_WORKSPACE_NOT_CONFIRMED")
+                    if (command.destination is MessagingDestination.GroupDirectMessage &&
+                        !supportsGroupDirectMessageSend
+                    ) return@withContext sendFailure("GROUP_DM_SEND_NOT_SUPPORTED")
+
+                    if (!ensureSendTargetConversation(
+                            page = activePage,
+                            command = command,
+                            expectedWorkspaceId = expectedWorkspaceId,
+                            traceId = "manual-send-${command.requestId}",
+                        )
+                    ) return@withContext sendFailure("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED")
+
                     val currentPageUrl = if (config.mockFixturePath != null) {
                         config.workspaceUrl
                     } else {
@@ -1308,6 +1336,7 @@ class PlaywrightSlackMessageSource(
                 }
             }
             is MessagingDestination.User -> null
+            is MessagingDestination.GroupDirectMessage -> null
         }
     }
 
@@ -1631,9 +1660,12 @@ class PlaywrightSlackMessageSource(
                     username = peer.second,
                 )
             }
-            // A group conversation ID is not a member ID and must never be treated
-            // as an individual username for a Slack name allowlist rule.
-            ConversationKind.GROUP_DIRECT_MESSAGE -> null
+            // Group DMs authorize against the exact group conversation ID. They never
+            // resolve to an individual participant or use a member's name as identity.
+            ConversationKind.GROUP_DIRECT_MESSAGE -> MessagingDestination.GroupDirectMessage(
+                workspace = conversation.workspace,
+                conversationId = ConversationId(target.conversationId),
+            )
         }
     }
 
@@ -2256,6 +2288,138 @@ class PlaywrightSlackMessageSource(
     )
 
 
+    /**
+     * Navigate only to the exact workspace-scoped destination requested by the caller.
+     * A 1:1 DM must be located by a captured peer USER ID in its sidebar row; group DMs
+     * are located by exact conversation ID and additionally require a complete participant
+     * set bound to that same conversation. No label/index guessing is permitted.
+     */
+    private fun ensureSendTargetConversation(
+        page: Page,
+        command: SendMessageCommand,
+        expectedWorkspaceId: String,
+        traceId: String,
+    ): Boolean {
+        val destination = command.destination
+        if (destination.workspace.provider.id.value != "slack" ||
+            destination.workspace.id.value != expectedWorkspaceId
+        ) return false
+        val currentUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
+        val currentId = currentConversationIdForSend(page, expectedWorkspaceId, currentUrl)
+        if (currentId != null) {
+            if (resolveSendTarget(page, command, expectedWorkspaceId, currentUrl) != null) return true
+
+            // If the exact requested channel/group is already open but its live identity
+            // evidence is incomplete or inconsistent, fail closed in place. Clicking the
+            // same sidebar row cannot repair a missing peer/member proof and may change
+            // read state as a side effect.
+            val requestedConversationId = when (destination) {
+                is MessagingDestination.Channel -> destination.conversationId.value
+                is MessagingDestination.GroupDirectMessage -> destination.conversationId.value
+                is MessagingDestination.User -> null
+            }
+            if (requestedConversationId != null && currentId == requestedConversationId) return false
+        }
+
+        val selectors = config.selectors
+        val rows = page.locator(selectors.conversationItems)
+        val matchingRows = buildList {
+            for (index in 0 until rows.count()) {
+                val row = rows.nth(index)
+                if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                val id = row.getAttribute(selectors.conversationIdAttribute)
+                    ?.takeIf(::isValidConversationId) ?: continue
+                val kindText = row.getAttribute(selectors.conversationKindAttribute) ?: continue
+                val rowKind = runCatching { parseConversationKind(kindText) }.getOrNull() ?: continue
+                val matchesDestination = when (destination) {
+                    is MessagingDestination.User -> {
+                        if (rowKind != ConversationKind.DIRECT_MESSAGE) false
+                        else {
+                            val peerSelector = selectors.directMessageSidebarPeerSelector ?: return false
+                            val peerIdAttribute = selectors.directMessageSidebarPeerMemberIdAttribute ?: return false
+                            val peerNodes = row.locator(peerSelector)
+                            peerNodes.count() == 1 &&
+                                peerNodes.first().getAttribute(peerIdAttribute) == destination.userId.value
+                        }
+                    }
+                    is MessagingDestination.Channel ->
+                        id == destination.conversationId.value &&
+                            rowKind in setOf(ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL)
+                    is MessagingDestination.GroupDirectMessage ->
+                        supportsGroupDirectMessageSend &&
+                            id == destination.conversationId.value &&
+                            rowKind == ConversationKind.GROUP_DIRECT_MESSAGE
+                }
+                if (matchesDestination) add(row)
+            }
+        }
+        val row = matchingRows.singleOrNull() ?: return false
+        val id = row.getAttribute(selectors.conversationIdAttribute)
+            ?.takeIf(::isValidConversationId) ?: return false
+        val kindText = row.getAttribute(selectors.conversationKindAttribute) ?: return false
+        val kind = runCatching { parseConversationKind(kindText) }.getOrNull() ?: return false
+        val target = SlackConversationTarget(
+            id = id,
+            name = runCatching { row.innerText().trim() }.getOrDefault(id),
+            kind = kind,
+            hasHref = !row.getAttribute("href").isNullOrBlank(),
+            readState = explicitConversationReadState(row, selectors),
+            isStarred = explicitConversationStarredState(row, selectors),
+            sectionId = explicitConversationSectionId(row, selectors),
+        )
+        val navigationSucceeded = if (config.mockFixturePath != null) {
+            val mockWorkspaceId = extractMockWorkspaceId(config.workspaceUrl) ?: return false
+            activateMockFixtureConversation(traceId, page, row, target, mockWorkspaceId)
+        } else {
+            activateLiveConversation(traceId, page, row, target, expectedWorkspaceId)
+        }
+        if (!navigationSucceeded) return false
+        val navigatedUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
+        val actualId = currentConversationIdForSend(page, expectedWorkspaceId, navigatedUrl) ?: return false
+        return actualId == id &&
+            activeConversationKind(page, id) == kind &&
+            activeConversationIsRead(page, id)
+    }
+
+    /**
+     * Returns a complete, stable, unique member set only when the captured group header is
+     * bound to the exact conversation and its explicit member count matches every visible
+     * participant ID. Any hidden/duplicate/missing member keeps group sending unavailable.
+     */
+    private fun readGroupDirectMessageParticipantIds(page: Page, conversationId: String): List<String>? {
+        val selectors = config.selectors
+        val containerSelector = selectors.groupDmParticipantsContainerSelector ?: return null
+        val conversationIdAttribute = selectors.groupDmParticipantsConversationIdAttribute ?: return null
+        val countAttribute = selectors.groupDmParticipantsCountAttribute ?: return null
+        val memberSelector = selectors.groupDmParticipantMemberSelector ?: return null
+        val memberIdAttribute = selectors.groupDmParticipantMemberIdAttribute ?: return null
+        val containers = page.locator(containerSelector)
+        val matches = buildList {
+            for (index in 0 until containers.count()) {
+                val container = containers.nth(index)
+                if (runCatching { container.isVisible }.getOrDefault(false) &&
+                    container.getAttribute(conversationIdAttribute) == conversationId
+                ) add(container)
+            }
+        }
+        val container = matches.singleOrNull() ?: return null
+        val expectedCount = container.getAttribute(countAttribute)?.toIntOrNull()
+            ?.takeIf { it >= 2 } ?: return null
+        val nodes = container.locator(memberSelector)
+        if (nodes.count() != expectedCount) return null
+        val members = buildList {
+            for (index in 0 until nodes.count()) {
+                val node = nodes.nth(index)
+                if (!runCatching { node.isVisible }.getOrDefault(false)) return null
+                val id = node.getAttribute(memberIdAttribute)
+                    ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) } ?: return null
+                add(id)
+            }
+        }
+        if (members.size != expectedCount || members.distinct().size != expectedCount) return null
+        return members.sorted()
+    }
+
     private fun resolveSendTarget(
         page: Page,
         command: SendMessageCommand,
@@ -2266,26 +2430,21 @@ class PlaywrightSlackMessageSource(
         if (destination.workspace.provider.id.value != "slack" ||
             destination.workspace.id.value != expectedWorkspaceId
         ) return null
-
         val conversationId = currentConversationIdForSend(page, expectedWorkspaceId, currentPageUrl)
             ?: return null
-        // Compare the captured stable ID as an attribute value instead of interpolating
-        // it into a CSS selector. The route parser already validates the ID format; this
-        // also keeps the DOM query independent from selector escaping rules.
         val navigationRows = page.locator(config.selectors.conversationItems)
         val matchingRows = buildList {
             for (index in 0 until navigationRows.count()) {
                 val row = navigationRows.nth(index)
                 if (row.getAttribute(config.selectors.conversationIdAttribute) == conversationId &&
                     runCatching { row.isVisible }.getOrDefault(false)
-                ) {
-                    add(row)
-                }
+                ) add(row)
             }
         }
         val row = matchingRows.singleOrNull() ?: return null
         val kindText = row.getAttribute(config.selectors.conversationKindAttribute) ?: return null
         val kind = runCatching { parseConversationKind(kindText) }.getOrNull() ?: return null
+        if (!activeConversationIsRead(page, conversationId)) return null
 
         return when (destination) {
             is MessagingDestination.User -> {
@@ -2298,8 +2457,6 @@ class PlaywrightSlackMessageSource(
                     !conversationId.startsWith("C") ||
                     kind !in setOf(ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL)
                 ) return null
-                // Copy the public cross-module property into a local immutable value;
-                // Kotlin cannot smart-cast a getter from another module.
                 val requestedChannelName = destination.channelName
                 if (requestedChannelName != null) {
                     val titles = page.locator(config.selectors.conversationTitle)
@@ -2312,6 +2469,16 @@ class PlaywrightSlackMessageSource(
                     if (currentName != approvedName) return null
                 }
                 SendTarget(conversationId, kind)
+            }
+            is MessagingDestination.GroupDirectMessage -> {
+                if (!supportsGroupDirectMessageSend ||
+                    conversationId != destination.conversationId.value ||
+                    kind != ConversationKind.GROUP_DIRECT_MESSAGE
+                ) return null
+                val actualParticipants = readGroupDirectMessageParticipantIds(page, conversationId) ?: return null
+                val expectedParticipants = destination.participants?.map { it.id.value }?.sorted()
+                if (expectedParticipants != null && expectedParticipants != actualParticipants) return null
+                SendTarget(conversationId, kind, actualParticipants)
             }
         }
     }
@@ -2558,6 +2725,8 @@ class PlaywrightSlackMessageSource(
     private data class SendTarget(
         val conversationId: String,
         val kind: ConversationKind,
+        /** Sorted exact membership snapshot for group DMs; null for other destinations. */
+        val participantIds: List<String>? = null,
     )
 
     private data class OutgoingMessageEvidence(

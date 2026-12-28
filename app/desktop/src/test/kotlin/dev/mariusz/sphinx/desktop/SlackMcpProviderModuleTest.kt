@@ -349,7 +349,7 @@ class SlackMcpProviderModuleTest {
                 )
                 val prepareSchema = tools.single { it.name == "sphinx_prepare_manual_send" }.inputSchema
                 assertEquals(
-                    setOf("USER", "CHANNEL"),
+                    setOf("USER", "CHANNEL", "GROUP_DIRECT_MESSAGE"),
                     prepareSchema.properties?.get("destinationKind")?.jsonObject
                         ?.get("enum")?.jsonArray?.map { it.jsonPrimitive.content }?.toSet(),
                 )
@@ -1355,10 +1355,12 @@ class SlackMcpProviderModuleTest {
         val conversationId = when (destination) {
             is dev.mariusz.sphinx.domain.MessagingDestination.User -> "D-${destination.userId.value}"
             is dev.mariusz.sphinx.domain.MessagingDestination.Channel -> destination.conversationId.value
+            is dev.mariusz.sphinx.domain.MessagingDestination.GroupDirectMessage -> destination.conversationId.value
         }
         val kind = when (destination) {
             is dev.mariusz.sphinx.domain.MessagingDestination.User -> ConversationKind.DIRECT_MESSAGE
             is dev.mariusz.sphinx.domain.MessagingDestination.Channel -> ConversationKind.PUBLIC_CHANNEL
+            is dev.mariusz.sphinx.domain.MessagingDestination.GroupDirectMessage -> ConversationKind.GROUP_DIRECT_MESSAGE
         }
         val workspace = WorkspaceReference(
             ProviderReference(ProviderId("slack"), "Slack"),

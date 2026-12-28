@@ -3,6 +3,7 @@ package dev.mariusz.sphinx.connectors.slack
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -159,6 +160,29 @@ class SlackBrowserConfigLoaderTest {
             "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
             selectors.directMessagePeerRowSelector,
         )
+    }
+
+    @Test
+    fun `group DM send requires the complete captured participant selector profile`() {
+        val withoutEvidence = PlaywrightSlackMessageSource(
+            loadSettings(pollInterval = null, includeSendSelectors = true).browser,
+        )
+        assertFalse(withoutEvidence.supportsGroupDirectMessageSend)
+
+        val selectors = loadSettings(pollInterval = null, includeSendSelectors = true).browser.selectors.copy(
+            groupDmParticipantsContainerSelector = "[data-qa='group-members'][data-conversation-id]",
+            groupDmParticipantsConversationIdAttribute = "data-conversation-id",
+            groupDmParticipantsCountAttribute = "data-member-count",
+            groupDmParticipantMemberSelector = "[data-qa='group-member'][data-member-id]",
+            groupDmParticipantMemberIdAttribute = "data-member-id",
+        )
+        val enabled = PlaywrightSlackMessageSource(
+            loadSettings(pollInterval = null, includeSendSelectors = true).browser.copy(selectors = selectors),
+        )
+        assertTrue(enabled.supportsGroupDirectMessageSend)
+
+        val partial = selectors.copy(groupDmParticipantMemberIdAttribute = null)
+        assertFailsWith<IllegalArgumentException> { partial.validate() }
     }
 
     @Test

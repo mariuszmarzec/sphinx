@@ -13,6 +13,7 @@ import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.UserId
+import dev.mariusz.sphinx.domain.UserReference
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import kotlinx.coroutines.runBlocking
@@ -153,6 +154,191 @@ class PlaywrightSlackUiMessageSenderTest {
         }
     }
 
+
+    @Test
+    fun `sends an exact approved message to a group DM using the complete captured member set`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "mpim",
+            directMessagePeerSelectorsConfigured = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            assertEquals(true, session.source.supportsManualSend)
+            assertEquals(true, session.source.supportsGroupDirectMessageSend)
+
+            val body = "Approved group message — preserve exact text."
+            val destination = groupDestination(
+                participants = listOf(
+                    UserReference(workspace, UserId("UMARIUSZ"), "Operator"),
+                    UserReference(workspace, UserId("UPEER001"), "Peer one"),
+                    UserReference(workspace, UserId("UPEER002"), "Peer two"),
+                ),
+            )
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = destination,
+                    body = body,
+                    requestId = "manual-group-send-test",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("CMOCK123", sent.value.message.reference.conversation.id.value)
+            assertEquals("1795560000.123456", sent.value.message.reference.id.value)
+            assertEquals("UMARIUSZ", sent.value.message.author.id.value)
+            assertEquals(
+                1,
+                session.source.readSnapshotsNow().count { it.conversationId == "CMOCK123" && it.text == body },
+                "The group composer must produce exactly one message in the approved conversation",
+            )
+        } finally {
+            session.close()
+        }
+    }
+
+
+    @Test
+    fun `one-to-one DM send still fails closed when its peer identity selectors are absent`() = runBlocking {
+        val session = session(directMessagePeerSelectorsConfigured = false)
+        try {
+            session.source.readSnapshotsNow()
+            assertEquals(true, session.source.supportsManualSend)
+
+            val result = session.source.sendFromActiveConversation(command()) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
+            assertFalse(session.source.readSnapshotsNow().any { it.text == command().body })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `group DM send is unsupported when the complete participant selector profile is absent`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "mpim",
+            groupDmSelectorsConfigured = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            assertFalse(session.source.supportsGroupDirectMessageSend)
+
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = groupDestination(),
+                    body = "Must not be sent",
+                    requestId = "manual-group-send-no-selectors",
+                ),
+            ) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("GROUP_DM_SEND_NOT_SUPPORTED", error.code)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `group DM send fails closed when the captured header is bound to another conversation`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "mpim",
+            groupDmParticipantsConversationId = "COTHER123",
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = groupDestination(),
+                    body = "Must not be sent to a different group",
+                    requestId = "manual-group-send-wrong-header",
+                ),
+            ) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
+            assertFalse(session.source.readSnapshotsNow().any { it.text == "Must not be sent to a different group" })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `group DM send fails closed when the explicit member count does not match visible members`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "mpim",
+            groupDmDeclaredParticipantCount = 4,
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = groupDestination(),
+                    body = "Must not be sent with incomplete membership",
+                    requestId = "manual-group-send-incomplete-members",
+                ),
+            ) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
+            assertFalse(session.source.readSnapshotsNow().any { it.text == "Must not be sent with incomplete membership" })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `group DM send fails closed when the approved participant set differs from the captured header`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "mpim",
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = groupDestination(
+                        participants = listOf(
+                            UserReference(workspace, UserId("UMARIUSZ"), "Operator"),
+                            UserReference(workspace, UserId("UPEER001"), "Peer one"),
+                            UserReference(workspace, UserId("UPEER999"), "Wrong peer"),
+                        ),
+                    ),
+                    body = "Must not be sent to a different membership",
+                    requestId = "manual-group-send-membership-mismatch",
+                ),
+            ) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
+            assertFalse(session.source.readSnapshotsNow().any { it.text == "Must not be sent to a different membership" })
+        } finally {
+            session.close()
+        }
+    }
+
+    private fun groupDestination(
+        participants: List<UserReference>? = null,
+    ) = MessagingDestination.GroupDirectMessage(
+        workspace = workspace,
+        conversationId = ConversationId("CMOCK123"),
+        displayName = "Sphinx test group",
+        participants = participants,
+    )
+
     @Test
     fun `does not click when aria-disabled is true even if the native button is enabled`() = runBlocking {
         val session = session(ariaDisabled = "true")
@@ -244,7 +430,7 @@ class PlaywrightSlackUiMessageSenderTest {
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("SLACK_DESTINATION_NOT_CONFIRMED", error.code)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
         } finally {
             session.close()
         }
@@ -260,7 +446,7 @@ class PlaywrightSlackUiMessageSenderTest {
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("SLACK_DESTINATION_NOT_CONFIRMED", error.code)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
         } finally {
             session.close()
         }
@@ -582,6 +768,11 @@ class PlaywrightSlackUiMessageSenderTest {
         initialDraft: String = "",
         duplicateComposer: Boolean = false,
         duplicateSendResults: Boolean = false,
+        directMessagePeerSelectorsConfigured: Boolean = true,
+        groupDmSelectorsConfigured: Boolean = true,
+        groupDmParticipantsConversationId: String = conversationId,
+        groupDmDeclaredParticipantCount: Int = 3,
+        groupDmParticipantIds: List<String> = listOf("UMARIUSZ", "UPEER001", "UPEER002"),
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-send-test")
         val fixture = directory.resolve("dm.html")
@@ -597,6 +788,9 @@ class PlaywrightSlackUiMessageSenderTest {
                 initialDraft = initialDraft,
                 duplicateComposer = duplicateComposer,
                 duplicateSendResults = duplicateSendResults,
+                groupDmParticipantsConversationId = groupDmParticipantsConversationId,
+                groupDmDeclaredParticipantCount = groupDmDeclaredParticipantCount,
+                groupDmParticipantIds = groupDmParticipantIds,
             ),
         )
         val selectors = SlackDomSelectors(
@@ -626,9 +820,22 @@ class PlaywrightSlackUiMessageSenderTest {
             sendButtonSelector = "button[aria-label]",
             sendButtonLabelAttribute = "aria-label",
             sendButtonExactLabels = listOf("Send", "Send message", "Send now"),
-            directMessagePeerRowSelector = "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
-            directMessagePeerMemberSelector = "[data-member-id]",
-            directMessagePeerMemberIdAttribute = "data-member-id",
+            directMessagePeerRowSelector = "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']"
+                .takeIf { directMessagePeerSelectorsConfigured },
+            directMessagePeerMemberSelector = "[data-member-id]"
+                .takeIf { directMessagePeerSelectorsConfigured },
+            directMessagePeerMemberIdAttribute = "data-member-id"
+                .takeIf { directMessagePeerSelectorsConfigured },
+            groupDmParticipantsContainerSelector = "[data-sphinx='group-dm-participants']"
+                .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
+            groupDmParticipantsConversationIdAttribute = "data-conversation-id"
+                .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
+            groupDmParticipantsCountAttribute = "data-member-count"
+                .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
+            groupDmParticipantMemberSelector = "[data-sphinx='group-member']"
+                .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
+            groupDmParticipantMemberIdAttribute = "data-member-id"
+                .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
         )
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
@@ -668,6 +875,9 @@ class PlaywrightSlackUiMessageSenderTest {
         initialDraft: String,
         duplicateComposer: Boolean,
         duplicateSendResults: Boolean,
+        groupDmParticipantsConversationId: String,
+        groupDmDeclaredParticipantCount: Int,
+        groupDmParticipantIds: List<String>,
     ): String {
         val draft = initialDraft
             .replace("&", "&amp;")
@@ -690,6 +900,20 @@ class PlaywrightSlackUiMessageSenderTest {
         val duplicate = if (duplicateComposer) composer else ""
         val sendResultCount = if (duplicateSendResults) 2 else 1
         val peerDisplayStyle = if (peerVisible) "" else " style=\"display:none\""
+        val groupDmHeader = if (conversationKind == "mpim") {
+            val participants = groupDmParticipantIds.joinToString("\n") { participantId ->
+                """<button type="button" data-sphinx="group-member" data-member-id="$participantId">Member</button>"""
+            }
+            """
+                <section data-sphinx="group-dm-participants"
+                         data-conversation-id="$groupDmParticipantsConversationId"
+                         data-member-count="$groupDmDeclaredParticipantCount">
+                  $participants
+                </section>
+            """.trimIndent()
+        } else {
+            ""
+        }
         return """
             <!doctype html>
             <html lang="en">
@@ -709,6 +933,7 @@ class PlaywrightSlackUiMessageSenderTest {
                   </div>
                 </div>
                 <h2 data-sphinx="conversation-title">Sphinx Tester</h2>
+                $groupDmHeader
                 <div data-qa="messages"></div>
                 $composer
                 $duplicate

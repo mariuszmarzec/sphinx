@@ -71,25 +71,29 @@ fun MessagingDestination.toOutboundAddress(): OutboundAddress =
     toOutboundAddress(provider = workspace.provider.id.value)
 
 fun MessagingDestination.toOutboundAddress(provider: String): OutboundAddress =
-    OutboundAddress.of(
-        provider = provider,
-        workspace = workspace,
-        kind = when (this) {
-            is MessagingDestination.User -> DestinationKind.USER
-            is MessagingDestination.Channel -> DestinationKind.CHANNEL
-        },
-        destinationId = when (this) {
-            is MessagingDestination.User -> userId.value
-            is MessagingDestination.Channel -> conversationId.value
-        },
-    )
+    when (this) {
+        is MessagingDestination.User -> OutboundAddress.of(
+            provider = provider, workspace = workspace,
+            kind = DestinationKind.USER, destinationId = userId.value,
+        )
+        is MessagingDestination.Channel -> OutboundAddress.of(
+            provider = provider, workspace = workspace,
+            kind = DestinationKind.CHANNEL, destinationId = conversationId.value,
+        )
+        is MessagingDestination.GroupDirectMessage -> OutboundAddress.of(
+            provider = provider,
+            workspace = workspace,
+            kind = DestinationKind.GROUP_DIRECT_MESSAGE,
+            destinationId = conversationId.value,
+        )
+    }
 
 /**
  * Resolve a [ScopedConversationReference] to its canonical [OutboundAddress].
  *
  * Used for emoji reactions which are scoped to a conversation rather than
  * a destination kind. Maps conversation kinds to destination kinds:
- * DIRECT_MESSAGE, GROUP_DIRECT_MESSAGE -> user; PUBLIC_CHANNEL, PRIVATE_CHANNEL -> channel.
+ * DIRECT_MESSAGE -> user; GROUP_DIRECT_MESSAGE -> group; PUBLIC_CHANNEL, PRIVATE_CHANNEL -> channel.
  */
 fun ScopedConversationReference.toOutboundAddress(): OutboundAddress =
     toOutboundAddress(provider = workspace.provider.id.value)
@@ -119,4 +123,5 @@ fun ScopedConversationReference.toOutboundAddress(provider: String): OutboundAdd
 private fun DestinationKind.canonicalName(): String = when (this) {
     DestinationKind.USER -> "user"
     DestinationKind.CHANNEL -> "channel"
+    DestinationKind.GROUP_DIRECT_MESSAGE -> "group"
 }

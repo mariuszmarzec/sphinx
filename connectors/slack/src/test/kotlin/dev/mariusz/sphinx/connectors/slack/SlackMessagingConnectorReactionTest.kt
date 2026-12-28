@@ -79,6 +79,52 @@ class SlackMessagingConnectorReactionTest {
     }
 
     @Test
+    fun `group DM reaction is authorized by exact group conversation not a member user`() = runBlocking {
+        val groupConversation = ScopedConversationReference(
+            workspace = workspace,
+            id = ConversationId("C0D14PH3BG8"),
+            kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+        )
+        val target = EmojiReactionCommand(
+            message = MessageReference(groupConversation, MessageId("1798313796.826799")),
+            emoji = "smile",
+            action = EmojiReactionAction.ADD,
+            requestId = "group-dm-reaction-canonical-test",
+        )
+        val groupDestination = MessagingDestination.GroupDirectMessage(
+            workspace = workspace,
+            conversationId = ConversationId("C0D14PH3BG8"),
+        )
+        val records = mutableListOf<OutboundAuditRecord>()
+        val source = FakeReactionSource(
+            authorizationDestination = groupDestination,
+            liveAuthorizationDestination = groupDestination,
+        )
+        val connector = connector(
+            source = source,
+            policy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(
+                    listOf("^slack://T123456/group/C0D14PH3BG8$"),
+                ),
+            ),
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { },
+        )
+
+        val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(
+            connector.modifyReaction(target),
+        )
+
+        assertEquals(target.message, success.value.message)
+        assertTrue(success.value.changed)
+        assertEquals(1, source.uiCalls)
+        assertEquals(1, source.providerCalls)
+        assertTrue(records.all { it.destinationId == "C0D14PH3BG8" })
+        assertTrue(records.all { it.providerMessageId == "1798313796.826799" })
+        assertTrue(records.all { it.operationType == OutboundOperationType.EMOJI_REACTION_ADD })
+    }
+
+    @Test
     fun `allowlisted reaction preserves the exact target in pre and post provider audit records`() = runBlocking {
         val records = mutableListOf<OutboundAuditRecord>()
         val source = FakeReactionSource()

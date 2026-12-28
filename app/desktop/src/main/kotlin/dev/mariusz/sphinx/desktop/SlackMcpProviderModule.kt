@@ -145,7 +145,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = SEND_MESSAGE_TOOL,
                     title = "Send a Slack message or request one-time Desktop approval",
-                    description = "Send the exact message immediately when the resolved user/channel matches outbound.allowlistRegex or outbound.slackNameAllowlist. When the destination does not match but the allowlist is valid and non-empty, create a short-lived proposal in the Sphinx Desktop review panel; it is not sent until the operator explicitly confirms it. Empty or invalid allowlists always block sending. Ordinary messages resolve the exact destination through Slack. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; Sphinx does not refresh or navigate and uses only the already-open global Threads view. This path requires slack.threadRepliesEnabled=true, sendMessagesEnabled=true, a unique exact root and a known latest-reply baseline. The canonical Threads-card composer is used and the detail-pane rendering must agree; success requires exact post-send verification. Ambiguous click or verification outcomes are not retried. The same workspace-scoped allowlist and durable audit gates apply.",
+                    description = "Send the exact message immediately when the resolved user, channel or group-DM destination matches outbound.allowlistRegex or the applicable outbound.slackNameAllowlist rule. Group DMs use canonical group conversation IDs only and remain typed unsupported until complete participant and group-composer evidence is configured. When a supported destination does not match but the allowlist is valid and non-empty, create a short-lived proposal in the Sphinx Desktop review panel; it is not sent until the operator explicitly confirms it. Empty or invalid allowlists always block sending. Ordinary messages resolve the exact destination through Slack. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; Sphinx does not refresh or navigate and uses only the already-open global Threads view. This path requires slack.threadRepliesEnabled=true, sendMessagesEnabled=true, a unique exact root and a known latest-reply baseline. The canonical Threads-card composer is used and the detail-pane rendering must agree; success requires exact post-send verification. Ambiguous click or verification outcomes are not retried. The same workspace-scoped allowlist and durable audit gates apply.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(connector, confirmationService, request) }
@@ -153,7 +153,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = "send_message",
                     title = "Send a Slack message",
-                    description = "Compatibility alias for sphinx_send_message. Uses the same workspace allowlist, thread checks, audit gates and exact post-send verification.",
+                    description = "Compatibility alias for sphinx_send_message. Supports exact user, channel and typed group-DM destinations with the same capability gates, workspace allowlist, thread checks, audit gates and exact post-send verification.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(connector, confirmationService, request) }
@@ -161,7 +161,7 @@ class SlackMcpProviderModule(
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
                 title = "Prepare a Slack message for operator review",
-                description = "Prepare a short-lived proposal only for a recipient/channel that does not match the configured outbound allowlist. The allowlist must be valid and non-empty. A destination already allowed by regex must use sphinx_send_message and is sent directly without Desktop confirmation. The proposal shows the exact recipient, message and (for a thread reply) root timestamp in the Sphinx Desktop panel; only the operator can confirm or cancel it. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; this uses the already-open global Threads view without refreshing or navigating and requires slack.threadRepliesEnabled=true plus sendMessagesEnabled=true. Empty or invalid allowlists block both direct sends and approval proposals. The same exact-root, synchronized-composer, post-send-verification and no-blind-retry rules apply.",
+                description = "Prepare a short-lived proposal only for a recipient or conversation destination that does not match the configured outbound allowlist. Group-DM proposals retain the exact group conversation identity and do not infer a participant. The allowlist must be valid and non-empty. A destination already allowed by regex must use sphinx_send_message and is sent directly without Desktop confirmation. The proposal shows the exact recipient, message and (for a thread reply) root timestamp in the Sphinx Desktop panel; only the operator can confirm or cancel it. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; this uses the already-open global Threads view without refreshing or navigating and requires slack.threadRepliesEnabled=true plus sendMessagesEnabled=true. Empty or invalid allowlists block both direct sends and approval proposals. The same exact-root, synchronized-composer, post-send-verification and no-blind-retry rules apply.",
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(connector, confirmationService, request) }
@@ -178,15 +178,15 @@ class SlackMcpProviderModule(
 
         server.addTool(
             name = RESOLVE_DESTINATION_TOOL,
-            title = "Resolve a Slack recipient or channel",
-            description = "Resolve a workspace-scoped name or exact provider ID to zero, one or multiple candidate destinations. Ambiguous matches are returned as candidates and are never selected automatically. The default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
+            title = "Resolve a Slack recipient, channel or group DM",
+            description = "Resolve a workspace-scoped user, channel or group direct-message destination by exact provider ID or name to zero, one or multiple candidate destinations. Group DMs are distinct conversation destinations and are never mapped to one participant. Ambiguous matches are returned as candidates and are never selected automatically. The default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
             inputSchema = resolveDestinationSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(connector, request) }
         server.addTool(
             name = "resolve_destination",
-            title = "Resolve a Slack recipient or channel",
-            description = "Compatibility alias for sphinx_resolve_destination. Returns exact workspace-scoped candidate destinations; ambiguous matches are never selected automatically.",
+            title = "Resolve a Slack recipient, channel or group DM",
+            description = "Compatibility alias for sphinx_resolve_destination. Returns exact workspace-scoped user, channel or group-DM candidates; ambiguous matches are never selected automatically.",
             inputSchema = resolveDestinationSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(connector, request) }
@@ -668,6 +668,9 @@ class SlackMcpProviderModule(
                     candidate.userId.value == destinationId
                 kind == DestinationKind.CHANNEL && candidate is MessagingDestination.Channel ->
                     candidate.conversationId.value == destinationId
+                kind == DestinationKind.GROUP_DIRECT_MESSAGE &&
+                    candidate is MessagingDestination.GroupDirectMessage ->
+                    candidate.conversationId.value == destinationId
                 else -> false
             }
         }
@@ -734,6 +737,7 @@ class SlackMcpProviderModule(
         val (kind, id) = when (destination) {
             is MessagingDestination.User -> "user" to destination.userId.value
             is MessagingDestination.Channel -> "channel" to destination.conversationId.value
+            is MessagingDestination.GroupDirectMessage -> "group" to destination.conversationId.value
         }
         return success(
             buildJsonObject {
@@ -1118,15 +1122,21 @@ class SlackMcpProviderModule(
                 put("kind", "CHANNEL")
                 put("id", destination.conversationId.value)
             }
+            is MessagingDestination.GroupDirectMessage -> {
+                put("kind", "GROUP_DIRECT_MESSAGE")
+                put("id", destination.conversationId.value)
+            }
         }
         put("displayName", destination.displayName?.let(::JsonPrimitive) ?: JsonNull)
         val kind = when (destination) {
             is MessagingDestination.User -> "user"
             is MessagingDestination.Channel -> "channel"
+            is MessagingDestination.GroupDirectMessage -> "group"
         }
         val id = when (destination) {
             is MessagingDestination.User -> destination.userId.value
             is MessagingDestination.Channel -> destination.conversationId.value
+            is MessagingDestination.GroupDirectMessage -> destination.conversationId.value
         }
         put("canonicalDestination", "${destination.workspace.provider.id.value}://${destination.workspace.id.value}/$kind/$id")
     }
@@ -1221,8 +1231,8 @@ class SlackMcpProviderModule(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
             put("workspaceId", stringSchema("Configured workspace ID"))
-            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER or CHANNEL"))
-            put("destinationId", stringSchema("Exact Slack user or channel ID; display-name resolution is not accepted for sending"))
+            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER, CHANNEL or GROUP_DIRECT_MESSAGE"))
+            put("destinationId", stringSchema("Exact Slack user ID, channel ID or group-DM conversation ID; display-name resolution is not accepted for sending"))
             put("body", stringSchema("Exact message text to be reviewed by the operator"))
             put("requestId", stringSchema("Caller-generated idempotency key; a key cannot be reused for different content or after cancellation/confirmation"))
             put("threadRootTimestamp", stringSchema("Optional exact Slack root-message timestamp for a thread reply; requires threadConversationKind and CHANNEL destinationKind"))
@@ -1235,7 +1245,7 @@ class SlackMcpProviderModule(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
             put("workspaceId", stringSchema("Configured workspace ID"))
-            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER or CHANNEL"))
+            put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER, CHANNEL or GROUP_DIRECT_MESSAGE"))
             put("query", stringSchema("Exact provider ID or display-name search"))
             put("limit", integerSchema("Maximum candidates to return from 1 to 100", 1, 100, 20))
             put("refresh", booleanSchema("Refresh Slack through the browser before resolving; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable."))
