@@ -160,9 +160,11 @@ class PlaywrightSlackUiMessageSenderTest {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "mpim",
+            directMessagePeerSelectorsConfigured = false,
         )
         try {
             session.source.readSnapshotsNow()
+            assertEquals(true, session.source.supportsManualSend)
             assertEquals(true, session.source.supportsGroupDirectMessageSend)
 
             val body = "Approved group message — preserve exact text."
@@ -191,6 +193,25 @@ class PlaywrightSlackUiMessageSenderTest {
                 session.source.readSnapshotsNow().count { it.conversationId == "CMOCK123" && it.text == body },
                 "The group composer must produce exactly one message in the approved conversation",
             )
+        } finally {
+            session.close()
+        }
+    }
+
+
+    @Test
+    fun \`one-to-one DM send still fails closed when its peer identity selectors are absent\`() = runBlocking {
+        val session = session(directMessagePeerSelectorsConfigured = false)
+        try {
+            session.source.readSnapshotsNow()
+            assertEquals(true, session.source.supportsManualSend)
+
+            val result = session.source.sendFromActiveConversation(command()) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
+            assertFalse(session.source.readSnapshotsNow().any { it.text == command().body })
         } finally {
             session.close()
         }
@@ -747,6 +768,7 @@ class PlaywrightSlackUiMessageSenderTest {
         initialDraft: String = "",
         duplicateComposer: Boolean = false,
         duplicateSendResults: Boolean = false,
+        directMessagePeerSelectorsConfigured: Boolean = true,
         groupDmSelectorsConfigured: Boolean = true,
         groupDmParticipantsConversationId: String = conversationId,
         groupDmDeclaredParticipantCount: Int = 3,
@@ -798,9 +820,12 @@ class PlaywrightSlackUiMessageSenderTest {
             sendButtonSelector = "button[aria-label]",
             sendButtonLabelAttribute = "aria-label",
             sendButtonExactLabels = listOf("Send", "Send message", "Send now"),
-            directMessagePeerRowSelector = "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
-            directMessagePeerMemberSelector = "[data-member-id]",
-            directMessagePeerMemberIdAttribute = "data-member-id",
+            directMessagePeerRowSelector = "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']"
+                .takeIf { directMessagePeerSelectorsConfigured },
+            directMessagePeerMemberSelector = "[data-member-id]"
+                .takeIf { directMessagePeerSelectorsConfigured },
+            directMessagePeerMemberIdAttribute = "data-member-id"
+                .takeIf { directMessagePeerSelectorsConfigured },
             groupDmParticipantsContainerSelector = "[data-sphinx='group-dm-participants']"
                 .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
             groupDmParticipantsConversationIdAttribute = "data-conversation-id"
