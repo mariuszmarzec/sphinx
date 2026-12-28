@@ -80,8 +80,11 @@ fun MessagingDestination.toOutboundAddress(provider: String): OutboundAddress =
             provider = provider, workspace = workspace,
             kind = DestinationKind.CHANNEL, destinationId = conversationId.value,
         )
-        is MessagingDestination.GroupDirectMessage -> OutboundAddress.ofGroupConversation(
-            provider = provider, workspace = workspace, conversationId = conversationId.value,
+        is MessagingDestination.GroupDirectMessage -> OutboundAddress.of(
+            provider = provider,
+            workspace = workspace,
+            kind = DestinationKind.GROUP_DIRECT_MESSAGE,
+            destinationId = conversationId.value,
         )
     }
 
