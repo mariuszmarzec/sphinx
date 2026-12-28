@@ -12,6 +12,7 @@
     "headless": false,
     "macOsBackgroundLaunch": false,
     "leaveUnseenMessagesUnreadPreferenceConfirmed": false,
+    "readOnlyNavigationAttestationWorkspaceId": null,
     "sendMessagesEnabled": false,
     "threadRepliesEnabled": false,
     "includeDirectMessages": true,

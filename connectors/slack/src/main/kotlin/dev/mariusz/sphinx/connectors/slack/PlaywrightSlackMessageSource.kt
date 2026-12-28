@@ -93,6 +93,12 @@ data class PlaywrightSlackConfig(
     val macOsBackgroundLaunch: Boolean = false,
     /** Explicit team ID when workspaceUrl is a workspace slug/root without /client/{teamId}. */
     val workspaceId: String? = null,
+    /**
+     * Explicit operator attestation that every conversation in this workspace is currently READ.
+     * This permits read-only observation navigation for rows with UNKNOWN state only; visible
+     * unread/badge markers still block navigation. It never authorizes sends or reactions.
+     */
+    val readOnlyNavigationAttestationWorkspaceId: String? = null,
     /** Optional channel route to return to after Slack's sign-in redirect. */
     val initialConversationUrl: String? = null,
     /** Explicit opt-in; remains false until synthetic-workspace live acceptance is complete. */
@@ -111,6 +117,12 @@ data class PlaywrightSlackConfig(
         require(currentUserId.isNotBlank()) { "currentUserId must be configured" }
         require(workspaceId == null || workspaceId.matches(Regex("^T[A-Z0-9]{6,30}$"))) {
             "workspaceId must be a Slack team ID such as T0123456789"
+        }
+        require(
+            readOnlyNavigationAttestationWorkspaceId == null ||
+                (workspaceId != null && readOnlyNavigationAttestationWorkspaceId == workspaceId),
+        ) {
+            "readOnlyNavigationAttestationWorkspaceId must exactly match an explicit workspaceId"
         }
         require(initialConversationUrl == null || runCatching {
             val uri = URI(initialConversationUrl)
@@ -3850,6 +3862,9 @@ class PlaywrightSlackMessageSource(
         SlackObservationSafetyPolicy.mayNavigateToConversation(
             readState = conversationReadState(item, selectors),
             leaveUnseenMessagesUnreadPreferenceConfirmed = config.leaveUnseenMessagesUnreadPreferenceConfirmed,
+            workspaceReadAttestationMatches =
+                config.readOnlyNavigationAttestationWorkspaceId != null &&
+                    config.readOnlyNavigationAttestationWorkspaceId == config.workspaceId,
         )
 
     /**

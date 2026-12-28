@@ -118,6 +118,28 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `read only navigation attestation must match exact configured workspace`() {
+        val settings = loadSettings(
+            pollInterval = null,
+            workspaceUrl = "https://app.slack.com/client/T0CJ373PAR1",
+            workspaceId = "T0CJ373PAR1",
+            readOnlyNavigationAttestationWorkspaceId = "T0CJ373PAR1",
+        )
+        assertEquals(
+            "T0CJ373PAR1",
+            settings.browser.readOnlyNavigationAttestationWorkspaceId,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            loadSettings(
+                pollInterval = null,
+                workspaceUrl = "https://app.slack.com/client/T0CJ373PAR1",
+                workspaceId = "T0CJ373PAR1",
+                readOnlyNavigationAttestationWorkspaceId = "T0CCP373PAR1",
+            )
+        }
+    }
+
+    @Test
     fun `send selector profile is optional and therefore disabled by default`() {
         assertEquals(null, loadSettings(null).browser.selectors.sendComposerRootSelector)
         assertTrue(loadSettings(null).browser.selectors.sendButtonExactLabels.isEmpty())
@@ -304,6 +326,7 @@ class SlackBrowserConfigLoaderTest {
         workspaceUrl: String = "https://mock.invalid/client/T-TEST",
         workspaceId: String? = null,
         initialConversationUrl: String? = null,
+        readOnlyNavigationAttestationWorkspaceId: String? = null,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
@@ -336,6 +359,7 @@ class SlackBrowserConfigLoaderTest {
                 "currentUserId": "U-TEST",
                 ${workspaceId?.let { "\"workspaceId\": \"$it\"," } ?: ""}
                 ${initialConversationUrl?.let { "\"initialConversationUrl\": \"$it\"," } ?: ""}
+                ${readOnlyNavigationAttestationWorkspaceId?.let { "\"readOnlyNavigationAttestationWorkspaceId\": \"$it\"," } ?: ""}
                 $pollProperty
                 $macOsBackgroundLaunchProperty
                 $threadRepliesEnabledProperty
