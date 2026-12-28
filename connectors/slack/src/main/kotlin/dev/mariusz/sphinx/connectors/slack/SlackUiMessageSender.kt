@@ -19,7 +19,7 @@ fun interface SlackUiMessageSender {
     val supportsManualSend: Boolean
         get() = false
 
-    /** True only when the exact group route, full member set and group-bound composer are proven. */
+    /** True when exact group-ID routing and the group-bound composer can be guarded. */
     val supportsGroupDirectMessageSend: Boolean
         get() = false
 
