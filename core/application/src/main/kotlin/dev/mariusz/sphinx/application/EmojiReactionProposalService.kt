@@ -18,10 +18,11 @@ import java.time.Clock
 import java.time.Duration
 
 /**
- * Prepare/confirm lifecycle for Slack reactions. The connector is the enforcement boundary:
- * CapabilityAwareMessagingConnector performs the durable audit, policy re-check and final
- * authorization immediately before the single UI action. This service owns only proposal state
- * and its cross-instance single-use claim.
+ * Durable execution lifecycle for Slack reactions. The MCP path executes exact allowlisted
+ * requests directly; Desktop confirmation is not an additional authorization gate. The connector
+ * remains the enforcement boundary and rechecks policy, READ state and exact message identity
+ * immediately before the single UI action. This service owns durable request identity and the
+ * cross-instance single-use claim.
  */
 class EmojiReactionProposalService(
     private val store: EmojiReactionProposalStore,
@@ -41,7 +42,9 @@ class EmojiReactionProposalService(
     }
 
     /**
-     * Evaluates policy and writes the prepare audit before making a proposal visible to the UI.
+     * Evaluates preflight policy and persists the request payload/decision before execution.
+     * Allowed MCP requests immediately claim this row through [executeIfAllowlisted]; a
+     * PENDING_REVIEW row is retained only for compatibility with older persisted records.
      * Identical request IDs replay their stored state; conflicting payloads are rejected.
      */
     suspend fun prepare(command: EmojiReactionCommand): EmojiReactionProposal {
