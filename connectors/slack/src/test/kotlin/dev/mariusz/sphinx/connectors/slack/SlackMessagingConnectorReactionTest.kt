@@ -121,8 +121,7 @@ class SlackMessagingConnectorReactionTest {
         assertEquals(1, source.providerCalls)
         assertTrue(records.all { it.destinationId == "C0D14PH3BG8" })
         assertTrue(records.all { it.providerMessageId == "1798313796.826799" })
-        assertTrue(records.all { it.destinationKind == "group" })
-        assertTrue(records.all { it.workspaceId == "T123456" })
+        assertTrue(records.all { it.operationType == OutboundOperationType.EMOJI_REACTION_ADD })
     }
 
     @Test
