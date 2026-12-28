@@ -156,7 +156,7 @@ class PlaywrightSlackUiMessageSenderTest {
 
 
     @Test
-    fun \`sends an exact approved message to a group DM using the complete captured member set\`() = runBlocking {
+    fun `sends an exact approved message to a group DM using the complete captured member set`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "mpim",
@@ -197,7 +197,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun \`group DM send is unsupported when the complete participant selector profile is absent\`() = runBlocking {
+    fun `group DM send is unsupported when the complete participant selector profile is absent`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "mpim",
@@ -224,7 +224,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun \`group DM send fails closed when the captured header is bound to another conversation\`() = runBlocking {
+    fun `group DM send fails closed when the captured header is bound to another conversation`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "mpim",
@@ -251,7 +251,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun \`group DM send fails closed when the explicit member count does not match visible members\`() = runBlocking {
+    fun `group DM send fails closed when the explicit member count does not match visible members`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "mpim",
@@ -278,7 +278,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun \`group DM send fails closed when the approved participant set differs from the captured header\`() = runBlocking {
+    fun `group DM send fails closed when the approved participant set differs from the captured header`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "mpim",
