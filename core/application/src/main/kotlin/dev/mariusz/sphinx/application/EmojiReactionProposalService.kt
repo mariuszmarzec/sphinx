@@ -109,10 +109,36 @@ class EmojiReactionProposalService(
     }
 
     /**
-     * The successful store CAS is the sole authority to call the connector. A second click,
-     * another Desktop instance, or a stale UI refresh cannot invoke the provider again.
+     * Executes an explicit MCP reaction request immediately when its exact destination is
+     * covered by the outbound allowlist. The allowlist is the authorization; Desktop Confirm
+     * is not an additional gate. The connector re-evaluates policy and exact target/read-state
+     * evidence at the provider boundary. The durable CAS still guarantees at most one click.
+     *
+     * Non-allowlisted requests are persisted as DENIED by [prepare] and never reach the provider.
+     * A pending row from an older app version is executed only after this fresh explicit MCP call,
+     * and only if the connector's final authorization still allows it.
+     */
+    suspend fun executeIfAllowlisted(command: EmojiReactionCommand): EmojiReactionProposal {
+        val proposal = prepare(command)
+        if (proposal.status != EmojiReactionProposalStatus.PENDING_REVIEW) return proposal
+        return executePending(
+            workspaceId = command.message.conversation.workspace.id.value,
+            requestId = command.requestId,
+        ) ?: proposal
+    }
+
+    /**
+     * Backward-compatible entry point for legacy pending rows. New allowlisted MCP operations
+     * use [executeIfAllowlisted] and do not require a separate Desktop confirmation.
      */
     suspend fun confirmFromOperatorUi(workspaceId: String, requestId: String): EmojiReactionProposal? =
+        executePending(workspaceId, requestId)
+
+    /**
+     * The successful store CAS is the sole authority to call the connector. Concurrent MCP
+     * requests, legacy Desktop clicks or duplicate delivery cannot invoke the provider twice.
+     */
+    private suspend fun executePending(workspaceId: String, requestId: String): EmojiReactionProposal? =
         localConfirmMutex.withLock {
             val claim = store.claimForConfirmation(workspaceId, requestId, clock.instant())
             val proposal = claim.proposal ?: return@withLock null
