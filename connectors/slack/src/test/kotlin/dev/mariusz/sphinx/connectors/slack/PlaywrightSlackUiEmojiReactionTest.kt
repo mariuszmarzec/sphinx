@@ -77,12 +77,16 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
     @Test
-    fun `group DM never resolves to an individual username for reaction authorization`() = runBlocking {
+    fun `group DM resolves to its exact typed conversation destination for reaction authorization`() = runBlocking {
         val session = session(conversationId = "GMOCK123", conversationKindValue = "mpim", peerUserId = "UPEER123", peerUsername = "buildbot-release")
         try {
             session.source.readSnapshotsNow()
-            val destination = session.source.resolveReactionAuthorizationDestination(command(conversationId = "GMOCK123", conversationKind = ConversationKind.GROUP_DIRECT_MESSAGE))
-            assertNull(destination)
+            val destination = session.source.resolveReactionAuthorizationDestination(
+                command(conversationId = "GMOCK123", conversationKind = ConversationKind.GROUP_DIRECT_MESSAGE),
+            )
+            val group = assertIs<MessagingDestination.GroupDirectMessage>(destination)
+            assertEquals("GMOCK123", group.conversationId.value)
+            assertNull(group.participants, "Message authors and peer metadata must not be used as complete group membership")
         } finally { session.close() }
     }
 
