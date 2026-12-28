@@ -38,6 +38,24 @@ class SlackObservationSafetyPolicyTest {
     }
 
     @Test
+    fun `exact workspace all read attestation allows unknown read-only navigation but never unread`() {
+        assertTrue(
+            SlackObservationSafetyPolicy.mayNavigateToConversation(
+                SlackConversationReadState.UNKNOWN,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = false,
+                workspaceReadAttestationMatches = true,
+            ),
+        )
+        assertFalse(
+            SlackObservationSafetyPolicy.mayNavigateToConversation(
+                SlackConversationReadState.UNREAD,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = false,
+                workspaceReadAttestationMatches = true,
+            ),
+        )
+    }
+
+    @Test
     fun `global Threads navigation requires explicit leave-unseen preference confirmation`() {
         assertFalse(
             SlackObservationSafetyPolicy.mayNavigateToGlobalThreadsView(

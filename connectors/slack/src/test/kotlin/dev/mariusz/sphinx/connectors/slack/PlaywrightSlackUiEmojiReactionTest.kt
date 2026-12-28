@@ -511,6 +511,25 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
     @Test
+    fun `read only workspace attestation does not authorize reactions`() = runBlocking {
+        val session = session(
+            readState = "mystery",
+            readOnlyNavigationAttestation = true,
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.modifyReactionFromActiveConversation(command()) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.SlackReactionTargetNotConfirmed>(failure.error)
+            assertEquals("SLACK_REACTION_CONVERSATION_NOT_READ", error.reason)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `refuses a reaction when the target message is not visible`() = runBlocking {
         val session = session()
         try {
@@ -881,6 +900,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         replacePickerAfterOpen: Boolean = false,
         capturedReactionChipShape: Boolean = false,
         capturedUnknownPressedValue: Boolean = false,
+        readOnlyNavigationAttestation: Boolean = false,
         onScanStarted: () -> Unit = {},
         onScanSucceeded: (Boolean) -> Unit = {},
     ): Session {
@@ -915,6 +935,8 @@ class PlaywrightSlackUiEmojiReactionTest {
                 workspaceName = "Sphinx Mock",
                 workspaceUrl = "https://sphinx-lab.slack.com/client/TMOCK123",
                 workspaceId = "TMOCK123",
+                readOnlyNavigationAttestationWorkspaceId =
+                    "TMOCK123".takeIf { readOnlyNavigationAttestation },
                 currentUserId = "UMARIUSZ",
                 profileDirectory = directory.resolve("profile"),
                 cursorFile = directory.resolve("cursor.json"),

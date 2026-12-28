@@ -461,6 +461,7 @@ outbound:
 - Sphinx Lab DOM/accessibility evidence documented without secrets.
 - Validate channel, 1:1 DM, group DM, mention, qualifying @here, threads, attachments, edit/delete, unread, navigation and virtualized history.
 - Selector failures are visible and do not acknowledge unseen messages.
+- A narrowly scoped `readOnlyNavigationAttestationWorkspaceId` MAY authorize read-only observation navigation for UNKNOWN sidebar rows only when it exactly matches the explicitly configured `workspaceId`. A detected UNREAD/badge marker always blocks navigation. This workspace-fixture attestation does not imply the leave-unseen preference and MUST NOT authorize sends or reactions; outbound mutations retain their separate exact-target positive-state, approval and allowlist checks.
 - Preserve cursor/dedup behavior across reconnect/navigation.
 
 **Verification:** deterministic mock tests remain distinct from live Slack E2E; live tests run in isolated runner/repo, never on the operator's machine where Manul is installed.

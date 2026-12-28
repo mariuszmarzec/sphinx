@@ -1429,26 +1429,6 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
-    fun `landing surface policy derives workspace identity from configured workspace URL`() {
-        val directory = Files.createTempDirectory("sphinx-slack-derived-landing-policy-test")
-        val config = PlaywrightSlackConfig(
-            workspaceName = "Sphinx Lab",
-            workspaceUrl = "https://app.slack.com/client/T1234567",
-            currentUserId = "U-MARIUSZ",
-            profileDirectory = directory.resolve("browser-profile"),
-            selectors = fixtureSelectors(),
-            headless = true,
-        )
-        val source = PlaywrightSlackMessageSource(config)
-        try {
-            assertTrue(source.isSafeLandingPage("https://app.slack.com/client/T1234567/threads"))
-            assertFalse(source.isSafeLandingPage("https://app.slack.com/client/T1234567/D12345678"))
-        } finally {
-            source.close()
-        }
-    }
-
-    @Test
     fun offlineMockSupportsSearchAutocompleteResultsAndAttachmentFiltersWithoutNetwork() {
         val fixture = requireNotNull(javaClass.getResourceAsStream("/slack/mock-workspace.html"))
             .bufferedReader(StandardCharsets.UTF_8)
