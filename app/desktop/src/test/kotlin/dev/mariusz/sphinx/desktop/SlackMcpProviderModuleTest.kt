@@ -228,7 +228,8 @@ class SlackMcpProviderModuleTest {
 
                 val historyTool = tools.single { it.name == "sphinx_conversation_history" }
                 assertTrue(historyTool.description.orEmpty().contains("currently captured DOM snapshot"))
-                assertTrue(historyTool.description.orEmpty().contains("not that Slack's full conversation history is exhausted"))
+                assertTrue(historyTool.description.orEmpty().contains("not a full-history search"))
+                assertTrue(historyTool.description.orEmpty().contains("searchExhaustive=false"))
                 assertTrue(historyTool.description.orEmpty().contains("additional replies that are not loaded"))
                 val prepareDescription = tools.single { it.name == "sphinx_prepare_manual_send" }.description.orEmpty()
                 assertTrue(tools.single { it.name == "prepare_manual_send" }.description.orEmpty().contains("Compatibility alias"))
@@ -516,6 +517,16 @@ class SlackMcpProviderModuleTest {
                 assertEquals(
                     "Message 200.1",
                     dmMessages.single().jsonObject.getValue("body").jsonPrimitive.content,
+                )
+                assertEquals(
+                    "BOUNDED_CAPTURED_DOM_WINDOW",
+                    dmHistoryJson.getValue("historyCoverage").jsonPrimitive.content,
+                )
+                assertEquals(false, dmHistoryJson.getValue("searchExhaustive").jsonPrimitive.content.toBoolean())
+                assertEquals(false, dmHistoryJson.getValue("olderSlackHistoryLoaded").jsonPrimitive.content.toBoolean())
+                assertEquals(
+                    "NOT_FOUND_IN_CAPTURED_WINDOW_ONLY",
+                    dmHistoryJson.getValue("absenceConclusion").jsonPrimitive.content,
                 )
 
                 val permalinkRead = client.callTool(
