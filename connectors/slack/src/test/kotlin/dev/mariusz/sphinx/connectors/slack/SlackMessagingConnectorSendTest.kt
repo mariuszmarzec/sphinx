@@ -297,7 +297,7 @@ class SlackMessagingConnectorSendTest {
     }
 
     @Test
-    fun `group direct message send stays unsupported without complete participant and composer evidence`() = runBlocking {
+    fun `group direct message send stays unsupported when the sender does not advertise group support`() = runBlocking {
         val source = FakeSendSource { command ->
             ConnectorResult.Success(sentMessage(command.body))
         }

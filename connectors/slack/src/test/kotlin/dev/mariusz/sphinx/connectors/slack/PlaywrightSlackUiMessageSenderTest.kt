@@ -23,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class PlaywrightSlackUiMessageSenderTest {
     private val workspace = WorkspaceReference(
@@ -218,7 +219,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun `group DM send is unsupported when the complete participant selector profile is absent`() = runBlocking {
+    fun `sends to an exact group DM without the optional participant selector profile`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "mpim",
@@ -226,19 +227,62 @@ class PlaywrightSlackUiMessageSenderTest {
         )
         try {
             session.source.readSnapshotsNow()
-            assertFalse(session.source.supportsGroupDirectMessageSend)
+            assertTrue(session.source.supportsManualSend)
+            assertTrue(session.source.supportsGroupDirectMessageSend)
 
+            val body = "Canonical group conversation send without optional member metadata."
             val result = session.source.sendFromActiveConversation(
                 SendMessageCommand(
                     destination = groupDestination(),
-                    body = "Must not be sent",
-                    requestId = "manual-group-send-no-selectors",
+                    body = body,
+                    requestId = "manual-group-send-canonical-id",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("CMOCK123", sent.value.message.reference.conversation.id.value)
+            assertEquals(
+                1,
+                session.source.readSnapshotsNow().count { it.conversationId == "CMOCK123" && it.text == body },
+            )
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `group DM send fails closed when explicit participants lack membership evidence`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "mpim",
+            groupDmSelectorsConfigured = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = groupDestination(
+                        participants = listOf(
+                            UserReference(workspace, UserId("UMARIUSZ"), "Operator"),
+                            UserReference(workspace, UserId("UPEER001"), "Peer one"),
+                            UserReference(workspace, UserId("UPEER002"), "Peer two"),
+                        ),
+                    ),
+                    body = "Must not send without verifying the supplied member set",
+                    requestId = "manual-group-send-explicit-members-no-evidence",
                 ),
             ) { null }
 
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("GROUP_DM_SEND_NOT_SUPPORTED", error.code)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
+            assertFalse(
+                session.source.readSnapshotsNow().any {
+                    it.text == "Must not send without verifying the supplied member set"
+                },
+            )
         } finally {
             session.close()
         }
