@@ -1604,8 +1604,20 @@ class SlackMessagingConnector(
         store.upsert(observed)
         val liveSearch = source as? SlackUserDirectorySearchReader
         if (refresh && liveSearch?.supportsUserDirectorySearch == true) {
-            val liveEntries = liveSearch.searchUsersNow(term, traceId)
-            store.upsert(liveEntries)
+            try {
+                val liveEntries = liveSearch.searchUsersNow(term, traceId)
+                store.upsert(liveEntries)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                diagnosticRead(
+                    traceId = traceId,
+                    operation = "sphinx_search_users",
+                    outcome = "DEGRADED",
+                    reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                        ?: "LIVE_USER_SEARCH_FAILED",
+                )
+            }
         }
         val matches = store.search(workspace.id.value, term, 100)
         return toUserDestinations(matches.map { match ->
