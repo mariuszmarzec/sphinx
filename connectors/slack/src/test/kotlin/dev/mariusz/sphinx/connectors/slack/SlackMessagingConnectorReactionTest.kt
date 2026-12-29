@@ -125,6 +125,57 @@ class SlackMessagingConnectorReactionTest {
     }
 
     @Test
+    fun `group DM display-name rule authorizes exact group and preserves thread root in audit`() = runBlocking {
+        val groupConversation = ScopedConversationReference(
+            workspace = workspace,
+            id = ConversationId("C0D14PH3BG8"),
+            kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+        )
+        val target = EmojiReactionCommand(
+            message = MessageReference(groupConversation, MessageId("1798313796.826799")),
+            emoji = "smile",
+            action = EmojiReactionAction.ADD,
+            requestId = "group-dm-display-name-reaction-test",
+            threadRootMessageId = "1798313790.123456",
+        )
+        val groupDestination = MessagingDestination.GroupDirectMessage(
+            workspace = workspace,
+            conversationId = ConversationId("C0D14PH3BG8"),
+            displayName = "MarcuTester, Mariusz",
+        )
+        val records = mutableListOf<OutboundAuditRecord>()
+        val source = FakeReactionSource(
+            authorizationDestination = groupDestination,
+            liveAuthorizationDestination = groupDestination,
+        )
+        val connector = connector(
+            source = source,
+            policy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(
+                    slackNameRules = listOf(
+                        SlackNameAllowlistRule(
+                            "T123456",
+                            SlackNameDestinationKind.GROUP_DIRECT_MESSAGE,
+                            "(?i)^marcutester, mariusz$",
+                        ),
+                    ),
+                ),
+            ),
+            audit = OutboundAuditRecorder { records += it },
+            notifier = OutboundDenialNotifier { },
+        )
+
+        val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(connector.modifyReaction(target))
+
+        assertEquals(target.message, success.value.message)
+        assertEquals(1, source.providerCalls)
+        assertTrue(records.all { it.destinationKind == "group" })
+        assertTrue(records.all { it.destinationId == "C0D14PH3BG8" })
+        assertTrue(records.all { it.threadRootMessageId == "1798313790.123456" })
+        assertTrue(records.all { it.providerMessageId == "1798313796.826799" })
+    }
+
+    @Test
     fun `allowlisted reaction preserves the exact target in pre and post provider audit records`() = runBlocking {
         val records = mutableListOf<OutboundAuditRecord>()
         val source = FakeReactionSource()
@@ -134,7 +185,7 @@ class SlackMessagingConnectorReactionTest {
             audit = OutboundAuditRecorder { records += it },
             notifier = OutboundDenialNotifier { },
         )
-        val target = command()
+        val target = command().copy(threadRootMessageId = "1795560000.654321")
 
         val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(
             connector.modifyReaction(target),
@@ -156,6 +207,7 @@ class SlackMessagingConnectorReactionTest {
             records.all { it.providerMessageId == target.message.id.value },
             "Both the authorization and final result audit rows must retain the exact target message ID",
         )
+        assertTrue(records.all { it.threadRootMessageId == target.threadRootMessageId })
         assertTrue(records.all { it.bodyDigest == REDACTED_BODY_DIGEST && it.bodyLength == 0 })
     }
 
