@@ -33,7 +33,7 @@ The runner writes JUnit XML and reports each result as PASS, FAIL or BLOCKED.
 
 | ID | Use case | Runner scenario | Required inputs / assertions |
 | --- | --- | --- | --- |
-| LIVE-01 | Search users by display name, exact User ID, real name or username | `resolve-user` | `--user-query`; default expects one candidate. Use `-PslackLiveE2EExpectCount=0` for no-result checks or another count for ambiguous results. Re-run with case variants to check case-insensitive matching. |
+| LIVE-01 | Search users by display name, exact User ID, real name or username | `resolve-user` | `--user-query`; default expects one candidate. Use `-PslackLiveE2EExpectCount=0` for no-result checks or another count for ambiguous results. Add `-PslackLiveE2EExpectedUserId=<exact-U-id>` when the expected canonical ID is known. Re-run with case variants to check case-insensitive matching. |
 | LIVE-02 | Resolve users, channels and Group DMs without confusing their identity kinds | `resolve` | `--destination-kind`, `--query`; optional exact candidate-count assertion. |
 | LIVE-03 | Read recent messages and bounded thread context | `recent` | Uses the configured workspace/operator and a fresh Playwright read. |
 | LIVE-04 | Read a selected conversation history page | `history` | `--conversation-id`, `--conversation-kind`; pagination remains provider-cursor based. |
@@ -42,7 +42,7 @@ The runner writes JUnit XML and reports each result as PASS, FAIL or BLOCKED.
 | LIVE-07 | Read the currently visible global Threads view | `threads-view` | Passive only; it does not navigate or open a thread. |
 | LIVE-08 | Read explicit sidebar READ/UNREAD/UNKNOWN evidence | `read-state` | Passive only; unsupported evidence is reported BLOCKED, never inferred. |
 | LIVE-09 | Navigate to the global Threads view | `navigate-threads` | Requires `-PslackLiveE2EAuthorizeNavigation=true`; this can affect read state and remains behind the connector's safety gate. |
-| LIVE-10 | Resolve a user by display name and send to a DM that may not be open | `send-user` | Requires `-PslackLiveE2EAuthorizeSend=true`, `--user-query`, exact `--message` and `--request-id`. Exactly one USER candidate is required. The Playwright sender must open and verify the DM using captured selectors; canonical allowlist, audit and READ checks still apply. |
+| LIVE-10 | Resolve a user by display name and send to a DM that may not be open | `send-user` | Requires `-PslackLiveE2EAuthorizeSend=true`, `--user-query`, exact `--message` and `--request-id`. Exactly one USER candidate is required. Add `-PslackLiveE2EExpectedUserId=<exact-U-id>` to bind the test to a specific person. The Playwright sender must open and verify the DM using captured selectors; canonical allowlist, audit and READ checks still apply. |
 | LIVE-11 | Send to an exact USER, CHANNEL or GROUP_DIRECT_MESSAGE destination | `send` | Requires `-PslackLiveE2EAuthorizeSend=true`, destination kind/ID, exact message and request ID. |
 | LIVE-12 | Reply to an exact channel thread root | `thread-reply` | Requires `-PslackLiveE2EAuthorizeSend=true`, conversation ID/kind, root timestamp, exact message and request ID. Existing thread-reply capability and composer gates still apply. |
 | LIVE-13 | Add or remove an emoji reaction on an exact message | `reaction` | Requires `-PslackLiveE2EAuthorizeReaction=true`, exact conversation/message, emoji, action and request ID. Positive READ, selectors, allowlist and audit remain mandatory. |
