@@ -767,7 +767,10 @@ class SlackMessagingConnector(
             }
 
         val candidates = when (query.kind) {
-            DestinationKind.USER -> resolveUsers(loaded.snapshots, term)
+            DestinationKind.USER -> resolveUsers(
+                loaded.snapshots + readAllCachedTargetedHistory(),
+                term,
+            )
             DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
             DestinationKind.GROUP_DIRECT_MESSAGE -> resolveGroupDirectMessages(loaded.snapshots, term)
         }
@@ -1525,6 +1528,11 @@ class SlackMessagingConnector(
         val metadata = targetedHistoryMetadataCache[conversationId].orEmpty()
         snapshots to metadata
     }
+
+    private suspend fun readAllCachedTargetedHistory(): List<SlackMessageSnapshot> =
+        cacheMutex.withLock {
+            targetedHistoryCache.values.flatMap { snapshots -> snapshots.takeLast(2_000) }
+        }
 
     private fun resolveUsers(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
         val users = buildList {
