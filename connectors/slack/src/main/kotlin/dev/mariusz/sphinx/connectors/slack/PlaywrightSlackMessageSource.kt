@@ -2782,11 +2782,15 @@ class PlaywrightSlackMessageSource(
                             } else {
                                 false
                             }
-                            val labelCandidate = directMessageSidebarNameMatches(
-                                rowLabel = runCatching { row.innerText().trim() }.getOrDefault(""),
-                                displayName = destination.displayName,
-                                username = destination.username,
-                            )
+                            val labelCandidate = if (hasSidebarPeerIdentitySelectors) {
+                                false
+                            } else {
+                                directMessageSidebarNameMatches(
+                                    rowLabel = runCatching { row.innerText().trim() }.getOrDefault(""),
+                                    displayName = destination.displayName,
+                                    username = destination.username,
+                                )
+                            }
                             peerByStableId || labelCandidate
                         }
                     }
@@ -2846,8 +2850,11 @@ class PlaywrightSlackMessageSource(
                 } else {
                     null
                 }
-                sidebarPeerId == destination.userId.value ||
+                if (hasSidebarPeerIdentitySelectors) {
+                    sidebarPeerId == destination.userId.value
+                } else {
                     activeDirectMessagePeer(page, id)?.first == destination.userId.value
+                }
             }
             else -> true
         }
@@ -3116,14 +3123,17 @@ class PlaywrightSlackMessageSource(
                     if (kind == ConversationKind.DIRECT_MESSAGE) add(row)
                 }
             }
-            val row = matchingRows.singleOrNull()
-            if (row != null) {
-                val peerNodes = row.locator(sidebarPeerSelector)
-                val sidebarPeerIdMatches = peerNodes.count() == 1 &&
-                    peerNodes.first().getAttribute(sidebarPeerIdAttribute) == userId
-                if (sidebarPeerIdMatches && expectedUsername == null) return true
-            }
+            val row = matchingRows.singleOrNull() ?: return false
+            val peerNodes = row.locator(sidebarPeerSelector)
+            if (peerNodes.count() != 1) return false
+            val sidebarPeerId = peerNodes.first().getAttribute(sidebarPeerIdAttribute)
+            if (sidebarPeerId != userId) return false
+            if (expectedUsername == null) return true
+            val peer = activeDirectMessagePeer(page, conversationId) ?: return false
+            return peer.first == userId &&
+                peer.second?.equals(expectedUsername.trim().removePrefix("@"), ignoreCase = true) == true
         }
+
         val peer = activeDirectMessagePeer(page, conversationId) ?: return false
         if (peer.first != userId) return false
         // The canonical USER ID is authoritative. When a typed username rule requires
