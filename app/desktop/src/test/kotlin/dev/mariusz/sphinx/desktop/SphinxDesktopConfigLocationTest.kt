@@ -1,6 +1,9 @@
 package dev.mariusz.sphinx.desktop
 
+import dev.mariusz.sphinx.security.SlackNameDestinationKind
 import java.nio.file.Path
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -39,6 +42,30 @@ class SphinxDesktopConfigLocationTest {
                 isWindows = true,
             ),
         )
+    }
+
+    @Test
+    fun `outbound Slack name allowlist parses user channel and group display-name kinds`() {
+        val root = Json.parseToJsonElement(
+            """
+            {
+              "outbound": {
+                "slackNameAllowlist": [
+                  {"workspaceId":"T123456","destinationKind":"USER","regex":"(?i)^marcu$"},
+                  {"workspaceId":"T123456","destinationKind":"CHANNEL","regex":"^sphinx-.*$"},
+                  {"workspaceId":"T123456","destinationKind":"GROUP_DIRECT_MESSAGE","regex":"(?i)^test group$"}
+                ]
+              }
+            }
+            """.trimIndent(),
+        ).jsonObject
+
+        val config = SphinxDesktopRuntime.loadOutboundAllowlist(root)
+
+        assertEquals(3, config.slackNameRules.size)
+        assertEquals(SlackNameDestinationKind.USER, config.slackNameRules[0].destinationKind)
+        assertEquals(SlackNameDestinationKind.CHANNEL, config.slackNameRules[1].destinationKind)
+        assertEquals(SlackNameDestinationKind.GROUP_DIRECT_MESSAGE, config.slackNameRules[2].destinationKind)
     }
 
     @Test
