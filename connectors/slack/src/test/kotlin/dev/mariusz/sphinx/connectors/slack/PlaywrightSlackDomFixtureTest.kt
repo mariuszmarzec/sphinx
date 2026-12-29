@@ -224,10 +224,24 @@ class PlaywrightSlackDomFixtureTest {
 
     @Test
     fun `watcher restores the conversation that was active before its polling cycle`() = runBlocking {
-        val fixture = Path.of(
-            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        val baseFixture = Files.readString(
+            Path.of(requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI()),
         )
+        // This fixture variant behaves like a route-changing Slack SPA: clicks update
+        // the URL hash, and the watcher must verify its route before restoring the operator's.
+        val routeAwareFixtureText = baseFixture
+            .replace(
+                "currentConversation = link.dataset.channelId;",
+                "currentConversation = link.dataset.channelId;\n        window.location.hash = '/client/T-MOCK/' + currentConversation;",
+            )
+            .replace("href=\"/client/T-MOCK/C-MOCK-CHANNEL\"", "")
+            .replace("href=\"/client/T-MOCK/D-MOCK-DM\"", "")
+            .replace("href=\"/client/T-MOCK/G-MOCK-GROUP\"", "")
+            .replace("href=\"/client/T-MOCK/C-MOCK-FYI\"", "")
+        assertTrue(routeAwareFixtureText != baseFixture)
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-watcher-route-restore-test")
+        val fixture = temporaryDirectory.resolve("route-aware-workspace.html")
+        Files.writeString(fixture, routeAwareFixtureText)
         val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
         val source = PlaywrightSlackMessageSource(
             config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
@@ -257,6 +271,7 @@ class PlaywrightSlackDomFixtureTest {
             )
         } finally {
             source.close()
+            Files.deleteIfExists(fixture)
         }
     }
 
