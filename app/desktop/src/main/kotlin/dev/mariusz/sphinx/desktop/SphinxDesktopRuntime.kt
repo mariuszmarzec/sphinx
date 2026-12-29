@@ -81,8 +81,7 @@ class SphinxDesktopRuntime private constructor(
     val startupMessage: String?,
     private val automationOrchestrator: AutomationOrchestrator?,
     private val userDirectoryStore: SqliteSlackUserDirectoryStore? = null,
-    val applicationApi: MessagingApplicationApi? = null,
-    internal val slackConnector: SlackMessagingConnector? = null,
+    val applicationApi: SlackApplicationApi? = null,
 ) : AutoCloseable {
     private var collectorJob: Job? = null
     private var mcpStartJob: Job? = null
@@ -485,13 +484,15 @@ class SphinxDesktopRuntime private constructor(
                     },
                     automationOrchestrator = automationOrchestrator,
                     userDirectoryStore = userDirectoryStore,
-                    applicationApi = MessagingApplicationApi(
+                    applicationApi = SlackApplicationApi(
+                        messaging = MessagingApplicationApi(
+                            connector = slackConnector,
+                            workspace = slackConnector.workspaceReference,
+                            currentUser = slackConnector.operatorReference,
+                            reactionProposalService = emojiReactionProposalService,
+                        ),
                         connector = slackConnector,
-                        workspace = slackConnector.workspaceReference,
-                        currentUser = slackConnector.operatorReference,
-                        reactionProposalService = emojiReactionProposalService,
                     ),
-                    slackConnector = slackConnector,
                 )
             } catch (error: Exception) {
                 DesktopCrashDiagnostics.recordBackgroundFailure("RUNTIME_CREATE", "INITIALIZATION", error)
