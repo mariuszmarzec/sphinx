@@ -231,13 +231,13 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callUnreadConversations(
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
-        if (!applicationApi.supports(ConnectorCapability.READ_UNREAD_STATE)) {
+        if (!connector.supports(ConnectorCapability.READ_UNREAD_STATE)) {
             return toolError("UNSUPPORTED_CAPABILITY", ConnectorCapability.READ_UNREAD_STATE.name)
         }
         return when (val result = connector.readConversationReadStatesNow()) {
@@ -268,8 +268,7 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callRecentMessages(
-        applicationApi: MessagingApplicationApi,
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -284,8 +283,8 @@ class SlackMcpProviderModule(
         val limit = args.int("limit") ?: 20
         if (limit !in 1..100) return toolError("INVALID_LIMIT")
         val query = RecentMessagesQuery(
-            workspace = connector.workspaceReference,
-            operatorUser = connector.operatorReference,
+            workspace = connector.workspace,
+            operatorUser = connector.currentUser,
             since = since,
             page = MessagePageRequest(
                 limit = limit,
@@ -297,15 +296,14 @@ class SlackMcpProviderModule(
             conversationKindFilter = kind,
             refresh = args.bool("refresh") ?: true,
         )
-        return when (val result = applicationApi.getRecentMessages(query)) {
+        return when (val result = connector.getRecentMessages(query)) {
             is ConnectorResult.Success -> pageResult(result.value)
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
 
     private suspend fun callConversationHistory(
-        applicationApi: MessagingApplicationApi,
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -322,7 +320,7 @@ class SlackMcpProviderModule(
             enumValueOrNull<PageDirection>(it) ?: return toolError("INVALID_DIRECTION")
         } ?: PageDirection.OLDER
         val conversation = ScopedConversationReference(
-            workspace = connector.workspaceReference,
+            workspace = connector.workspace,
             id = ConversationId(conversationId),
             kind = conversationKind,
             displayName = args.string("conversationName"),
@@ -334,14 +332,14 @@ class SlackMcpProviderModule(
             refresh = args.bool("refresh") ?: (args.string("cursor") == null),
             includeThreadContext = args.bool("includeThreadContext") ?: true,
         )
-        return when (val result = applicationApi.getConversationHistory(query)) {
+        return when (val result = connector.getConversationHistory(query)) {
             is ConnectorResult.Success -> conversationHistoryPageResult(result.value)
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
 
     private suspend fun callMessageByPermalink(
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -357,7 +355,7 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callThreadByPermalink(
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -401,13 +399,13 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callGlobalThreadsView(
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
-        if (!applicationApi.supports(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)) {
+        if (!connector.supports(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)) {
             return toolError("UNSUPPORTED_CAPABILITY", ConnectorCapability.READ_GLOBAL_THREADS_VIEW.name)
         }
         val readResult = connector.inspectGlobalThreadsViewNow()
@@ -496,13 +494,13 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callNavigateGlobalThreadsView(
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
-        if (!applicationApi.supports(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)) {
+        if (!connector.supports(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)) {
             return toolError("UNSUPPORTED_CAPABILITY", ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW.name)
         }
         val result = connector.navigateGlobalThreadsViewNow()
@@ -554,15 +552,14 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callPrepareManualSend(
-        applicationApi: MessagingApplicationApi,
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         confirmationService: ManualSendConfirmationService,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
-        val commandResolution = resolveManualSendCommand(applicationApi, connector, args)
+        val commandResolution = resolveManualSendCommand(connector, args)
         val command = commandResolution.command ?: return commandResolution.error ?: toolError("INVALID_SEND_TARGET")
         val decision = connector.outboundDecision(command)
         if (decision is OutboundDecision.Allowed) {
@@ -588,8 +585,7 @@ class SlackMcpProviderModule(
      * root or alter read state before the sender's own exact-root preflight.
      */
     private suspend fun resolveManualSendCommand(
-        applicationApi: MessagingApplicationApi,
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         args: JsonObject?,
     ): ManualSendCommandResolution {
         val kind = args.string("destinationKind")?.let {
@@ -626,7 +622,7 @@ class SlackMcpProviderModule(
                     "threadConversationKind must be PUBLIC_CHANNEL or PRIVATE_CHANNEL.",
                 ))
 
-            val workspace = connector.workspaceReference
+            val workspace = connector.workspace
             val conversation = ScopedConversationReference(
                 workspace = workspace,
                 id = ConversationId(destinationId),
@@ -653,7 +649,7 @@ class SlackMcpProviderModule(
             )
         }
 
-        val resolution = resolveExactSendDestination(applicationApi, connector, kind, destinationId)
+        val resolution = resolveExactSendDestination(connector, kind, destinationId)
         val destination = resolution.destination
             ?: return ManualSendCommandResolution(error = resolution.error ?: toolError("DESTINATION_NOT_FOUND"))
         return ManualSendCommandResolution(
@@ -667,14 +663,13 @@ class SlackMcpProviderModule(
     )
 
     private suspend fun resolveExactSendDestination(
-        applicationApi: MessagingApplicationApi,
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         kind: DestinationKind,
         destinationId: String,
     ): ExactDestinationResolution {
-        val resolution = applicationApi.resolveDestination(
+        val resolution = connector.resolveDestination(
             DestinationQuery(
-                workspace = connector.workspaceReference,
+                workspace = connector.workspace,
                 kind = kind,
                 searchTerm = destinationId,
                 limit = 100,
@@ -687,7 +682,7 @@ class SlackMcpProviderModule(
         }
         val exact = candidates.filter { candidate ->
             when {
-                candidate.workspace != connector.workspaceReference -> false
+                candidate.workspace != connector.workspace -> false
                 kind == DestinationKind.USER && candidate is MessagingDestination.User ->
                     candidate.userId.value == destinationId
                 kind == DestinationKind.CHANNEL && candidate is MessagingDestination.Channel ->
@@ -706,18 +701,17 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callSendMessage(
-        applicationApi: MessagingApplicationApi,
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         confirmationService: ManualSendConfirmationService,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
-        val commandResolution = resolveManualSendCommand(applicationApi, connector, args)
+        val commandResolution = resolveManualSendCommand(connector, args)
         val command = commandResolution.command ?: return commandResolution.error ?: toolError("INVALID_SEND_TARGET")
         return when (val decision = connector.outboundDecision(command)) {
-            is OutboundDecision.Allowed -> when (val result = applicationApi.sendMessage(command)) {
+            is OutboundDecision.Allowed -> when (val result = connector.sendMessage(command)) {
                 is ConnectorResult.Success -> sentMessageResult(command, result.value)
                 is ConnectorResult.Failure -> connectorError(result.error)
             }
@@ -778,8 +772,7 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callSearchUsers(
-        applicationApi: MessagingApplicationApi,
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -790,13 +783,13 @@ class SlackMcpProviderModule(
         val limit = args.int("limit") ?: 20
         if (limit !in 1..100) return toolError("INVALID_LIMIT")
         val providerId = args.string("providerId")
-        if (providerId != null && providerId != connector.providerReference.id.value) {
+        if (providerId != null && providerId != connector.providerId) {
             return success(buildJsonObject { put("candidates", JsonArray(emptyList())) })
         }
         return when (
-            val result = applicationApi.resolveDestination(
+            val result = connector.resolveDestination(
                 DestinationQuery(
-                    workspace = connector.workspaceReference,
+                    workspace = connector.workspace,
                     kind = DestinationKind.USER,
                     searchTerm = term,
                     limit = limit,
@@ -809,7 +802,7 @@ class SlackMcpProviderModule(
                 success(
                     buildJsonObject {
                         put("query", term)
-                        put("workspaceId", connector.workspaceReference.id.value)
+                        put("workspaceId", connector.workspace.id.value)
                         put("liveSearchAvailable", connector.supportsLiveUserSearch)
                         put("candidates", JsonArray(result.value.candidates.map(::destinationJson)))
                         put(
@@ -836,8 +829,7 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callResolveDestination(
-        applicationApi: MessagingApplicationApi,
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -851,13 +843,13 @@ class SlackMcpProviderModule(
         val limit = args.int("limit") ?: 20
         if (limit !in 1..100) return toolError("INVALID_LIMIT")
         val providerId = args.string("providerId")
-        if (providerId != null && providerId != connector.providerReference.id.value) {
+        if (providerId != null && providerId != connector.providerId) {
             return success(buildJsonObject { put("candidates", JsonArray(emptyList())) })
         }
         return when (
-            val result = applicationApi.resolveDestination(
+            val result = connector.resolveDestination(
                 DestinationQuery(
-                    workspace = connector.workspaceReference,
+                    workspace = connector.workspace,
                     kind = kind,
                     searchTerm = term,
                     limit = limit,
@@ -875,14 +867,13 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callModifyEmojiReaction(
-        applicationApi: MessagingApplicationApi,
-        connector: SlackMessagingConnector,
+        connector: SlackApplicationApi,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments ?: return toolError("MISSING_ARGUMENTS")
         val workspaceId = args.string("workspaceId")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_WORKSPACE_ID")
-        if (workspaceId != connector.workspaceReference.id.value) return toolError("WRONG_WORKSPACE")
+        if (workspaceId != connector.workspace.id.value) return toolError("WRONG_WORKSPACE")
 
         val message = args["message"] as? JsonObject
             ?: return toolError("MISSING_MESSAGE")
@@ -894,7 +885,7 @@ class SlackMcpProviderModule(
             ?: return toolError("MISSING_MESSAGE_PROVIDER")
         val messageProviderId = messageProvider.string("id")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_MESSAGE_PROVIDER_ID")
-        if (messageProviderId != connector.providerReference.id.value) return toolError("UNSUPPORTED_PROVIDER")
+        if (messageProviderId != connector.providerId) return toolError("UNSUPPORTED_PROVIDER")
         val messageWorkspaceId = messageWorkspace.string("id")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_MESSAGE_WORKSPACE_ID")
         if (messageWorkspaceId != workspaceId) return toolError("MESSAGE_WORKSPACE_MISMATCH")
@@ -917,7 +908,7 @@ class SlackMcpProviderModule(
         val command = dev.mariusz.sphinx.domain.EmojiReactionCommand(
             message = dev.mariusz.sphinx.domain.MessageReference(
                 conversation = ScopedConversationReference(
-                    workspace = connector.workspaceReference,
+                    workspace = connector.workspace,
                     id = ConversationId(conversationId),
                     kind = kind,
                 ),
@@ -929,7 +920,7 @@ class SlackMcpProviderModule(
         )
 
         val proposal = try {
-            applicationApi.modifyReaction(command)
+            connector.modifyReaction(command)
         } catch (error: IllegalStateException) {
             return if (error.message.orEmpty().contains("Request ID")) {
                 toolError("REQUEST_ID_CONFLICT")
@@ -977,7 +968,7 @@ class SlackMcpProviderModule(
                     put("requiresDesktopConfirmation", false)
                     proposal.outcome?.let { outcome ->
                         val resultConversation = outcome.message.conversation
-                        val resultWorkspace = connector.workspaceReference
+                        val resultWorkspace = connector.workspace
                         put(
                             "result",
                             buildJsonObject {
@@ -1042,13 +1033,13 @@ class SlackMcpProviderModule(
         }
     }
 
-    private fun checkWorkspace(connector: SlackMessagingConnector, args: JsonObject?): CallToolResult? {
+    private fun checkWorkspace(connector: SlackApplicationApi, args: JsonObject?): CallToolResult? {
         val workspaceId = args.string("workspaceId")
-        if (workspaceId != null && workspaceId != connector.workspaceReference.id.value) {
+        if (workspaceId != null && workspaceId != connector.workspace.id.value) {
             return toolError("WORKSPACE_MISMATCH")
         }
         val providerId = args.string("providerId")
-        if (providerId != null && providerId != connector.providerReference.id.value) {
+        if (providerId != null && providerId != connector.providerId) {
             return toolError("PROVIDER_MISMATCH")
         }
         return null
