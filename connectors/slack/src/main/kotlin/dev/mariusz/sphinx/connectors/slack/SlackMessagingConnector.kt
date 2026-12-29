@@ -460,18 +460,17 @@ class SlackMessagingConnector(
                 )
             }
         } else null
-        val historySnapshots = if (historyObservation == null) {
-            loaded.snapshots
-        } else {
+        val historySnapshots: List<SlackMessageSnapshot>
+        val historyMetadata: Map<String, String>
+        if (historyObservation != null) {
             // The targeted virtualized-history pass is authoritative for message
-            // coverage, while the initial bounded scan may carry richer thread and
-            // attachment metadata for messages it already observed. Preserve that
-            // metadata rather than regressing includeThreadContext on refresh.
+            // coverage, while the watcher cache may carry richer thread and attachment
+            // metadata for messages it already observed. Preserve those fields.
             val cachedConversationMessages = loaded.snapshots
                 .asSequence()
                 .filter { it.conversationId == requestedConversationId }
                 .associateBy { it.messageTs }
-            historyObservation.snapshots.map { refreshed ->
+            val enriched = historyObservation.snapshots.map { refreshed ->
                 val cached = cachedConversationMessages[refreshed.messageTs]
                     ?: return@map refreshed
                 refreshed.copy(
@@ -483,6 +482,33 @@ class SlackMessagingConnector(
                     attachments = refreshed.attachments.ifEmpty { cached.attachments },
                 )
             }
+            historyMetadata = mapOf(
+                "historyTraversal" to if (historyObservation.reachedConversationStart) {
+                    "REACHED_CONVERSATION_START"
+                } else {
+                    "PARTIAL"
+                },
+                "historyScrollIterations" to historyObservation.scrollIterations.toString(),
+                "olderSlackHistoryLoaded" to (historyObservation.scrollIterations > 0).toString(),
+                "reachedConversationStart" to historyObservation.reachedConversationStart.toString(),
+            )
+            val snapshotsToCache = if (historyObservation.reachedConversationStart) {
+                enriched
+            } else {
+                loaded.snapshots.filter { it.conversationId == requestedConversationId } + enriched
+            }
+            historySnapshots = cacheTargetedHistory(
+                conversationId = requestedConversationId,
+                snapshots = snapshotsToCache,
+                reachedConversationStart = historyObservation.reachedConversationStart,
+                metadata = historyMetadata,
+            )
+        } else if (cachedTargetedHistory != null) {
+            historySnapshots = cachedTargetedHistory.first
+            historyMetadata = cachedTargetedHistory.second
+        } else {
+            historySnapshots = loaded.snapshots
+            historyMetadata = emptyMap()
         }
         val history = historySnapshots.asSequence()
             .filter { it.conversationId == requestedConversationId }
@@ -501,22 +527,12 @@ class SlackMessagingConnector(
                 loaded.freshness
             },
         )
-        val resultWithHistoryMetadata = if (historyObservation == null) {
+        val resultWithHistoryMetadata = if (historyMetadata.isEmpty()) {
             result
         } else {
-            val metadata = mapOf(
-                "historyTraversal" to if (historyObservation.reachedConversationStart) {
-                    "REACHED_CONVERSATION_START"
-                } else {
-                    "PARTIAL"
-                },
-                "historyScrollIterations" to historyObservation.scrollIterations.toString(),
-                "olderSlackHistoryLoaded" to (historyObservation.scrollIterations > 0).toString(),
-                "reachedConversationStart" to historyObservation.reachedConversationStart.toString(),
-            )
             when (result) {
                 is ConnectorResult.Success -> ConnectorResult.Success(
-                    result.value.copy(metadata = result.value.metadata + metadata),
+                    result.value.copy(metadata = result.value.metadata + historyMetadata),
                 )
                 is ConnectorResult.Failure -> result
             }
@@ -528,6 +544,7 @@ class SlackMessagingConnector(
             sourceMode = loaded.sourceMode,
             sourceTraceId = loaded.sourceTraceId,
             reasonCode = when {
+                !query.refresh && cachedTargetedHistory != null -> "CACHE_HIT_TARGETED_HISTORY"
                 !query.refresh -> "CACHE_HIT"
                 historyObservation == null -> "REFRESHED_BOUNDED_CAPTURE"
                 historyObservation.reachedConversationStart -> "REFRESHED_HISTORY_REACHED_START"
