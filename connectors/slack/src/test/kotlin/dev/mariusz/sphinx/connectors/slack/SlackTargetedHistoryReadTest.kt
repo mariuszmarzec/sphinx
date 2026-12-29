@@ -6,11 +6,7 @@ import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
 import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.MessagePageRequest
-import dev.mariusz.sphinx.domain.ProviderId
-import dev.mariusz.sphinx.domain.ProviderReference
 import dev.mariusz.sphinx.domain.ScopedConversationReference
-import dev.mariusz.sphinx.domain.WorkspaceId
-import dev.mariusz.sphinx.domain.WorkspaceReference
 import kotlinx.coroutines.runBlocking
 import java.time.Instant
 import kotlin.test.Test
