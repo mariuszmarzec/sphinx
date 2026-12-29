@@ -71,6 +71,8 @@ data class SlackDomSelectors(
     val directMessagePeerUsernameSelector: String? = null,
     /** Explicit Slack sidebar section identity; null when the row exposes no safe section ID. */
     val conversationSectionIdAttribute: String? = "data-qa-channel-sidebar-channel-section-id",
+    /** Optional, capture-backed global Slack people-search UI selectors. */
+    val userSearch: SlackUserSearchDomSelectors? = null,
 ) {
     fun validate() {
         val required = listOf(
@@ -171,6 +173,7 @@ data class SlackDomSelectors(
             "conversationSectionIdAttribute must be null or a non-blank attribute name"
         }
         threads?.validate()
+        userSearch?.validate()
         require(!mentionTargetSelector.isNullOrBlank() && !mentionTargetAttribute.isNullOrBlank()) {
             "mentionTargetSelector and mentionTargetAttribute are required to detect configured user mentions"
         }
@@ -310,6 +313,40 @@ data class SlackReactionsDomSelectors(
         }
         require(pickerCloseSelector.isNullOrBlank() || !pickerRootSelector.isNullOrBlank()) {
             "Reaction picker close selector requires the picker root selector"
+        }
+    }
+}
+
+/**
+ * DOM selectors for Slack's visible people-search surface. Every selector must be
+ * captured from the authenticated workspace; there are intentionally no defaults.
+ */
+data class SlackUserSearchDomSelectors(
+    val searchTriggerSelector: String,
+    val searchInputSelector: String,
+    /** Must select only people result rows, never channel/message results. */
+    val userResultItemsSelector: String,
+    val userIdAttribute: String,
+    val displayNameSelector: String? = null,
+    val realNameSelector: String? = null,
+    val usernameSelector: String? = null,
+) {
+    fun validate() {
+        val required = listOf(
+            searchTriggerSelector,
+            searchInputSelector,
+            userResultItemsSelector,
+            userIdAttribute,
+        )
+        require(required.all(String::isNotBlank)) {
+            "Slack people-search selectors must be captured and configured as a complete set"
+        }
+        val optional = listOf(displayNameSelector, realNameSelector, usernameSelector)
+        require(optional.all { it == null || it.isNotBlank() }) {
+            "Optional Slack people-search field selectors must not be blank"
+        }
+        require(optional.any { it != null }) {
+            "At least one captured Slack people-search name field selector is required"
         }
     }
 }
