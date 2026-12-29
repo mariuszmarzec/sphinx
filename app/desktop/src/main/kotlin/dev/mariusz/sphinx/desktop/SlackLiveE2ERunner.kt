@@ -18,6 +18,7 @@ import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.ThreadReference
+import dev.mariusz.sphinx.domain.WorkspaceId
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
@@ -43,6 +44,7 @@ object SlackLiveE2ERunner {
     private val supportedScenarios = setOf(
         "resolve-user",
         "resolve",
+        "resolve-invalid",
         "recent",
         "history",
         "message-permalink",
@@ -145,8 +147,9 @@ object SlackLiveE2ERunner {
         return when (scenario) {
             "resolve-user" -> {
                 val query = options.required("user-query")
+                val queryWorkspace = options.workspaceOverride(workspace)
                 val result = api.resolveDestination(
-                    DestinationQuery(workspace, DestinationKind.USER, query, limit = options.int("limit", 20), refresh = true),
+                    DestinationQuery(queryWorkspace, DestinationKind.USER, query, limit = options.int("limit", 20), refresh = true),
                 )
                 when (result) {
                     is ConnectorResult.Success -> {
@@ -158,6 +161,13 @@ object SlackLiveE2ERunner {
                         val expected = options.intOrNull("expect-count") ?: 1
                         val expectedUserId = options["expect-user-id"]
                         val matchTypes = directoryMatches.flatMap { it.matchedFields }.map { it.name }.toSet()
+                        val accountFlags = directoryMatches.flatMap { match ->
+                            listOfNotNull(
+                                match.user.isBot?.let { "bot=$it" },
+                                match.user.isDeleted?.let { "deleted=$it" },
+                                match.user.isRestricted?.let { "restricted=$it" },
+                            )
+                        }.distinct().sorted()
                         when {
                             users.size != count -> Outcome(scenario, "FAIL", "USER search returned a non-USER destination candidate.")
                             candidateIds != directoryIds -> Outcome(
@@ -171,7 +181,7 @@ object SlackLiveE2ERunner {
                             else -> Outcome(
                                 scenario,
                                 "PASS",
-                                "Verified $count canonical USER candidate(s) against ${directoryMatches.size} directory match(es); matchedFields=${matchTypes.sorted().joinToString().ifBlank { "none" }}; liveSearchAvailable=${api.supportsLiveUserSearch}.",
+                                "Verified $count canonical USER candidate(s) against ${directoryMatches.size} directory match(es); matchedFields=${matchTypes.sorted().joinToString().ifBlank { "none" }}; accountFlags=${accountFlags.joinToString().ifBlank { "not exposed" }}; liveSearchAvailable=${api.supportsLiveUserSearch}.",
                             )
                         }
                     }
@@ -181,17 +191,78 @@ object SlackLiveE2ERunner {
             "resolve" -> {
                 val kind = options.enum<DestinationKind>("destination-kind")
                 val query = options.required("query")
+                val queryWorkspace = options.workspaceOverride(workspace)
                 val result = api.resolveDestination(
-                    DestinationQuery(workspace, kind, query, limit = options.int("limit", 20), refresh = true),
+                    DestinationQuery(queryWorkspace, kind, query, limit = options.int("limit", 20), refresh = true),
                 )
                 when (result) {
                     is ConnectorResult.Success -> {
-                        val count = result.value.candidates.size
+                        val candidates = result.value.candidates
+                        val count = candidates.size
                         val expected = options.intOrNull("expect-count")
-                        if (expected != null && count != expected) Outcome(scenario, "FAIL", "Expected $expected candidate(s), received $count.")
-                        else Outcome(scenario, "PASS", "Resolved $count candidate(s) for $kind.")
+                        val allKindsMatch = candidates.all { candidate ->
+                            when (kind) {
+                                DestinationKind.USER -> candidate is MessagingDestination.User
+                                DestinationKind.CHANNEL -> candidate is MessagingDestination.Channel
+                                DestinationKind.GROUP_DIRECT_MESSAGE -> candidate is MessagingDestination.GroupDirectMessage
+                            }
+                        }
+                        val candidateIds = candidates.mapNotNull { candidate ->
+                            when (candidate) {
+                                is MessagingDestination.User -> candidate.userId.value
+                                is MessagingDestination.Channel -> candidate.conversationId.value
+                                is MessagingDestination.GroupDirectMessage -> candidate.conversationId.value
+                            }
+                        }
+                        val expectedId = options["expect-destination-id"]
+                        when {
+                            !allKindsMatch -> Outcome(scenario, "FAIL", "A result was returned with a destination kind different from $kind.")
+                            expected != null && count != expected -> Outcome(scenario, "FAIL", "Expected $expected candidate(s), received $count.")
+                            expectedId != null && candidateIds != listOf(expectedId) -> Outcome(scenario, "FAIL", "Expected exact canonical destination ID $expectedId; received ${candidateIds.joinToString().ifBlank { "none" }}.")
+                            else -> Outcome(scenario, "PASS", "Resolved $count candidate(s) for $kind; canonicalIds=${candidateIds.joinToString().ifBlank { "none" }}.")
+                        }
                     }
                     is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
+                }
+            }
+            "resolve-invalid" -> {
+                val invalidCase = options.required("invalid-case")
+                val kind = options.enumOr("destination-kind", DestinationKind.USER)
+                val term = when (invalidCase) {
+                    "blank-query" -> ""
+                    "workspace-mismatch" -> options.required("query")
+                    "invalid-limit" -> options.required("query")
+                    else -> throw ScenarioBlocked("Unsupported --invalid-case. Use blank-query, workspace-mismatch or invalid-limit.")
+                }
+                if (invalidCase == "invalid-limit") {
+                    val rejected = runCatching {
+                        DestinationQuery(workspace, kind, term, limit = 0, refresh = false)
+                    }.exceptionOrNull()
+                    if (rejected is IllegalArgumentException) {
+                        Outcome(scenario, "PASS", "Domain validation rejected limit=0 before provider execution.")
+                    } else {
+                        Outcome(scenario, "FAIL", "Invalid limit was not rejected by the typed query.")
+                    }
+                } else {
+                    val queryWorkspace = if (invalidCase == "workspace-mismatch") {
+                        options.workspaceOverride(workspace).also {
+                            if (it.id == workspace.id) throw ScenarioBlocked("--query-workspace-id must differ from the configured workspace.")
+                        }
+                    } else {
+                        workspace
+                    }
+                    val result = api.resolveDestination(
+                        DestinationQuery(queryWorkspace, kind, term, limit = options.int("limit", 20), refresh = false),
+                    )
+                    val expectedCode = if (invalidCase == "blank-query") "EMPTY_SEARCH_TERM" else "WORKSPACE_MISMATCH"
+                    when (result) {
+                        is ConnectorResult.Success -> Outcome(scenario, "FAIL", "Expected typed error $expectedCode but the connector returned success.")
+                        is ConnectorResult.Failure -> {
+                            val actualCode = safeErrorCode(result.error)
+                            if (actualCode == expectedCode) Outcome(scenario, "PASS", "Received expected typed validation error $actualCode.")
+                            else Outcome(scenario, "FAIL", "Expected $expectedCode but received $actualCode.")
+                        }
+                    }
                 }
             }
             "recent" -> {
@@ -204,7 +275,11 @@ object SlackLiveE2ERunner {
                     ),
                 )
                 when (result) {
-                    is ConnectorResult.Success -> Outcome(scenario, "PASS", "Read ${result.value.messages.size} message(s); nextPage=${result.value.nextCursor != null}.")
+                    is ConnectorResult.Success -> Outcome(
+                        scenario,
+                        "PASS",
+                        "Read ${result.value.messages.size} message(s); nextPage=${result.value.nextCursor != null}; sourceState=${result.value.freshness?.sourceState ?: "not exposed"}; metadataKeys=${result.value.metadata.keys.sorted().joinToString().ifBlank { "none" }}.",
+                    )
                     is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
                 }
             }
@@ -221,11 +296,29 @@ object SlackLiveE2ERunner {
                     ),
                 )
                 when (result) {
-                    is ConnectorResult.Success -> Outcome(
-                        scenario,
-                        "PASS",
-                        "Read ${result.value.messages.size} message(s); nextPage=${result.value.nextCursor != null}.",
-                    )
+                    is ConnectorResult.Success -> {
+                        val messages = result.value.messages
+                        val expectedMessageId = options["expect-message-id"]
+                        val expectedRootId = options["expect-thread-root"]
+                        val messageMatch = expectedMessageId?.let { expected ->
+                            messages.singleOrNull { it.reference.id.value == expected }
+                        }
+                        val rootMatches = expectedRootId?.let { expected ->
+                            messages.filter { it.thread?.rootMessage?.id?.value == expected }
+                        }.orEmpty()
+                        val threadCompleteness = messages.mapNotNull { it.threadContext?.completeness?.name }.distinct().sorted()
+                        when {
+                            expectedMessageId != null && messageMatch == null ->
+                                Outcome(scenario, "FAIL", "Exact message ID $expectedMessageId was not present in the returned page.")
+                            expectedRootId != null && rootMatches.isEmpty() ->
+                                Outcome(scenario, "FAIL", "No returned message was correlated to thread root $expectedRootId.")
+                            else -> Outcome(
+                                scenario,
+                                "PASS",
+                                "Read ${messages.size} message(s); nextPage=${result.value.nextCursor != null}; exactMessage=${messageMatch != null}; rootReplies=${rootMatches.size}; threadCompleteness=${threadCompleteness.joinToString().ifBlank { "not exposed" }}.",
+                            )
+                        }
+                    }
                     is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
                 }
             }
@@ -249,18 +342,50 @@ object SlackLiveE2ERunner {
                 if (snapshot == null) {
                     Outcome(scenario, "BLOCKED", "Global Threads view is not passively readable: ${result.status.name}.")
                 } else {
-                    Outcome(scenario, "PASS", "Read ${snapshot.entries.size} visible Threads root(s) without navigation.")
+                    val entries = snapshot.distinctEntries()
+                    val expectedConversationId = options["conversation-id"]
+                    val expectedRootTimestamp = options["thread-root"]
+                    val exactEntries = if (expectedConversationId != null && expectedRootTimestamp != null) {
+                        entries.filter { it.conversationId == expectedConversationId && it.rootMessageTs == expectedRootTimestamp }
+                    } else emptyList()
+                    when {
+                        (expectedConversationId == null) != (expectedRootTimestamp == null) ->
+                            Outcome(scenario, "BLOCKED", "Exact Threads assertion requires both --conversation-id and --thread-root.")
+                        expectedConversationId != null && exactEntries.size != 1 ->
+                            Outcome(scenario, "FAIL", "Expected exactly one Threads root for $expectedConversationId/$expectedRootTimestamp; found ${exactEntries.size}.")
+                        expectedConversationId != null -> {
+                            val entry = exactEntries.single()
+                            Outcome(
+                                scenario,
+                                "PASS",
+                                "Exact root confirmed for ${entry.conversationId}/${entry.rootMessageTs}; replyCount=${entry.replyCount ?: "not exposed"}; latestReplyPresent=${entry.latestReply != null}; unreadState=${entry.unreadState.name}.",
+                            )
+                        }
+                        else -> Outcome(scenario, "PASS", "Read ${entries.size} distinct visible Threads root(s) without navigation; navigationUnreadState=${snapshot.navigationUnreadState.name}.")
+                    }
                 }
             }
             "read-state" -> {
                 when (val result = api.readConversationReadStatesNow()) {
                     is ConnectorResult.Success -> {
                         val states = result.value
-                        Outcome(
-                            scenario,
-                            "PASS",
-                            "Read ${states.size} sidebar state(s): READ=${states.count { it.readState.name == "READ" }}, UNREAD=${states.count { it.readState.name == "UNREAD" }}, UNKNOWN=${states.count { it.readState.name == "UNKNOWN" }}.",
-                        )
+                        val targetId = options["conversation-id"]
+                        val expectedState = options["expect-read-state"]
+                        val target = targetId?.let { id -> states.singleOrNull { it.conversationId == id } }
+                        when {
+                            targetId != null && target == null ->
+                                Outcome(scenario, "BLOCKED", "Conversation $targetId is not present in the already-visible sidebar state snapshot.")
+                            expectedState != null && !expectedState.equals(target?.readState?.name, ignoreCase = true) ->
+                                Outcome(scenario, "FAIL", "Expected read-state $expectedState for $targetId; received ${target?.readState?.name}.")
+                            target != null ->
+                                Outcome(scenario, "PASS", "Exact conversation $targetId has read-state ${target.readState.name} (machine-verifiable sidebar evidence).")
+                            else ->
+                                Outcome(
+                                    scenario,
+                                    "PASS",
+                                    "Read ${states.size} sidebar state(s): READ=${states.count { it.readState.name == "READ" }}, UNREAD=${states.count { it.readState.name == "UNREAD" }}, UNKNOWN=${states.count { it.readState.name == "UNKNOWN" }}.",
+                                )
+                        }
                     }
                     is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
                 }
