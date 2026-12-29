@@ -359,6 +359,27 @@ class SlackMessagingConnector(
         } else {
             null
         }
+        val cursorScope = query.page.cursor?.let { cursor ->
+            runCatching { decodeCursor(cursor).scope }.getOrNull()
+        }
+        if (cursorScope?.startsWith("targeted-history|") == true &&
+            targetedHistoryReader == null && cachedTargetedHistory == null
+        ) {
+            diagnosticRead(
+                traceId = traceId,
+                operation = operation,
+                outcome = "FAILED",
+                reasonCode = "HISTORY_CURSOR_CACHE_EXPIRED",
+                durationMillis = elapsedMillis(startedAt),
+            )
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "HISTORY_CURSOR_CACHE_EXPIRED",
+                    detail = "The in-memory targeted Slack history cache is no longer available. Restart pagination with a fresh history read (omit cursor or set refresh=true).",
+                    retryable = true,
+                ),
+            )
+        }
         // A targeted history refresh must not depend on a successful workspace-wide
         // watcher scan. Use any cached snapshots only as metadata enrichment; if no
         // cache exists, the exact-conversation reader can still perform the read.
@@ -521,7 +542,7 @@ class SlackMessagingConnector(
             limit = query.page.limit,
             cursor = query.page.cursor,
             direction = query.direction,
-            scope = "history|${query.conversation.id.value}|threads=${query.includeThreadContext}",
+            scope = "${if (historyObservation != null || cachedTargetedHistory != null) "targeted-history" else "history"}|${query.conversation.id.value}|threads=${query.includeThreadContext}",
             freshness = if (historyObservation != null) {
                 loaded.freshness.copy(refreshedAt = clock.instant(), stale = false)
             } else {
