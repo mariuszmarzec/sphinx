@@ -288,6 +288,105 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `sends an actual Slack mention by selecting the exact user ID from autocomplete`() = runBlocking {
+        val session = session(mentionConfigured = true)
+        try {
+            session.source.readSnapshotsNow()
+            val target = MessagingDestination.User(
+                workspace = workspace,
+                userId = UserId("UTESTER01"),
+                displayName = "Sphinx Tester",
+            )
+            val mention = UserReference(
+                workspace = workspace,
+                id = UserId("UPEER001"),
+                displayName = "Marcu Tester",
+            )
+            val command = SendMessageCommand(
+                destination = target,
+                body = "Hey {{@UPEER001}}!",
+                requestId = "outbound-exact-mention",
+                mentions = listOf(mention),
+            )
+
+            val result = session.source.sendFromActiveConversation(command) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals("Hey @Marcu Tester!", sent.value.message.body)
+            val snapshot = session.source.readSnapshotsNow().single { it.conversationId == "DMOCK123" && it.text == "Hey @Marcu Tester!" }
+            assertEquals(setOf("UPEER001"), snapshot.mentionedUserIds)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `fails closed when the requested mention user is absent from Slack autocomplete`() = runBlocking {
+        val session = session(mentionConfigured = true, mentionSuggestionUserId = "UOTHER001")
+        try {
+            session.source.readSnapshotsNow()
+            val command = SendMessageCommand(
+                destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                body = "Hey {{@UPEER001}}!",
+                requestId = "outbound-mention-user-missing",
+                mentions = listOf(UserReference(workspace, UserId("UPEER001"), "Marcu Tester")),
+            )
+
+            val result = session.source.sendFromActiveConversation(command) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            assertEquals("SLACK_MENTION_TARGET_NOT_CONFIRMED", assertIs<ConnectorError.Failed>(failure.error).code)
+            assertTrue(session.source.readSnapshotsNow().none { it.text == "Hey @Marcu Tester!" })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `fails closed when Slack autocomplete has duplicate exact mention candidates`() = runBlocking {
+        val session = session(mentionConfigured = true, duplicateMentionSuggestions = true)
+        try {
+            session.source.readSnapshotsNow()
+            val command = SendMessageCommand(
+                destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                body = "Hey {{@UPEER001}}!",
+                requestId = "outbound-mention-user-ambiguous",
+                mentions = listOf(UserReference(workspace, UserId("UPEER001"), "Marcu Tester")),
+            )
+
+            val result = session.source.sendFromActiveConversation(command) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            assertEquals("SLACK_MENTION_TARGET_NOT_CONFIRMED", assertIs<ConnectorError.Failed>(failure.error).code)
+            assertTrue(session.source.readSnapshotsNow().none { it.text == "Hey @Marcu Tester!" })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `fails closed when an @mention is requested without a captured autocomplete profile`() = runBlocking {
+        val session = session(mentionConfigured = false)
+        try {
+            session.source.readSnapshotsNow()
+            val command = SendMessageCommand(
+                destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                body = "Hey {{@UPEER001}}!",
+                requestId = "outbound-mention-no-selectors",
+                mentions = listOf(UserReference(workspace, UserId("UPEER001"), "Marcu Tester")),
+            )
+
+            val result = session.source.sendFromActiveConversation(command) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            assertEquals("SLACK_MENTION_TARGET_NOT_CONFIRMED", assertIs<ConnectorError.Failed>(failure.error).code)
+            assertTrue(session.source.readSnapshotsNow().none { it.text == "Hey @Marcu Tester!" })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `sends an exact approved message to a group DM using the complete captured member set`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
@@ -950,6 +1049,9 @@ class PlaywrightSlackUiMessageSenderTest {
         groupDmDeclaredParticipantCount: Int = 3,
         groupDmParticipantIds: List<String> = listOf("UMARIUSZ", "UPEER001", "UPEER002"),
         userSearchConfigured: Boolean = false,
+        mentionConfigured: Boolean = false,
+        duplicateMentionSuggestions: Boolean = false,
+        mentionSuggestionUserId: String = "UPEER001",
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-send-test")
         val fixture = directory.resolve("dm.html")
@@ -970,6 +1072,9 @@ class PlaywrightSlackUiMessageSenderTest {
                 groupDmDeclaredParticipantCount = groupDmDeclaredParticipantCount,
                 groupDmParticipantIds = groupDmParticipantIds,
                 userSearchConfigured = userSearchConfigured,
+                mentionConfigured = mentionConfigured,
+                duplicateMentionSuggestions = duplicateMentionSuggestions,
+                mentionSuggestionUserId = mentionSuggestionUserId,
             ),
         )
         val selectors = SlackDomSelectors(
@@ -1015,6 +1120,13 @@ class PlaywrightSlackUiMessageSenderTest {
                 .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
             groupDmParticipantMemberIdAttribute = "data-member-id"
                 .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
+            mentionSuggestions = if (mentionConfigured) SlackMentionDomSelectors(
+                suggestionItemsSelector = "[data-sphinx='mention-suggestion']",
+                suggestionUserIdAttribute = "data-user-id",
+                suggestionDisplayNameSelector = "[data-sphinx='mention-suggestion-name']",
+                selectedMentionSelector = "[data-sphinx='selected-mention']",
+                selectedMentionUserIdAttribute = "data-member-id",
+            ) else null,
             userSearch = if (userSearchConfigured) SlackUserSearchDomSelectors(
                 searchTriggerSelector = "[data-sphinx='people-search-trigger']",
                 searchInputSelector = "[data-sphinx='people-search-input']",
@@ -1067,6 +1179,9 @@ class PlaywrightSlackUiMessageSenderTest {
         groupDmDeclaredParticipantCount: Int,
         groupDmParticipantIds: List<String>,
         userSearchConfigured: Boolean,
+        mentionConfigured: Boolean,
+        duplicateMentionSuggestions: Boolean,
+        mentionSuggestionUserId: String,
     ): String {
         val draft = initialDraft
             .replace("&", "&amp;")
@@ -1090,6 +1205,16 @@ class PlaywrightSlackUiMessageSenderTest {
         val sendResultCount = if (duplicateSendResults) 2 else 1
         val peerDisplayStyle = if (peerVisible) "" else " style=\"display:none\""
         val peerIntroVisibility = if (conversationKind == "im") "" else " hidden"
+        val mentionAutocomplete = if (mentionConfigured) """
+            <div data-sphinx="mention-suggestion" data-user-id="$mentionSuggestionUserId" hidden>
+              <span data-sphinx="mention-suggestion-name">Marcu Tester</span>
+            </div>
+            ${if (duplicateMentionSuggestions) """
+              <div data-sphinx="mention-suggestion" data-user-id="$mentionSuggestionUserId" hidden>
+                <span data-sphinx="mention-suggestion-name">Marcu Tester</span>
+              </div>
+            """ else ""}
+        """ else ""
         val peopleSearch = if (userSearchConfigured) """
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
             <input data-sphinx="people-search-input" hidden>
@@ -1131,6 +1256,7 @@ class PlaywrightSlackUiMessageSenderTest {
                   </div>
                 </div>
                 $peopleSearch
+                $mentionAutocomplete
                 <h2 data-sphinx="conversation-title">$conversationTitle</h2>
                 $groupDmHeader
                 <div data-qa="messages"></div>
@@ -1163,9 +1289,28 @@ class PlaywrightSlackUiMessageSenderTest {
                       document.querySelector("[data-sphinx=conversation-title]").textContent = "Sphinx Tester";
                     });
                   }
+                  const mentionEditor = document.querySelector('[role="textbox"]');
+                  const mentionSuggestion = document.querySelector('[data-sphinx="mention-suggestion"]');
+                  if (mentionEditor && mentionSuggestion) {
+                    mentionEditor.addEventListener('input', () => {
+                      mentionSuggestion.hidden = !mentionEditor.innerText.endsWith("@Marcu Tester");
+                    });
+                    mentionSuggestion.addEventListener('click', () => {
+                      const label = "@Marcu Tester";
+                      const current = mentionEditor.innerText;
+                      mentionEditor.innerText = current.slice(0, -label.length);
+                      const selected = document.createElement('span');
+                      selected.setAttribute('data-sphinx', 'selected-mention');
+                      selected.setAttribute('data-member-id', "UPEER001");
+                      selected.textContent = label;
+                      mentionEditor.append(selected);
+                      mentionSuggestion.hidden = true;
+                    });
+                  }
                   document.querySelectorAll('button[aria-label="Send"]').forEach(button => {
                     button.addEventListener('click', () => {
-                      const body = document.querySelector('[role="textbox"]').innerText;
+                      const editor = document.querySelector('[role="textbox"]');
+                      const body = editor.innerText;
                       const resultCount = $sendResultCount;
                       for (let index = 0; index < resultCount; index += 1) {
                         const message = document.createElement('div');
@@ -1180,7 +1325,7 @@ class PlaywrightSlackUiMessageSenderTest {
                         author.textContent = 'Operator';
                         const text = document.createElement('div');
                         text.setAttribute('data-qa', 'message_content');
-                        text.textContent = body;
+                        text.innerHTML = editor.innerHTML;
                         const time = document.createElement('time');
                         time.setAttribute('data-ts', '1795560000.123456');
                         const permalink = document.createElement('a');
@@ -1188,7 +1333,7 @@ class PlaywrightSlackUiMessageSenderTest {
                         message.append(author, text, time, permalink);
                         document.querySelector('[data-qa="messages"]').append(message);
                       }
-                      document.querySelector('[role="textbox"]').innerText = '';
+                      editor.innerHTML = '';
                     });
                   });
                 </script>
