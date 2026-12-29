@@ -5,6 +5,8 @@ import dev.mariusz.sphinx.connectors.slack.SlackMessageSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackConversationReadState
 import dev.mariusz.sphinx.connectors.slack.SlackConversationReadStateReader
 import dev.mariusz.sphinx.connectors.slack.SlackConversationReadStateSnapshot
+import dev.mariusz.sphinx.connectors.slack.SlackConversationHistoryObservation
+import dev.mariusz.sphinx.connectors.slack.SlackConversationHistoryReader
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.connectors.slack.SlackSnapshotReader
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewReader
@@ -144,6 +146,9 @@ class SlackMcpProviderModuleTest {
                 ),
                 navigationStatus = { navigationStatus },
                 supportsManualSend = true,
+                targetedHistoryEnabled = true,
+                targetedHistoryReachedStart = true,
+                targetedHistoryScrollIterations = 3,
             ),
             workspaceName = "Sphinx Test",
             workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
@@ -1328,7 +1333,11 @@ class SlackMcpProviderModuleTest {
                 ConnectorError.UnsupportedCapability(dev.mariusz.sphinx.domain.ConnectorCapability.MODIFY_EMOJI_REACTIONS),
             )
         },
-    ) : SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiEmojiReactionSource, SlackUiMessageSender {
+        private val targetedHistoryEnabled: Boolean = false,
+        private val targetedHistoryReachedStart: Boolean = false,
+        private val targetedHistoryScrollIterations: Int = 0,
+    ) : SlackSnapshotReader, SlackConversationHistoryReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiEmojiReactionSource, SlackUiMessageSender {
+
         override val supportsConversationReadState: Boolean
             get() = explicitReadStateSupported
 
@@ -1340,6 +1349,22 @@ class SlackMcpProviderModuleTest {
             snapshotReadCount += 1
             return snapshots
         }
+        override val supportsTargetedConversationHistory: Boolean
+            get() = targetedHistoryEnabled
+
+        override suspend fun readConversationHistoryNow(
+            conversationId: String,
+            traceId: String,
+        ): SlackConversationHistoryObservation? = if (!targetedHistoryEnabled) {
+            null
+        } else {
+            SlackConversationHistoryObservation(
+                snapshots = snapshots.filter { it.conversationId == conversationId },
+                reachedConversationStart = targetedHistoryReachedStart,
+                scrollIterations = targetedHistoryScrollIterations,
+            )
+        }
+
         override suspend fun readConversationReadStatesNow(): List<SlackConversationReadStateSnapshot> =
             conversationStates
         override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? = threadsView
