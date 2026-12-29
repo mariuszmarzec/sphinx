@@ -54,6 +54,9 @@ class EmojiReactionProposalService(
         require(command.emoji.isNotBlank() && command.emoji.length <= 128) {
             "Emoji must contain 1..128 characters"
         }
+        require(command.threadRootMessageId == null || command.threadRootMessageId.matches(Regex("^\\d{10}\\.\\d{6}$"))) {
+            "Thread root message ID must be an exact Slack timestamp"
+        }
         require(command.message.conversation.workspace.provider.id.value == "slack") {
             "Emoji reactions are supported only for the Slack provider"
         }
