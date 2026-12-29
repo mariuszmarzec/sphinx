@@ -165,8 +165,17 @@ class SphinxDesktopRuntime private constructor(
          * starting MCP, the background watcher, or constructing/invoking the Manul intake adapter.
          * The caller owns the runtime and must not call [start] for a test-only session.
          */
-        internal fun createForE2E(appDirectory: Path, configFile: Path): SphinxDesktopRuntime =
-            create(appDirectory, configFile, enableMcp = false, enableBackgroundIntake = false)
+        internal fun createForE2E(
+            appDirectory: Path,
+            configFile: Path,
+            browserProfileDirectory: Path = defaultAppDataDirectory().resolve("slack-browser-profile"),
+        ): SphinxDesktopRuntime = create(
+            appDirectory = appDirectory,
+            configFile = configFile,
+            defaultProfileDirectory = browserProfileDirectory,
+            enableMcp = false,
+            enableBackgroundIntake = false,
+        )
 
         /**
          * Test seam for exercising the degraded-runtime path after the Slack source,
@@ -183,6 +192,7 @@ class SphinxDesktopRuntime private constructor(
             appDirectory: Path,
             configFile: Path,
             initializationHook: ((PlaywrightSlackMessageSource, AutomationOrchestrator, CoroutineScope) -> Unit)? = null,
+            defaultProfileDirectory: Path = appDirectory.resolve("slack-browser-profile"),
             enableMcp: Boolean = true,
             enableBackgroundIntake: Boolean = true,
         ): SphinxDesktopRuntime {
@@ -285,7 +295,7 @@ class SphinxDesktopRuntime private constructor(
                 }
                 val loaded = SlackBrowserConfigLoader.load(
                     file = configFile,
-                    defaultProfileDirectory = appDirectory.resolve("slack-browser-profile"),
+                    defaultProfileDirectory = defaultProfileDirectory,
                 )
                 val manul = root["manul"]?.jsonObject
                 val shellExecutable = manul?.get("shellExecutable")?.jsonPrimitive?.contentOrNull ?: "zsh"
