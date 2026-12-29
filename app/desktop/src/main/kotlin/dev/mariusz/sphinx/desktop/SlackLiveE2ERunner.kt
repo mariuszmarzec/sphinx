@@ -412,11 +412,19 @@ object SlackLiveE2ERunner {
     private fun Map<String, String>.required(key: String): String =
         this[key]?.takeIf(String::isNotBlank) ?: throw ScenarioBlocked("Missing --$key.")
 
-    private fun Map<String, String>.int(key: String, default: Int): Int =
-        this[key]?.toIntOrNull()?.also { require(it in 1..100) { "--$key must be between 1 and 100." } } ?: default
+    private fun Map<String, String>.int(key: String, default: Int): Int {
+        val raw = this[key] ?: return default
+        val parsed = raw.toIntOrNull() ?: throw ScenarioBlocked("--$key must be an integer.")
+        if (parsed !in 1..100) throw ScenarioBlocked("--$key must be between 1 and 100.")
+        return parsed
+    }
 
-    private fun Map<String, String>.intOrNull(key: String): Int? =
-        this[key]?.toIntOrNull()?.also { require(it in 0..100) { "--$key must be between 0 and 100." } }
+    private fun Map<String, String>.intOrNull(key: String): Int? {
+        val raw = this[key] ?: return null
+        val parsed = raw.toIntOrNull() ?: throw ScenarioBlocked("--$key must be an integer.")
+        if (parsed !in 0..100) throw ScenarioBlocked("--$key must be between 0 and 100.")
+        return parsed
+    }
 
     private inline fun <reified T : Enum<T>> Map<String, String>.enum(key: String): T =
         this[key]?.let { raw -> enumValues<T>().firstOrNull { it.name.equals(raw, ignoreCase = true) } }
@@ -428,8 +436,11 @@ object SlackLiveE2ERunner {
                 ?: throw ScenarioBlocked("Invalid --$key; expected ${enumValues<T>().joinToString()}.")
         } ?: default
 
-    private fun Map<String, String>.boolean(key: String): Boolean =
-        this[key]?.toBooleanStrictOrNull() ?: false
+    private fun Map<String, String>.boolean(key: String): Boolean {
+        val raw = this[key] ?: return false
+        return raw.toBooleanStrictOrNull()
+            ?: throw ScenarioBlocked("--$key must be true or false.")
+    }
 
     private fun writeJUnitReport(path: Path, outcomes: List<Outcome>) {
         Files.createDirectories(path.parent)
