@@ -131,7 +131,7 @@ class SqliteSlackUserDirectoryStore(databasePath: Path) : SlackUserDirectoryStor
                         while (result.next()) {
                             val entry = result.toEntry()
                             val fields = buildSet {
-                                if (entry.userId.equals(query, true)) add(SlackUserMatchField.USER_ID)
+                                if (entry.userId == query) add(SlackUserMatchField.USER_ID)
                                 if (entry.displayName?.equals(query, true) == true) add(SlackUserMatchField.DISPLAY_NAME)
                                 if (entry.realName?.equals(query, true) == true) add(SlackUserMatchField.REAL_NAME)
                                 if (entry.username?.equals(query, true) == true) add(SlackUserMatchField.USERNAME)
