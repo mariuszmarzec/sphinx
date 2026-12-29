@@ -6,7 +6,6 @@ import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.DestinationResolution
 import dev.mariusz.sphinx.domain.EmojiReactionCommand
-import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.SendMessageCommand
@@ -29,6 +28,7 @@ class MessagingApplicationApi(
     private val connector: MessagingConnector,
     val workspace: WorkspaceReference,
     val currentUser: UserReference,
+    private val reactionProposalService: EmojiReactionProposalService? = null,
 ) {
     val descriptor: ConnectorDescriptor
         get() = connector.descriptor
@@ -45,6 +45,13 @@ class MessagingApplicationApi(
     suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage> =
         connector.sendMessage(command)
 
-    suspend fun modifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> =
-        connector.modifyReaction(command)
+    /**
+     * Executes a reaction through the durable single-use proposal lifecycle.
+     * Direct connector mutation is intentionally not exposed here: doing so would
+     * bypass persisted request-ID replay protection and the cross-instance claim.
+     */
+    suspend fun modifyReaction(command: EmojiReactionCommand): EmojiReactionProposal =
+        checkNotNull(reactionProposalService) {
+            "Durable reaction execution is not configured for this application instance."
+        }.executeIfAllowlisted(command)
 }
