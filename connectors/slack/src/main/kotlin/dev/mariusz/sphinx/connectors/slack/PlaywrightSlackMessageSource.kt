@@ -2808,9 +2808,9 @@ class PlaywrightSlackMessageSource(
             val row = matchingRows.singleOrNull()
             if (row != null) {
                 val peerNodes = row.locator(sidebarPeerSelector)
-                if (peerNodes.count() == 1 &&
+                val sidebarPeerIdMatches = peerNodes.count() == 1 &&
                     peerNodes.first().getAttribute(sidebarPeerIdAttribute) == userId
-                ) return true
+                if (sidebarPeerIdMatches && expectedUsername == null) return true
             }
         }
         val peer = activeDirectMessagePeer(page, conversationId) ?: return false
