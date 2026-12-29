@@ -364,6 +364,34 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `outbound mention autocomplete selectors require a complete captured profile`() {
+        val settings = loadSettings(
+            null,
+            mentionProperties = """{
+                "suggestionItemsSelector": "[data-captured-mention]",
+                "suggestionUserIdAttribute": "data-member-id",
+                "suggestionDisplayNameSelector": ".captured-name",
+                "selectedMentionSelector": "[data-captured-selected-mention]",
+                "selectedMentionUserIdAttribute": "data-member-id"
+            }""".trimIndent(),
+        )
+        val selectors = requireNotNull(settings.browser.selectors.mentionSuggestions)
+        assertEquals("[data-captured-mention]", selectors.suggestionItemsSelector)
+        assertEquals("data-member-id", selectors.suggestionUserIdAttribute)
+        selectors.validate()
+    }
+
+    @Test
+    fun `partial outbound mention selector profile is rejected`() {
+        assertFailsWith<IllegalArgumentException> {
+            loadSettings(
+                null,
+                mentionProperties = """{"suggestionItemsSelector":"[data-suggestion]"}""",
+            )
+        }
+    }
+
+    @Test
     fun `partial reaction selector profile is rejected instead of guessed`() {
         assertFailsWith<IllegalArgumentException> {
             loadSettings(
@@ -386,6 +414,7 @@ class SlackBrowserConfigLoaderTest {
         initialConversationUrl: String? = null,
         readOnlyNavigationAttestationWorkspaceId: String? = null,
         userSearchProperties: String? = null,
+        mentionProperties: String? = null,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
@@ -412,6 +441,9 @@ class SlackBrowserConfigLoaderTest {
             """ } ?: ""
         val userSearchSelectorProperties = userSearchProperties?.let { """,
                   "userSearch": $it
+            """ } ?: ""
+        val mentionSelectorProperties = mentionProperties?.let { """",
+                  "mentionSuggestions": $it
             """ } ?: ""
         val config = """
             {
@@ -444,7 +476,7 @@ class SlackBrowserConfigLoaderTest {
                   "mentionTargetSelector": "[data-mention]",
                   "mentionTargetAttribute": "data-user-id",
                   "attachmentSelector": "[data-file-id]",
-                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties$nameSelectorProperties$reactionSelectorProperties$userSearchSelectorProperties
+                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties$nameSelectorProperties$reactionSelectorProperties$userSearchSelectorProperties$mentionSelectorProperties
                 }
               }
             }
