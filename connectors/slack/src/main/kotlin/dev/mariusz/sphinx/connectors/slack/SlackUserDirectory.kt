@@ -38,3 +38,9 @@ interface SlackUserDirectoryStore {
     suspend fun upsert(entries: List<SlackUserDirectoryEntry>)
     suspend fun search(workspaceId: String, query: String, limit: Int = 50): List<SlackUserSearchMatch>
 }
+
+/** Optional live, browser-only people search. Null capability is represented explicitly. */
+interface SlackUserDirectorySearchReader {
+    val supportsUserDirectorySearch: Boolean
+    suspend fun searchUsersNow(query: String, traceId: String): List<SlackUserDirectoryEntry>
+}
