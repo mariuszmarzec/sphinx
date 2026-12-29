@@ -368,6 +368,8 @@ class PlaywrightSlackMessageSource(
                         .ifBlank { target.name }
                 } else target.name
 
+                // The route change can settle before Slack finishes rendering the new message list.
+                activePage.waitForTimeout(700.0)
                 val args = mapOf(
                     "conversationId" to conversationId,
                     "messageContainers" to selectors.messageContainers,
