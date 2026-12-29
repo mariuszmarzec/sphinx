@@ -37,6 +37,8 @@ cat > "$SMOKE_ROOT/home/.config/sphinx/sphinx.json" <<'JSON'
   }
 }
 JSON
+# Deliberately use HTTP so SlackBrowserConfigLoader rejects this workspace before
+# constructing a Slack connector. The independent generic MCP host must still start.
 cat > "$SMOKE_ROOT/home/.config/sphinx/workspace.json" <<'JSON'
 {
   "schemaVersion": 1,
@@ -44,7 +46,7 @@ cat > "$SMOKE_ROOT/home/.config/sphinx/workspace.json" <<'JSON'
     "provider": "slack",
     "name": "Sphinx Packaged Smoke Workspace",
     "id": "T0123456789",
-    "url": "https://app.slack.com/client/T0123456789",
+    "url": "http://invalid-smoke-workspace.local/client/T0123456789",
     "currentUserId": "U0123456789",
     "browserProfileDirectory": "",
     "initialConversationUrl": null,
