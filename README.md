@@ -269,11 +269,11 @@ Use only the synthetic Sphinx Lab workspace (`T0CJ373PAR1`), never a personal or
 The default live acceptance request runs read-only scenarios:
 
 ```bash
-bash scripts/test-slack-e2e.sh live \\
-  -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json" \\
-  -PslackLiveE2EWorkspaceId=T0CJ373PAR1 \\
-  -PslackLiveE2EScenario=resolve-user,recent,threads-view,read-state \\
-  -PslackLiveE2EUserQuery=MarcuTester \\
+bash scripts/test-slack-e2e.sh live \
+  -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json" \
+  -PslackLiveE2EWorkspaceId=T0CJ373PAR1 \
+  -PslackLiveE2EScenario=resolve-user,recent,threads-view,read-state \
+  -PslackLiveE2EUserQuery=MarcuTester \
   -PslackLiveE2EExpectedUserId=U0CJ98TCXPC
 ```
 
