@@ -44,12 +44,15 @@ enum class DenialReason(val code: String) {
 enum class SlackNameDestinationKind {
     USER,
     CHANNEL,
+    GROUP_DIRECT_MESSAGE,
 }
 
 /**
  * A Slack name selector scoped to one workspace and destination kind.
- * USER selectors match a provider-resolved member username, never displayName.
- * CHANNEL selectors match a provider-resolved channel name.
+ * USER selectors match a provider-resolved username or display name.
+ * CHANNEL selectors match a provider-resolved channel name or display name.
+ * GROUP_DIRECT_MESSAGE selectors match only the exact conversation display name;
+ * group members are never treated as the destination identity.
  */
 data class SlackNameAllowlistRule(
     val workspaceId: String,
@@ -179,22 +182,23 @@ class OutboundAuthorizationPolicy(
         destination: MessagingDestination,
         snapshot: PolicyState.Valid,
     ): Int {
-        val name = when (destination) {
-            is MessagingDestination.User -> destination.username
-            is MessagingDestination.Channel -> destination.channelName
-            is MessagingDestination.GroupDirectMessage -> null
-        }?.trim()?.takeIf(String::isNotEmpty) ?: return -1
+        val names = when (destination) {
+            is MessagingDestination.User -> listOfNotNull(destination.username, destination.displayName)
+            is MessagingDestination.Channel -> listOfNotNull(destination.channelName, destination.displayName)
+            // A group conversation is its own destination. Never authorize it using a member's name.
+            is MessagingDestination.GroupDirectMessage -> listOfNotNull(destination.displayName)
+        }.map(String::trim).filter(String::isNotEmpty).distinct()
+        if (names.isEmpty() || destination.workspace.provider.id.value != "slack") return -1
         val kind = when (destination) {
             is MessagingDestination.User -> SlackNameDestinationKind.USER
             is MessagingDestination.Channel -> SlackNameDestinationKind.CHANNEL
-            is MessagingDestination.GroupDirectMessage -> return -1
+            is MessagingDestination.GroupDirectMessage -> SlackNameDestinationKind.GROUP_DIRECT_MESSAGE
         }
-        if (destination.workspace.provider.id.value != "slack") return -1
         val workspaceId = destination.workspace.id.value
         return snapshot.slackNameRules.indexOfFirst { rule ->
             rule.workspaceId == workspaceId &&
                 rule.destinationKind == kind &&
-                rule.pattern.matcher(name).matches()
+                names.any { name -> rule.pattern.matcher(name).matches() }
         }
     }
 
@@ -205,9 +209,9 @@ class OutboundAuthorizationPolicy(
      * while a reaction target is represented by its conversation ID (D…). Resolve
      * the exact peer for every configured DM policy so reactions use the same
      * canonical destination as message sends. Channels already share the same C…
-     * identity and require a lookup only when a configured channel-name rule may
-     * authorize an otherwise unmatched destination. Group DMs use their exact group
-     * conversation ID and never require member-name resolution.
+     * identity and require a lookup only when a configured name rule may authorize
+     * an otherwise unmatched destination. Group DMs may resolve their exact conversation
+     * display name; their participant names never become individual-user identities.
      */
     fun requiresReactionAuthorizationDestinationResolution(command: EmojiReactionCommand): Boolean {
         val conversation = command.message.conversation
@@ -218,8 +222,8 @@ class OutboundAuthorizationPolicy(
         return when (conversation.kind) {
             dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE -> true
             dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
-            dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL -> requiresSlackNameResolution(command)
-            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> false
+            dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL,
+            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> requiresSlackNameResolution(command)
         }
     }
 
@@ -235,16 +239,17 @@ class OutboundAuthorizationPolicy(
 
         val conversation = command.message.conversation
         if (conversation.workspace.provider.id.value != "slack") return false
-        if (conversation.kind !in setOf(
-                dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
-                dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL,
-            )
-        ) return false
+        val requiredNameKind = when (conversation.kind) {
+            dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
+            dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL -> SlackNameDestinationKind.CHANNEL
+            dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE -> SlackNameDestinationKind.GROUP_DIRECT_MESSAGE
+            dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE -> return false
+        }
 
         val snapshot = state.get() as? PolicyState.Valid ?: return false
         return snapshot.slackNameRules.any { rule ->
             rule.workspaceId == conversation.workspace.id.value &&
-                rule.destinationKind == SlackNameDestinationKind.CHANNEL
+                rule.destinationKind == requiredNameKind
         }
     }
 
