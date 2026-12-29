@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.connectors.slack
 
 import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
@@ -54,6 +55,21 @@ class SlackTargetedHistoryReadTest {
         assertEquals(listOf("200.1"), secondPage.messages.map { it.reference.id.value })
         assertEquals("REACHED_CONVERSATION_START", secondPage.metadata["historyTraversal"])
         assertEquals(0, source.workspaceScanCount)
+        assertEquals(1, source.historyReadCount)
+
+        val restartedConnector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = false,
+        )
+        val expiredCursorResult = restartedConnector.getConversationHistory(
+            query.copy(page = MessagePageRequest(limit = 10, cursor = cursor), refresh = false),
+        )
+        val expiredFailure = assertIs<ConnectorResult.Failure>(expiredCursorResult)
+        val expiredError = assertIs<ConnectorError.Failed>(expiredFailure.error)
+        assertEquals("HISTORY_CURSOR_CACHE_EXPIRED", expiredError.code)
         assertEquals(1, source.historyReadCount)
     }
 
