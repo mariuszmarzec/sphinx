@@ -50,9 +50,15 @@ The runner writes JUnit XML and reports each result as PASS, FAIL or BLOCKED.
 | LIVE-13 | Add or remove an emoji reaction on an exact message | `reaction` | Requires `-PslackLiveE2EAuthorizeReaction=true`, exact conversation/message, emoji, action and request ID. Positive READ, selectors, allowlist and audit remain mandatory. |
 | LIVE-14 | Typed validation for malformed queries, invalid limits and workspace mismatch | `resolve-invalid` | Use `-PslackLiveE2EInvalidCase=blank-query|invalid-limit|workspace-mismatch`. Workspace mismatch additionally requires a second, real workspace ID already observed in the test environment via `-PslackLiveE2EQueryWorkspaceId=<known-id>`; never invent one. |
 
-The default `all` live suite always runs recent-message, passive Threads-view and read-state checks.
-It additionally runs user search, destination resolution, selected conversation history and
-permalink checks only when their required target properties are supplied. It never sends or reacts.
+When `-PslackLiveE2EScenario` is omitted, the runner uses the default read-only suite:
+`resolve-user,recent,threads-view,read-state`. The workspace ID is read from
+`slack.workspaceId` in the supplied config. The default `resolve-user` query and exact expected ID
+are both taken from `slack.currentUserId`; this tests exact-ID lookup without hardcoding a person
+or workspace. When `currentUserId` is absent, user lookup is omitted and the default suite contains
+only `recent,threads-view,read-state`. Pass `-PslackLiveE2EScenario` to choose another suite.
+The `all` suite always runs recent-message, passive Threads-view and read-state checks, and adds
+user search, destination resolution, selected history and permalink checks only when their target
+properties are supplied. It never sends or reacts.
 Refresh-capable reads may navigate to conversations only under the connector's positive READ and
 leave-unseen policy; Slack's own preference is best-effort, so read-state changes remain a possible
 side effect. Explicit global Threads navigation and all mutations remain opt-in individually.

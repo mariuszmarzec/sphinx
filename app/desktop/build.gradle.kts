@@ -89,9 +89,10 @@ compose.desktop {
  *
  * Example:
  * ./gradlew :app:desktop:liveSlackE2E \
- *   -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json" \
- *   -PslackLiveE2EWorkspaceId=T0CJ373PAR1 \
- *   -PslackLiveE2EScenario=resolve-user,recent
+ *   -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json"
+ *
+ * Workspace and safe read-only scenario defaults are inferred from the config.
+ * Optional -PslackLiveE2EWorkspaceId / -PslackLiveE2EScenario properties override them.
  */
 tasks.register<JavaExec>("liveSlackE2E") {
     group = "verification"
@@ -108,10 +109,10 @@ tasks.register<JavaExec>("liveSlackE2E") {
 
         val cliArgs = mutableListOf(
             "--config", requiredProperty("slackLiveE2EConfig"),
-            "--workspace-id", requiredProperty("slackLiveE2EWorkspaceId"),
-            "--scenario", requiredProperty("slackLiveE2EScenario"),
         )
         val optionalProperties = mapOf(
+            "slackLiveE2EWorkspaceId" to "workspace-id",
+            "slackLiveE2EScenario" to "scenario",
             "slackLiveE2EUserQuery" to "user-query",
             "slackLiveE2EExpectedUserId" to "expect-user-id",
             "slackLiveE2EExpectedDestinationId" to "expect-destination-id",

@@ -266,16 +266,19 @@ PR [#396](https://github.com/mariuszmarzec/sphinx/pull/396) added a live runner 
 
 Use only the synthetic Sphinx Lab workspace (`T0CJ373PAR1`), never a personal or production workspace. Before starting, follow [the live Slack E2E runbook](docs/live-slack-e2e-runbook.md): prove the authenticated runtime profile is not owned by another process, verify the previous worker is stopped, and ensure the normal Sphinx Desktop/watcher is not using the same profile. Do not copy, reset or inspect browser storage or credentials.
 
-The default live acceptance request runs read-only scenarios:
+Run the default live read-only acceptance with just the config path:
 
 ```bash
 bash scripts/test-slack-e2e.sh live \
-  -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json" \
-  -PslackLiveE2EWorkspaceId=T0CJ373PAR1 \
-  -PslackLiveE2EScenario=resolve-user,recent,threads-view,read-state \
-  -PslackLiveE2EUserQuery=MarcuTester \
-  -PslackLiveE2EExpectedUserId=U0CJ98TCXPC
+  -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json"
 ```
+
+The runner reads `slack.workspaceId` from that file and defaults to
+`resolve-user,recent,threads-view,read-state`. For `resolve-user`, it searches the configured
+`slack.currentUserId` and asserts that same canonical User ID. If the config has no current user,
+the default suite safely omits `resolve-user` and runs the other three read-only checks. You can
+override these defaults with `-PslackLiveE2EWorkspaceId`, `-PslackLiveE2EScenario`,
+`-PslackLiveE2EUserQuery` and `-PslackLiveE2EExpectedUserId`.
 
 Refresh-capable reads are subject to the positive READ and leave-unseen gates. A missing selector, UNKNOWN/UNREAD state, workspace mismatch or profile-ownership uncertainty is BLOCKED, not PASS. Do not open unread conversations or change read state to manufacture evidence.
 

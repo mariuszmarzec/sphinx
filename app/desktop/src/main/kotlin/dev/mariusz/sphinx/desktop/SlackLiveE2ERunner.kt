@@ -60,16 +60,19 @@ object SlackLiveE2ERunner {
 
     @JvmStatic
     fun main(args: Array<String>) = runBlocking {
-        val options = parseArguments(args)
-        val configFile = Path.of(options.required("config")).toAbsolutePath().normalize()
-        val expectedWorkspaceId = options.required("workspace-id")
+        val suppliedOptions = parseArguments(args)
+        val configFile = Path.of(suppliedOptions.required("config")).toAbsolutePath().normalize()
+        val defaults = SlackLiveE2EDefaults.fromConfig(configFile, suppliedOptions)
+        val options = defaults.options
+        val expectedWorkspaceId = defaults.workspaceId
         val scenarios = options.required("scenario").split(',').map(String::trim).filter(String::isNotEmpty)
             .flatMap { requested ->
                 if (requested != "all") {
                     listOf(requested)
                 } else {
                     buildList {
-                        // These three scenarios need no target-specific input and are always read-only.
+                        // These scenarios are always read-only. User lookup is included when the
+                        // config provides a currentUserId (or an explicit --user-query was supplied).
                         add("recent")
                         add("threads-view")
                         add("read-state")
@@ -87,8 +90,6 @@ object SlackLiveE2ERunner {
                     }
                 }
             }.distinct()
-
-        require(Files.isRegularFile(configFile)) { "Config file does not exist: $configFile" }
         require(expectedWorkspaceId.matches(Regex("^T[A-Z0-9]{6,30}$"))) {
             "--workspace-id must be the exact Slack workspace/team ID"
         }
