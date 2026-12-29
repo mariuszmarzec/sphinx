@@ -598,7 +598,7 @@ class PlaywrightSlackMessageSource(
             reportScanSucceeded(cursorPersisted = false)
             try {
                 onUsersObserved(scan.messages)
-                onUserDirectoryEntriesObserved(readVisibleDirectMessagePeerEntries())
+                onUserDirectoryEntriesObserved(profileScanMutex.withLock { withContext(browserDispatcher) { readVisibleDirectMessagePeerEntries() } })
             } catch (indexError: CancellationException) {
                 throw indexError
             } catch (indexError: Exception) {
@@ -3121,7 +3121,7 @@ class PlaywrightSlackMessageSource(
                 val scan = withContext(browserDispatcher) { scanOnce(traceId, preserveActiveConversation = true) }
                 try {
                     onUsersObserved(scan.messages)
-                    onUserDirectoryEntriesObserved(readVisibleDirectMessagePeerEntries())
+                    onUserDirectoryEntriesObserved(withContext(browserDispatcher) { readVisibleDirectMessagePeerEntries() })
                 } catch (indexError: CancellationException) {
                     throw indexError
                 } catch (indexError: Exception) {
