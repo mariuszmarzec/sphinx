@@ -256,6 +256,9 @@ class PlaywrightSlackMessageSource(
     private var guardedPopupPage: Page? = null
     @Volatile private var scanInProgress: Boolean = false
     @Volatile private var currentScanTraceId: String? = null
+    // Accessed only on browserDispatcher. Records routes visited by the current watcher scan
+    // so route restoration never overwrites a route changed by another actor.
+    private val scanNavigatedConversationIds = linkedSetOf<String>()
     // Keep an offline fixture's DOM state across observation scans. Reloading it on
     // every scan would erase simulated UI effects (and make post-click verification
     // inspect a freshly reset document instead of the page that received the click).
@@ -3061,7 +3064,7 @@ class PlaywrightSlackMessageSource(
                     conversationCount = cursor.size,
                     messageCount = cursor.values.sumOf { it.size },
                 )
-                val scan = withContext(browserDispatcher) { scanOnce(traceId) }
+                val scan = withContext(browserDispatcher) { scanOnce(traceId, preserveActiveConversation = true) }
                 scannedConversationCount = scan.conversationIds.size
                 for (conversationId in scan.conversationIds) {
                     val messages = scan.messages
@@ -3285,16 +3288,177 @@ class PlaywrightSlackMessageSource(
         observeSnapshots().collect { emit(mapper.map(it)) }
     }
 
-    private fun scanOnce(traceId: String): SlackScanResult {
+    private fun scanOnce(
+        traceId: String,
+        preserveActiveConversation: Boolean = false,
+    ): SlackScanResult {
         val activePage = ensureBrowser(traceId)
+        val originalUrl = if (preserveActiveConversation) {
+            activePage.url().takeIf { routeWorkspaceId(it) != null }
+        } else {
+            null
+        }
+        scanNavigatedConversationIds.clear()
         scanInProgress = true
         currentScanTraceId = traceId
         return try {
             scanOnceOnPage(traceId, activePage)
         } finally {
+            if (preserveActiveConversation && originalUrl != null) {
+                runCatching {
+                    restoreWatcherActiveConversation(traceId, activePage, originalUrl)
+                }.onFailure { error ->
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "WATCHER_ACTIVE_ROUTE_RESTORATION",
+                        outcome = "BLOCKED",
+                        reasonCode = error::class.simpleName ?: "RESTORATION_FAILED",
+                        operationName = "watcher_route_restore",
+                    )
+                }
+            }
+            scanNavigatedConversationIds.clear()
             scanInProgress = false
             currentScanTraceId = null
         }
+    }
+
+    /**
+     * Restore the exact conversation that was active before a watcher cycle, but only
+     * when the current route is one the watcher itself visited and the original sidebar
+     * identity is unique. The normal read-only navigation safety policy still applies.
+     * This keeps background polling from stealing the route required by an interactive
+     * MCP action; it does not navigate on behalf of a reaction or authorize a mutation.
+     */
+    private fun restoreWatcherActiveConversation(
+        traceId: String,
+        activePage: Page,
+        originalUrl: String,
+    ) {
+        if (runCatching { activePage.isClosed }.getOrDefault(true)) return
+
+        val expectedWorkspaceId = config.workspaceId ?: (
+            if (config.mockFixturePath != null) {
+                extractMockWorkspaceId(config.workspaceUrl)
+            } else {
+                extractSlackWorkspaceId(config.workspaceUrl)
+            }
+        ) ?: return
+        val originalWorkspaceId = routeWorkspaceId(originalUrl)
+        val originalConversationId = routeConversationId(originalUrl)
+        val currentUrl = activePage.url()
+        val currentWorkspaceId = routeWorkspaceId(currentUrl)
+        val currentConversationId = routeConversationId(currentUrl)
+
+        if (originalWorkspaceId != expectedWorkspaceId || currentWorkspaceId != expectedWorkspaceId) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_ACTIVE_ROUTE_RESTORATION",
+                outcome = "BLOCKED",
+                reasonCode = "WORKSPACE_ROUTE_NOT_CONFIRMED",
+                expectedWorkspaceId = expectedWorkspaceId,
+                actualWorkspaceId = currentWorkspaceId,
+                expectedConversationId = originalConversationId,
+                actualConversationId = currentConversationId,
+                operationName = "watcher_route_restore",
+            )
+            return
+        }
+        if (originalConversationId == null) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_ACTIVE_ROUTE_RESTORATION",
+                outcome = "SKIPPED",
+                reasonCode = "ORIGINAL_ROUTE_NOT_A_CONVERSATION",
+                expectedWorkspaceId = expectedWorkspaceId,
+                actualWorkspaceId = currentWorkspaceId,
+                operationName = "watcher_route_restore",
+            )
+            return
+        }
+        if (currentConversationId == originalConversationId) return
+        if (currentConversationId == null || currentConversationId !in scanNavigatedConversationIds) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_ACTIVE_ROUTE_RESTORATION",
+                outcome = "SKIPPED",
+                reasonCode = "CURRENT_ROUTE_NOT_CHANGED_BY_WATCHER",
+                expectedWorkspaceId = expectedWorkspaceId,
+                actualWorkspaceId = currentWorkspaceId,
+                expectedConversationId = originalConversationId,
+                actualConversationId = currentConversationId,
+                operationName = "watcher_route_restore",
+            )
+            return
+        }
+
+        val selectors = config.selectors
+        val rows = activePage.locator(
+            selectors.conversationItems + "[" + selectors.conversationIdAttribute + "='" + originalConversationId + "']",
+        )
+        if (rows.count() != 1 || !runCatching { rows.first().isVisible }.getOrDefault(false)) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_ACTIVE_ROUTE_RESTORATION",
+                outcome = "BLOCKED",
+                reasonCode = if (rows.count() == 0) "ORIGINAL_CONVERSATION_NOT_VISIBLE" else
+                    "ORIGINAL_CONVERSATION_IDENTITY_AMBIGUOUS",
+                expectedWorkspaceId = expectedWorkspaceId,
+                actualWorkspaceId = currentWorkspaceId,
+                expectedConversationId = originalConversationId,
+                actualConversationId = currentConversationId,
+                operationName = "watcher_route_restore",
+            )
+            return
+        }
+
+        val item = rows.first()
+        val kindText = item.getAttribute(selectors.conversationKindAttribute)
+            ?.takeIf(String::isNotBlank)
+        if (kindText == null) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "WATCHER_ACTIVE_ROUTE_RESTORATION",
+                outcome = "BLOCKED",
+                reasonCode = "ORIGINAL_CONVERSATION_KIND_MISSING",
+                expectedWorkspaceId = expectedWorkspaceId,
+                actualWorkspaceId = currentWorkspaceId,
+                expectedConversationId = originalConversationId,
+                actualConversationId = currentConversationId,
+                operationName = "watcher_route_restore",
+            )
+            return
+        }
+
+        val target = SlackConversationTarget(
+            id = originalConversationId,
+            name = runCatching { item.innerText().trim() }.getOrDefault(originalConversationId),
+            kind = parseConversationKind(kindText),
+            hasHref = item.getAttribute("href") != null,
+            readState = conversationReadState(item, selectors),
+            isStarred = explicitConversationStarredState(item, selectors),
+            sectionId = explicitConversationSectionId(item, selectors),
+        )
+        val opened = if (config.mockFixturePath != null) {
+            activateMockFixtureConversation(traceId, activePage, item, target, expectedWorkspaceId)
+        } else {
+            activateLiveConversation(traceId, activePage, item, target, expectedWorkspaceId)
+        }
+        val restoredUrl = activePage.url()
+        val restored = opened &&
+            routeWorkspaceId(restoredUrl) == expectedWorkspaceId &&
+            routeConversationId(restoredUrl) == originalConversationId
+        emitDiagnostic(
+            traceId = traceId,
+            stage = "WATCHER_ACTIVE_ROUTE_RESTORATION",
+            outcome = if (restored) "SUCCEEDED" else "BLOCKED",
+            reasonCode = if (restored) "ACTIVE_CONVERSATION_RESTORED" else "ACTIVE_CONVERSATION_RESTORE_UNCONFIRMED",
+            expectedWorkspaceId = expectedWorkspaceId,
+            actualWorkspaceId = routeWorkspaceId(restoredUrl),
+            expectedConversationId = originalConversationId,
+            actualConversationId = routeConversationId(restoredUrl),
+            operationName = "watcher_route_restore",
+        )
     }
 
     private fun scanOnceOnPage(traceId: String, activePage: Page): SlackScanResult {
@@ -4165,6 +4329,31 @@ class PlaywrightSlackMessageSource(
             }
         }
 
+    /** Test seam for proving that the watcher restores a previously active mock conversation. */
+    internal suspend fun setMockActiveConversationForTesting(conversationId: String) {
+        require(config.mockFixturePath != null) { "Mock-only test helper" }
+        require(isValidConversationId(conversationId)) { "Invalid mock conversation ID" }
+        profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                val activePage = page?.takeIf { !it.isClosed } ?: error("Mock browser page is not open")
+                val workspaceId = extractMockWorkspaceId(config.workspaceUrl)
+                    ?: error("Mock workspace ID is unavailable")
+                activePage.evaluate(
+                    "route => { window.location.hash = route; }",
+                    "/client/$workspaceId/$conversationId",
+                )
+            }
+        }
+    }
+
+    /** Test seam for reading the active mock route after a serialized operation. */
+    internal suspend fun currentPageUrlForTesting(): String? =
+        profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                page?.takeIf { !it.isClosed }?.url()
+            }
+        }
+
     /**
      * The Slack watcher owns one persistent page. Popups created while a scan is
      * navigating the sidebar are not needed for read-only collection and otherwise
@@ -4273,8 +4462,12 @@ class PlaywrightSlackMessageSource(
         // Reading the conversation already active in the dedicated mock page is
         // passive and must not be blocked as a navigation to an unread target.
         // The guard remains mandatory before switching to any other conversation.
-        if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) return true
+        if (isMockFixtureRoute(page.url(), expectedWorkspaceId, target.id)) {
+            if (scanInProgress) scanNavigatedConversationIds += target.id
+            return true
+        }
         if (!mayNavigateToConversation(item, config.selectors)) return false
+        if (scanInProgress) scanNavigatedConversationIds += target.id
         return try {
             item.scrollIntoViewIfNeeded()
             item.click(Locator.ClickOptions().setTimeout(config.navigationTimeoutMillis))
@@ -4308,8 +4501,12 @@ class PlaywrightSlackMessageSource(
         if (!isSlackPage(page.url())) return false
         // Reading the already-active conversation does not trigger a navigation
         // side effect. The guard applies before every actual conversation switch.
-        if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) return true
+        if (currentSlackConversationId(page.url(), expectedWorkspaceId) == target.id) {
+            if (scanInProgress) scanNavigatedConversationIds += target.id
+            return true
+        }
         if (!mayNavigateToConversation(item, config.selectors)) return false
+        if (scanInProgress) scanNavigatedConversationIds += target.id
 
         return try {
             item.scrollIntoViewIfNeeded()

@@ -223,6 +223,44 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `watcher restores the conversation that was active before its polling cycle`() = runBlocking {
+        val fixture = Path.of(
+            requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
+        )
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-watcher-route-restore-test")
+        val diagnosticEvents = mutableListOf<SlackDiagnosticEvent>()
+        val source = PlaywrightSlackMessageSource(
+            config = fixtureConfig(fixture, 60_000L, temporaryDirectory),
+            diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
+        )
+
+        try {
+            // Initialize the mock page and fixture first; the first scan starts from about:blank.
+            source.refreshNow { }
+            source.setMockActiveConversationForTesting("D-MOCK-DM")
+            val originalUrl = requireNotNull(source.currentPageUrlForTesting())
+            assertTrue(originalUrl.endsWith("/client/T-MOCK/D-MOCK-DM"))
+
+            // A watcher scan visits the other sidebar rows, but must return to the
+            // exact conversation that was active when the scan began.
+            source.refreshNow { }
+            assertEquals(originalUrl, source.currentPageUrlForTesting())
+            assertTrue(
+                diagnosticEvents.any {
+                    it.stage == "WATCHER_ACTIVE_ROUTE_RESTORATION" &&
+                        it.outcome == "SUCCEEDED" &&
+                        it.reasonCode == "ACTIVE_CONVERSATION_RESTORED" &&
+                        it.expectedConversationId == "D-MOCK-DM" &&
+                        it.actualConversationId == "D-MOCK-DM"
+                },
+                "The route restoration must be explicit and correlated in diagnostics",
+            )
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
     fun `source reports scan lifecycle and cursor persistence`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
