@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MATRIX = ROOT / "docs/mock-slack-test-matrix.md"
 CATALOG = ROOT / "docs/slack-e2e-scenarios.md"
 RUNBOOK = ROOT / "docs/live-slack-e2e-runbook.md"
-ISSUE_392 = ROOT / "docs/prompts/issue-392-sphinx-mcp-only-e2e.md"
+ISSUE_392_COVERAGE = ROOT / "docs/slack-e2e-issue-392-coverage.md"
 RUNNER = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackLiveE2ERunner.kt"
 SLACK_API = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackApplicationApi.kt"
 MCP_ADAPTER = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackMcpProviderModule.kt"
@@ -128,26 +128,61 @@ def check_live_catalog(catalog: str, runbook: str, runner: str) -> int:
     return checked
 
 
-def check_issue_392_scenario_ids(issue_prompt: str, catalog: str) -> int:
-    issue_ids = set(re.findall(r"\b[ABCDE]\d{2}\b", issue_prompt))
-    catalog_rows = [
-        line for line in catalog.splitlines()
-        if re.match(r"^\|\s*[ABCDE]\d{2}\s*\|", line)
+def check_issue_392_scenario_ids(coverage: str) -> int:
+    # Stable checklist IDs and counts from GitHub issue #392 (2026-12-29).
+    expected_counts = {"A": 19, "B": 15, "C": 19, "D": 14, "E": 11, "G": 11, "K": 6}
+    rows = [
+        line for line in coverage.splitlines()
+        if re.match(r"^\\|\\s*[ABCDEGK]\\d{2}\\s*\\|", line)
     ]
-    catalog_ids = {
-        re.match(r"^\|\s*([ABCDE]\d{2})\s*\|", line).group(1)
-        for line in catalog_rows
+    parsed: list[tuple[str, str, str]] = []
+    for line in rows:
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) < 4:
+            fail(f"Malformed issue #392 coverage row: {line}")
+        parsed.append((cells[0], cells[2], cells[3]))
+
+    ids = [row[0] for row in parsed]
+    if len(ids) != len(set(ids)):
+        fail("Issue #392 coverage contains duplicate checkbox IDs.")
+
+    expected_ids = {
+        f"{section}{index:02d}"
+        for section, count in expected_counts.items()
+        for index in range(1, count + 1)
     }
-    missing = sorted(issue_ids - catalog_ids)
-    extra = sorted(catalog_ids - issue_ids)
+    missing = sorted(expected_ids - set(ids))
+    extra = sorted(set(ids) - expected_ids)
     if missing:
-        fail("Issue #392 scenarios missing from the catalog: " + ", ".join(missing))
+        fail("Issue #392 checkboxes missing from coverage: " + ", ".join(missing))
     if extra:
-        fail("Catalog contains IDs not present in issue #392: " + ", ".join(extra))
-    if len(catalog_rows) != len(issue_ids):
-        fail("Issue #392 catalog contains duplicate or malformed scenario ID rows.")
-    print(f"PASS: all {len(issue_ids)} issue #392 scenario IDs have an explicit disposition.")
-    return len(issue_ids)
+        fail("Unexpected issue #392 checkbox IDs: " + ", ".join(extra))
+    if len(rows) != sum(expected_counts.values()):
+        fail("Issue #392 coverage row count does not match the source checklist.")
+
+    reference_pattern = re.compile(
+        re.escape(TICK) + r"([A-Za-z0-9_]+Test)\\.([^" + re.escape(TICK) + r"]+)" + re.escape(TICK)
+    )
+    checked_refs = 0
+    for scenario_id, disposition, evidence in parsed:
+        references = reference_pattern.findall(evidence)
+        if disposition.startswith("TEST EXISTS") and not references:
+            fail(f"{scenario_id} claims an existing test but has no ClassTest.method reference.")
+        if disposition.startswith("NOT RUN") and references:
+            fail(f"{scenario_id} is marked NOT RUN but lists test evidence as though executed.")
+        for class_name, method_text in references:
+            source = find_test_source(class_name)
+            if source is None:
+                fail(f"{scenario_id} references missing or ambiguous test class {class_name}.")
+            if method_text.strip() not in source.read_text(encoding="utf-8"):
+                fail(f"{scenario_id} references missing test method {class_name}.{method_text.strip()}.")
+            checked_refs += 1
+
+    print(
+        f"PASS: all {len(ids)} issue #392 checkboxes have a disposition "
+        f"({checked_refs} executable test references; expected sections A/B/C/D/E/G/K)."
+    )
+    return len(ids)
 
 
 def check_shared_application_boundary(runner: str, facade: str, mcp_adapter: str) -> None:
@@ -186,7 +221,7 @@ def check_shared_application_boundary(runner: str, facade: str, mcp_adapter: str
 
 
 def main() -> None:
-    for path in (MATRIX, CATALOG, RUNBOOK, ISSUE_392, RUNNER, SLACK_API, MCP_ADAPTER):
+    for path in (MATRIX, CATALOG, RUNBOOK, ISSUE_392_COVERAGE, RUNNER, SLACK_API, MCP_ADAPTER):
         if not path.is_file():
             fail(f"Required E2E coverage file is missing: {path.relative_to(ROOT)}")
 
@@ -197,7 +232,7 @@ def main() -> None:
     facade = SLACK_API.read_text(encoding="utf-8")
     mcp_adapter = MCP_ADAPTER.read_text(encoding="utf-8")
     live_count = check_live_catalog(catalog, runbook, runner)
-    issue_count = check_issue_392_scenario_ids(ISSUE_392.read_text(encoding="utf-8"), catalog)
+    issue_count = check_issue_392_scenario_ids(ISSUE_392_COVERAGE.read_text(encoding="utf-8"))
     check_shared_application_boundary(runner, facade, mcp_adapter)
     print(
         f"PASS: E2E coverage audit complete "
