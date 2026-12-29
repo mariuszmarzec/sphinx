@@ -24,31 +24,45 @@ class SlackTargetedHistoryReadTest {
             currentUserId = "U-OPERATOR",
             threadContextSupported = false,
         )
+        val conversation = ScopedConversationReference(
+            workspace = connector.workspaceReference,
+            id = ConversationId("D12345678"),
+            kind = ConversationKind.DIRECT_MESSAGE,
+        )
         val query = ConversationHistoryQuery(
-            conversation = ScopedConversationReference(
-                workspace = connector.workspaceReference,
-                id = ConversationId("D12345678"),
-                kind = ConversationKind.DIRECT_MESSAGE,
-            ),
-            page = MessagePageRequest(limit = 10),
+            conversation = conversation,
+            page = MessagePageRequest(limit = 1),
             refresh = true,
             includeThreadContext = false,
         )
 
-        val result = connector.getConversationHistory(query)
-        val success = assertIs<ConnectorResult.Success<MessagePage>>(result)
+        val firstResult = connector.getConversationHistory(query)
+        val firstPage = assertIs<ConnectorResult.Success<MessagePage>>(firstResult).value
+        assertEquals("200.2", firstPage.messages.single().reference.id.value)
+        assertEquals("REACHED_CONVERSATION_START", firstPage.metadata["historyTraversal"])
+        assertEquals("3", firstPage.metadata["historyScrollIterations"])
+        assertEquals("true", firstPage.metadata["olderSlackHistoryLoaded"])
+        val cursor = requireNotNull(firstPage.nextCursor)
 
+        // Cursor pages default to the targeted history cache; they must not launch
+        // another workspace scan or lose messages outside the watcher snapshot.
+        val secondResult = connector.getConversationHistory(
+            query.copy(page = MessagePageRequest(limit = 10, cursor = cursor), refresh = false),
+        )
+        val secondPage = assertIs<ConnectorResult.Success<MessagePage>>(secondResult).value
+
+        assertEquals(listOf("200.1"), secondPage.messages.map { it.reference.id.value })
+        assertEquals("REACHED_CONVERSATION_START", secondPage.metadata["historyTraversal"])
         assertEquals(0, source.workspaceScanCount)
-        assertEquals("200.1", success.value.messages.single().reference.id.value)
-        assertEquals("REACHED_CONVERSATION_START", success.value.metadata["historyTraversal"])
-        assertEquals("3", success.value.metadata["historyScrollIterations"])
-        assertEquals("true", success.value.metadata["olderSlackHistoryLoaded"])
+        assertEquals(1, source.historyReadCount)
     }
 
     private class TargetedHistoryOnlySource :
         SlackSnapshotReader,
         SlackConversationHistoryReader {
         var workspaceScanCount = 0
+            private set
+        var historyReadCount = 0
             private set
 
         override val supportsTargetedConversationHistory: Boolean = true
@@ -61,7 +75,9 @@ class SlackTargetedHistoryReadTest {
         override suspend fun readConversationHistoryNow(
             conversationId: String,
             traceId: String,
-        ): SlackConversationHistoryObservation = SlackConversationHistoryObservation(
+        ): SlackConversationHistoryObservation {
+            historyReadCount += 1
+            return SlackConversationHistoryObservation(
             snapshots = listOf(
                 SlackMessageSnapshot(
                     workspaceName = "Sphinx Test",
@@ -87,9 +103,34 @@ class SlackTargetedHistoryReadTest {
                     sourceMode = "LIVE",
                     conversationReadState = SlackConversationReadState.READ,
                 ),
+                SlackMessageSnapshot(
+                    workspaceName = "Sphinx Test",
+                    workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
+                    conversationId = conversationId,
+                    conversationName = "MarcuTester",
+                    conversationKind = ConversationKind.DIRECT_MESSAGE,
+                    messageTs = "200.2",
+                    senderId = "U-MARCUTESTER",
+                    senderDisplayName = "MarcuTester",
+                    senderUsername = null,
+                    text = "follow-up message",
+                    sentAt = Instant.parse("2026-12-29T06:02:00Z"),
+                    collectedAt = Instant.parse("2026-12-29T06:03:00Z"),
+                    permalink = null,
+                    threadRootTs = null,
+                    threadContextText = null,
+                    threadMessages = emptyList(),
+                    mentionedUserIds = emptySet(),
+                    hasHereMention = false,
+                    attachments = emptyList(),
+                    traceId = traceId,
+                    sourceMode = "LIVE",
+                    conversationReadState = SlackConversationReadState.READ,
+                ),
             ),
             reachedConversationStart = true,
             scrollIterations = 3,
-        )
+            )
+        }
     }
 }
