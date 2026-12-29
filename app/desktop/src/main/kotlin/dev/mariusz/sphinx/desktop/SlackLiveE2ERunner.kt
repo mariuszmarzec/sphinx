@@ -150,18 +150,29 @@ object SlackLiveE2ERunner {
                 )
                 when (result) {
                     is ConnectorResult.Success -> {
+                        val directoryMatches = api.searchUserDirectory(query, options.int("limit", 20))
+                        val users = result.value.candidates.filterIsInstance<MessagingDestination.User>()
+                        val candidateIds = users.map { it.userId.value }.toSet()
+                        val directoryIds = directoryMatches.map { it.user.userId }.toSet()
                         val count = result.value.candidates.size
                         val expected = options.intOrNull("expect-count") ?: 1
-                        if (count != expected) {
-                            Outcome(scenario, "FAIL", "Expected $expected candidate(s), received $count.")
-                        } else {
-                            val expectedUserId = options["expect-user-id"]
-                            val actualUser = result.value.candidates.singleOrNull() as? MessagingDestination.User
-                            if (expectedUserId != null && actualUser?.userId?.value != expectedUserId) {
-                                Outcome(scenario, "FAIL", "Expected canonical user ID $expectedUserId; received ${actualUser?.userId?.value ?: "no unique USER"}.")
-                            } else {
-                                Outcome(scenario, "PASS", "Resolved exactly $count user candidate(s); ambiguity is preserved.")
-                            }
+                        val expectedUserId = options["expect-user-id"]
+                        val matchTypes = directoryMatches.flatMap { it.matchedFields }.map { it.name }.toSet()
+                        when {
+                            users.size != count -> Outcome(scenario, "FAIL", "USER search returned a non-USER destination candidate.")
+                            candidateIds != directoryIds -> Outcome(
+                                scenario,
+                                "FAIL",
+                                "User directory results and resolved USER IDs disagree (directory=${directoryIds.size}, resolved=${candidateIds.size}).",
+                            )
+                            count != expected -> Outcome(scenario, "FAIL", "Expected $expected candidate(s), received $count.")
+                            expectedUserId != null && (candidateIds.singleOrNull() != expectedUserId || expectedUserId !in directoryIds) ->
+                                Outcome(scenario, "FAIL", "Expected canonical user ID $expectedUserId; received ${candidateIds.singleOrNull() ?: "no unique USER"}.")
+                            else -> Outcome(
+                                scenario,
+                                "PASS",
+                                "Verified $count canonical USER candidate(s) against ${directoryMatches.size} directory match(es); matchedFields=${matchTypes.sorted().joinToString().ifBlank { "none" }}; liveSearchAvailable=${api.supportsLiveUserSearch}.",
+                            )
                         }
                     }
                     is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
