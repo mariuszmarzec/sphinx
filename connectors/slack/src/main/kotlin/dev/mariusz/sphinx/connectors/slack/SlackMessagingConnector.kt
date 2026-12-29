@@ -748,6 +748,12 @@ class SlackMessagingConnector(
         )
     }
 
+    suspend fun searchUserDirectory(query: String, limit: Int = 50): List<SlackUserSearchMatch> {
+        require(query.isNotBlank())
+        require(limit in 1..100)
+        return userDirectoryStore?.search(workspace.id.value, query.trim(), limit).orEmpty()
+    }
+
     override suspend fun resolve(query: DestinationQuery): ConnectorResult<DestinationResolution> {
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
