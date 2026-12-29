@@ -406,7 +406,15 @@ data class EmojiReactionCommand(
     val emoji: String,
     val action: EmojiReactionAction,
     val requestId: String,
-)
+    /** Exact thread root timestamp when the target message is a reply; null for top-level messages. */
+    val threadRootMessageId: String? = null,
+) {
+    init {
+        require(threadRootMessageId == null || threadRootMessageId.isNotBlank()) {
+            "Thread root message ID must not be blank"
+        }
+    }
+}
 
 data class EmojiReactionResult(
     val message: MessageReference,
