@@ -7,7 +7,7 @@ Sphinx maintains a local SQLite user directory in the existing `inbox.db`. Entri
 During background watcher scans and on-demand reads, Sphinx indexes:
 - message authors and their observed display name/username;
 - user IDs present in observed mentions;
-- exact individual peers from visible 1:1 DM sidebar rows, but only when the configured peer selectors identify exactly one member ID;
+- exact individual peers from visible 1:1 DM sidebar rows, but only when `directMessageSidebarPeerSelector` and its ID attribute are configured and identify exactly one member ID;
 - the configured current operator.
 
 Group-DM rows are deliberately excluded from individual user indexing. Partial observations merge into existing records and do not erase previously known names. The directory survives Sphinx restarts.
