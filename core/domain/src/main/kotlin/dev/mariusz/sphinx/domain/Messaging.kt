@@ -259,6 +259,8 @@ data class MessagePage(
     /** Null means there is no next page in the requested direction. */
     val nextCursor: String? = null,
     val freshness: MessageReadFreshness? = null,
+    /** Optional machine-readable provider metadata; consumers must treat unknown keys as opaque. */
+    val metadata: Map<String, String> = emptyMap(),
 )
 
 data class RecentMessagesQuery(
