@@ -351,7 +351,9 @@ class SlackMessagingConnector(
         }
         val requestedConversationId = query.conversation.id.value
         val observation = loaded.observation
-        if (observation != null && requestedConversationId !in observation.observedConversationIds) {
+        if (observation != null && requestedConversationId !in observation.observedConversationIds &&
+            (source as? SlackConversationHistoryReader)?.supportsTargetedConversationHistory != true
+        ) {
             val blockedReason = observation.blockedConversationReasons[requestedConversationId]
             val failureCode = when {
                 blockedReason != null -> "CONVERSATION_NAVIGATION_BLOCKED"
@@ -391,6 +393,7 @@ class SlackMessagingConnector(
         val historyObservation = if (query.refresh) {
             try {
                 (source as? SlackConversationHistoryReader)
+                    ?.takeIf { it.supportsTargetedConversationHistory }
                     ?.readConversationHistoryNow(requestedConversationId, traceId)
             } catch (error: CancellationException) {
                 throw error
