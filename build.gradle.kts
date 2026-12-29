@@ -36,3 +36,20 @@ subprojects {
         }
     }
 }
+
+
+// Offline end-to-end acceptance harness for the Slack thread-reply flow.
+// It drives the real acceptance runner through a local fake MCP server and SQLite;
+// no live Slack workspace or credentials are required.
+tasks.register<Exec>("e2e") {
+    group = "verification"
+    description = "Run the Slack thread-reply E2E acceptance harness against a local fake MCP server."
+    workingDir = rootDir
+    commandLine(
+        providers.environmentVariable("PYTHON").orElse("python3").get(),
+        "-m", "unittest", "discover",
+        "-s", "scripts",
+        "-p", "test_slack_thread_reply_acceptance.py",
+        "-v",
+    )
+}
