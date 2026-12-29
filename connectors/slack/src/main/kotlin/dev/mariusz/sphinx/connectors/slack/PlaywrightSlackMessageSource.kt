@@ -351,6 +351,9 @@ class PlaywrightSlackMessageSource(
                     isStarred = explicitConversationStarredState(item, selectors),
                     sectionId = explicitConversationSectionId(item, selectors),
                 )
+                require(mayNavigateToConversation(item, selectors)) {
+                    "CONVERSATION_READ_STATE_NOT_CONFIRMED_FOR_HISTORY_SCROLL"
+                }
                 val opened = activateLiveConversation(traceId, activePage, item, target, workspaceId)
                 require(opened && currentSlackConversationId(activePage.url(), workspaceId) == conversationId) {
                     "CONVERSATION_NAVIGATION_BLOCKED_OR_ROUTE_MISMATCH"
