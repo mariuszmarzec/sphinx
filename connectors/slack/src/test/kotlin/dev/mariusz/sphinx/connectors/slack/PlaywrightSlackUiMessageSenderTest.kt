@@ -62,6 +62,29 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `finds and opens an unopened DM by exact user identity before sending`() = runBlocking {
+        val session = session(conversationId = "CMOCK123", conversationKind = "channel", userSearchConfigured = true)
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Message to a user whose DM was not open."
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                    body = body,
+                    requestId = "manual-send-unopened-dm",
+                ),
+            ) { null }
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("DMOCK456", sent.value.message.reference.conversation.id.value)
+            val snapshots = session.source.readSnapshotsNow()
+            assertEquals(1, snapshots.count { it.conversationId == "DMOCK456" && it.text == body })
+            assertFalse(snapshots.any { it.conversationId == "CMOCK123" && it.text == body })
+        } finally {
+            session.close()
+        }
+    }
+    @Test
     fun `sends a thread reply through the canonical Threads card and verifies it under the exact root`() = runBlocking {
         val session = threadSession()
         try {
@@ -817,6 +840,7 @@ class PlaywrightSlackUiMessageSenderTest {
         groupDmParticipantsConversationId: String = conversationId,
         groupDmDeclaredParticipantCount: Int = 3,
         groupDmParticipantIds: List<String> = listOf("UMARIUSZ", "UPEER001", "UPEER002"),
+        userSearchConfigured: Boolean = false,
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-send-test")
         val fixture = directory.resolve("dm.html")
@@ -835,6 +859,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 groupDmParticipantsConversationId = groupDmParticipantsConversationId,
                 groupDmDeclaredParticipantCount = groupDmDeclaredParticipantCount,
                 groupDmParticipantIds = groupDmParticipantIds,
+                userSearchConfigured = userSearchConfigured,
             ),
         )
         val selectors = SlackDomSelectors(
@@ -880,6 +905,14 @@ class PlaywrightSlackUiMessageSenderTest {
                 .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
             groupDmParticipantMemberIdAttribute = "data-member-id"
                 .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
+            userSearch = if (userSearchConfigured) SlackUserSearchDomSelectors(
+                searchTriggerSelector = "[data-sphinx='people-search-trigger']",
+                searchInputSelector = "[data-sphinx='people-search-input']",
+                userResultItemsSelector = "[data-sphinx='people-search-result']",
+                userIdAttribute = "data-user-id",
+                displayNameSelector = "[data-sphinx='people-search-name']",
+                openDirectMessageSelector = "[data-sphinx='open-dm']",
+            ) else null,
         )
         val source = PlaywrightSlackMessageSource(
             config = PlaywrightSlackConfig(
@@ -922,6 +955,7 @@ class PlaywrightSlackUiMessageSenderTest {
         groupDmParticipantsConversationId: String,
         groupDmDeclaredParticipantCount: Int,
         groupDmParticipantIds: List<String>,
+        userSearchConfigured: Boolean,
     ): String {
         val draft = initialDraft
             .replace("&", "&amp;")
