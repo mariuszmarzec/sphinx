@@ -596,8 +596,9 @@ class SphinxDesktopRuntime private constructor(
                 val kind = when (rule["destinationKind"]?.jsonPrimitive?.content) {
                     "USER" -> SlackNameDestinationKind.USER
                     "CHANNEL" -> SlackNameDestinationKind.CHANNEL
+                    "GROUP_DIRECT_MESSAGE" -> SlackNameDestinationKind.GROUP_DIRECT_MESSAGE
                     else -> throw IllegalArgumentException(
-                        "outbound.slackNameAllowlist[$index].destinationKind must be USER or CHANNEL",
+                        "outbound.slackNameAllowlist[$index].destinationKind must be USER, CHANNEL or GROUP_DIRECT_MESSAGE",
                     )
                 }
                 val regex = rule["regex"]?.jsonPrimitive?.content
