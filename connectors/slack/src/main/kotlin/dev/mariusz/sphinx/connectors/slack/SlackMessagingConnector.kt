@@ -1038,10 +1038,10 @@ class SlackMessagingConnector(
     /** Offer Desktop approval only for NO_MATCH with a valid, non-empty allowlist. */
     fun canPrepareManualApproval(command: SendMessageCommand): Boolean {
         if (command.destination.workspace != workspace || command.body.isBlank()) return false
-        // Preserve the existing top-level proposal behavior even when the live sender is
-        // unavailable; approval can still be prepared and will fail closed at confirmation.
-        // Thread proposals additionally require the dedicated thread-send capability.
-        if (command.thread != null && uiMessageSender?.supportsThreadSend != true) return false
+        // Thread replies are authorized only by the exact channel allowlist. They never
+        // receive a one-time confirmation exception: an allowlisted channel sends directly,
+        // while a non-allowlisted channel fails closed without creating a Desktop proposal.
+        if (command.thread != null) return false
         val decision = outboundPolicy.evaluate(command)
         return decision is OutboundDecision.Denied &&
             decision.reason == DenialReason.NO_MATCH &&
