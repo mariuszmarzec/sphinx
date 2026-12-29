@@ -142,6 +142,20 @@ mkdir -p "$NO_MCP_HOME"
 HOME="$NO_MCP_HOME" SHELL=/bin/bash "$INSTALLER" --skip-browser --no-mcp >/dev/null
 grep -Fq '"enabled": false' "$NO_MCP_HOME/.config/sphinx/sphinx.json" || fail "--no-mcp did not disable MCP."
 
+# Configure syntactically valid synthetic workspace identity before invoking doctor.
+python3 - "$FRESH_HOME/.config/sphinx/workspace.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    workspace = json.load(source)
+workspace["workspace"]["name"] = "Sphinx Test Workspace"
+workspace["workspace"]["id"] = "T0123456789"
+workspace["workspace"]["url"] = "https://app.slack.com/client/T0123456789"
+workspace["workspace"]["currentUserId"] = "U0123456789"
+with open(path, "w", encoding="utf-8") as target:
+    json.dump(workspace, target)
+PY
+
 # Exercise doctor and launch using a fake Java/Gradle wrapper.
 FAKE_BIN="$TEST_ROOT/fake-bin"
 mkdir -p "$FAKE_BIN"
