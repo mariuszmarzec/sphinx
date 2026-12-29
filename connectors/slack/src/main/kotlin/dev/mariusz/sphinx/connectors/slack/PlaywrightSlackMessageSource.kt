@@ -2839,7 +2839,7 @@ class PlaywrightSlackMessageSource(
         val openActionSelector = search.openDirectMessageSelector ?: return false
         if (!runCatching { search.validate() }.isSuccess) return false
         if (!destination.userId.value.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
-        if (!isConfiguredWorkspacePage(page.url())) return false
+        if (config.mockFixturePath == null && !isConfiguredWorkspacePage(page.url())) return false
 
         val originalConversationId = currentConversationIdForSend(
             page,
