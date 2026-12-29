@@ -586,10 +586,63 @@ class SlackMcpProviderModule(
             ?: return ManualSendCommandResolution(error = toolError("MISSING_MESSAGE_BODY"))
         val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
             ?: return ManualSendCommandResolution(error = toolError("MISSING_REQUEST_ID"))
+        val mentionIds = when (val rawMentions = args["mentions"]) {
+            null -> emptyList()
+            is JsonArray -> {
+                if (rawMentions.size > 10) {
+                    return ManualSendCommandResolution(error = toolError("TOO_MANY_MENTIONS"))
+                }
+                rawMentions.map { value ->
+                    val primitive = value as? JsonPrimitive
+                        ?: return ManualSendCommandResolution(error = toolError("INVALID_MENTION_USER_ID"))
+                    if (!primitive.isString) {
+                        return ManualSendCommandResolution(error = toolError("INVALID_MENTION_USER_ID"))
+                    }
+                    val id = primitive.content.takeIf(String::isNotBlank)
+                        ?: return ManualSendCommandResolution(error = toolError("INVALID_MENTION_USER_ID"))
+                    if (!SLACK_USER_ID.matches(id)) {
+                        return ManualSendCommandResolution(error = toolError("INVALID_MENTION_USER_ID"))
+                    }
+                    id
+                }.also { ids ->
+                    if (ids.distinct().size != ids.size) {
+                        return ManualSendCommandResolution(error = toolError("DUPLICATE_MENTION_USER_ID"))
+                    }
+                }
+            }
+            else -> return ManualSendCommandResolution(error = toolError("INVALID_MENTIONS"))
+        }
+        val mentionTokens = SLACK_MENTION_TOKEN.findAll(body).map { it.groupValues[1] }.toList()
+        if (mentionTokens != mentionIds) {
+            return ManualSendCommandResolution(
+                error = toolError("INVALID_MENTION_TOKENS", "Use one {{@USER_ID}} token for each exact mentions entry, in the same order."),
+            )
+        }
+        val mentionReferences = mentionIds.map { userId ->
+            val matches = connector.searchUserDirectory(userId, limit = 2)
+                .filter { it.user.workspaceId == connector.workspaceReference.id.value && it.user.userId == userId }
+            val match = matches.singleOrNull()
+                ?: return ManualSendCommandResolution(error = toolError("MENTION_USER_NOT_FOUND_OR_AMBIGUOUS", userId))
+            val displayName = match.user.displayName?.takeIf(String::isNotBlank)
+                ?: match.user.realName?.takeIf(String::isNotBlank)
+                ?: match.user.username?.takeIf(String::isNotBlank)
+                ?: return ManualSendCommandResolution(error = toolError("MENTION_USER_NAME_UNAVAILABLE", userId))
+            UserReference(
+                workspace = connector.workspaceReference,
+                id = UserId(userId),
+                displayName = displayName,
+                username = match.user.username,
+            )
+        }
 
         val threadSpecified = args?.containsKey("threadRootTimestamp") == true ||
             args?.containsKey("threadConversationKind") == true
         if (threadSpecified) {
+            if (mentionReferences.isNotEmpty()) {
+                return ManualSendCommandResolution(
+                    error = toolError("THREAD_MENTIONS_UNSUPPORTED", "Thread reply @mentions remain disabled until synchronized Threads composer verification is implemented."),
+                )
+            }
             val threadRootTimestamp = args.string("threadRootTimestamp")?.takeIf(String::isNotBlank)
             val threadConversationKindValue = args.string("threadConversationKind")?.takeIf(String::isNotBlank)
             if (kind != DestinationKind.CHANNEL ||
@@ -642,7 +695,12 @@ class SlackMcpProviderModule(
         val destination = resolution.destination
             ?: return ManualSendCommandResolution(error = resolution.error ?: toolError("DESTINATION_NOT_FOUND"))
         return ManualSendCommandResolution(
-            command = SendMessageCommand(destination = destination, body = body, requestId = requestId),
+            command = SendMessageCommand(
+                destination = destination,
+                body = body,
+                requestId = requestId,
+                mentions = mentionReferences,
+            ),
         )
     }
 
@@ -1350,7 +1408,13 @@ class SlackMcpProviderModule(
             put("workspaceId", stringSchema("Configured workspace ID"))
             put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER, CHANNEL or GROUP_DIRECT_MESSAGE"))
             put("destinationId", stringSchema("Exact Slack user ID, channel ID or group-DM conversation ID; display-name resolution is not accepted for sending"))
-            put("body", stringSchema("Exact message text to be reviewed by the operator"))
+            put("body", stringSchema("Exact message text. For an actual Slack @mention, include {{@USER_ID}} and provide the same exact IDs in mentions."))
+            put("mentions", buildJsonObject {
+                put("type", "array")
+                put("description", "Optional ordered list of exact workspace-scoped Slack User IDs corresponding one-for-one to {{@USER_ID}} tokens in body.")
+                put("items", stringSchema("Exact Slack User ID"))
+                put("maxItems", 10)
+            })
             put("requestId", stringSchema("Caller-generated idempotency key; a key cannot be reused for different content or after cancellation/confirmation"))
             put("threadRootTimestamp", stringSchema("Optional exact Slack root-message timestamp for a thread reply; requires threadConversationKind and CHANNEL destinationKind"))
             put("threadConversationKind", enumSchema(listOf(ConversationKind.PUBLIC_CHANNEL.name, ConversationKind.PRIVATE_CHANNEL.name), "Optional exact kind of the channel containing the thread root; required together with threadRootTimestamp"))
@@ -1491,6 +1555,8 @@ class SlackMcpProviderModule(
         const val SEARCH_USERS_TOOL = "sphinx_search_users"
         val SLACK_CHANNEL_ID = Regex("^C[A-Z0-9]{4,30}$")
         val SLACK_THREAD_TIMESTAMP = Regex("^\\d{10}\\.\\d{6}$")
+        val SLACK_USER_ID = Regex("^[UW][A-Z0-9]{4,30}$")
+        val SLACK_MENTION_TOKEN = Regex("\\{\\{@([UW][A-Z0-9]{4,30})}}")
 
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"
         const val NAVIGATE_GLOBAL_THREADS_VIEW_TOOL = "sphinx_navigate_threads_view"
