@@ -85,6 +85,67 @@ class PlaywrightSlackUiMessageSenderTest {
         }
     }
     @Test
+    fun `opens a visible DM by sidebar display name when peer ID selectors are absent`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            sidebarDmCandidateConfigured = true,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Message to the visible DM selected by display name."
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                    body = body,
+                    requestId = "manual-send-sidebar-name-without-peer-id-selector",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "Display-name candidate DM send failed: $result",
+            )
+            assertEquals(body, sent.value.message.body)
+            assertEquals("DMOCK456", sent.value.message.reference.conversation.id.value)
+            val snapshots = session.source.readSnapshotsNow()
+            assertEquals(1, snapshots.count { it.conversationId == "DMOCK456" && it.text == body })
+            assertFalse(snapshots.any { it.conversationId == "CMOCK123" && it.text == body })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `does not let a matching sidebar name override a conflicting configured peer ID`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            sidebarDmCandidateConfigured = true,
+            sidebarPeerIdentitySelectorsConfigured = true,
+            sidebarDmCandidatePeerId = "UOTHER1234",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Must not send when exact sidebar peer ID conflicts."
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                    body = body,
+                    requestId = "manual-send-conflicting-sidebar-peer-id",
+                ),
+            ) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
+            assertFalse(session.source.readSnapshotsNow().any { it.text == body })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `finds and opens an unopened DM by exact Slack user ID`() = runBlocking {
         val session = session(conversationId = "CMOCK123", conversationKind = "channel", userSearchConfigured = true)
         try {
@@ -243,6 +304,33 @@ class PlaywrightSlackUiMessageSenderTest {
         }
     }
 
+
+    @Test
+    fun `verifies the DM peer from unique message author IDs when intro selectors are absent`() = runBlocking {
+        val session = session(
+            directMessagePeerSelectorsConfigured = false,
+            dmPeerAuthorEvidenceConfigured = true,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Send only after the unique message author proves the DM peer."
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                    body = body,
+                    requestId = "manual-send-dm-peer-from-author-evidence",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("DMOCK123", sent.value.message.reference.conversation.id.value)
+            val snapshots = session.source.readSnapshotsNow()
+            assertEquals(1, snapshots.count { it.conversationId == "DMOCK123" && it.text == body })
+        } finally {
+            session.close()
+        }
+    }
 
     @Test
     fun `one-to-one DM send still fails closed when its peer identity selectors are absent`() = runBlocking {
@@ -862,6 +950,10 @@ class PlaywrightSlackUiMessageSenderTest {
         groupDmDeclaredParticipantCount: Int = 3,
         groupDmParticipantIds: List<String> = listOf("UMARIUSZ", "UPEER001", "UPEER002"),
         userSearchConfigured: Boolean = false,
+        sidebarDmCandidateConfigured: Boolean = false,
+        sidebarPeerIdentitySelectorsConfigured: Boolean = false,
+        sidebarDmCandidatePeerId: String = "UTESTER01",
+        dmPeerAuthorEvidenceConfigured: Boolean = false,
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-send-test")
         val fixture = directory.resolve("dm.html")
@@ -881,6 +973,10 @@ class PlaywrightSlackUiMessageSenderTest {
                 groupDmDeclaredParticipantCount = groupDmDeclaredParticipantCount,
                 groupDmParticipantIds = groupDmParticipantIds,
                 userSearchConfigured = userSearchConfigured,
+                sidebarDmCandidateConfigured = sidebarDmCandidateConfigured,
+                sidebarPeerIdentitySelectorsConfigured = sidebarPeerIdentitySelectorsConfigured,
+                sidebarDmCandidatePeerId = sidebarDmCandidatePeerId,
+                dmPeerAuthorEvidenceConfigured = dmPeerAuthorEvidenceConfigured,
             ),
         )
         val selectors = SlackDomSelectors(
@@ -916,6 +1012,10 @@ class PlaywrightSlackUiMessageSenderTest {
                 .takeIf { directMessagePeerSelectorsConfigured },
             directMessagePeerMemberIdAttribute = "data-member-id"
                 .takeIf { directMessagePeerSelectorsConfigured },
+            directMessageSidebarPeerSelector = "[data-sphinx='sidebar-peer']"
+                .takeIf { sidebarPeerIdentitySelectorsConfigured },
+            directMessageSidebarPeerMemberIdAttribute = "data-member-id"
+                .takeIf { sidebarPeerIdentitySelectorsConfigured },
             groupDmParticipantsContainerSelector = "[data-sphinx='group-dm-participants']"
                 .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
             groupDmParticipantsConversationIdAttribute = "data-conversation-id"
@@ -944,6 +1044,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 profileDirectory = directory.resolve("profile"),
                 cursorFile = directory.resolve("cursor.json"),
                 selectors = selectors,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
                 mockFixturePath = fixture,
                 emitExistingMessagesOnFirstScan = true,
                 headless = true,
@@ -977,6 +1078,10 @@ class PlaywrightSlackUiMessageSenderTest {
         groupDmDeclaredParticipantCount: Int,
         groupDmParticipantIds: List<String>,
         userSearchConfigured: Boolean,
+        sidebarDmCandidateConfigured: Boolean,
+        sidebarPeerIdentitySelectorsConfigured: Boolean,
+        sidebarDmCandidatePeerId: String,
+        dmPeerAuthorEvidenceConfigured: Boolean,
     ): String {
         val draft = initialDraft
             .replace("&", "&amp;")
@@ -1000,6 +1105,30 @@ class PlaywrightSlackUiMessageSenderTest {
         val sendResultCount = if (duplicateSendResults) 2 else 1
         val peerDisplayStyle = if (peerVisible) "" else " style=\"display:none\""
         val peerIntroVisibility = if (conversationKind == "im") "" else " hidden"
+        val sidebarDmPeer = if (sidebarPeerIdentitySelectorsConfigured) {
+            """<span data-sphinx="sidebar-peer" data-member-id="$sidebarDmCandidatePeerId"></span>"""
+        } else {
+            ""
+        }
+        val sidebarDmCandidate = if (sidebarDmCandidateConfigured) """
+            <a data-sphinx="sidebar-dm-candidate"
+               data-qa="channel-sidebar-channel"
+               data-qa-channel-sidebar-channel-id="DMOCK456"
+               data-qa-channel-sidebar-channel-type="im"
+               data-read-state="read"
+               href="#/client/TMOCK123/DMOCK456">Sphinx Tester$sidebarDmPeer</a>
+        """.trimIndent() else ""
+        val sidebarDmNavigation = if (sidebarDmCandidateConfigured) """
+            const sidebarDmCandidate = document.querySelector('[data-sphinx="sidebar-dm-candidate"]');
+            sidebarDmCandidate.addEventListener("click", () => {
+              const conversationId = "DMOCK456";
+              document.querySelector("[data-sphinx-current-route]")
+                .setAttribute("data-sphinx-current-route", "/client/TMOCK123/" + conversationId);
+              document.querySelector("[data-sphinx=dm-intro]").hidden = false;
+              document.querySelector("[data-qa=message_input]").setAttribute("data-channel-id", conversationId);
+              document.querySelector("[data-sphinx=conversation-title]").textContent = "Sphinx Tester";
+            });
+        """.trimIndent() else ""
         val peopleSearch = if (userSearchConfigured) """
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
             <input data-sphinx="people-search-input" hidden>
@@ -1008,6 +1137,15 @@ class PlaywrightSlackUiMessageSenderTest {
               <button type="button" data-sphinx="open-dm">Message</button>
             </div>
         """.trimIndent() else ""
+        val dmPeerAuthorEvidence = if (dmPeerAuthorEvidenceConfigured) """
+            <div data-qa="message_container"
+                 data-msg-ts="1795560000.000001"
+                 data-msg-channel-id="$conversationId">
+              <button data-qa="message_sender_name" data-message-sender="UTESTER01">Sphinx Tester</button>
+              <div data-qa="message_content">Existing message from the DM peer.</div>
+              <time data-ts="1795560000.000001"></time>
+            </div>
+        """ else ""
         val groupDmHeader = if (conversationKind == "mpim") {
             val participants = groupDmParticipantIds.joinToString("\n") { participantId ->
                 """<button type="button" data-sphinx="group-member" data-member-id="$participantId">Member</button>"""
@@ -1034,6 +1172,7 @@ class PlaywrightSlackUiMessageSenderTest {
                      data-qa-channel-sidebar-channel-type="$conversationKind"
                      data-read-state="read"
                      href="#/client/TMOCK123/$conversationId">Sphinx Tester</a>
+                  $sidebarDmCandidate
                 </nav>
                 <div role="list" data-sphinx="dm-intro"$peerIntroVisibility>
                   <div role="listitem" data-qa="virtual-list-item" data-item-key="0000000000.000001">
@@ -1043,7 +1182,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 $peopleSearch
                 <h2 data-sphinx="conversation-title">Sphinx Tester</h2>
                 $groupDmHeader
-                <div data-qa="messages"></div>
+                <div data-qa="messages">$dmPeerAuthorEvidence</div>
                 $composer
                 $duplicate
                 <script>
@@ -1073,6 +1212,7 @@ class PlaywrightSlackUiMessageSenderTest {
                       document.querySelector("[data-sphinx=conversation-title]").textContent = "Sphinx Tester";
                     });
                   }
+                  $sidebarDmNavigation
                   document.querySelectorAll('button[aria-label="Send"]').forEach(button => {
                     button.addEventListener('click', () => {
                       const body = document.querySelector('[role="textbox"]').innerText;
