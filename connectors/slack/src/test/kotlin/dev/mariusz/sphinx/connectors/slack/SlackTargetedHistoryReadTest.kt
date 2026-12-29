@@ -2,6 +2,10 @@ package dev.mariusz.sphinx.connectors.slack
 
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.DestinationKind
+import dev.mariusz.sphinx.domain.DestinationQuery
+import dev.mariusz.sphinx.domain.DestinationResolution
+import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
@@ -72,7 +76,7 @@ class SlackTargetedHistoryReadTest {
         assertEquals("HISTORY_CURSOR_CACHE_EXPIRED", expiredError.code)
         assertEquals(1, source.historyReadCount)
 
-        val destinationResult = connector.resolve(
+        val destinationResult = connector.resolveDestination(
             DestinationQuery(
                 workspace = connector.workspaceReference,
                 kind = DestinationKind.USER,
