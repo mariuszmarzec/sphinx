@@ -128,3 +128,10 @@ These PRs are implementation slices, not acceptance passes. Their exact-head Bui
 - Regression coverage added for immediate allowlisted execution, deny-all behavior, terminal replay, request-ID conflict and a policy change immediately before the provider boundary. Exact-head CI is pending; do not mark this slice verified until the Build workflow completes.
 - The Sphinx Lab example now uses the workspace-specific permalink host `https://sphinx-lab.slack.com` rather than the shared `app.slack.com` host. Runtime `~/.config/sphinx/sphinx.json` and the authenticated browser profile were not modified.
 - No live Slack reaction, send or other provider mutation was performed as part of this implementation.
+
+## REQ-MCP-003 targeted-history viewport recovery — 2026-12-29
+
+- Defect: live history backfill searched upward from the first message container for a parent with CSS `overflow-y: auto|scroll`. The captured Slack history pane is explicitly `[data-qa="message_pane"]`; the heuristic failed with `HISTORY_SCROLL_CONTAINER_NOT_FOUND` on Sphinx Lab.
+- Fix: resolve exactly one visible captured message pane, scope message collection to that pane and exact conversation ID, restore the original viewport after upward traversal using the scroll-height delta for older content prepended above it, and verify that the initially visible message IDs are visible again. Missing/ambiguous pane and failed restoration remain fail-closed.
+- Regression tests: `SlackHistoryScrollSupportTest` covers the documented pane with non-`auto` overflow styling, missing/ambiguous panes, and restoring the original message viewport after older content is prepended. `SlackObservationIntakeIsolationTest` asserts the diagnostic reason emitted by the current bounded-observation path (`REFRESHED`) rather than expecting an event that is not emitted.
+- Live Slack acceptance is still required. No runtime configuration, browser profile, Slack message, or reaction is changed by this implementation.

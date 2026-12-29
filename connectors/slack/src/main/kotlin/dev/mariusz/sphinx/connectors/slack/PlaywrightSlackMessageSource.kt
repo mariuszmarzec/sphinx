@@ -370,6 +370,10 @@ class PlaywrightSlackMessageSource(
 
                 // The route change can settle before Slack finishes rendering the new message list.
                 activePage.waitForTimeout(700.0)
+                val scrollRootResolution = SlackHistoryScrollSupport.resolveRoot(activePage)
+                val scrollRoot = scrollRootResolution.root
+                    ?: throw IllegalStateException(scrollRootResolution.failureCode ?: "HISTORY_SCROLL_CONTAINER_NOT_FOUND")
+
                 val args = mapOf(
                     "conversationId" to conversationId,
                     "messageContainers" to selectors.messageContainers,
@@ -387,21 +391,20 @@ class PlaywrightSlackMessageSource(
                     "mentionTargetAttribute" to selectors.mentionTargetAttribute,
                 )
                 val script = """
-                    (arg) => {
-                      const nodes = () => [...document.querySelectorAll(arg.messageContainers)].filter(el =>
+                    (scroller, arg) => {
+                      const current = [...scroller.querySelectorAll(arg.messageContainers)].filter(el =>
                         !arg.messageConversationIdAttribute ||
                         el.getAttribute(arg.messageConversationIdAttribute) === arg.conversationId
                       );
-                      const current = nodes();
-                      let scroller = null;
-                      for (let node = current[0]?.parentElement; node && node !== document.body; node = node.parentElement) {
-                        const style = getComputedStyle(node);
-                        if (node.scrollHeight > node.clientHeight + 20 && /(auto|scroll)/.test(style.overflowY)) {
-                          scroller = node;
-                          break;
-                        }
-                      }
-                      if (!scroller) return JSON.stringify({ error: "HISTORY_SCROLL_CONTAINER_NOT_FOUND" });
+                      const paneRect = scroller.getBoundingClientRect();
+                      const isInPaneViewport = el => {
+                        const style = getComputedStyle(el);
+                        if (style.display === "none" || style.visibility === "hidden") return false;
+                        const rect = el.getBoundingClientRect();
+                        return rect.width > 0 && rect.height > 0 &&
+                          rect.bottom > paneRect.top && rect.top < paneRect.bottom &&
+                          rect.right > paneRect.left && rect.left < paneRect.right;
+                      };
                       const read = (root, selector) => selector ? root.querySelector(selector) : null;
                       const values = current.map(el => {
                         const sender = read(el, arg.senderIdSelector);
@@ -423,23 +426,50 @@ class PlaywrightSlackMessageSource(
                           mentions
                         };
                       });
+                      const visibleMessageIds = current
+                        .filter(isInPaneViewport)
+                        .map(el => el.getAttribute(arg.messageIdAttribute))
+                        .filter(Boolean);
                       const top = scroller.scrollTop;
                       const height = scroller.clientHeight;
                       const before = scroller.scrollHeight;
                       if (top > 1) scroller.scrollTop = Math.max(0, top - Math.max(200, height * 0.75));
-                      return JSON.stringify({ messages: values, top, height, scrollHeight: before, nextTop: scroller.scrollTop });
+                      return JSON.stringify({
+                        messages: values,
+                        visibleMessageIds,
+                        top,
+                        height,
+                        scrollHeight: before,
+                        nextTop: scroller.scrollTop
+                      });
                     }
                 """.trimIndent()
                 val captured = linkedMapOf<String, SlackMessageSnapshot>()
                 var reachedStart = false
                 var iterations = 0
                 var initialVisibleMessageCount: Int? = null
-                while (iterations < 120 && captured.size < 10_000) {
-                    val raw = activePage.evaluate(script, args) as? String
+                var initialScrollTop: Double? = null
+                var initialScrollHeight: Double? = null
+                var initialVisibleMessageIds: List<String> = emptyList()
+                var viewportRestored = false
+                var viewportRestoreFailure: String? = null
+                try {
+                    while (iterations < 120 && captured.size < 10_000) {
+                    val raw = scrollRoot.evaluate(script, args) as? String
                         ?: throw IllegalStateException("SLACK_HISTORY_DOM_CAPTURE_FAILED")
                     val payload = Json.parseToJsonElement(raw).jsonObject
                     val error = payload["error"]?.jsonPrimitive?.contentOrNull
                     if (error != null) throw IllegalStateException(error)
+                    val top = payload["top"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
+                    val nextTop = payload["nextTop"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: top
+                    val scrollHeight = payload["scrollHeight"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
+                    if (initialScrollTop == null) {
+                        initialScrollTop = top
+                        initialScrollHeight = scrollHeight
+                        initialVisibleMessageIds = payload["visibleMessageIds"]?.jsonArray
+                            ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                            .orEmpty()
+                    }
                     val messages = payload["messages"]?.jsonArray ?: JsonArray(emptyList())
                     for (entry in messages) {
                         val value = entry.jsonObject
@@ -495,8 +525,6 @@ class PlaywrightSlackMessageSource(
                     if (initialVisibleMessageCount == null) {
                         initialVisibleMessageCount = captured.size
                     }
-                    val top = payload["top"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
-                    val nextTop = payload["nextTop"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: top
                     if (top <= 1.0) {
                         reachedStart = true
                         break
@@ -504,6 +532,36 @@ class PlaywrightSlackMessageSource(
                     if (nextTop >= top - 1.0) break
                     iterations += 1
                     activePage.waitForTimeout(350.0)
+                    }
+                } finally {
+                    val originalTop = initialScrollTop
+                    val originalHeight = initialScrollHeight
+                    if (originalTop != null && originalHeight != null) {
+                        val sameConversationStillOpen =
+                            currentSlackConversationId(activePage.url(), workspaceId) == conversationId &&
+                                activeConversationKind(activePage, conversationId) == target.kind
+                        if (!sameConversationStillOpen) {
+                            viewportRestoreFailure = "HISTORY_SCROLL_ROUTE_CHANGED_BEFORE_RESTORE"
+                        } else {
+                            viewportRestored = SlackHistoryScrollSupport.restoreViewport(
+                                page = activePage,
+                                root = scrollRoot,
+                                initialScrollTop = originalTop,
+                                initialScrollHeight = originalHeight,
+                                conversationId = conversationId,
+                                messageContainersSelector = selectors.messageContainers,
+                                messageConversationIdAttribute = selectors.messageConversationIdAttribute,
+                                messageIdAttribute = selectors.messageIdAttribute,
+                                initialVisibleMessageIds = initialVisibleMessageIds,
+                            )
+                            if (!viewportRestored) {
+                                viewportRestoreFailure = "HISTORY_SCROLL_VIEWPORT_RESTORE_FAILED"
+                            }
+                        }
+                    }
+                }
+                if (viewportRestoreFailure != null) {
+                    throw IllegalStateException(viewportRestoreFailure)
                 }
                 emitDiagnostic(
                     traceId = traceId,
