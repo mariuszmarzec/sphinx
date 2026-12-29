@@ -45,6 +45,8 @@ Add a `userSearch` object under `slack.selectors` in `sphinx.json`, using values
 
 The four required fields must be configured together. At least one name-field selector is required. The result-row selector must select people only, not channels or message results. The source checks that the current workspace route is unchanged, closes the search overlay with Escape, and serializes all access through the shared Playwright profile mutex. If the profile is absent or invalid, `sphinx_search_users` reports `liveSearchAvailable=false` and continues to search the local index.
 
+To allow sending to a user whose DM is not already open, capture and add `openDirectMessageSelector` inside the people-result row. This selector must identify the exact UI action that opens a DM with that person (not merely open a profile). The sender searches using the requested name when available, filters results by the canonical requested Slack User ID, requires exactly one matching result and one visible/enabled action, clicks once, then verifies the resulting workspace route, 1:1 DM kind, exact peer ID from the DM header, READ state and composer binding before the normal allowlist/audit/final-send checks. The conversation ID is obtained from the resulting Slack UI route; it is never derived from the user ID. Without this captured action selector, unopened-DM sending remains unavailable and fails closed.
+
 ## Outbound safety
 
 Finding a user is not authorization to message them. A resolved user ID still passes through the existing canonical allowlist, exact 1:1 DM peer verification, manual Sphinx confirmation, audit and final pre-click policy recheck. Group-DM identity is never treated as an individual user.
