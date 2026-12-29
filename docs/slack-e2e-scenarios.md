@@ -60,58 +60,12 @@ Mutating scenarios are never retried after an ambiguous provider outcome.
 
 
 
-## Issue #392 detailed scenario traceability
+## Issue #392 detailed acceptance traceability
 
-The issue #392 acceptance prompt contains 44 detailed scenario IDs. This table is the explicit disposition for every one. A PASS-capable runner scenario is only a way to execute the stated assertion; it does not turn a missing live selector, identity or safety signal into PASS. Mutation cases stay BLOCKED unless the operator supplies exact, current approval.
+The current issue checklist has **95 checkboxes** across sections A, B, C, D, E, G and completion criteria K. Every checkbox has a row in [slack-e2e-issue-392-coverage.md](slack-e2e-issue-392-coverage.md), with an exact test method when one exists and an explicit PARTIAL, MISSING TEST or NOT RUN disposition otherwise. The coverage audit verifies all 95 IDs and every referenced test method against the source tree.
 
-| Issue #392 ID | Disposition / execution path | What is actually asserted |
-| --- | --- | --- |
-| A01 | `LIVE-01 resolve-user` | Display-name search returns canonical USER ID, workspace, matched fields and match type. |
-| A02 | `LIVE-01 resolve-user` | Exact User ID is searched and must retain the same canonical ID with `EXACT_ID`. |
-| A03 | `LIVE-01 resolve-user` | Case-swapped display name returns the same ID with DISPLAY_NAME match evidence. |
-| A04 | `LIVE-01 resolve-user` when real name is exposed | Real-name query must return the same canonical ID and REAL_NAME match field; otherwise NOT RUN. |
-| A05 | `LIVE-01 resolve-user` when username is exposed | Username query must return the same canonical ID and USERNAME match field; otherwise NOT RUN. |
-| A06 | `LIVE-01 resolve-user` | Prefix and non-prefix substring lookups are checked against observed profile fields and their match types. |
-| A07 | `LIVE-01 resolve-user` | If the live query returns multiple candidates, the complete candidate set is retained; no implicit first candidate is selected. |
-| A08 | `LIVE-01 resolve-user` | A fixed nonexistent query must return no cached directory match and no USER candidate. |
-| A09 | `LIVE-01 resolve-user` | The known Group DM ID `C0D14PH3BG8` queried as USER must return no individual USER. |
-| A10 | `LIVE-14 resolve-invalid` when another real workspace ID is available | A query scoped to that other workspace must return WORKSPACE_MISMATCH. Without a second observed ID: NOT RUN. |
-| A11 | `LIVE-01 resolve-user` | Bot/deleted/restricted account flags are reported only when the directory actually exposes them; missing flags remain NOT EXPOSED. |
-| A12 | `LIVE-14 resolve-invalid` | Blank query and invalid typed limit are rejected. Provider-ID transport validation is outside this provider-neutral application API and remains MCP-adapter coverage. |
-| B01 | `LIVE-01 resolve-user` | Display-name resolution returns a typed USER and canonical ID. |
-| B02 | `LIVE-01 resolve-user` | Exact User ID resolves to the same USER identity. |
-| B03 | `LIVE-01 resolve-user` | Similar/ambiguous names return all candidates; no first-match selection. |
-| B04 | `LIVE-02 resolve` | Exact Group DM query returns GROUP_DIRECT_MESSAGE with the expected conversation ID, never USER. |
-| B05 | `LIVE-02 resolve`, `LIVE-04 history`, `LIVE-07 threads-view` | Exact channel ID/kind stays separate from the root timestamp; history and Threads checks bind the exact root. |
-| B06 | `LIVE-02 resolve` | Unknown recipient is an empty result when `-PslackLiveE2EExpectCount=0` is supplied. |
-| B07 | `LIVE-02 resolve` and `LIVE-14 resolve-invalid` | Wrong kind/ID is an empty typed result; wrong workspace is rejected with WORKSPACE_MISMATCH. |
-| C01 | `LIVE-11 send-user` | BLOCKED by default; only a separately approved exact 1:1 DM send may exercise the allowlisted path. |
-| C02 | `LIVE-11 send-user` / `LIVE-11 send` | BLOCKED by default; self-DM must be an explicit exact target, not inferred. |
-| C03 | `LIVE-11 send` | BLOCKED by default; only a separately approved exact channel send may execute. |
-| C04 | `LIVE-11 send` | BLOCKED by default; Group DM send requires exact GROUP_DIRECT_MESSAGE identity and complete composer/member evidence. |
-| C05 | `LIVE-11 send` | BLOCKED by default; incomplete or ambiguous Group DM evidence must fail closed. |
-| C06 | `LIVE-11 send` | BLOCKED by default; empty/invalid allowlist or no matching rule must deny. |
-| C07 | `LIVE-11 send` | BLOCKED by default; rules for another user/channel/workspace/kind must not authorize the target. |
-| C08 | `LIVE-11 send` | BLOCKED by default; canonical destination and final reauthorization must remain exact. |
-| C09 | `LIVE-11 send` | BLOCKED by default; proposal preparation is a separate side effect and is not run by the read-only suite. |
-| C10 | `LIVE-11 send` | BLOCKED by default; operator approval must bind exact workspace, destination and body. |
-| C11 | Offline `ManualSendConfirmationServiceTest`, `OutboundAuthorizationEnforcementTest` | Expiry, single-use, replay and policy-change guards are verified offline; no live proposal mutation is made. |
-| C12 | Offline `SlackMessagingConnectorSendTest`, `SlackMessagingConnectorTest`, `SlackDiagnosticLoggerTest` | Provider failure, audit/denial and deduplication behavior are covered offline; no live send/retry is made. |
-| D01 | `LIVE-07 threads-view` | Read the currently visible global Threads entries and exact root identities without navigation. |
-| D02 | `LIVE-07 threads-view` plus `LIVE-04 history` | Exact `C0CK3QVB8AC / 1794935682.674949` is asserted as channel/root, not a destination ID. |
-| D03 | `LIVE-04 history` | Exact root/reply IDs and exposed thread-context completeness are asserted separately. |
-| D04 | `LIVE-02 resolve`, `LIVE-04 history`, `LIVE-07 threads-view` | Workspace, conversation kind and target root are checked against the exact supplied values; mismatches fail rather than falling back. |
-| D05 | `LIVE-08 read-state` | Exact target reports machine-verifiable READ/UNREAD/UNKNOWN; UNKNOWN is never promoted to READ. |
-| D06 | `LIVE-12 thread-reply` | BLOCKED by default; exact root, body and current approval are required before one reply. |
-| E01 | `LIVE-03 recent` | Reports available freshness/source metadata; it does not claim to run or verify the background watcher. |
-| E02 | `LIVE-08 read-state` | Exact conversation must expose explicit READ evidence; UNKNOWN/absent state stays BLOCKED or UNKNOWN. |
-| E03 | `LIVE-04 history` followed by optional `LIVE-13 reaction` | Exact workspace/conversation/kind/message identity is checked before any separately approved reaction operation. |
-| E04 | NOT RUN unless a read surface explicitly exposes a reaction chip | The normalized message history model does not expose reaction chips as a read assertion; do not infer one from historical fixture notes. |
-| E05 | `LIVE-13 reaction` | BLOCKED by default; ADD and REMOVE require independent exact approvals. |
-| E06 | Offline `EmojiReactionProposalServiceTest`, `SlackMessagingConnectorReactionTest` | Single-use/idempotency/replay and provider mutation guard behavior are verified offline; live mutation is NOT RUN. |
-| E07 | `SlackObservationIntakeIsolationTest` offline; live NOT RUN | Offline reads do not trigger watcher intake. The local E2E runner intentionally does not start the watcher, so post-watcher reaction acceptance is not claimed. |
+This is a traceability report, not a claim that every criterion has passed. In particular, live workspace checks and one-shot mutations require a separate Sphinx Lab run; mutation cases remain blocked without current operation-specific approval.
 
-The #392 prompt explicitly forbids mutation in its MCP-only acceptance pass. Therefore C01-C10, D06 and E05 are **BLOCKED — MUTATION NOT AUTHORIZED** in that specific acceptance mode, even though the separate local runner has one-shot mutation scenarios for a later explicitly approved Sphinx Lab run. C11-C12 and E06 are offline regression paths; E01 and E07 do not prove a running watcher; E04 is not represented by the normalized read model.
 
 ## Commands
 
