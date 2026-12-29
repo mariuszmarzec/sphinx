@@ -971,18 +971,35 @@ class SlackMcpProviderModule(
     }
 
     /**
-     * History cursors paginate only the bounded Slack DOM snapshot already captured by
-     * the provider. They do not prove that older virtualized Slack messages were loaded.
-     * Keep this limitation machine-readable so an agent cannot turn a cache miss into
-     * a claim that a message does not exist in the conversation.
+     * Expose the targeted UI traversal outcome without claiming that the UI provides
+     * exhaustive server-side history. Cached/non-Playwright reads leave traversal fields null.
      */
     private fun conversationHistoryPageResult(page: MessagePage): CallToolResult = success(
         buildJsonObject {
             put("messages", JsonArray(page.messages.map(::messageJson)))
             put("nextCursor", page.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
-            put("historyCoverage", "PROVIDER_HISTORY_SNAPSHOT")
+            val traversal = page.metadata["historyTraversal"]
+            put(
+                "historyCoverage",
+                if (traversal != null) "TARGETED_UI_TRAVERSAL" else "PROVIDER_HISTORY_SNAPSHOT",
+            )
             put("searchExhaustive", false)
-            put("olderSlackHistoryLoaded", "PROVIDER_DEPENDENT")
+            put(
+                "olderSlackHistoryLoaded",
+                page.metadata["olderSlackHistoryLoaded"]?.toBooleanStrictOrNull()
+                    ?.let(::JsonPrimitive) ?: JsonNull,
+            )
+            put(
+                "reachedConversationStart",
+                page.metadata["reachedConversationStart"]?.toBooleanStrictOrNull()
+                    ?.let(::JsonPrimitive) ?: JsonNull,
+            )
+            put("historyTraversal", traversal?.let(::JsonPrimitive) ?: JsonNull)
+            put(
+                "historyScrollIterations",
+                page.metadata["historyScrollIterations"]?.toIntOrNull()
+                    ?.let(::JsonPrimitive) ?: JsonNull,
+            )
             put("absenceConclusion", "NO_EXHAUSTIVE_ABSENCE_CLAIM")
             page.freshness?.let { freshness ->
                 put(

@@ -5,6 +5,8 @@ import dev.mariusz.sphinx.connectors.slack.SlackMessageSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackConversationReadState
 import dev.mariusz.sphinx.connectors.slack.SlackConversationReadStateReader
 import dev.mariusz.sphinx.connectors.slack.SlackConversationReadStateSnapshot
+import dev.mariusz.sphinx.connectors.slack.SlackConversationHistoryObservation
+import dev.mariusz.sphinx.connectors.slack.SlackConversationHistoryReader
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.connectors.slack.SlackSnapshotReader
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewReader
@@ -144,6 +146,9 @@ class SlackMcpProviderModuleTest {
                 ),
                 navigationStatus = { navigationStatus },
                 supportsManualSend = true,
+                targetedHistoryEnabled = true,
+                targetedHistoryReachedStart = true,
+                targetedHistoryScrollIterations = 3,
             ),
             workspaceName = "Sphinx Test",
             workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
@@ -519,11 +524,17 @@ class SlackMcpProviderModuleTest {
                     dmMessages.single().jsonObject.getValue("body").jsonPrimitive.content,
                 )
                 assertEquals(
-                    "PROVIDER_HISTORY_SNAPSHOT",
+                    "TARGETED_UI_TRAVERSAL",
                     dmHistoryJson.getValue("historyCoverage").jsonPrimitive.content,
                 )
                 assertEquals(false, dmHistoryJson.getValue("searchExhaustive").jsonPrimitive.content.toBoolean())
-                assertEquals("PROVIDER_DEPENDENT", dmHistoryJson.getValue("olderSlackHistoryLoaded").jsonPrimitive.content)
+                assertEquals(true, dmHistoryJson.getValue("olderSlackHistoryLoaded").jsonPrimitive.content.toBoolean())
+                assertEquals(true, dmHistoryJson.getValue("reachedConversationStart").jsonPrimitive.content.toBoolean())
+                assertEquals(
+                    "REACHED_CONVERSATION_START",
+                    dmHistoryJson.getValue("historyTraversal").jsonPrimitive.content,
+                )
+                assertEquals(3, dmHistoryJson.getValue("historyScrollIterations").jsonPrimitive.content.toInt())
                 assertEquals(
                     "NO_EXHAUSTIVE_ABSENCE_CLAIM",
                     dmHistoryJson.getValue("absenceConclusion").jsonPrimitive.content,
@@ -1325,7 +1336,11 @@ class SlackMcpProviderModuleTest {
                 ConnectorError.UnsupportedCapability(dev.mariusz.sphinx.domain.ConnectorCapability.MODIFY_EMOJI_REACTIONS),
             )
         },
-    ) : SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiEmojiReactionSource, SlackUiMessageSender {
+        private val targetedHistoryEnabled: Boolean = false,
+        private val targetedHistoryReachedStart: Boolean = false,
+        private val targetedHistoryScrollIterations: Int = 0,
+    ) : SlackSnapshotReader, SlackConversationHistoryReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiEmojiReactionSource, SlackUiMessageSender {
+
         override val supportsConversationReadState: Boolean
             get() = explicitReadStateSupported
 
@@ -1337,6 +1352,22 @@ class SlackMcpProviderModuleTest {
             snapshotReadCount += 1
             return snapshots
         }
+        override val supportsTargetedConversationHistory: Boolean
+            get() = targetedHistoryEnabled
+
+        override suspend fun readConversationHistoryNow(
+            conversationId: String,
+            traceId: String,
+        ): SlackConversationHistoryObservation? = if (!targetedHistoryEnabled) {
+            null
+        } else {
+            SlackConversationHistoryObservation(
+                snapshots = snapshots.filter { it.conversationId == conversationId },
+                reachedConversationStart = targetedHistoryReachedStart,
+                scrollIterations = targetedHistoryScrollIterations,
+            )
+        }
+
         override suspend fun readConversationReadStatesNow(): List<SlackConversationReadStateSnapshot> =
             conversationStates
         override suspend fun readThreadsViewNow(): SlackThreadsViewSnapshot? = threadsView
