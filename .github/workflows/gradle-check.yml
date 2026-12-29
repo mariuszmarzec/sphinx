@@ -1,0 +1,45 @@
+name: JVM Verification
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sphinx-jvm-check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.0'
+      - name: Install Playwright system dependencies
+        run: npx --yes playwright@1.66.1 install-deps chromium
+      - name: Install Playwright Chromium
+        run: ./gradlew :connectors:slack:installSlackBrowser --no-build-cache --console=plain
+      - name: Build and test all JVM modules
+        run: ./gradlew check assemble --rerun-tasks --no-build-cache --max-workers=1 --console=plain
+      - name: Upload Gradle test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-check-reports-${{ github.run_id }}
+          path: |
+            **/build/test-results/**/*.xml
+            **/build/reports/tests/**
+          if-no-files-found: warn
+          retention-days: 7
