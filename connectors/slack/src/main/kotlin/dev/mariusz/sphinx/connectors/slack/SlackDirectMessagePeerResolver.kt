@@ -19,3 +19,29 @@ internal fun resolveOneToOneDmPeerId(
         .toList()
     return peers.singleOrNull()
 }
+
+/**
+ * Candidate-only match for a visible DM sidebar row. Callers must still verify the
+ * opened conversation's peer USER ID before sending; display text is never identity.
+ */
+internal fun directMessageSidebarNameMatches(
+    rowLabel: String,
+    displayName: String?,
+    username: String?,
+): Boolean {
+    fun normalize(value: String): String =
+        value.trim().removePrefix("@").lowercase().replace(Regex("\\s+"), " ")
+
+    val normalizedLabel = normalize(rowLabel)
+    if (normalizedLabel.isBlank()) return false
+    return listOfNotNull(displayName, username)
+        .map(::normalize)
+        .filter(String::isNotBlank)
+        .distinct()
+        .any { candidate ->
+            normalizedLabel == candidate ||
+                normalizedLabel.startsWith("$candidate ") ||
+                normalizedLabel.contains(" $candidate ") ||
+                normalizedLabel.endsWith(" $candidate")
+        }
+}
