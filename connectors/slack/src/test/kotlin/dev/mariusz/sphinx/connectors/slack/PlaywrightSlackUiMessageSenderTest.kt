@@ -114,6 +114,35 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `does not let a matching sidebar name override a conflicting configured peer ID`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            sidebarDmCandidateConfigured = true,
+            sidebarPeerIdentitySelectorsConfigured = true,
+            sidebarDmCandidatePeerId = "UOTHER1234",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Must not send when exact sidebar peer ID conflicts."
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                    body = body,
+                    requestId = "manual-send-conflicting-sidebar-peer-id",
+                ),
+            ) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED", error.code)
+            assertFalse(session.source.readSnapshotsNow().any { it.text == body })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `finds and opens an unopened DM by exact Slack user ID`() = runBlocking {
         val session = session(conversationId = "CMOCK123", conversationKind = "channel", userSearchConfigured = true)
         try {
@@ -892,6 +921,8 @@ class PlaywrightSlackUiMessageSenderTest {
         groupDmParticipantIds: List<String> = listOf("UMARIUSZ", "UPEER001", "UPEER002"),
         userSearchConfigured: Boolean = false,
         sidebarDmCandidateConfigured: Boolean = false,
+        sidebarPeerIdentitySelectorsConfigured: Boolean = false,
+        sidebarDmCandidatePeerId: String = "UTESTER01",
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-send-test")
         val fixture = directory.resolve("dm.html")
@@ -912,6 +943,8 @@ class PlaywrightSlackUiMessageSenderTest {
                 groupDmParticipantIds = groupDmParticipantIds,
                 userSearchConfigured = userSearchConfigured,
                 sidebarDmCandidateConfigured = sidebarDmCandidateConfigured,
+                sidebarPeerIdentitySelectorsConfigured = sidebarPeerIdentitySelectorsConfigured,
+                sidebarDmCandidatePeerId = sidebarDmCandidatePeerId,
             ),
         )
         val selectors = SlackDomSelectors(
@@ -947,6 +980,10 @@ class PlaywrightSlackUiMessageSenderTest {
                 .takeIf { directMessagePeerSelectorsConfigured },
             directMessagePeerMemberIdAttribute = "data-member-id"
                 .takeIf { directMessagePeerSelectorsConfigured },
+            directMessageSidebarPeerSelector = "[data-sphinx='sidebar-peer']"
+                .takeIf { sidebarPeerIdentitySelectorsConfigured },
+            directMessageSidebarPeerMemberIdAttribute = "data-member-id"
+                .takeIf { sidebarPeerIdentitySelectorsConfigured },
             groupDmParticipantsContainerSelector = "[data-sphinx='group-dm-participants']"
                 .takeIf { groupDmSelectorsConfigured && conversationKind == "mpim" },
             groupDmParticipantsConversationIdAttribute = "data-conversation-id"
@@ -1009,6 +1046,8 @@ class PlaywrightSlackUiMessageSenderTest {
         groupDmParticipantIds: List<String>,
         userSearchConfigured: Boolean,
         sidebarDmCandidateConfigured: Boolean,
+        sidebarPeerIdentitySelectorsConfigured: Boolean,
+        sidebarDmCandidatePeerId: String,
     ): String {
         val draft = initialDraft
             .replace("&", "&amp;")
@@ -1038,7 +1077,7 @@ class PlaywrightSlackUiMessageSenderTest {
                data-qa-channel-sidebar-channel-id="DMOCK456"
                data-qa-channel-sidebar-channel-type="im"
                data-read-state="read"
-               href="#/client/TMOCK123/DMOCK456">Sphinx Tester</a>
+               href="#/client/TMOCK123/DMOCK456">Sphinx Tester<span data-sphinx="sidebar-peer" data-member-id="$sidebarDmCandidatePeerId"></span></a>
         """.trimIndent() else ""
         val sidebarDmNavigation = if (sidebarDmCandidateConfigured) """
             const sidebarDmCandidate = document.querySelector('[data-sphinx="sidebar-dm-candidate"]');
