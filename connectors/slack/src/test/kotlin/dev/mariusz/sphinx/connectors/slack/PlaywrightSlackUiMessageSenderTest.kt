@@ -978,6 +978,15 @@ class PlaywrightSlackUiMessageSenderTest {
         val duplicate = if (duplicateComposer) composer else ""
         val sendResultCount = if (duplicateSendResults) 2 else 1
         val peerDisplayStyle = if (peerVisible) "" else " style=\"display:none\""
+        val peerIntroVisibility = if (conversationKind == "im") "" else " hidden"
+        val peopleSearch = if (userSearchConfigured) """
+            <button type="button" data-sphinx="people-search-trigger">Find people</button>
+            <input data-sphinx="people-search-input" hidden>
+            <div data-sphinx="people-search-result" data-user-id="UTESTER01" hidden>
+              <span data-sphinx="people-search-name">Sphinx Tester</span>
+              <button type="button" data-sphinx="open-dm">Message</button>
+            </div>
+        """.trimIndent() else ""
         val groupDmHeader = if (conversationKind == "mpim") {
             val participants = groupDmParticipantIds.joinToString("\n") { participantId ->
                 """<button type="button" data-sphinx="group-member" data-member-id="$participantId">Member</button>"""
@@ -1005,17 +1014,44 @@ class PlaywrightSlackUiMessageSenderTest {
                      data-read-state="read"
                      href="#/client/TMOCK123/$conversationId">Sphinx Tester</a>
                 </nav>
-                <div role="list">
+                <div role="list" data-sphinx="dm-intro"$peerIntroVisibility>
                   <div role="listitem" data-qa="virtual-list-item" data-item-key="0000000000.000001">
                     <a data-member-id="$peerId"$peerDisplayStyle>Sphinx Tester</a>
                   </div>
                 </div>
+                $peopleSearch
                 <h2 data-sphinx="conversation-title">Sphinx Tester</h2>
                 $groupDmHeader
                 <div data-qa="messages"></div>
                 $composer
                 $duplicate
                 <script>
+                  const searchTrigger = document.querySelector('[data-sphinx="people-search-trigger"]');
+                  if (searchTrigger) {
+                    searchTrigger.addEventListener("click", () => {
+                      const input = document.querySelector('[data-sphinx="people-search-input"]');
+                      input.hidden = false;
+                      input.addEventListener("input", () => {
+                        document.querySelector('[data-sphinx="people-search-result"]').hidden = input.value.trim().length === 0;
+                      });
+                    });
+                    document.querySelector('[data-sphinx="open-dm"]').addEventListener("click", () => {
+                      const conversationId = "DMOCK456";
+                      document.querySelector("[data-sphinx-current-route]").setAttribute("data-sphinx-current-route", "/client/TMOCK123/" + conversationId);
+                      const row = document.createElement("a");
+                      row.setAttribute("data-qa", "channel-sidebar-channel");
+                      row.setAttribute("data-qa-channel-sidebar-channel-id", conversationId);
+                      row.setAttribute("data-qa-channel-sidebar-channel-type", "im");
+                      row.setAttribute("data-read-state", "read");
+                      row.setAttribute("href", "#/client/TMOCK123/" + conversationId);
+                      row.textContent = "Sphinx Tester";
+                      document.querySelector("nav").append(row);
+                      document.querySelector("[data-sphinx=dm-intro]").hidden = false;
+                      document.querySelector("[data-sphinx=dm-intro]").innerHTML = '<div role="listitem" data-qa="virtual-list-item" data-item-key="0000000000.000001"><a data-member-id="UTESTER01">Sphinx Tester</a></div>';
+                      document.querySelector("[data-qa=message_input]").setAttribute("data-channel-id", conversationId);
+                      document.querySelector("[data-sphinx=conversation-title]").textContent = "Sphinx Tester";
+                    });
+                  }
                   document.querySelectorAll('button[aria-label="Send"]').forEach(button => {
                     button.addEventListener('click', () => {
                       const body = document.querySelector('[role="textbox"]').innerText;
@@ -1024,7 +1060,8 @@ class PlaywrightSlackUiMessageSenderTest {
                         const message = document.createElement('div');
                         message.setAttribute('data-qa', 'message_container');
                         message.setAttribute('data-msg-ts', '1795560000.123456');
-                        message.setAttribute('data-msg-channel-id', '$conversationId');
+                        const conversationId = document.querySelector('[data-qa="message_input"]').getAttribute("data-channel-id");
+                        message.setAttribute("data-msg-channel-id", conversationId);
 
                         const author = document.createElement('button');
                         author.setAttribute('data-qa', 'message_sender_name');
@@ -1036,7 +1073,7 @@ class PlaywrightSlackUiMessageSenderTest {
                         const time = document.createElement('time');
                         time.setAttribute('data-ts', '1795560000.123456');
                         const permalink = document.createElement('a');
-                        permalink.setAttribute('href', '/archives/$conversationId/p1795560000123456');
+                        permalink.setAttribute("href", "/archives/" + conversationId + "/p1795560000123456");
                         message.append(author, text, time, permalink);
                         document.querySelector('[data-qa="messages"]').append(message);
                       }
