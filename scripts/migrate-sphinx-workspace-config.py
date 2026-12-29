@@ -121,9 +121,13 @@ def atomic_write(destination: Path, document: dict[str, Any], force: bool) -> Pa
             raise FileExistsError(
                 f"Destination already exists: {destination} (use --force to back it up and replace it)"
             )
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         backup = destination.with_name(destination.name + f".bak.{stamp}")
         shutil.copy2(destination, backup)
+        try:
+            os.chmod(backup, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:
+            pass
 
     payload = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
     fd, temporary_name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)

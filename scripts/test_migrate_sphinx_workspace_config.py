@@ -152,7 +152,9 @@ class WorkspaceConfigMigrationTest(unittest.TestCase):
             app_config = json.loads(source.read_text(encoding="utf-8"))
             self.assertNotIn("slack", app_config)
             self.assertIn("mcp", app_config)
-            self.assertEqual(1, len(list(root.glob("sphinx.json.bak.*"))))
+            backups = list(root.glob("sphinx.json.bak.*"))
+            self.assertEqual(1, len(backups))
+            self.assertEqual(0o600, backups[0].stat().st_mode & 0o777)
 
     def test_prune_source_only_refuses_mismatched_workspace_and_keeps_source(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -189,6 +191,7 @@ class WorkspaceConfigMigrationTest(unittest.TestCase):
             self.assertIsNotNone(backup)
             assert backup is not None
             self.assertEqual('{"old": true}\n', backup.read_text(encoding="utf-8"))
+            self.assertEqual(0o600, backup.stat().st_mode & 0o777)
             self.assertEqual(1, json.loads(destination.read_text(encoding="utf-8"))["schemaVersion"])
 
 
