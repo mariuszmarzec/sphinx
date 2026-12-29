@@ -73,12 +73,14 @@ Run Sphinx Desktop with a dedicated Sphinx Lab configuration and persistent brow
 For the current #349/#351 continuation, use the existing authenticated runtime profile `~/.local/share/sphinx/playwright-slack-profile` after the ownership preconditions at the top of this runbook are proven. Do not create a replacement profile merely because a different capture utility uses a different profile path. The crawler and passive inventory profiles are separate tools, not evidence that the Sphinx runtime profile is missing.
 
 Verify the supported read surfaces:
-1. `sphinx_resolve_destination`: exact workspace-scoped channel/DM ID resolution; ambiguous display names must return candidates, never auto-select.
-2. `sphinx_recent_messages`: recent cached messages and pagination/deduplication behavior.
-3. `sphinx_conversation_history`: bounded history for the exact conversation ID and kind, including normalized thread context where selectors support it.
-4. `sphinx_message_by_permalink`: exact workspace-host permalink lookup; out-of-range or ambiguous targets must fail closed.
-5. `sphinx_unread_conversations`: already-visible sidebar state only; confirm that unknown state remains UNKNOWN and that the tool does not open conversations.
-6. `sphinx_threads_view` and `sphinx_navigate_threads_view`: inspect the already-open global Threads view, then separately verify the explicit navigation path and its read-state side effects.
+1. `sphinx_search_users`: search known/live-observed users by display name, exact user ID, real name or username; ambiguous results must remain candidates.
+2. `sphinx_resolve_destination`: exact workspace-scoped user/channel/DM resolution; ambiguous display names must return candidates, never auto-select.
+3. `sphinx_recent_messages`: recent cached messages and pagination/deduplication behavior.
+4. `sphinx_conversation_history`: bounded history for the exact conversation ID and kind, including normalized thread context where selectors support it.
+5. `sphinx_message_by_permalink`: exact workspace-host permalink lookup; out-of-range or ambiguous targets must fail closed.
+6. `sphinx_thread_by_permalink`: cache-only resolution of an observed root/reply permalink; a cache miss must not trigger navigation or a browser scan.
+7. `sphinx_unread_conversations`: already-visible sidebar state only; confirm that unknown state remains UNKNOWN and that the tool does not open conversations.
+8. `sphinx_threads_view` and `sphinx_navigate_threads_view`: inspect the already-open global Threads view, then separately verify the explicit navigation path and its read-state side effects.
 
 Do not infer READ/UNREAD from typography, boldness or generic badges. Message-level unread filtering remains unsupported unless the provider has an independently validated state signal. Preserve the observed UNKNOWN cases in the result rather than forcing a PASS.
 
@@ -95,8 +97,8 @@ The baseline example config defaults to `sendMessagesEnabled=false` and an empty
 Before clicking Desktop Confirm, the operator must separately approve exactly one send to the exact workspace and conversation ID/kind, with the exact body displayed in the Desktop panel. The operator then confirms that same destination and body once. No other destination, body, send or reply is covered by that approval. Preparing a local proposal is not permission to send.
 
 Test sequence:
-1. Resolve the exact test destination with `sphinx_resolve_destination`.
-2. Prepare a single synthetic message with `sphinx_prepare_manual_send`; use a unique marker such as `SPHINX-LIVE-E2E-<run-id>`.
+1. Resolve the exact test destination with `sphinx_search_users` (for an individual user) or `sphinx_resolve_destination` (for a typed user/channel/group-DM destination).
+2. Send an allowlisted exact target with `sphinx_send_message`, or prepare a non-allowlisted but policy-valid proposal with `sphinx_prepare_manual_send`; use a unique marker such as `SPHINX-LIVE-E2E-<run-id>`.
 3. Review the exact workspace, recipient, canonical destination and body in the Desktop panel.
 4. Confirm once in Desktop.
 5. Verify the message appears exactly once in the intended Sphinx Lab conversation and that the durable audit contains the exact target and outcome.
@@ -120,6 +122,8 @@ Before enabling it for the dedicated Sphinx Lab test profile:
 The current implementation is restricted to channel threads. DM/group-DM thread replies remain unsupported pending explicit peer-identity evidence. After acceptance, disable the test-only setting again; do not enable it for a personal/production Slack workspace.
 
 ## 4. Live emoji reaction ADD/REMOVE test
+
+The conditional `sphinx_modify_emoji_reaction` tool uses a durable request-ID claim; an ambiguous or in-flight operation must not be retried. ADD and REMOVE require independent exact approvals.
 
 The reaction proposal tool is conditional. It is available only when the proposal service and complete live reaction capability are ready, including exact message/conversation identity, positive READ-state evidence, a complete selector profile and outbound authorization. The example config deliberately leaves the live READ attribute/value and reaction selectors unset. Offline/mock selector values are not live Slack evidence. An UNREAD value is optional; when absent, non-READ values remain UNKNOWN.
 
