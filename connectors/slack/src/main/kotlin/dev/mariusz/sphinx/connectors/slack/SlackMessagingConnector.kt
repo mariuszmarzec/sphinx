@@ -377,7 +377,7 @@ class SlackMessagingConnector(
         val requestedConversationId = query.conversation.id.value
         val observation = loaded.observation
         if (observation != null && requestedConversationId !in observation.observedConversationIds &&
-            (source as? SlackConversationHistoryReader)?.supportsTargetedConversationHistory != true
+            targetedHistoryReader == null
         ) {
             val blockedReason = observation.blockedConversationReasons[requestedConversationId]
             val failureCode = when {
@@ -475,7 +475,11 @@ class SlackMessagingConnector(
             cursor = query.page.cursor,
             direction = query.direction,
             scope = "history|${query.conversation.id.value}|threads=${query.includeThreadContext}",
-            freshness = loaded.freshness,
+            freshness = if (historyObservation != null) {
+                loaded.freshness.copy(refreshedAt = clock.instant(), stale = false)
+            } else {
+                loaded.freshness
+            },
         )
         val resultWithHistoryMetadata = if (historyObservation == null) {
             result
