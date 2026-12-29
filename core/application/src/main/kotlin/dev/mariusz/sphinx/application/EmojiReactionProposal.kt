@@ -36,6 +36,7 @@ fun EmojiReactionCommand.hasSameReactionPayload(other: EmojiReactionCommand): Bo
         leftConversation.id.value == rightConversation.id.value &&
         leftConversation.kind == rightConversation.kind &&
         message.id.value == other.message.id.value &&
+        threadRootMessageId == other.threadRootMessageId &&
         emoji == other.emoji &&
         action == other.action
 }
@@ -47,6 +48,7 @@ data class EmojiReactionProposal(
     val canonicalDestination: String,
     val emoji: String,
     val action: EmojiReactionAction,
+    val threadRootMessageId: String? = null,
     val preparedAt: Instant,
     val expiresAt: Instant,
     val denialReason: String? = null,
@@ -64,5 +66,6 @@ data class EmojiReactionProposal(
         emoji = emoji,
         action = action,
         requestId = requestId,
+        threadRootMessageId = threadRootMessageId,
     )
 }
