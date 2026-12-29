@@ -609,7 +609,7 @@ class PlaywrightSlackMessageSource(
                     "SLACK_USER_SEARCH_WRONG_WORKSPACE"
                 }
                 val originalUrl = activePage.url()
-                try {
+                val results = try {
                     val trigger = activePage.locator(searchSelectors.searchTriggerSelector)
                     require(trigger.count() == 1 && trigger.first().isVisible) {
                         "SLACK_USER_SEARCH_TRIGGER_NOT_UNIQUE_OR_VISIBLE"
@@ -618,7 +618,7 @@ class PlaywrightSlackMessageSource(
                     val input = activePage.locator(searchSelectors.searchInputSelector)
                     require(input.count() == 1) { "SLACK_USER_SEARCH_INPUT_NOT_UNIQUE" }
                     input.first().waitFor(
-                        com.microsoft.playwright.options.Locator.WaitForOptions()
+                        com.microsoft.playwright.Locator.WaitForOptions()
                             .setState(WaitForSelectorState.VISIBLE)
                             .setTimeout(config.navigationTimeoutMillis),
                     )
@@ -655,11 +655,11 @@ class PlaywrightSlackMessageSource(
                     }.distinctBy { it.userId }
                 } finally {
                     runCatching { activePage.keyboard().press("Escape") }
-                }.also {
-                    require(activePage.url() == originalUrl) {
-                        "SLACK_USER_SEARCH_CHANGED_CONVERSATION_ROUTE"
-                    }
                 }
+                require(activePage.url() == originalUrl) {
+                    "SLACK_USER_SEARCH_CHANGED_CONVERSATION_ROUTE"
+                }
+                results
             }
         }
     }
