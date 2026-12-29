@@ -28,7 +28,7 @@ class MessagingApplicationApiTest {
     @Test
     fun delegatesTypedOperationsToTheSharedConnector() = runBlocking {
         val connector = RecordingConnector()
-        val api = MessagingApplicationApi(connector, workspace, operator)
+        val api = MessagingApplicationApi(connector, workspace, currentUser)
         val recent = RecentMessagesQuery(workspace = workspace, operatorUser = operator)
 
         assertEquals(ConnectorResult.Success(MessagePage(emptyList())), api.getRecentMessages(recent))
@@ -94,6 +94,6 @@ class MessagingApplicationApiTest {
             provider = ProviderReference(ProviderId("slack"), "Slack"),
             id = WorkspaceId("T0TEST"),
         )
-        val operator = UserReference(workspace, UserId("U0OPERATOR"))
+        val currentUser = UserReference(workspace, UserId("U0OPERATOR"))
     }
 }
