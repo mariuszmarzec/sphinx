@@ -1863,7 +1863,7 @@ class PlaywrightSlackMessageSource(
                 )
             }
             ConversationKind.DIRECT_MESSAGE -> {
-                val peer = activeDirectMessagePeer(page) ?: return null
+                val peer = activeDirectMessagePeer(page, target.conversationId) ?: return null
                 MessagingDestination.User(
                     workspace = conversation.workspace,
                     userId = UserId(peer.first),
@@ -1883,45 +1883,70 @@ class PlaywrightSlackMessageSource(
      * Exact peer evidence from the configured DM introduction row. Display names,
      * message authors and arbitrary member links elsewhere on the page are not used.
      */
-    private fun activeDirectMessagePeer(page: Page): Pair<String, String?>? {
+    private fun activeDirectMessagePeer(page: Page, conversationId: String): Pair<String, String?>? {
         val selectors = config.selectors
-        val rowSelector = selectors.directMessagePeerRowSelector ?: return null
-        val memberSelector = selectors.directMessagePeerMemberSelector ?: return null
-        val memberIdAttribute = selectors.directMessagePeerMemberIdAttribute ?: return null
+        val rowSelector = selectors.directMessagePeerRowSelector
+        val memberSelector = selectors.directMessagePeerMemberSelector
+        val memberIdAttribute = selectors.directMessagePeerMemberIdAttribute
 
-        val introRows = page.locator(rowSelector)
-        if (introRows.count() != 1) return null
-        val introRow = introRows.first()
-        if (!runCatching { introRow.isVisible }.getOrDefault(false)) return null
-
-        val memberLinks = introRow.locator(memberSelector)
-        if (memberLinks.count() != 1) return null
-        val peerLink = memberLinks.first()
-        if (!runCatching { peerLink.isVisible }.getOrDefault(false)) return null
-
-        val userId = peerLink.getAttribute(memberIdAttribute)
-            ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) }
-            ?: return null
-
-        // The stable peer ID is sufficient for canonical allowlist rules. Username
-        // is optional metadata used only by typed name rules; a missing/ambiguous
-        // username must not invalidate an otherwise exact U… identity.
-        val username = selectors.directMessagePeerUsernameSelector?.let { usernameSelector ->
-            val usernameNodes = peerLink.locator(usernameSelector)
-            if (usernameNodes.count() != 1) {
-                null
-            } else {
-                val usernameNode = usernameNodes.first()
-                if (!runCatching { usernameNode.isVisible }.getOrDefault(false)) {
-                    null
-                } else {
-                    runCatching {
-                        usernameNode.innerText().trim().removePrefix("@").trim()
-                    }.getOrNull()?.takeIf(String::isNotBlank)
+        // Prefer the dedicated introduction-row proof when it has been captured.
+        // This is the strongest signal because it is scoped to Slack's DM peer header.
+        if (!rowSelector.isNullOrBlank() &&
+            !memberSelector.isNullOrBlank() &&
+            !memberIdAttribute.isNullOrBlank()
+        ) {
+            val introRows = page.locator(rowSelector)
+            if (introRows.count() == 1) {
+                val introRow = introRows.first()
+                if (runCatching { introRow.isVisible }.getOrDefault(false)) {
+                    val memberLinks = introRow.locator(memberSelector)
+                    if (memberLinks.count() == 1) {
+                        val peerLink = memberLinks.first()
+                        if (runCatching { peerLink.isVisible }.getOrDefault(false)) {
+                            val userId = peerLink.getAttribute(memberIdAttribute)
+                                ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) }
+                            if (userId != null) {
+                                // Username is optional metadata; canonical allowlist
+                                // authorization relies on the stable U… identity.
+                                val username = selectors.directMessagePeerUsernameSelector?.let { usernameSelector ->
+                                    val usernameNodes = peerLink.locator(usernameSelector)
+                                    if (usernameNodes.count() != 1) null else {
+                                        val usernameNode = usernameNodes.first()
+                                        if (!runCatching { usernameNode.isVisible }.getOrDefault(false)) null
+                                        else runCatching {
+                                            usernameNode.innerText().trim().removePrefix("@").trim()
+                                        }.getOrNull()?.takeIf(String::isNotBlank)
+                                    }
+                                }
+                                return userId to username
+                            }
+                        }
+                    }
                 }
             }
         }
-        return userId to username
+
+        // Fallback proof: a 1:1 DM has exactly one participant other than the
+        // configured operator. Use only author IDs from message containers explicitly
+        // bound to this exact conversation; never use display names, arbitrary page
+        // links, or the D… conversation ID as a user identity.
+        val messageConversationAttribute = selectors.messageConversationIdAttribute
+            ?.takeIf(String::isNotBlank) ?: return null
+        if (!config.currentUserId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return null
+        val messages = page.locator(selectors.messageContainers)
+        val peerIds = linkedSetOf<String>()
+        for (index in 0 until messages.count()) {
+            val message = messages.nth(index)
+            if (message.getAttribute(messageConversationAttribute) != conversationId) continue
+            val senderNodes = message.locator(selectors.senderIdSelector)
+            if (senderNodes.count() != 1) continue
+            val senderId = senderNodes.first().getAttribute(selectors.senderIdAttribute)
+                ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) }
+                ?: continue
+            if (senderId != config.currentUserId) peerIds += senderId
+            if (peerIds.size > 1) return null
+        }
+        return peerIds.singleOrNull()?.let { it to null }
     }
 
     private fun reactionTargetFailure(command: EmojiReactionCommand, reason: String): ConnectorResult.Failure =
