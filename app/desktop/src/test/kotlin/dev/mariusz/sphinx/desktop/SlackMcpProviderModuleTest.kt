@@ -831,6 +831,7 @@ class SlackMcpProviderModuleTest {
             try {
                 val tools = client.listTools().tools
                 val reactionTool = tools.single { it.name == "sphinx_modify_emoji_reaction" }
+                assertTrue("threadRootTimestamp" in reactionTool.inputSchema.properties.orEmpty().keys)
                 assertEquals(false, reactionTool.annotations?.readOnlyHint)
                 assertEquals(true, reactionTool.annotations?.destructiveHint)
                 assertEquals(true, reactionTool.annotations?.idempotentHint)
@@ -854,6 +855,7 @@ class SlackMcpProviderModuleTest {
                     ),
                     "emoji" to "thumbsup",
                     "action" to "ADD",
+                    "threadRootTimestamp" to "1794935600.123456",
                     "requestId" to "reaction-mcp-request-1",
                 )
                 val mismatchedWorkspace = arguments + (
@@ -894,10 +896,14 @@ class SlackMcpProviderModuleTest {
                 assertEquals("T-TEST", executedJson.getValue("workspaceId").jsonPrimitive.content)
                 assertEquals("C-TEST", executedJson.getValue("conversationId").jsonPrimitive.content)
                 assertEquals("1794935736.924989", executedJson.getValue("messageId").jsonPrimitive.content)
+                assertEquals("1794935600.123456", executedJson.getValue("threadRootTimestamp").jsonPrimitive.content)
                 assertEquals(false, executedJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
                 assertEquals(true, executedJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
                 assertEquals(true, executedJson.getValue("changed").jsonPrimitive.content.toBoolean())
                 assertTrue(auditRecords.any { it.outcome == OutboundOutcome.ALLOWED && it.operationType == OutboundOperationType.EMOJI_REACTION_ADD })
+                assertTrue(auditRecords.filter { it.operationType == OutboundOperationType.EMOJI_REACTION_ADD }.all {
+                    it.threadRootMessageId == "1794935600.123456"
+                })
                 assertEquals(1, providerInvocations)
                 assertTrue(proposalService.proposalsForOperator().isEmpty(), "Allowlisted reaction must not enter the Desktop review queue")
                 val auditsAfterFirstExecution = auditRecords.size
@@ -932,6 +938,17 @@ class SlackMcpProviderModuleTest {
                 assertEquals(auditsAfterFirstExecution, auditRecords.size)
                 assertEquals(1, providerInvocations)
 
+                val differentRootReplay = client.callTool(
+                    name = "sphinx_modify_emoji_reaction",
+                    arguments = arguments + ("threadRootTimestamp" to "1794935600.999999"),
+                )
+                assertTrue(differentRootReplay.isError == true)
+                val differentRootJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(differentRootReplay.content.single()).text,
+                ).jsonObject
+                assertEquals("REQUEST_ID_CONFLICT", differentRootJson.getValue("error").jsonPrimitive.content)
+                assertEquals(1, providerInvocations, "A request ID cannot be replayed against a different thread root")
+
                 // A later MCP replay returns the stored terminal result and cannot click again.
                 val terminalReplay = client.callTool(
                     name = "sphinx_modify_emoji_reaction",
@@ -951,6 +968,7 @@ class SlackMcpProviderModuleTest {
                 assertEquals("added", resultObject.getValue("postActionState").jsonPrimitive.content)
                 val resultMessage = resultObject.getValue("message").jsonObject
                 assertEquals("1794935736.924989", resultMessage.getValue("id").jsonPrimitive.content)
+                assertEquals("1794935600.123456", terminalJson.getValue("threadRootTimestamp").jsonPrimitive.content)
                 val resultConversation = resultMessage.getValue("conversation").jsonObject
                 assertEquals("C-TEST", resultConversation.getValue("id").jsonPrimitive.content)
                 assertEquals("PUBLIC_CHANNEL", resultConversation.getValue("kind").jsonPrimitive.content)
