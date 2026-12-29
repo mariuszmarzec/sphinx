@@ -103,6 +103,7 @@ class SlackMessagingConnector(
     private val outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
     private val outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
+    private val userDirectoryStore: SlackUserDirectoryStore? = null,
 ) : CapabilityAwareMessagingConnector(
     descriptor = createDescriptor(
         workspaceName,
@@ -1526,45 +1527,86 @@ class SlackMessagingConnector(
         snapshots to metadata
     }
 
-    private fun resolveUsers(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
-        val users = buildList {
-            add(operator)
-            snapshots.forEach { snapshot ->
-                add(
-                    UserReference(
-                        workspace = workspace,
-                        id = UserId(snapshot.senderId),
-                        displayName = snapshot.senderDisplayName,
-                        username = snapshot.senderUsername,
-                    ),
-                )
-                snapshot.mentionedUserIds.forEach { id ->
-                    add(UserReference(workspace, UserId(id)))
+    private suspend fun resolveUsers(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
+        val store = userDirectoryStore
+        if (store == null) {
+            val users = buildList {
+                add(operator)
+                snapshots.forEach { snapshot ->
+                    add(UserReference(workspace, UserId(snapshot.senderId), snapshot.senderDisplayName, snapshot.senderUsername))
+                    snapshot.mentionedUserIds.forEach { id -> add(UserReference(workspace, UserId(id))) }
                 }
+            }.groupBy { it.id }.values.map { references ->
+                references.firstOrNull { !it.username.isNullOrBlank() }
+                    ?: references.firstOrNull { !it.displayName.isNullOrBlank() }
+                    ?: references.first()
             }
-        }.groupBy { it.id }.values.map { references ->
-            references.firstOrNull { !it.username.isNullOrBlank() }
-                ?: references.firstOrNull { !it.displayName.isNullOrBlank() }
-                ?: references.first()
-        }
-        val exactId = users.filter { it.id.value == term }
-        val matched = if (exactId.isNotEmpty()) exactId else {
+            val exactId = users.filter { it.id.value == term }
             val exactName = users.filter {
                 it.displayName?.equals(term, ignoreCase = true) == true ||
                     it.username?.equals(term, ignoreCase = true) == true
             }
-            if (exactName.isNotEmpty()) exactName else users.filter {
-                it.displayName?.contains(term, ignoreCase = true) == true ||
-                    it.username?.contains(term, ignoreCase = true) == true
+            val matched = when {
+                exactId.isNotEmpty() -> exactId
+                exactName.isNotEmpty() -> exactName
+                else -> users.filter {
+                    it.displayName?.contains(term, ignoreCase = true) == true ||
+                        it.username?.contains(term, ignoreCase = true) == true
+                }
+            }
+            return toUserDestinations(matched)
+        }
+
+        val now = clock.instant()
+        val observed = buildList {
+            add(SlackUserDirectoryEntry(
+                workspaceId = workspace.id.value,
+                userId = operator.id.value,
+                firstSeenAt = now,
+                lastSeenAt = now,
+                updatedAt = now,
+            ))
+            snapshots.forEach { snapshot ->
+                add(SlackUserDirectoryEntry(
+                    workspaceId = workspace.id.value,
+                    userId = snapshot.senderId,
+                    displayName = snapshot.senderDisplayName.takeIf(String::isNotBlank),
+                    username = snapshot.senderUsername?.takeIf(String::isNotBlank),
+                    firstSeenAt = snapshot.collectedAt,
+                    lastSeenAt = snapshot.collectedAt,
+                    updatedAt = now,
+                ))
+                snapshot.mentionedUserIds.forEach { id ->
+                    add(SlackUserDirectoryEntry(
+                        workspaceId = workspace.id.value,
+                        userId = id,
+                        firstSeenAt = snapshot.collectedAt,
+                        lastSeenAt = snapshot.collectedAt,
+                        updatedAt = now,
+                    ))
+                }
             }
         }
-        return matched.sortedWith(compareBy<UserReference> { it.displayName.orEmpty().lowercase() }.thenBy { it.id.value })
-            .map { reference ->
-                val candidate = MessagingDestination.User(workspace, reference.id, reference.displayName, reference.username)
-                if (outboundPolicy.requiresSlackNameRevalidation(candidate)) candidate
-                else candidate.copy(username = null)
-            }
+        store.upsert(observed)
+        val matches = store.search(workspace.id.value, term, 100)
+        return toUserDestinations(matches.map { match ->
+            UserReference(
+                workspace = workspace,
+                id = UserId(match.user.userId),
+                displayName = match.user.displayName ?: match.user.realName,
+                username = match.user.username,
+            )
+        })
     }
+
+    private fun toUserDestinations(users: List<UserReference>): List<MessagingDestination> =
+        users.distinctBy { it.id }.sortedWith(
+            compareBy<UserReference> { it.displayName.orEmpty().lowercase() }.thenBy { it.id.value },
+        ).map { reference ->
+            val candidate = MessagingDestination.User(workspace, reference.id, reference.displayName, reference.username)
+            if (outboundPolicy.requiresSlackNameRevalidation(candidate)) candidate
+            else candidate.copy(username = null)
+        }
 
     private fun resolveChannels(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
         val channels = snapshots.asSequence()
