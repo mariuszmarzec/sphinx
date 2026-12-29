@@ -455,6 +455,7 @@ class SphinxDesktopRuntime private constructor(
                         if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
                     },
                     automationOrchestrator = null,
+                    userDirectoryStore = userDirectoryStore,
                 )
             }
         }
