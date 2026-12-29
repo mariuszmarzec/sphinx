@@ -102,7 +102,10 @@ class PlaywrightSlackUiMessageSenderTest {
                 ),
             ) { null }
 
-            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "Display-name candidate DM send failed: $result",
+            )
             assertEquals(body, sent.value.message.body)
             assertEquals("DMOCK456", sent.value.message.reference.conversation.id.value)
             val snapshots = session.source.readSnapshotsNow()
