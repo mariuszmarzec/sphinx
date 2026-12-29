@@ -330,6 +330,8 @@ data class SlackUserSearchDomSelectors(
     val displayNameSelector: String? = null,
     val realNameSelector: String? = null,
     val usernameSelector: String? = null,
+    /** Captured action inside one exact person result that opens its 1:1 DM. */
+    val openDirectMessageSelector: String? = null,
 ) {
     fun validate() {
         val required = listOf(
@@ -347,6 +349,9 @@ data class SlackUserSearchDomSelectors(
         }
         require(optional.any { it != null }) {
             "At least one captured Slack people-search name field selector is required"
+        }
+        require(openDirectMessageSelector == null || openDirectMessageSelector.isNotBlank()) {
+            "openDirectMessageSelector must be null or a captured non-blank action selector"
         }
     }
 }
