@@ -351,7 +351,9 @@ class SlackMessagingConnector(
         }
         val requestedConversationId = query.conversation.id.value
         val observation = loaded.observation
-        if (observation != null && requestedConversationId !in observation.observedConversationIds) {
+        if (observation != null && requestedConversationId !in observation.observedConversationIds &&
+            (source as? SlackConversationHistoryReader)?.supportsTargetedConversationHistory != true
+        ) {
             val blockedReason = observation.blockedConversationReasons[requestedConversationId]
             val failureCode = when {
                 blockedReason != null -> "CONVERSATION_NAVIGATION_BLOCKED"
@@ -388,7 +390,34 @@ class SlackMessagingConnector(
                 ),
             )
         }
-        val history = loaded.snapshots.asSequence()
+        val historyObservation = if (query.refresh) {
+            try {
+                (source as? SlackConversationHistoryReader)
+                    ?.takeIf { it.supportsTargetedConversationHistory }
+                    ?.readConversationHistoryNow(requestedConversationId, traceId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                diagnosticRead(
+                    traceId = traceId,
+                    operation = operation,
+                    outcome = "FAILED",
+                    sourceMode = loaded.sourceMode,
+                    sourceTraceId = loaded.sourceTraceId,
+                    reasonCode = error.message?.takeIf(String::isNotBlank) ?: "HISTORY_BACKFILL_FAILED",
+                    durationMillis = elapsedMillis(startedAt),
+                )
+                return ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "SLACK_HISTORY_BACKFILL_FAILED",
+                        detail = "Slack could not traverse the requested conversation history safely: ${error.message ?: "unknown provider error"}.",
+                        retryable = true,
+                    ),
+                )
+            }
+        } else null
+        val historySnapshots = historyObservation?.snapshots ?: loaded.snapshots
+        val history = historySnapshots.asSequence()
             .filter { it.conversationId == requestedConversationId }
             .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name, query.includeThreadContext) }
             .distinctBy { it.reference }
@@ -407,7 +436,12 @@ class SlackMessagingConnector(
             outcome = "SUCCEEDED",
             sourceMode = loaded.sourceMode,
             sourceTraceId = loaded.sourceTraceId,
-            reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
+            reasonCode = when {
+                !query.refresh -> "CACHE_HIT"
+                historyObservation == null -> "REFRESHED_BOUNDED_CAPTURE"
+                historyObservation.reachedConversationStart -> "REFRESHED_HISTORY_REACHED_START"
+                else -> "REFRESHED_HISTORY_PARTIAL"
+            },
             conversationCount = 1,
             messageCount = history.size,
             durationMillis = elapsedMillis(startedAt),
