@@ -1185,11 +1185,13 @@ class SlackMessagingConnector(
         when (val destination = command.destination) {
             is MessagingDestination.User ->
                 if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
-                else command.copy(destination = destination.copy(username = null))
+                else command.copy(destination = destination.copy(username = null, displayName = null))
             is MessagingDestination.Channel ->
                 if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
-                else command.copy(destination = destination.copy(channelName = null))
-            is MessagingDestination.GroupDirectMessage -> command
+                else command.copy(destination = destination.copy(channelName = null, displayName = null))
+            is MessagingDestination.GroupDirectMessage ->
+                if (outboundPolicy.requiresSlackNameRevalidation(destination)) command
+                else command.copy(destination = destination.copy(displayName = null))
         }
 
     private fun operatorApprovalDecision(command: SendMessageCommand): OutboundDecision =
