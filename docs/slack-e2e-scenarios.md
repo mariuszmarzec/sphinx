@@ -47,9 +47,11 @@ The runner writes JUnit XML and reports each result as PASS, FAIL or BLOCKED.
 | LIVE-12 | Reply to an exact channel thread root | `thread-reply` | Requires `-PslackLiveE2EAuthorizeSend=true`, conversation ID/kind, root timestamp, exact message and request ID. Existing thread-reply capability and composer gates still apply. |
 | LIVE-13 | Add or remove an emoji reaction on an exact message | `reaction` | Requires `-PslackLiveE2EAuthorizeReaction=true`, exact conversation/message, emoji, action and request ID. Positive READ, selectors, allowlist and audit remain mandatory. |
 
-The default `all` live suite contains only the read-only scenarios LIVE-01 through LIVE-08.
-It never sends, reacts, or navigates. Mutating scenarios are opt-in individually and are never
-retried after an ambiguous provider outcome.
+The default `all` live suite always runs the read-only recent-message, passive Threads-view and
+read-state checks. It additionally runs user search, destination resolution, selected conversation
+history and permalink checks only when their required target properties are supplied. It never
+sends, reacts or navigates. Mutating scenarios are opt-in individually and are never retried after
+an ambiguous provider outcome.
 
 ## Commands
 
