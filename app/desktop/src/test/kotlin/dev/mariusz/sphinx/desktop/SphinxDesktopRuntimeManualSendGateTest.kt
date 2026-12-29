@@ -11,7 +11,7 @@ import kotlin.test.assertFalse
 
 class SphinxDesktopRuntimeManualSendGateTest {
     @Test
-    fun `legacy user switches selectors and allowlists cannot enable repository disabled manual send`() {
+    fun `manual send capability requires explicit flag valid allowlist and complete captured selectors`() {
         val validRule = "^slack://T0CJ373PAR1/user/U0CJ98TCXPC\\$"
 
         listOf(
