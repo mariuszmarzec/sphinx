@@ -55,6 +55,18 @@ class SlackTargetedHistoryReadTest {
         assertEquals("REACHED_CONVERSATION_START", secondPage.metadata["historyTraversal"])
         assertEquals(0, source.workspaceScanCount)
         assertEquals(1, source.historyReadCount)
+
+        val destinationResult = connector.resolve(
+            DestinationQuery(
+                workspace = connector.workspaceReference,
+                kind = DestinationKind.USER,
+                searchTerm = "MarcuTester",
+                refresh = false,
+            ),
+        )
+        val resolution = assertIs<ConnectorResult.Success<DestinationResolution>>(destinationResult).value
+        val destination = assertIs<MessagingDestination.User>(resolution.candidates.single())
+        assertEquals("U-MARCUTESTER", destination.userId.value)
     }
 
     private class TargetedHistoryOnlySource :
