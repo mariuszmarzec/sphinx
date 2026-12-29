@@ -51,6 +51,12 @@ class SqliteEmojiReactionProposalStore(
             statement.execute("PRAGMA journal_mode=WAL")
             statement.execute("PRAGMA busy_timeout=5000")
             statement.execute(CREATE_TABLE_SQL)
+            val columns = statement.executeQuery("PRAGMA table_info(emoji_reaction_proposals)").use { rows ->
+                buildSet { while (rows.next()) add(rows.getString("name")) }
+            }
+            if ("thread_root_message_id" !in columns) {
+                statement.execute("ALTER TABLE emoji_reaction_proposals ADD COLUMN thread_root_message_id TEXT")
+            }
             statement.execute(CREATE_INDEX_SQL)
         }
         restrictFilePermissions(absolutePath)
@@ -94,12 +100,13 @@ class SqliteEmojiReactionProposalStore(
                     statement.setString(8, canonicalDestination)
                     statement.setString(9, command.emoji)
                     statement.setString(10, command.action.name)
-                    statement.setString(11, if (denied) EmojiReactionProposalStatus.DENIED.name else EmojiReactionProposalStatus.PENDING_REVIEW.name)
-                    statement.setString(12, denialReason)
-                    statement.setLong(13, now.toEpochMilli())
-                    statement.setLong(14, expiresAt.toEpochMilli())
-                    statement.setLong(15, if (denied) now.toEpochMilli() else 0L)
-                    statement.setLong(16, now.toEpochMilli())
+                    statement.setString(11, command.threadRootMessageId)
+                    statement.setString(12, if (denied) EmojiReactionProposalStatus.DENIED.name else EmojiReactionProposalStatus.PENDING_REVIEW.name)
+                    statement.setString(13, denialReason)
+                    statement.setLong(14, now.toEpochMilli())
+                    statement.setLong(15, expiresAt.toEpochMilli())
+                    statement.setLong(16, if (denied) now.toEpochMilli() else 0L)
+                    statement.setLong(17, now.toEpochMilli())
                     statement.executeUpdate()
                 }
             } catch (error: SQLException) {
@@ -292,6 +299,7 @@ class SqliteEmojiReactionProposalStore(
             canonicalDestination = rows.getString("canonical_destination"),
             emoji = rows.getString("emoji"),
             action = EmojiReactionAction.valueOf(rows.getString("action")),
+            threadRootMessageId = rows.getString("thread_root_message_id"),
             preparedAt = Instant.ofEpochMilli(rows.getLong("prepared_at_ms")),
             expiresAt = Instant.ofEpochMilli(rows.getLong("expires_at_ms")),
             denialReason = rows.getString("denial_reason"),
@@ -308,6 +316,7 @@ class SqliteEmojiReactionProposalStore(
             command.message.conversation.id.value,
             command.message.conversation.kind.name,
             command.message.id.value,
+            command.threadRootMessageId.orEmpty(),
             command.emoji,
             command.action.name,
         )
@@ -329,6 +338,7 @@ class SqliteEmojiReactionProposalStore(
                 conversation_id TEXT NOT NULL,
                 conversation_kind TEXT NOT NULL,
                 message_id TEXT NOT NULL,
+                thread_root_message_id TEXT,
                 canonical_destination TEXT NOT NULL,
                 emoji TEXT NOT NULL,
                 action TEXT NOT NULL CHECK(action IN ('ADD', 'REMOVE')),
@@ -353,9 +363,10 @@ class SqliteEmojiReactionProposalStore(
         const val INSERT_SQL = """
             INSERT INTO emoji_reaction_proposals (
                 workspace_id, request_id, payload_fingerprint, provider_id, conversation_id,
-                conversation_kind, message_id, canonical_destination, emoji, action, status,
-                denial_reason, prepared_at_ms, expires_at_ms, terminal_at_ms, updated_at_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                conversation_kind, message_id, thread_root_message_id, canonical_destination,
+                emoji, action, status, denial_reason, prepared_at_ms, expires_at_ms,
+                terminal_at_ms, updated_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
 
         const val SELECT_ONE_SQL = """
