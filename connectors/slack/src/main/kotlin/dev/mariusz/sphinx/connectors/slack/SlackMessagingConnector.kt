@@ -416,7 +416,30 @@ class SlackMessagingConnector(
                 )
             }
         } else null
-        val historySnapshots = historyObservation?.snapshots ?: loaded.snapshots
+        val historySnapshots = if (historyObservation == null) {
+            loaded.snapshots
+        } else {
+            // The targeted virtualized-history pass is authoritative for message
+            // coverage, while the initial bounded scan may carry richer thread and
+            // attachment metadata for messages it already observed. Preserve that
+            // metadata rather than regressing includeThreadContext on refresh.
+            val cachedConversationMessages = loaded.snapshots
+                .asSequence()
+                .filter { it.conversationId == requestedConversationId }
+                .associateBy { it.messageTs }
+            historyObservation.snapshots.map { refreshed ->
+                val cached = cachedConversationMessages[refreshed.messageTs]
+                    ?: return@map refreshed
+                refreshed.copy(
+                    permalink = refreshed.permalink ?: cached.permalink,
+                    threadRootTs = refreshed.threadRootTs ?: cached.threadRootTs,
+                    threadContextText = refreshed.threadContextText ?: cached.threadContextText,
+                    threadMessages = refreshed.threadMessages.ifEmpty { cached.threadMessages },
+                    mentionedUserIds = refreshed.mentionedUserIds.ifEmpty { cached.mentionedUserIds },
+                    attachments = refreshed.attachments.ifEmpty { cached.attachments },
+                )
+            }
+        }
         val history = historySnapshots.asSequence()
             .filter { it.conversationId == requestedConversationId }
             .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name, query.includeThreadContext) }
