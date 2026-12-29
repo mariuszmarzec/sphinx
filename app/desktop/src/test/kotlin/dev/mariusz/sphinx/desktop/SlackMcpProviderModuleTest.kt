@@ -575,9 +575,35 @@ class SlackMcpProviderModuleTest {
                 assertTrue(usernameJson.getValue("matches").jsonArray.single().jsonObject
                     .getValue("matchedFields").jsonArray.any { it.jsonPrimitive.content == "USERNAME" })
 
+                val prefixSearch = client.callTool(
+                    name = "sphinx_search_users",
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "Ale"),
+                )
+                val prefixJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(prefixSearch.content.single()).text,
+                ).jsonObject
+                assertTrue(prefixJson.getValue("matches").jsonArray.all {
+                    it.jsonObject.getValue("matchType").jsonPrimitive.content == "PREFIX"
+                })
+
+                val substringSearch = client.callTool(
+                    name = "sphinx_search_users",
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "lex"),
+                )
+                val substringJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(substringSearch.content.single()).text,
+                ).jsonObject
+                assertTrue(substringJson.getValue("matches").jsonArray.all {
+                    it.jsonObject.getValue("matchType").jsonPrimitive.content == "SUBSTRING"
+                })
+
                 val noUsers = client.callTool(
                     name = "sphinx_search_users",
-                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "__no_such_sphinx_user__"),
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "query" to "__no_such_sphinx_user__",
+                        "refresh" to false,
+                    ),
                 )
                 val noUsersJson = Json.parseToJsonElement(
                     assertIs<TextContent>(noUsers.content.single()).text,
@@ -587,7 +613,7 @@ class SlackMcpProviderModuleTest {
 
                 val groupDmAsUser = client.callTool(
                     name = "sphinx_search_users",
-                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "G-ALEX-2"),
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "G-ALEX-2", "refresh" to false),
                 )
                 val groupDmAsUserJson = Json.parseToJsonElement(
                     assertIs<TextContent>(groupDmAsUser.content.single()).text,
