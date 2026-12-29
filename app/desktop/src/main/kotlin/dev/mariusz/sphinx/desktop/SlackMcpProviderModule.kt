@@ -184,6 +184,14 @@ class SlackMcpProviderModule(
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(connector, request) }
         server.addTool(
+            name = SEARCH_USERS_TOOL,
+            title = "Search Slack users",
+            description = "Search the persistent workspace-scoped Slack user directory by exact user ID, display name, real name or username. The directory is populated from users observed in message authors and mentions during Slack scans and survives restarts. Matching is case-insensitive and returns all ambiguous candidates. This is not yet a full workspace directory crawl: users never observed by Sphinx cannot be discovered by this indexed search. A refresh performs the normal guarded Slack browser scan.",
+            inputSchema = searchUsersSchema(),
+            toolAnnotations = LIVE_SCAN_ANNOTATIONS,
+        ) { request -> callSearchUsers(connector, request) }
+
+        server.addTool(
             name = "resolve_destination",
             title = "Resolve a Slack recipient, channel or group DM",
             description = "Compatibility alias for sphinx_resolve_destination. Returns exact workspace-scoped user, channel or group-DM candidates; ambiguous matches are never selected automatically.",
@@ -752,6 +760,43 @@ class SlackMcpProviderModule(
         )
     }
 
+    private suspend fun callSearchUsers(
+        connector: SlackMessagingConnector,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val term = args.string("query")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_QUERY")
+        val limit = args.int("limit") ?: 20
+        if (limit !in 1..100) return toolError("INVALID_LIMIT")
+        val providerId = args.string("providerId")
+        if (providerId != null && providerId != connector.providerReference.id.value) {
+            return success(buildJsonObject { put("candidates", JsonArray(emptyList())) })
+        }
+        return when (
+            val result = connector.resolveDestination(
+                DestinationQuery(
+                    workspace = connector.workspaceReference,
+                    kind = DestinationKind.USER,
+                    searchTerm = term,
+                    limit = limit,
+                    refresh = args.bool("refresh") ?: true,
+                ),
+            )
+        ) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("query", term)
+                    put("workspaceId", connector.workspaceReference.id.value)
+                    put("candidates", JsonArray(result.value.candidates.map(::destinationJson)))
+                },
+            )
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
     private suspend fun callResolveDestination(
         connector: SlackMessagingConnector,
         request: CallToolRequest,
@@ -1286,6 +1331,17 @@ class SlackMcpProviderModule(
         required = listOf("destinationKind", "destinationId", "body", "requestId"),
     )
 
+    private fun searchUsersSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Exact configured Slack workspace ID"))
+            put("query", stringSchema("Slack user ID, display name, real name or username"))
+            put("limit", integerSchema("Maximum candidates to return from 1 to 100", 1, 100, 20))
+            put("refresh", booleanSchema("Refresh the guarded Slack browser snapshot before searching; defaults to true. This does not crawl the full member directory."))
+        },
+        required = listOf("query"),
+    )
+
     private fun resolveDestinationSchema() = ToolSchema(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
@@ -1404,6 +1460,7 @@ class SlackMcpProviderModule(
         const val MESSAGE_BY_PERMALINK_TOOL = "sphinx_message_by_permalink"
         const val THREAD_BY_PERMALINK_TOOL = "sphinx_thread_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
+        const val SEARCH_USERS_TOOL = "sphinx_search_users"
         val SLACK_CHANNEL_ID = Regex("^C[A-Z0-9]{4,30}$")
         val SLACK_THREAD_TIMESTAMP = Regex("^\\d{10}\\.\\d{6}$")
 
