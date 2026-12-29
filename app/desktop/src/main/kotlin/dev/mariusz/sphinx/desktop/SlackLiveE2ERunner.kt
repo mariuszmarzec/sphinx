@@ -1,7 +1,5 @@
 package dev.mariusz.sphinx.desktop
 
-import dev.mariusz.sphinx.application.MessagingApplicationApi
-import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
 import dev.mariusz.sphinx.domain.ConversationHistoryQuery
@@ -103,15 +101,13 @@ object SlackLiveE2ERunner {
             runtime = SphinxDesktopRuntime.createForE2E(appDirectory, configFile)
             val api = runtime.applicationApi
                 ?: throw IllegalStateException("Slack application API was not initialized; inspect the local Sphinx config.")
-            val connector = runtime.slackConnector
-                ?: throw IllegalStateException("Slack connector was not initialized; inspect the local Sphinx config.")
-            require(api.workspace.id.value == expectedWorkspaceId &&
-                connector.workspaceReference.id.value == expectedWorkspaceId
-            ) { "Configured workspace does not match --workspace-id; refusing to run against another workspace." }
+            require(api.workspace.id.value == expectedWorkspaceId) {
+                "Configured workspace does not match --workspace-id; refusing to run against another workspace."
+            }
 
             for (scenario in scenarios) {
                 val outcome = try {
-                    executeScenario(scenario, options, api, connector)
+                    executeScenario(scenario, options, api)
                 } catch (blocked: ScenarioBlocked) {
                     Outcome(scenario, "BLOCKED", blocked.message ?: "Required precondition was not met.")
                 } catch (error: Exception) {
@@ -143,8 +139,7 @@ object SlackLiveE2ERunner {
     private suspend fun executeScenario(
         scenario: String,
         options: Map<String, String>,
-        api: MessagingApplicationApi,
-        connector: SlackMessagingConnector,
+        api: SlackApplicationApi,
     ): Outcome {
         val workspace = api.workspace
         return when (scenario) {
@@ -224,21 +219,21 @@ object SlackLiveE2ERunner {
                 }
             }
             "message-permalink" -> {
-                val result = connector.readMessageByPermalink(options.required("permalink"), refresh = true)
+                val result = api.readMessageByPermalink(options.required("permalink"), refresh = true)
                 when (result) {
                     is ConnectorResult.Success -> Outcome(scenario, "PASS", "Resolved one workspace-scoped message permalink.")
                     is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
                 }
             }
             "thread-permalink" -> {
-                val result = connector.readThreadByPermalink(options.required("permalink"))
+                val result = api.readThreadByPermalink(options.required("permalink"))
                 when (result) {
                     is ConnectorResult.Success -> Outcome(scenario, "PASS", "Resolved cached thread root and requested message.")
                     is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
                 }
             }
             "threads-view" -> {
-                val result = connector.inspectGlobalThreadsViewNow()
+                val result = api.inspectGlobalThreadsViewNow()
                 val snapshot = result.snapshot
                 if (snapshot == null) {
                     Outcome(scenario, "BLOCKED", "Global Threads view is not passively readable: ${result.status.name}.")
@@ -247,7 +242,7 @@ object SlackLiveE2ERunner {
                 }
             }
             "read-state" -> {
-                when (val result = connector.readConversationReadStatesNow()) {
+                when (val result = api.readConversationReadStatesNow()) {
                     is ConnectorResult.Success -> {
                         val states = result.value
                         Outcome(
@@ -263,7 +258,7 @@ object SlackLiveE2ERunner {
                 if (!options.boolean("authorize-navigation")) {
                     throw ScenarioBlocked("Pass --authorize-navigation true to permit this navigation/read-state side effect.")
                 }
-                val result = connector.navigateGlobalThreadsViewNow()
+                val result = api.navigateGlobalThreadsViewNow()
                     ?: throw ScenarioBlocked("Global Threads navigation is not supported by the configured source.")
                 if (result.status.name in setOf("NAVIGATED", "ALREADY_OPEN")) {
                     Outcome(scenario, "PASS", "Navigation completed and provider reported ${result.status.name}.")
