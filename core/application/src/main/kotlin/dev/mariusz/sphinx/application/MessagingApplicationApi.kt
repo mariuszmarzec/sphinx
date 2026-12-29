@@ -28,7 +28,7 @@ import dev.mariusz.sphinx.domain.WorkspaceReference
 class MessagingApplicationApi(
     private val connector: MessagingConnector,
     val workspace: WorkspaceReference,
-    val operator: UserReference,
+    val currentUser: UserReference,
 ) {
     val descriptor: ConnectorDescriptor
         get() = connector.descriptor
