@@ -433,6 +433,7 @@ class PlaywrightSlackMessageSource(
                 val captured = linkedMapOf<String, SlackMessageSnapshot>()
                 var reachedStart = false
                 var iterations = 0
+                var initialVisibleMessageCount: Int? = null
                 while (iterations < 120 && captured.size < 10_000) {
                     val raw = activePage.evaluate(script, args) as? String
                         ?: throw IllegalStateException("SLACK_HISTORY_DOM_CAPTURE_FAILED")
@@ -491,6 +492,9 @@ class PlaywrightSlackMessageSource(
                             ),
                         )
                     }
+                    if (initialVisibleMessageCount == null) {
+                        initialVisibleMessageCount = captured.size
+                    }
                     val top = payload["top"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
                     val nextTop = payload["nextTop"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: top
                     if (top <= 1.0) {
@@ -513,6 +517,7 @@ class PlaywrightSlackMessageSource(
                     snapshots = captured.values.sortedBy { it.sentAt },
                     reachedConversationStart = reachedStart,
                     scrollIterations = iterations,
+                    initialVisibleMessageCount = initialVisibleMessageCount ?: captured.size,
                 )
             }
         }

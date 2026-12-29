@@ -489,7 +489,8 @@ class SlackMessagingConnector(
                     "PARTIAL"
                 },
                 "historyScrollIterations" to historyObservation.scrollIterations.toString(),
-                "olderSlackHistoryLoaded" to (historyObservation.scrollIterations > 0).toString(),
+                "olderSlackHistoryLoaded" to
+                    (historyObservation.snapshots.size > historyObservation.initialVisibleMessageCount).toString(),
                 "reachedConversationStart" to historyObservation.reachedConversationStart.toString(),
             )
             val snapshotsToCache = if (historyObservation.reachedConversationStart) {

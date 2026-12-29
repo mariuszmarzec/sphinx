@@ -130,6 +130,7 @@ class SlackTargetedHistoryReadTest {
             ),
             reachedConversationStart = true,
             scrollIterations = 3,
+            initialVisibleMessageCount = 1,
             )
         }
     }
