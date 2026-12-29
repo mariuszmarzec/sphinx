@@ -579,7 +579,7 @@ class SphinxDesktopRuntime private constructor(
             override fun registerTools(server: Server) = Unit
         }
 
-        private fun loadOutboundAllowlist(
+        internal fun loadOutboundAllowlist(
             root: kotlinx.serialization.json.JsonObject,
         ): OutboundAllowlistConfig {
             val outbound = root["outbound"]?.jsonObject ?: return OutboundAllowlistConfig.missing()
