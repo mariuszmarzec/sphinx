@@ -360,6 +360,27 @@ class SlackMessagingConnector(
         } else {
             null
         }
+        val cursorScope = query.page.cursor?.let { cursor ->
+            runCatching { decodeCursor(cursor).scope }.getOrNull()
+        }
+        if (cursorScope?.startsWith("targeted-history|") == true &&
+            targetedHistoryReader == null && cachedTargetedHistory == null
+        ) {
+            diagnosticRead(
+                traceId = traceId,
+                operation = operation,
+                outcome = "FAILED",
+                reasonCode = "HISTORY_CURSOR_CACHE_EXPIRED",
+                durationMillis = elapsedMillis(startedAt),
+            )
+            return ConnectorResult.Failure(
+                ConnectorError.Failed(
+                    code = "HISTORY_CURSOR_CACHE_EXPIRED",
+                    detail = "The in-memory targeted Slack history cache is no longer available. Restart pagination with a fresh history read (omit cursor or set refresh=true).",
+                    retryable = true,
+                ),
+            )
+        }
         // A targeted history refresh must not depend on a successful workspace-wide
         // watcher scan. Use any cached snapshots only as metadata enrichment; if no
         // cache exists, the exact-conversation reader can still perform the read.
@@ -522,7 +543,7 @@ class SlackMessagingConnector(
             limit = query.page.limit,
             cursor = query.page.cursor,
             direction = query.direction,
-            scope = "history|${query.conversation.id.value}|threads=${query.includeThreadContext}",
+            scope = "${if (historyObservation != null || cachedTargetedHistory != null) "targeted-history" else "history"}|${query.conversation.id.value}|threads=${query.includeThreadContext}",
             freshness = if (historyObservation != null) {
                 loaded.freshness.copy(refreshedAt = clock.instant(), stale = false)
             } else {
@@ -770,17 +791,26 @@ class SlackMessagingConnector(
             diagnosticRead(traceId, operation, "DENIED", reasonCode = "EMPTY_SEARCH_TERM")
             return invalidQuery("EMPTY_SEARCH_TERM")
         }
-        // User lookup is backed by the persistent directory and must not fail merely
-        // because no message-history snapshot has been collected yet. Snapshot reads
-        // remain mandatory for channel and group-DM discovery.
+        // User lookup is backed by the persistent directory and may also use messages
+        // captured by a prior targeted-history read in this Sphinx process.
         val loaded = loadSnapshots(query.refresh, traceId)
-        if (loaded == null && query.kind != DestinationKind.USER) {
+        val targetedUserSnapshots = if (query.kind == DestinationKind.USER) {
+            readAllCachedTargetedHistory()
+        } else {
+            emptyList()
+        }
+        if (loaded == null && targetedUserSnapshots.isEmpty() && query.kind != DestinationKind.USER) {
             diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
             return unavailableReadResult()
         }
 
         val candidates = when (query.kind) {
-            DestinationKind.USER -> resolveUsers(loaded?.snapshots.orEmpty(), term, query.refresh, traceId)
+            DestinationKind.USER -> resolveUsers(
+                loaded?.snapshots.orEmpty() + targetedUserSnapshots,
+                term,
+                query.refresh,
+                traceId,
+            )
             DestinationKind.CHANNEL -> resolveChannels(loaded?.snapshots.orEmpty(), term)
             DestinationKind.GROUP_DIRECT_MESSAGE -> resolveGroupDirectMessages(loaded?.snapshots.orEmpty(), term)
         }
@@ -788,9 +818,14 @@ class SlackMessagingConnector(
             traceId = traceId,
             operation = operation,
             outcome = "SUCCEEDED",
-            sourceMode = loaded?.sourceMode ?: "USER_DIRECTORY",
-            sourceTraceId = loaded?.sourceTraceId,
-            reasonCode = if (loaded == null) "USER_DIRECTORY_ONLY" else if (query.refresh) "REFRESHED" else "CACHE_HIT",
+            sourceMode = loaded?.sourceMode ?: if (targetedUserSnapshots.isNotEmpty()) "TARGETED_HISTORY" else "USER_DIRECTORY",
+            sourceTraceId = loaded?.sourceTraceId ?: targetedUserSnapshots.firstOrNull()?.traceId,
+            reasonCode = when {
+                loaded == null && targetedUserSnapshots.isNotEmpty() -> "TARGETED_HISTORY_ONLY"
+                loaded == null -> "USER_DIRECTORY_ONLY"
+                query.refresh -> "REFRESHED"
+                else -> "CACHE_HIT"
+            },
             conversationCount = candidates.size,
             durationMillis = elapsedMillis(startedAt),
         )
@@ -1538,6 +1573,11 @@ class SlackMessagingConnector(
         val metadata = targetedHistoryMetadataCache[conversationId].orEmpty()
         snapshots to metadata
     }
+
+    private suspend fun readAllCachedTargetedHistory(): List<SlackMessageSnapshot> =
+        cacheMutex.withLock {
+            targetedHistoryCache.values.flatMap { snapshots -> snapshots.takeLast(2_000) }
+        }
 
     private suspend fun resolveUsers(
         snapshots: List<SlackMessageSnapshot>,
