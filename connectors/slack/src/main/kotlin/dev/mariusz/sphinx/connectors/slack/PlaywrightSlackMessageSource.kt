@@ -313,6 +313,9 @@ class PlaywrightSlackMessageSource(
     override suspend fun readSnapshotsNow(traceId: String): List<SlackMessageSnapshot> =
         readSnapshotObservationNow(traceId).snapshots
 
+    override val supportsTargetedConversationHistory: Boolean
+        get() = config.mockFixturePath == null
+
     override suspend fun readConversationHistoryNow(
         conversationId: String,
         traceId: String,
@@ -431,7 +434,7 @@ class PlaywrightSlackMessageSource(
                     for (entry in messages) {
                         val value = entry.jsonObject
                         fun field(name: String): String? =
-                            value[name]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+                            runCatching { value[name]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf(String::isNotBlank)
                         val messageId = field("id")?.takeIf(::isValidMessageId) ?: continue
                         val senderId = field("senderId") ?: continue
                         val sentAt = field("timestamp")?.let(::parseSlackTimestamp) ?: continue
