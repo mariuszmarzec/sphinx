@@ -3078,6 +3078,18 @@ class PlaywrightSlackMessageSource(
                     messageCount = cursor.values.sumOf { it.size },
                 )
                 val scan = withContext(browserDispatcher) { scanOnce(traceId, preserveActiveConversation = true) }
+                try {
+                    onUsersObserved(scan.messages)
+                } catch (indexError: CancellationException) {
+                    throw indexError
+                } catch (indexError: Exception) {
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "USER_DIRECTORY_INDEX_FAILED",
+                        outcome = "DEGRADED",
+                        reasonCode = indexError::class.simpleName ?: "UNKNOWN_ERROR",
+                    )
+                }
                 scannedConversationCount = scan.conversationIds.size
                 for (conversationId in scan.conversationIds) {
                     val messages = scan.messages
