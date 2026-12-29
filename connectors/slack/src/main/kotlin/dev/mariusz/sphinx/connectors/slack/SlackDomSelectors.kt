@@ -71,6 +71,8 @@ data class SlackDomSelectors(
     val directMessagePeerUsernameSelector: String? = null,
     /** Explicit Slack sidebar section identity; null when the row exposes no safe section ID. */
     val conversationSectionIdAttribute: String? = "data-qa-channel-sidebar-channel-section-id",
+    /** Optional, capture-backed autocomplete and selected-mention selectors for outbound @mentions. */
+    val mentionSuggestions: SlackMentionDomSelectors? = null,
     /** Optional, capture-backed global Slack people-search UI selectors. */
     val userSearch: SlackUserSearchDomSelectors? = null,
 ) {
@@ -173,6 +175,7 @@ data class SlackDomSelectors(
             "conversationSectionIdAttribute must be null or a non-blank attribute name"
         }
         threads?.validate()
+        mentionSuggestions?.validate()
         userSearch?.validate()
         require(!mentionTargetSelector.isNullOrBlank() && !mentionTargetAttribute.isNullOrBlank()) {
             "mentionTargetSelector and mentionTargetAttribute are required to detect configured user mentions"
@@ -352,6 +355,36 @@ data class SlackUserSearchDomSelectors(
         }
         require(openDirectMessageSelector == null || openDirectMessageSelector.isNotBlank()) {
             "openDirectMessageSelector must be null or a captured non-blank action selector"
+        }
+    }
+}
+
+
+/**
+ * Complete, capture-backed Slack composer autocomplete selectors.
+ * A mention is accepted only after selecting the unique suggestion whose opaque
+ * member ID matches the request and observing the corresponding selected token.
+ */
+data class SlackMentionDomSelectors(
+    val suggestionItemsSelector: String,
+    val suggestionUserIdAttribute: String,
+    val suggestionDisplayNameSelector: String,
+    val selectedMentionSelector: String,
+    val selectedMentionUserIdAttribute: String,
+) {
+    fun validate() {
+        val fields = listOf(
+            suggestionItemsSelector,
+            suggestionUserIdAttribute,
+            suggestionDisplayNameSelector,
+            selectedMentionSelector,
+            selectedMentionUserIdAttribute,
+        )
+        require(fields.all(String::isNotBlank)) {
+            "Outbound mention selectors must be captured and configured as a complete set"
+        }
+        require(fields.none { it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__") }) {
+            "Outbound mention selector placeholders remain; capture the actual Slack composer first"
         }
     }
 }
