@@ -11,9 +11,9 @@ import dev.mariusz.sphinx.domain.WorkspaceReference
  *
  * Form: `<provider>://<workspace-id>/<destination-kind>/<destination-id>`
  *
- * Only stable provider/workspace/destination identifiers participate. Display
- * names never authorize a send, so they are deliberately excluded from this
- * type.
+ * Only stable provider/workspace/destination identifiers participate in the
+ * canonical address. Optional workspace-scoped Slack name rules may authorize a
+ * verified display name separately; that name never replaces the canonical ID.
  */
 @JvmInline
 value class OutboundAddress(val value: String) {
@@ -63,8 +63,8 @@ value class OutboundAddress(val value: String) {
 /**
  * Resolve a [MessagingDestination] to its canonical [OutboundAddress].
  *
- * Display names are intentionally ignored; only the stable workspace-scoped IDs
- * used by the provider are part of the authorization decision.
+ * Display names are intentionally ignored here. Typed, workspace-scoped name rules
+ * are evaluated separately and still produce this same stable canonical address.
  */
 /** Resolve using the destination's own provider ID (the usual case). */
 fun MessagingDestination.toOutboundAddress(): OutboundAddress =
