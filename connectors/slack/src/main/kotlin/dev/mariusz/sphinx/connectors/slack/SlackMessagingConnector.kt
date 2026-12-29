@@ -760,15 +760,37 @@ class SlackMessagingConnector(
             diagnosticRead(traceId, operation, "DENIED", reasonCode = "EMPTY_SEARCH_TERM")
             return invalidQuery("EMPTY_SEARCH_TERM")
         }
-        val loaded = loadSnapshots(query.refresh, traceId)
-            ?: run {
-                diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
-                return unavailableReadResult()
-            }
+        val loadedFromWatcher = loadSnapshots(query.refresh, traceId)
+        val targetedUserSnapshots = if (query.kind == DestinationKind.USER) {
+            readAllCachedTargetedHistory()
+        } else {
+            emptyList()
+        }
+        val loaded = loadedFromWatcher ?: if (targetedUserSnapshots.isNotEmpty()) {
+            SnapshotRead(
+                snapshots = targetedUserSnapshots,
+                ambiguousSnapshotKeys = emptySet(),
+                observation = null,
+                sourceMode = targetedUserSnapshots.first().sourceMode,
+                sourceTraceId = targetedUserSnapshots.first().traceId,
+                freshness = MessageReadFreshness(
+                    sourceState = healthTracker?.snapshot()?.state?.name ?: "CONNECTED",
+                    lastSuccessfulScanAt = healthTracker?.snapshot()?.lastSuccessfulScanAt,
+                    refreshedAt = clock.instant(),
+                    stale = false,
+                ),
+            )
+        } else {
+            null
+        }
+        if (loaded == null) {
+            diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
+            return unavailableReadResult()
+        }
 
         val candidates = when (query.kind) {
             DestinationKind.USER -> resolveUsers(
-                loaded.snapshots + readAllCachedTargetedHistory(),
+                loaded.snapshots + targetedUserSnapshots,
                 term,
             )
             DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
