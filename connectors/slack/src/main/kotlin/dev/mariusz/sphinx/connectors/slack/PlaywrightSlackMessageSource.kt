@@ -2755,6 +2755,9 @@ class PlaywrightSlackMessageSource(
         }
 
         val selectors = config.selectors
+        val hasSidebarPeerIdentitySelectors =
+            !selectors.directMessageSidebarPeerSelector.isNullOrBlank() &&
+                !selectors.directMessageSidebarPeerMemberIdAttribute.isNullOrBlank()
         val rows = page.locator(selectors.conversationItems)
         val matchingRows = buildList {
             for (index in 0 until rows.count()) {
@@ -2766,13 +2769,24 @@ class PlaywrightSlackMessageSource(
                 val rowKind = runCatching { parseConversationKind(kindText) }.getOrNull() ?: continue
                 val matchesDestination = when (destination) {
                     is MessagingDestination.User -> {
-                        if (rowKind != ConversationKind.DIRECT_MESSAGE) false
-                        else {
-                            val peerSelector = selectors.directMessageSidebarPeerSelector ?: return false
-                            val peerIdAttribute = selectors.directMessageSidebarPeerMemberIdAttribute ?: return false
-                            val peerNodes = row.locator(peerSelector)
-                            peerNodes.count() == 1 &&
-                                peerNodes.first().getAttribute(peerIdAttribute) == destination.userId.value
+                        if (rowKind != ConversationKind.DIRECT_MESSAGE) {
+                            false
+                        } else {
+                            val peerByStableId = if (hasSidebarPeerIdentitySelectors) {
+                                val peerNodes = row.locator(requireNotNull(selectors.directMessageSidebarPeerSelector))
+                                peerNodes.count() == 1 &&
+                                    peerNodes.first().getAttribute(
+                                        requireNotNull(selectors.directMessageSidebarPeerMemberIdAttribute),
+                                    ) == destination.userId.value
+                            } else {
+                                false
+                            }
+                            val labelCandidate = directMessageSidebarNameMatches(
+                                rowLabel = runCatching { row.innerText().trim() }.getOrDefault(""),
+                                displayName = destination.displayName,
+                                username = destination.username,
+                            )
+                            peerByStableId || labelCandidate
                         }
                     }
                     is MessagingDestination.Channel ->
@@ -2817,9 +2831,29 @@ class PlaywrightSlackMessageSource(
         if (!navigationSucceeded) return false
         val navigatedUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
         val actualId = currentConversationIdForSend(page, expectedWorkspaceId, navigatedUrl) ?: return false
+        val userPeerVerified = when (destination) {
+            is MessagingDestination.User -> {
+                val sidebarPeerId = if (hasSidebarPeerIdentitySelectors) {
+                    val peerNodes = row.locator(requireNotNull(selectors.directMessageSidebarPeerSelector))
+                    if (peerNodes.count() == 1) {
+                        peerNodes.first().getAttribute(
+                            requireNotNull(selectors.directMessageSidebarPeerMemberIdAttribute),
+                        )
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+                sidebarPeerId == destination.userId.value ||
+                    activeDirectMessagePeer(page, id)?.first == destination.userId.value
+            }
+            else -> true
+        }
         return actualId == id &&
             activeConversationKind(page, id) == kind &&
-            activeConversationIsRead(page, id)
+            activeConversationIsRead(page, id) &&
+            userPeerVerified
     }
 
     /**
@@ -3001,7 +3035,7 @@ class PlaywrightSlackMessageSource(
         return when (destination) {
             is MessagingDestination.User -> {
                 if (!conversationId.startsWith("D") || kind != ConversationKind.DIRECT_MESSAGE) return null
-                if (!hasConfirmedDirectMessagePeer(page, destination.userId.value, destination.username)) return null
+                if (!hasConfirmedDirectMessagePeer(page, conversationId, destination.userId.value, destination.username)) return null
                 SendTarget(conversationId, kind)
             }
             is MessagingDestination.Channel -> {
@@ -3061,34 +3095,40 @@ class PlaywrightSlackMessageSource(
 
     private fun hasConfirmedDirectMessagePeer(
         page: Page,
+        conversationId: String,
         userId: String,
         expectedUsername: String? = null,
     ): Boolean {
         if (!userId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
-        // These selectors come from the captured DM introduction row; a generic
-        // mention elsewhere in message history is not sufficient peer evidence.
-        val rowSelector = config.selectors.directMessagePeerRowSelector ?: return false
-        val memberSelector = config.selectors.directMessagePeerMemberSelector ?: return false
-        val memberIdAttribute = config.selectors.directMessagePeerMemberIdAttribute ?: return false
-        val introRows = page.locator(rowSelector)
-        if (introRows.count() != 1) return false
-        val introRow = introRows.first()
-        if (!runCatching { introRow.isVisible }.getOrDefault(false)) return false
-        val memberLinks = introRow.locator(memberSelector)
-        if (memberLinks.count() != 1) return false
-        val peerLink = memberLinks.first()
-        if (!runCatching { peerLink.isVisible }.getOrDefault(false) ||
-            peerLink.getAttribute(memberIdAttribute) != userId
-        ) return false
-        if (expectedUsername == null) return true
-        val usernameSelector = config.selectors.directMessagePeerUsernameSelector ?: return false
-        val usernameNodes = peerLink.locator(usernameSelector)
-        if (usernameNodes.count() != 1) return false
-        if (!runCatching { usernameNodes.first().isVisible }.getOrDefault(false)) return false
-        val currentUsername = runCatching {
-            usernameNodes.first().innerText().trim().removePrefix("@")
-        }.getOrNull()?.takeIf(String::isNotBlank) ?: return false
-        return currentUsername == expectedUsername.trim().removePrefix("@")
+        val selectors = config.selectors
+        val sidebarPeerSelector = selectors.directMessageSidebarPeerSelector
+        val sidebarPeerIdAttribute = selectors.directMessageSidebarPeerMemberIdAttribute
+        if (!sidebarPeerSelector.isNullOrBlank() && !sidebarPeerIdAttribute.isNullOrBlank()) {
+            val rows = page.locator(selectors.conversationItems)
+            val matchingRows = buildList {
+                for (index in 0 until rows.count()) {
+                    val row = rows.nth(index)
+                    if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                    if (row.getAttribute(selectors.conversationIdAttribute) != conversationId) continue
+                    val kind = row.getAttribute(selectors.conversationKindAttribute)
+                        ?.let { runCatching { parseConversationKind(it) }.getOrNull() }
+                    if (kind == ConversationKind.DIRECT_MESSAGE) add(row)
+                }
+            }
+            val row = matchingRows.singleOrNull()
+            if (row != null) {
+                val peerNodes = row.locator(sidebarPeerSelector)
+                val sidebarPeerIdMatches = peerNodes.count() == 1 &&
+                    peerNodes.first().getAttribute(sidebarPeerIdAttribute) == userId
+                if (sidebarPeerIdMatches && expectedUsername == null) return true
+            }
+        }
+        val peer = activeDirectMessagePeer(page, conversationId) ?: return false
+        if (peer.first != userId) return false
+        // The canonical USER ID is authoritative. When a typed username rule requires
+        // a username, that additional metadata must also be present and match exactly.
+        return expectedUsername == null ||
+            peer.second?.equals(expectedUsername.trim().removePrefix("@"), ignoreCase = true) == true
     }
 
     private fun uniqueVisibleComposerRoot(page: Page): Locator? {
