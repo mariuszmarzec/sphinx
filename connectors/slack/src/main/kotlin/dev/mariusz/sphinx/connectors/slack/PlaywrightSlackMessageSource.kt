@@ -162,6 +162,7 @@ class PlaywrightSlackMessageSource(
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
+    private val onUsersObserved: suspend (List<SlackMessageSnapshot>) -> Unit = {},
 ) : MessageSource, SlackSnapshotReader, SlackConversationHistoryReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, AutoCloseable {
     /**
      * Global SEND_MESSAGES capability means the exact composer/send-control profile exists.
@@ -594,6 +595,18 @@ class PlaywrightSlackMessageSource(
                 withContext(browserDispatcher) { scanOnce(traceId) }
             }
             reportScanSucceeded(cursorPersisted = false)
+            try {
+                onUsersObserved(scan.messages)
+            } catch (indexError: CancellationException) {
+                throw indexError
+            } catch (indexError: Exception) {
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "USER_DIRECTORY_INDEX_FAILED",
+                    outcome = "DEGRADED",
+                    reasonCode = indexError::class.simpleName ?: "UNKNOWN_ERROR",
+                )
+            }
             emitDiagnostic(
                 traceId = traceId,
                 stage = "OBSERVATION_SCAN_COMPLETED",
