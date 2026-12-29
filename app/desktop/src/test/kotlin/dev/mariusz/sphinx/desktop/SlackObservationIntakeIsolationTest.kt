@@ -224,7 +224,7 @@ class SlackObservationIntakeIsolationTest {
             assertEquals(2, observationTraceIds.size)
             assertEquals(observationTraceIds, connectorRefreshTraceIds)
             assertEquals(
-                setOf("REFRESHED", "REFRESHED_BOUNDED_CAPTURE"),
+                setOf("REFRESHED"),
                 diagnosticEvents.filter { it.component == "SLACK_CONNECTOR" }.mapNotNull { it.reasonCode }.toSet(),
             )
             assertTrue(

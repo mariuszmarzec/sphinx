@@ -101,7 +101,7 @@ The #84 schema-v6 global Threads capture contains 12 visible list rows and three
 
 ## 10. History, virtualization and pagination
 
-- Captured conversation history scroll root: `[data-qa="message_pane"]`. The #28 inventory shows bounded scroll/history samples but does not establish a durable Slack pagination/continuation attribute.
+- Captured conversation history scroll root: `[data-qa="message_pane"]`. The live backfill resolves exactly one visible pane, scopes message collection to that pane and exact `data-msg-channel-id`, and does not infer a scroll root from ancestor CSS overflow heuristics. It preserves the pre-read viewport by accounting for older content prepended above the original scroll position, then verifies that the initially visible message IDs are visible again. Missing/ambiguous roots or failed viewport restoration return diagnostics rather than silently leaving the user at the history start. The #28 inventory shows bounded scroll/history samples but does not establish a durable Slack pagination/continuation attribute.
 - Global Threads uses virtualized rows `[role="listitem"][data-qa="virtual-list-item"]`; only currently rendered rows are available to the reader.
 - Offline pagination and cursor behavior is covered by `PlaywrightSlackDomFixtureTest.offline mock supports history paging burst deduplication and reset`, `SlackMessagingConnectorTest.conversation history returns empty success and paginates roots and replies separately`, and `SlackMessagingConnectorTest.history cursor is scoped to conversation and thread context`.
 - These tests establish offline behavior, not live completeness of older/newer history navigation.
