@@ -122,19 +122,20 @@ class SqliteSlackUserDirectoryStore(databasePath: Path) : SlackUserDirectoryStor
                                 if (entry.realName?.contains(query, true) == true) add(SlackUserMatchField.REAL_NAME)
                                 if (entry.username?.contains(query, true) == true) add(SlackUserMatchField.USERNAME)
                             }
-                            if (fields.isEmpty()) continue
-                            val exactId = SlackUserMatchField.USER_ID in fields
-                            val exactName = listOf(entry.displayName, entry.realName, entry.username)
-                                .any { it?.equals(query, true) == true }
-                            val prefix = listOf(entry.displayName, entry.realName, entry.username)
-                                .any { it?.startsWith(query, true) == true }
-                            val matchType = when {
-                                exactId -> "EXACT_ID"
-                                exactName -> "EXACT_NAME"
-                                prefix -> "PREFIX"
-                                else -> "SUBSTRING"
+                            if (fields.isNotEmpty()) {
+                                val exactId = SlackUserMatchField.USER_ID in fields
+                                val exactName = listOf(entry.displayName, entry.realName, entry.username)
+                                    .any { it?.equals(query, true) == true }
+                                val prefix = listOf(entry.displayName, entry.realName, entry.username)
+                                    .any { it?.startsWith(query, true) == true }
+                                val matchType = when {
+                                    exactId -> "EXACT_ID"
+                                    exactName -> "EXACT_NAME"
+                                    prefix -> "PREFIX"
+                                    else -> "SUBSTRING"
+                                }
+                                add(SlackUserSearchMatch(entry, fields, matchType))
                             }
-                            add(SlackUserSearchMatch(entry, fields, matchType))
                         }
                     }
                 }
