@@ -2786,6 +2786,14 @@ class PlaywrightSlackMessageSource(
                 if (matchesDestination) add(row)
             }
         }
+        if (matchingRows.isEmpty() && destination is MessagingDestination.User) {
+            return openDirectMessageFromPeopleSearch(
+                page = page,
+                destination = destination,
+                expectedWorkspaceId = expectedWorkspaceId,
+                traceId = traceId,
+            )
+        }
         val row = matchingRows.singleOrNull() ?: return false
         val id = row.getAttribute(selectors.conversationIdAttribute)
             ?.takeIf(::isValidConversationId) ?: return false
@@ -2812,6 +2820,115 @@ class PlaywrightSlackMessageSource(
         return actualId == id &&
             activeConversationKind(page, id) == kind &&
             activeConversationIsRead(page, id)
+    }
+
+    /**
+     * Opens a 1:1 DM from the capture-backed people search when the exact peer is not
+     * already represented in the visible sidebar. The result row is selected by canonical
+     * Slack USER ID, never by display-name ordering. A captured per-result action opens the
+     * conversation; the resulting workspace route and DM header peer are revalidated before
+     * the caller proceeds to the composer and final outbound authorization boundary.
+     */
+    private fun openDirectMessageFromPeopleSearch(
+        page: Page,
+        destination: MessagingDestination.User,
+        expectedWorkspaceId: String,
+        traceId: String,
+    ): Boolean {
+        val search = config.selectors.userSearch ?: return false
+        val openActionSelector = search.openDirectMessageSelector ?: return false
+        if (!runCatching { search.validate() }.isSuccess) return false
+        if (!destination.userId.value.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
+        if (!isConfiguredWorkspacePage(page.url())) return false
+
+        val originalConversationId = currentConversationIdForSend(
+            page,
+            expectedWorkspaceId,
+            if (config.mockFixturePath != null) config.workspaceUrl else page.url(),
+        )
+        return try {
+            val trigger = page.locator(search.searchTriggerSelector)
+            if (trigger.count() != 1 || !runCatching { trigger.first().isVisible }.getOrDefault(false)) {
+                return false
+            }
+            trigger.first().click()
+            val input = page.locator(search.searchInputSelector)
+            if (input.count() != 1) return false
+            input.first().waitFor(
+                Locator.WaitForOptions()
+                    .setState(WaitForSelectorState.VISIBLE)
+                    .setTimeout(config.navigationTimeoutMillis),
+            )
+            val query = destination.username?.trim()?.takeIf(String::isNotBlank)
+                ?: destination.userId.value
+            input.first().fill(query)
+            page.waitForTimeout(500.0)
+
+            val rows = page.locator(search.userResultItemsSelector)
+            val exactMatches = buildList {
+                for (index in 0 until rows.count().coerceAtMost(100)) {
+                    val result = rows.nth(index)
+                    if (!runCatching { result.isVisible }.getOrDefault(false)) continue
+                    if (result.getAttribute(search.userIdAttribute) == destination.userId.value) add(result)
+                }
+            }
+            val resultRow = exactMatches.singleOrNull() ?: return false
+            val openAction = resultRow.locator(openActionSelector)
+            if (openAction.count() != 1 ||
+                !runCatching { openAction.first().isVisible && openAction.first().isEnabled }.getOrDefault(false)
+            ) return false
+
+            // One click only. An ambiguous click is terminal; never retry a send/navigation action.
+            openAction.first().click()
+            val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000).toLong()
+            var openedConversationId: String? = null
+            while (System.nanoTime() < deadline) {
+                val route = currentConversationIdForSend(
+                    page,
+                    expectedWorkspaceId,
+                    if (config.mockFixturePath != null) config.workspaceUrl else page.url(),
+                )
+                if (route != null && route != originalConversationId &&
+                    route.startsWith("D") &&
+                    activeConversationKind(page, route) == ConversationKind.DIRECT_MESSAGE &&
+                    activeDirectMessagePeer(page, route)?.first == destination.userId.value &&
+                    activeConversationIsRead(page, route)
+                ) {
+                    openedConversationId = route
+                    break
+                }
+                page.waitForTimeout(50.0)
+            }
+            val confirmed = openedConversationId != null &&
+                (config.mockFixturePath != null || isConfiguredWorkspacePage(page.url()))
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "DM_PEOPLE_SEARCH_OPEN",
+                outcome = if (confirmed) "SUCCEEDED" else "FAILED",
+                conversationId = openedConversationId,
+                reasonCode = if (confirmed) null else "DM_ROUTE_OR_PEER_NOT_CONFIRMED",
+            )
+            confirmed
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "DM_PEOPLE_SEARCH_OPEN",
+                outcome = "FAILED",
+                reasonCode = error::class.simpleName ?: "DM_PEOPLE_SEARCH_FAILED",
+            )
+            false
+        } finally {
+            // Search UI dismissal is safe only when it does not navigate away from the newly
+            // opened DM. Escape is not used after a successful route transition.
+            val current = currentConversationIdForSend(
+                page,
+                expectedWorkspaceId,
+                if (config.mockFixturePath != null) config.workspaceUrl else page.url(),
+            )
+            if (current == originalConversationId) runCatching { page.keyboard().press("Escape") }
+        }
     }
 
     /**
