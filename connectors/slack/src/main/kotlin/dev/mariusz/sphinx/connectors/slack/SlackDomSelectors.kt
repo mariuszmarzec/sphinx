@@ -56,7 +56,7 @@ data class SlackDomSelectors(
     val directMessagePeerRowSelector: String? = null,
     val directMessagePeerMemberSelector: String? = null,
     val directMessagePeerMemberIdAttribute: String? = null,
-    /** Sidebar-row member identity used to locate an exact 1:1 DM by USER ID. */
+    /** Preferred sidebar-row member identity for locating a 1:1 DM; if absent, a unique name candidate must be verified against the active DM peer USER ID before sending. */
     val directMessageSidebarPeerSelector: String? = null,
     val directMessageSidebarPeerMemberIdAttribute: String? = null,
     /** Complete group-DM participant evidence, scoped to an exact conversation ID. */
