@@ -84,11 +84,12 @@ class SlackMcpProviderModule(
     override fun registerTools(server: Server) {
         check(started) { "Slack MCP provider is not started" }
         val connector = checkNotNull(connectorProvider()) { "Slack connector is not configured" }
+        val reactionProposalService = emojiReactionProposalServiceProvider()
         val applicationApi = MessagingApplicationApi(
             connector = connector,
             workspace = connector.workspaceReference,
             currentUser = connector.operatorReference,
-            reactionProposalService = emojiReactionProposalServiceProvider(),
+            reactionProposalService = reactionProposalService,
         )
 
         server.addTool(
@@ -206,7 +207,7 @@ class SlackMcpProviderModule(
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(applicationApi, connector, request) }
 
-        emojiReactionProposalServiceProvider()?.let { _ ->
+        reactionProposalService?.let { _ ->
             if (connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
                 server.addTool(
                     name = MODIFY_EMOJI_REACTION_TOOL,
