@@ -258,6 +258,9 @@ class SlackMessagingConnector(
     private var cachedSourceMode: String = "UNKNOWN"
     private var cachedSourceTraceId: String? = null
     private var cacheRefreshedAt: Instant? = null
+    /** Targeted history snapshots are kept separately so recent-message reads stay bounded. */
+    private val targetedHistoryCache = linkedMapOf<String, List<SlackMessageSnapshot>>()
+    private val targetedHistoryMetadataCache = linkedMapOf<String, Map<String, String>>()
 
     init {
         require(currentUserId.isNotBlank()) { "currentUserId must be configured" }
