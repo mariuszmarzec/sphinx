@@ -201,6 +201,93 @@ class PlaywrightSlackUiMessageSenderTest {
 
 
     @Test
+    fun `channel display-name allowlist is revalidated against the exact active title`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            conversationTitle = "sphinx-playground",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Channel display-name authorization"
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.Channel(
+                        workspace = workspace,
+                        conversationId = ConversationId("CMOCK123"),
+                        displayName = "sphinx-playground",
+                    ),
+                    body = body,
+                    requestId = "channel-display-name-allowlist",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("CMOCK123", sent.value.message.reference.conversation.id.value)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `group DM display-name allowlist is revalidated against the exact active title`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "mpim",
+            conversationTitle = "QA Triage",
+            directMessagePeerSelectorsConfigured = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Group display-name authorization"
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.GroupDirectMessage(
+                        workspace = workspace,
+                        conversationId = ConversationId("CMOCK123"),
+                        displayName = "QA Triage",
+                    ),
+                    body = body,
+                    requestId = "group-display-name-allowlist",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("CMOCK123", sent.value.message.reference.conversation.id.value)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `DM display-name mismatch blocks sending before the provider click`() = runBlocking {
+        val session = session()
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Must not be sent to a different display name"
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(
+                        workspace = workspace,
+                        userId = UserId("UTESTER01"),
+                        displayName = "Different Person",
+                    ),
+                    body = body,
+                    requestId = "dm-display-name-mismatch",
+                ),
+            ) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            assertEquals("SLACK_SEND_TARGET_NOT_CONFIRMED", (failure.error as ConnectorError.Failed).code)
+            assertTrue(session.source.readSnapshotsNow().none { it.text == body })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `sends an exact approved message to a group DM using the complete captured member set`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
@@ -849,6 +936,7 @@ class PlaywrightSlackUiMessageSenderTest {
     private fun session(
         conversationId: String = "DMOCK123",
         conversationKind: String = "im",
+        conversationTitle: String = "Sphinx Tester",
         ariaDisabled: String? = "false",
         parentAriaDisabled: String? = null,
         peerId: String = "UTESTER01",
@@ -870,6 +958,7 @@ class PlaywrightSlackUiMessageSenderTest {
             fixtureHtml(
                 conversationId = conversationId,
                 conversationKind = conversationKind,
+                conversationTitle = conversationTitle,
                 ariaDisabled = ariaDisabled,
                 parentAriaDisabled = parentAriaDisabled,
                 peerId = peerId,
@@ -966,6 +1055,7 @@ class PlaywrightSlackUiMessageSenderTest {
     private fun fixtureHtml(
         conversationId: String,
         conversationKind: String,
+        conversationTitle: String,
         ariaDisabled: String?,
         parentAriaDisabled: String?,
         peerId: String,
@@ -1041,7 +1131,7 @@ class PlaywrightSlackUiMessageSenderTest {
                   </div>
                 </div>
                 $peopleSearch
-                <h2 data-sphinx="conversation-title">Sphinx Tester</h2>
+                <h2 data-sphinx="conversation-title">$conversationTitle</h2>
                 $groupDmHeader
                 <div data-qa="messages"></div>
                 $composer
