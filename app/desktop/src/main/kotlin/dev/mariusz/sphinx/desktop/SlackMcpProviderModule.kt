@@ -186,7 +186,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = SEARCH_USERS_TOOL,
             title = "Search Slack users",
-            description = "Search the persistent workspace-scoped Slack user directory by exact user ID, display name, real name or username. The directory is populated from message authors, mention IDs and exact one-to-one DM peer IDs observed in the visible Slack sidebar during watcher/on-demand scans, and survives restarts. Matching is case-insensitive and returns all ambiguous candidates. This is not yet a full workspace directory crawl: users never observed by Sphinx cannot be discovered by this indexed search. A refresh performs the normal guarded Slack browser scan.",
+            description = "Search Slack users by exact user ID, display name, real name or username. Sphinx first indexes identities from message authors, mention IDs and exact one-to-one DM peer IDs observed in the visible sidebar, persisting them across restarts. When the capture-backed people-search selector profile is configured, refresh also searches Slack's visible people-search UI through Playwright and merges results into the directory. Without that selector profile, search is limited to previously observed users; the response reports liveSearchAvailable=false. Ambiguous results are returned without selecting one.",
             inputSchema = searchUsersSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callSearchUsers(connector, request) }
@@ -792,6 +792,7 @@ class SlackMcpProviderModule(
                     buildJsonObject {
                         put("query", term)
                         put("workspaceId", connector.workspaceReference.id.value)
+                        put("liveSearchAvailable", connector.supportsLiveUserSearch)
                         put("candidates", JsonArray(result.value.candidates.map(::destinationJson)))
                         put(
                             "matches",
