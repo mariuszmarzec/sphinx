@@ -259,3 +259,28 @@ See [Slack MCP workflows](docs/slack-mcp-workflows.md) for recent messages, conv
 ## Slack READ/UNREAD evidence capture
 
 To collect sanitized evidence from the real Slack global Threads view without opening entries or changing read state, run `gradle :connectors:slack:captureSlackReadStateEvidence`. Follow the terminal prompts and annotate only states you independently know; otherwise leave them `UNKNOWN`. See [the READ/UNREAD evidence capture guide](docs/slack-read-state-evidence-capture.md) for the exact steps and output location.
+
+## Live Slack E2E acceptance (Manul)
+
+PR [#396](https://github.com/mariuszmarzec/sphinx/pull/396) added a live runner backed by the shared `SlackApplicationApi`: MCP handlers and the runner use the same application facade. Manul can invoke this runner on the Sphinx Lab machine, but the runner itself does not start the MCP host, watcher, Manul intake adapter or an LLM. It uses the authenticated Sphinx Playwright runtime profile and writes per-scenario PASS/FAIL/BLOCKED results plus JUnit XML.
+
+Use only the synthetic Sphinx Lab workspace (`T0CJ373PAR1`), never a personal or production workspace. Before starting, follow [the live Slack E2E runbook](docs/live-slack-e2e-runbook.md): prove the authenticated runtime profile is not owned by another process, verify the previous worker is stopped, and ensure the normal Sphinx Desktop/watcher is not using the same profile. Do not copy, reset or inspect browser storage or credentials.
+
+The default live acceptance request runs read-only scenarios:
+
+```bash
+bash scripts/test-slack-e2e.sh live \\
+  -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json" \\
+  -PslackLiveE2EWorkspaceId=T0CJ373PAR1 \\
+  -PslackLiveE2EScenario=resolve-user,recent,threads-view,read-state \\
+  -PslackLiveE2EUserQuery=MarcuTester \\
+  -PslackLiveE2EExpectedUserId=U0CJ98TCXPC
+```
+
+Refresh-capable reads are subject to the positive READ and leave-unseen gates. A missing selector, UNKNOWN/UNREAD state, workspace mismatch or profile-ownership uncertainty is BLOCKED, not PASS. Do not open unread conversations or change read state to manufacture evidence.
+
+The `send-user`, `send`, `thread-reply`, `reaction` and `navigate-threads` scenarios are not part of this default read-only run. Each live write or explicit navigation requires a separate, current approval for the exact workspace, destination/conversation, target message and exact body or emoji/action; a configured allowlist or earlier approval is not continuing authorization. Never retry an ambiguous mutation.
+
+Run the deterministic fixture suite separately with `bash scripts/test-slack-e2e.sh offline`. Offline success does not replace live results. Record the Manul task link, exact checkout SHA, per-scenario outcomes and JUnit/evidence paths here only after they are verified.
+
+**Current live run:** Manul request [#398](https://github.com/mariuszmarzec/sphinx/issues/398) — pending execution report. No live PASS is claimed until Manul posts the runner output and the exact scenario results are independently checked.
