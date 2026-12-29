@@ -42,6 +42,8 @@ import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteEmojiReactionProposalStore
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteSlackUserDirectoryStore
+import dev.mariusz.sphinx.connectors.slack.SlackUserDirectoryEntry
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuditRecord
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
@@ -81,6 +83,35 @@ class SlackMcpProviderModuleTest {
         var navigationStatus = SlackThreadsNavigationStatus.ALREADY_OPEN
         val auditDirectory = Files.createTempDirectory("sphinx-mcp-tools-test")
         val auditStore = SqliteOutboundAuditStore(auditDirectory.resolve("outbound-audit.db"))
+        val userDirectoryStore = SqliteSlackUserDirectoryStore(auditDirectory.resolve("slack-users.db"))
+        val userDirectoryObservedAt = Instant.parse("2026-11-19T10:00:00Z")
+        userDirectoryStore.upsert(
+            listOf(
+                SlackUserDirectoryEntry(
+                    workspaceId = "T-TEST",
+                    userId = "U-ALEX-1",
+                    displayName = "Alex",
+                    realName = "Alex One",
+                    username = "alex.one",
+                    isBot = false,
+                    isDeleted = false,
+                    isRestricted = false,
+                    firstSeenAt = userDirectoryObservedAt,
+                    lastSeenAt = userDirectoryObservedAt,
+                    updatedAt = userDirectoryObservedAt,
+                ),
+                SlackUserDirectoryEntry(
+                    workspaceId = "T-TEST",
+                    userId = "U-ALEX-2",
+                    displayName = "Alex",
+                    realName = "Alex Two",
+                    username = "alex.two",
+                    firstSeenAt = userDirectoryObservedAt,
+                    lastSeenAt = userDirectoryObservedAt,
+                    updatedAt = userDirectoryObservedAt,
+                ),
+            ),
+        )
         val connector = SlackMessagingConnector(
             source = FakeReader(
                 listOf(
@@ -160,6 +191,7 @@ class SlackMcpProviderModuleTest {
             outboundPolicy = OutboundAuthorizationPolicy(
                 OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/user/U-ALLOWED$")),
             ),
+            userDirectoryStore = userDirectoryStore,
         )
         val manualSendService = ManualSendConfirmationService(sender = connector)
         val module = SlackMcpProviderModule(
@@ -318,6 +350,11 @@ class SlackMcpProviderModuleTest {
                     setOf("destinationKind", "query"),
                 )
                 assertSchema(
+                    "sphinx_search_users",
+                    setOf("providerId", "workspaceId", "query", "limit", "refresh"),
+                    setOf("query"),
+                )
+                assertSchema(
                     "sphinx_threads_view",
                     setOf("providerId", "workspaceId"),
                 )
@@ -441,6 +478,122 @@ class SlackMcpProviderModuleTest {
                         ),
                     ),
                 )
+                assertEquals(
+                    "MISSING_QUERY",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_search_users",
+                            arguments = mapOf("workspaceId" to "T-TEST"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "INVALID_LIMIT",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_search_users",
+                            arguments = mapOf("workspaceId" to "T-TEST", "query" to "Alex", "limit" to 101),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "WORKSPACE_MISMATCH",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_search_users",
+                            arguments = mapOf("workspaceId" to "T-OTHER", "query" to "Alex"),
+                        ),
+                    ),
+                )
+
+                // Exercise the real public MCP tool, not only tools/list or the internal resolver.
+                val byDisplayName = client.callTool(
+                    name = "sphinx_search_users",
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "aLeX", "limit" to 10),
+                )
+                assertFalse(byDisplayName.isError == true)
+                val displayJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(byDisplayName.content.single()).text,
+                ).jsonObject
+                assertEquals("aLeX", displayJson.getValue("query").jsonPrimitive.content)
+                assertEquals("T-TEST", displayJson.getValue("workspaceId").jsonPrimitive.content)
+                val displayCandidates = displayJson.getValue("candidates").jsonArray.map { it.jsonObject }
+                assertEquals(setOf("U-ALEX-1", "U-ALEX-2"), displayCandidates.map {
+                    it.getValue("id").jsonPrimitive.content
+                }.toSet(), "Ambiguous display names must return every candidate.")
+                assertTrue(displayCandidates.all { it.getValue("kind").jsonPrimitive.content == "USER" })
+                val displayMatches = displayJson.getValue("matches").jsonArray.map { it.jsonObject }
+                assertEquals(setOf("U-ALEX-1", "U-ALEX-2"), displayMatches.map {
+                    it.getValue("userId").jsonPrimitive.content
+                }.toSet())
+                assertTrue(displayMatches.all {
+                    it.getValue("matchedFields").jsonArray.any { field ->
+                        field.jsonPrimitive.content == "DISPLAY_NAME"
+                    }
+                })
+
+                val byExactUserId = client.callTool(
+                    name = "sphinx_search_users",
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "U-ALEX-1"),
+                )
+                val exactJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(byExactUserId.content.single()).text,
+                ).jsonObject
+                val exactMatch = exactJson.getValue("matches").jsonArray.single().jsonObject
+                assertEquals("U-ALEX-1", exactMatch.getValue("userId").jsonPrimitive.content)
+                assertEquals("EXACT_ID", exactMatch.getValue("matchType").jsonPrimitive.content)
+                assertTrue(exactMatch.getValue("matchedFields").jsonArray.any {
+                    it.jsonPrimitive.content == "USER_ID"
+                })
+                assertEquals(false.toString(), exactMatch.getValue("isBot").jsonPrimitive.content)
+
+                val byRealName = client.callTool(
+                    name = "sphinx_search_users",
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "Alex One"),
+                )
+                val realNameJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(byRealName.content.single()).text,
+                ).jsonObject
+                assertEquals(
+                    "U-ALEX-1",
+                    realNameJson.getValue("candidates").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content,
+                )
+                assertTrue(realNameJson.getValue("matches").jsonArray.single().jsonObject
+                    .getValue("matchedFields").jsonArray.any { it.jsonPrimitive.content == "REAL_NAME" })
+
+                val byUsername = client.callTool(
+                    name = "sphinx_search_users",
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "alex.two"),
+                )
+                val usernameJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(byUsername.content.single()).text,
+                ).jsonObject
+                assertEquals(
+                    "U-ALEX-2",
+                    usernameJson.getValue("candidates").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content,
+                )
+                assertTrue(usernameJson.getValue("matches").jsonArray.single().jsonObject
+                    .getValue("matchedFields").jsonArray.any { it.jsonPrimitive.content == "USERNAME" })
+
+                val noUsers = client.callTool(
+                    name = "sphinx_search_users",
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "__no_such_sphinx_user__"),
+                )
+                val noUsersJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(noUsers.content.single()).text,
+                ).jsonObject
+                assertTrue(noUsersJson.getValue("candidates").jsonArray.isEmpty())
+                assertTrue(noUsersJson.getValue("matches").jsonArray.isEmpty())
+
+                val groupDmAsUser = client.callTool(
+                    name = "sphinx_search_users",
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "G-ALEX-2"),
+                )
+                val groupDmAsUserJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(groupDmAsUser.content.single()).text,
+                ).jsonObject
+                assertTrue(groupDmAsUserJson.getValue("candidates").jsonArray.isEmpty())
+
                 assertEquals(
                     "MISSING_MESSAGE_BODY",
                     errorCode(
@@ -746,7 +899,9 @@ class SlackMcpProviderModuleTest {
             httpClient.close()
             host.close()
             auditStore.close()
+            userDirectoryStore.close()
             Files.deleteIfExists(auditDirectory.resolve("outbound-audit.db"))
+            Files.deleteIfExists(auditDirectory.resolve("slack-users.db"))
             Files.deleteIfExists(auditDirectory)
         }
     }
