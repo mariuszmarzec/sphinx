@@ -784,7 +784,7 @@ class SlackMcpProviderModule(
         if (limit !in 1..100) return toolError("INVALID_LIMIT")
         val providerId = args.string("providerId")
         if (providerId != null && providerId != connector.providerId) {
-            return success(buildJsonObject { put("candidates", JsonArray(emptyList())) })
+            return toolError("PROVIDER_MISMATCH")
         }
         val refresh = args.bool("refresh") ?: true
         return when (
