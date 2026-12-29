@@ -313,26 +313,6 @@ class SlackMessagingConnector(
             scope = recentCursorScope(query),
             freshness = loaded.freshness,
         )
-        val resultWithHistoryMetadata = if (historyObservation == null) {
-            result
-        } else {
-            val metadata = mapOf(
-                "historyTraversal" to if (historyObservation.reachedConversationStart) {
-                    "REACHED_CONVERSATION_START"
-                } else {
-                    "PARTIAL"
-                },
-                "historyScrollIterations" to historyObservation.scrollIterations.toString(),
-                "olderSlackHistoryLoaded" to (historyObservation.scrollIterations > 0).toString(),
-                "reachedConversationStart" to historyObservation.reachedConversationStart.toString(),
-            )
-            when (result) {
-                is ConnectorResult.Success -> ConnectorResult.Success(
-                    result.value.copy(metadata = result.value.metadata + metadata),
-                )
-                is ConnectorResult.Failure -> result
-            }
-        }
         diagnosticRead(
             traceId = traceId,
             operation = operation,
@@ -473,6 +453,26 @@ class SlackMessagingConnector(
             scope = "history|${query.conversation.id.value}|threads=${query.includeThreadContext}",
             freshness = loaded.freshness,
         )
+        val resultWithHistoryMetadata = if (historyObservation == null) {
+            result
+        } else {
+            val metadata = mapOf(
+                "historyTraversal" to if (historyObservation.reachedConversationStart) {
+                    "REACHED_CONVERSATION_START"
+                } else {
+                    "PARTIAL"
+                },
+                "historyScrollIterations" to historyObservation.scrollIterations.toString(),
+                "olderSlackHistoryLoaded" to (historyObservation.scrollIterations > 0).toString(),
+                "reachedConversationStart" to historyObservation.reachedConversationStart.toString(),
+            )
+            when (result) {
+                is ConnectorResult.Success -> ConnectorResult.Success(
+                    result.value.copy(metadata = result.value.metadata + metadata),
+                )
+                is ConnectorResult.Failure -> result
+            }
+        }
         diagnosticRead(
             traceId = traceId,
             operation = operation,
