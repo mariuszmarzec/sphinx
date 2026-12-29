@@ -186,7 +186,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = SEARCH_USERS_TOOL,
             title = "Search Slack users",
-            description = "Search the persistent workspace-scoped Slack user directory by exact user ID, display name, real name or username. The directory is populated from users observed in message authors and mentions during Slack scans and survives restarts. Matching is case-insensitive and returns all ambiguous candidates. This is not yet a full workspace directory crawl: users never observed by Sphinx cannot be discovered by this indexed search. A refresh performs the normal guarded Slack browser scan.",
+            description = "Search the persistent workspace-scoped Slack user directory by exact user ID, display name, real name or username. The directory is populated from message authors, mention IDs and exact one-to-one DM peer IDs observed in the visible Slack sidebar during watcher/on-demand scans, and survives restarts. Matching is case-insensitive and returns all ambiguous candidates. This is not yet a full workspace directory crawl: users never observed by Sphinx cannot be discovered by this indexed search. A refresh performs the normal guarded Slack browser scan.",
             inputSchema = searchUsersSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callSearchUsers(connector, request) }
