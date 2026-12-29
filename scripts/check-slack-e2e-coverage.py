@@ -129,13 +129,13 @@ def check_live_catalog(catalog: str, runbook: str, runner: str) -> int:
 
 
 def check_issue_392_scenario_ids(issue_prompt: str, catalog: str) -> int:
-    issue_ids = set(re.findall(r"\\b[ABCDE]\\d{2}\\b", issue_prompt))
+    issue_ids = set(re.findall(r"\b[ABCDE]\d{2}\b", issue_prompt))
     catalog_rows = [
         line for line in catalog.splitlines()
-        if re.match(r"^\\|\\s*[ABCDE]\\d{2}\\s*\\|", line)
+        if re.match(r"^\|\s*[ABCDE]\d{2}\s*\|", line)
     ]
     catalog_ids = {
-        re.match(r"^\\|\\s*([ABCDE]\\d{2})\\s*\\|", line).group(1)
+        re.match(r"^\|\s*([ABCDE]\d{2})\s*\|", line).group(1)
         for line in catalog_rows
     }
     missing = sorted(issue_ids - catalog_ids)
