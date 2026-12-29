@@ -20,6 +20,7 @@
 - Only explicit confirmation in Sphinx UI authorizes the non-matching one-time exception. The token is single-use, expires after five minutes and is bound to exact destination/body; it is never exposed to MCP.
 - A manual exception is audited as `MANUAL_OPERATOR_APPROVAL`. The policy must still be valid and non-empty at confirmation and immediately before the send click.
 - The provider still sends only through the already-open exact conversation and validated composer; approval does not grant navigation, retry or thread-reply capability.
+- A thread reply is authorized against the canonical channel destination, exactly like a top-level channel message. If that channel matches the allowlist, the reply is sent directly without Desktop confirmation; if it does not match, the reply is denied and no one-time approval proposal is created. The thread feature flag, exact-root/composer checks, final policy revalidation and durable audit remain mandatory.
 
 ## Autonomous messages/replies
 

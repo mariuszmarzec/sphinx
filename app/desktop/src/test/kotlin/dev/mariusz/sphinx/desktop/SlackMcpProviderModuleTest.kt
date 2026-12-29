@@ -1306,6 +1306,27 @@ class SlackMcpProviderModuleTest {
                 assertTrue(auditRecords.all { it.threadRootMessageId == "1794935682.674949" })
                 assertEquals(OutboundOutcome.ALLOWED, auditRecords.first().outcome)
                 assertEquals(OutboundOutcome.SENT, auditRecords.last().outcome)
+                assertTrue(manualSendService.pendingProposals().isEmpty())
+
+                val unallowlistedThread = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "CHANNEL",
+                        "destinationId" to "C7654321",
+                        "body" to "This thread must not use a confirmation exception",
+                        "requestId" to "thread-reply-unallowlisted",
+                        "threadRootTimestamp" to "1794935682.674949",
+                        "threadConversationKind" to "PUBLIC_CHANNEL",
+                    ),
+                )
+                assertTrue(unallowlistedThread.isError == true)
+                val deniedJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(unallowlistedThread.content.single()).text,
+                ).jsonObject
+                assertEquals("OUTBOUND_DENIED", deniedJson.getValue("error").jsonPrimitive.content)
+                assertEquals(1, reader.sentCommands.size, "An unallowlisted thread must not reach the Slack sender.")
+                assertTrue(manualSendService.pendingProposals().isEmpty(), "Thread replies must never create confirmation proposals.")
             } finally {
                 client.close()
             }

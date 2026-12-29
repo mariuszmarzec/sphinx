@@ -95,24 +95,27 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 
 **Verification:** exact IDs/names, ambiguous names, no matches and provider disconnect.
 
-## REQ-MCP-005 — Manual send with explicit confirmation
+## REQ-MCP-005 — Manual send and allowlist authorization
 
-**Requirement:** Support operator-requested messages to a user, channel or group direct-message via MCP. Sending MUST use prepare then confirm; preparing has no provider side effect.
+**Requirement:** Support operator-requested messages to a user, channel or group direct-message via MCP. A destination that matches the outbound allowlist is sent directly without Desktop confirmation. A non-thread destination with a valid, non-empty allowlist but no matching rule may use the prepare/confirm one-time exception; preparing has no provider side effect. Thread replies are authorized only by the exact channel destination allowlist and never use a confirmation exception.
 
 **Acceptance criteria**
 - Prepare accepts user/channel/group-DM destination, body and optional thread reference.
 - Self-DM is valid: a USER destination that equals the configured current user is not rejected solely due to that equality.
 - Group-DM sending is capability-gated until live structural evidence proves exact route/sidebar identity, complete stable participant set, composer-bound conversation ID and uniquely owned Send control. Missing/partial evidence returns typed unsupported/failed-closed status.
-- Preparation validates destination/limits/capabilities and evaluates allowlist; returns a pending-send reference.
-- Sphinx UI shows exact provider, workspace, destination, thread and body.
-- Only a confirmation action originating in Sphinx UI can authorize a send; an LLM/tool call alone cannot manufacture approval.
+- Preparation validates destination/limits/capabilities and evaluates allowlist; returns a pending-send reference only for eligible non-thread destinations.
+- An allowlisted channel authorizes top-level messages and replies in its threads using the same canonical channel destination. A thread root/timestamp does not create a separate authorization identity.
+- An allowlisted thread reply is sent directly through the verified thread composer without Desktop confirmation. The thread capability flag and exact composer/root/post-send verification remain mandatory capability and safety gates.
+- A thread reply to a non-allowlisted channel is denied; it MUST NOT create a one-time Desktop confirmation proposal.
+- For eligible non-thread exceptions, Sphinx UI shows exact provider, workspace, destination and body.
+- Only a confirmation action originating in Sphinx UI can authorize a non-thread exception; an LLM/tool call alone cannot manufacture approval.
 - Confirmation is single-use, expires after five minutes and is bound to exact destination/body. Any edit invalidates it.
 - Re-evaluate allowlist immediately before provider side effect.
 - Denied/expired/duplicate confirmation causes zero provider side effects.
 - Return provider message ID/permalink when available and an audit reference.
-- Manual sends remain confirmation-gated even when automation is enabled.
+- Non-thread manual exceptions remain confirmation-gated even when automation is enabled; allowlisted thread replies remain direct and are still subject to the shared policy and durable audit.
 
-**Verification:** tests for prepare-without-send, UI-only approval, tampering, expiry, single use, allowlist reload and duplicate prevention.
+**Verification:** tests for allowlisted thread replies sent directly with no pending proposal, unallowlisted thread replies denied with zero provider side effects and no proposal, plus non-thread prepare-without-send, UI-only approval, tampering, expiry, single use, allowlist reload and duplicate prevention.
 
 ## REQ-SEC-001 — Shared regex outbound allowlist
 
