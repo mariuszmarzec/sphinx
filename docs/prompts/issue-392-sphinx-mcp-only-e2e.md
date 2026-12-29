@@ -1,10 +1,10 @@
 # PROMPT DLA AGENTA — live E2E przez Sphinx MCP (issue #392)
 
-> **Wklej cały ten plik agentowi jako instrukcję wykonania.** To jest test akceptacyjny działającego Sphinx MCP, nie zadanie programistyczne ani zadanie uruchamiania testów repozytorium.
+> **Wklej cały ten plik agentowi jako instrukcję wykonania.** To jest test akceptacyjny funkcji Sphinxa przez Sphinx MCP. Środowisko testowe jest PRZYGOTOWANE: Sphinx Desktop działa, Sphinx MCP jest skonfigurowany, połączony i gotowy, a wymagane narzędzia są dostępne agentowi. Przyjmij to jako warunek początkowy testu — nie weryfikuj go.
 
 ## Cel
 
-Wykonaj możliwie pełną, bezpieczną weryfikację scenariuszy runtime z [issue #392](https://github.com/mariuszmarzec/sphinx/issues/392), wyłącznie przez publiczne narzędzia **już uruchomionego Sphinx MCP**. Sprawdź przede wszystkim wyszukiwanie użytkowników, rozwiązywanie odbiorców, dane rozmów i wątków oraz zachowanie read-state.
+Wykonaj możliwie pełną, bezpieczną weryfikację scenariuszy runtime z [issue #392](https://github.com/mariuszmarzec/sphinx/issues/392), wyłącznie przez publiczne narzędzia **Sphinx MCP, które runtime udostępnia agentowi**. Połączenie i narzędzia traktuj jako gotowe. Sprawdź przede wszystkim wyszukiwanie użytkowników, rozwiązywanie odbiorców, dane rozmów i wątków oraz zachowanie read-state.
 
 Po wykonaniu dozwolonych wywołań MCP zakończ pracę i podaj jednoznaczny raport: co rzeczywiście zadziałało, co nie zadziałało, a czego nie można było sprawdzić. Nie implementuj niczego i nie próbuj naprawiać środowiska.
 
@@ -13,10 +13,11 @@ Po wykonaniu dozwolonych wywołań MCP zakończ pracę i podaj jednoznaczny rapo
 **Jedynym dozwolonym interfejsem podczas testów jest Sphinx MCP.**
 
 Dozwolone:
-- sprawdzenie listy i schematów narzędzi na już podłączonym serwerze Sphinx MCP;
-- wywoływanie dostępnych, read-only narzędzi Sphinx MCP opisanych niżej;
+- bezpośrednie wywoływanie wskazanych niżej narzędzi Sphinx MCP zgodnie ze schematami już udostępnionymi agentowi przez runtime;
 - odczyt i ocena odpowiedzi zwróconych przez te narzędzia;
 - końcowy raport tekstowy.
+
+**Nie wykonuj etapu przygotowania ani discovery. Pierwszą operacją testową ma być wywołanie funkcjonalnego narzędzia Sphinx MCP, np. `sphinx_search_users`.**
 
 Zabronione:
 - shell, terminal, skrypty, Python, Gradle, test runner, Git, GitHub CLI, zapytania CI i polecenie **gh run list**;
@@ -28,7 +29,7 @@ Zabronione:
 - tworzenie wiadomości testowych, propozycji wysyłki lub innych przygotowań do mutacji;
 - ponawianie niejednoznacznego wywołania w nadziei na inny wynik.
 
-Nie wykonuj żadnych czynności „pomocniczych” poza MCP. Nie diagnozuj ani nie poprawiaj połączenia, jeśli serwer Sphinx MCP nie jest dostępny. W takim przypadku zakończ z wynikiem **BLOCKED** i podaj dokładnie, którego połączenia/narzędzia brakuje.
+Nie wykonuj żadnych czynności „pomocniczych” poza MCP. Nie sprawdzaj, czy Sphinx MCP jest połączony lub dostępny. Jeżeli bezpośrednie wywołanie funkcjonalnego narzędzia nie powiedzie się na poziomie dispatch/runtime, zapisz dokładny błąd jako **BLOCKED — MCP TOOL INVOCATION FAILED**, nie diagnozuj go i nie próbuj naprawiać połączenia.
 
 **Nie wykonuj żadnej mutacji Slack.** Nie wywołuj:
 - **sphinx_send_message**;
@@ -57,21 +58,24 @@ Historyczne informacje o READ nie są dowodem bieżącego stanu. READ wolno uzna
 
 Znany w materiałach acceptance stan reakcji **:100:** na wiadomości **C0CK3QVB8AC / 1794935682.674949** jest stanem istniejącym przed testem. Nie jest dowodem, że Sphinx wykonał ADD. Nie używaj tej pary message/emoji jako świeżego testu ADD ani REMOVE.
 
-## 3. Rozpoznanie Sphinx MCP
+## 3. Bezpośrednie wykonanie testów przez Sphinx MCP
 
-1. Sprawdź listę narzędzi na już aktywnym serwerze Sphinx MCP.
-2. Odczytaj schematy narzędzi, które są potrzebne do scenariuszy.
-3. Do wykonania testów używaj wyłącznie narzędzi Sphinx MCP, które są rzeczywiście dostępne i jawnie read-only. W szczególności sprawdź dostępność:
-   - **sphinx_search_users**;
-   - **sphinx_resolve_destination**;
-   - **sphinx_recent_messages**;
-   - **sphinx_conversation_history**;
-   - **sphinx_message_by_permalink**;
-   - **sphinx_unread_conversations**;
-   - **sphinx_threads_view**.
-4. Nazwa widoczna w tools/list nie oznacza zaliczonego testu. Każde **PASS** wymaga rzeczywistego wywołania narzędzia i odpowiedzi potwierdzającej asercję.
-5. Używaj dokładnego schematu zwróconego przez MCP. Nie zgaduj nazw pól ani argumentów. Ustaw **workspaceId** na **T0CJ373PAR1**, jeżeli schemat tego wymaga lub udostępnia taki parametr.
-6. Jeśli narzędzie nie jest dostępne, nie zastępuj go bezpośrednim API, lokalnym kodem lub innym konektorem.
+Nie wykonuj discovery ani inicjalizacji MCP. Zakładaj, że sesja jest już zestawiona, serwer połączony, a narzędzia zarejestrowane. Nie wywołuj `initialize`, `notifications/initialized`, `tools/list` ani żadnego odpowiednika. Nie badaj transportu, endpointu, portu, nagłówków, tokena, `mcp-session-id`, procesu ani konfiguracji.
+
+Od razu wywołuj funkcjonalne narzędzia Sphinx MCP potrzebne do scenariuszy poniżej, zaczynając od **sphinx_search_users**. Korzystaj ze schematów argumentów już dostarczonych agentowi przez runtime; nie odpytuj serwera o schematy.
+
+W tym przebiegu używaj wyłącznie read-only narzędzi:
+- **sphinx_search_users**;
+- **sphinx_resolve_destination**;
+- **sphinx_recent_messages**;
+- **sphinx_conversation_history**;
+- **sphinx_message_by_permalink**;
+- **sphinx_unread_conversations**;
+- **sphinx_threads_view**.
+
+Dla każdego scenariusza wykonaj rzeczywiste wywołanie funkcjonalne. Sama obecność zarejestrowanego narzędzia nie jest PASS. Używaj dokładnych nazw pól i argumentów z jego schematu dostarczonego przez runtime. Ustaw workspace na **T0CJ373PAR1**, jeżeli wywoływane narzędzie wymaga lub udostępnia taki parametr.
+
+Jeżeli wywołanie konkretnego narzędzia nie powiedzie się, zanotuj dokładny błąd i oznacz ten scenariusz **BLOCKED**. Nie próbuj inicjalizować sesji ponownie, listować narzędzi, przełączać transportu, czytać konfiguracji, uruchamiać komend ani omijać Sphinx MCP innym interfejsem.
 
 ## 4. Scenariusze E2E — issue #392
 
@@ -193,7 +197,7 @@ Nie:
 - ponawiaj tego samego wywołania, gdy rezultat był niejednoznaczny;
 - wykonuj kolejnych prób po ustaleniu, że dany test jest zablokowany.
 
-Po zakończeniu dozwolonych wywołań zakończ pracę. Nie sprawdzaj CI, PR, statusu workflow ani repozytorium.
+Po zakończeniu dozwolonych wywołań zakończ pracę. Nie sprawdzaj CI, PR, statusu workflow ani repozytorium. Połączenie MCP nie jest osobnym scenariuszem ani kryterium testu.
 
 ## 5. Końcowy raport — wymagany format
 
@@ -203,7 +207,7 @@ Zwróć krótki, konkretny raport:
 Sphinx MCP live E2E — issue #392
 
 Workspace: T0CJ373PAR1
-MCP connection: CONNECTED | BLOCKED
+MCP setup: ASSUMED READY (not tested)
 Executed MCP calls: <liczba>
 
 A. User directory/search: PASS <n> / FAIL <n> / BLOCKED <n> / NOT RUN <n>
