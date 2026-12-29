@@ -39,4 +39,29 @@ class SlackDirectMessagePeerResolverTest {
     fun `rejects malformed operator identity`() {
         assertNull(resolveOneToOneDmPeerId("operator", listOf("UPEER12345")))
     }
+
+    @Test
+    fun `matches DM sidebar labels only as candidates`() {
+        kotlin.test.assertTrue(
+            directMessageSidebarNameMatches(
+                rowLabel = "MarcuTester Active",
+                displayName = "MarcuTester",
+                username = null,
+            ),
+        )
+        kotlin.test.assertTrue(
+            directMessageSidebarNameMatches(
+                rowLabel = "@marcutester",
+                displayName = null,
+                username = "marcutester",
+            ),
+        )
+        kotlin.test.assertFalse(
+            directMessageSidebarNameMatches(
+                rowLabel = "MarcuTester2",
+                displayName = "MarcuTester",
+                username = null,
+            ),
+        )
+    }
 }
