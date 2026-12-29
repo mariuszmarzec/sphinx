@@ -1934,7 +1934,7 @@ class PlaywrightSlackMessageSource(
             ?.takeIf(String::isNotBlank) ?: return null
         if (!config.currentUserId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return null
         val messages = page.locator(selectors.messageContainers)
-        val peerIds = linkedSetOf<String>()
+        val participantIds = mutableListOf<String>()
         for (index in 0 until messages.count()) {
             val message = messages.nth(index)
             if (message.getAttribute(messageConversationAttribute) != conversationId) continue
@@ -1943,10 +1943,9 @@ class PlaywrightSlackMessageSource(
             val senderId = senderNodes.first().getAttribute(selectors.senderIdAttribute)
                 ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) }
                 ?: continue
-            if (senderId != config.currentUserId) peerIds += senderId
-            if (peerIds.size > 1) return null
+            participantIds += senderId
         }
-        return peerIds.singleOrNull()?.let { it to null }
+        return resolveOneToOneDmPeerId(config.currentUserId, participantIds)?.let { it to null }
     }
 
     private fun reactionTargetFailure(command: EmojiReactionCommand, reason: String): ConnectorResult.Failure =
