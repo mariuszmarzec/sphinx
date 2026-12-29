@@ -186,7 +186,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = SEARCH_USERS_TOOL,
             title = "Search Slack users",
-            description = "Search Slack users by exact user ID, display name, real name or username. Sphinx first indexes identities from message authors, mention IDs and exact one-to-one DM peer IDs observed in the visible sidebar, persisting them across restarts. When the capture-backed people-search selector profile is configured, refresh also searches Slack's visible people-search UI through Playwright and merges results into the directory. Without that selector profile, search is limited to previously observed users; the response reports liveSearchAvailable=false. Ambiguous results are returned without selecting one.",
+            description = "Search Slack users by exact user ID, display name, real name or username. Sphinx first indexes identities from message authors and mention IDs, plus exact one-to-one DM peer IDs from visible sidebar rows when the corresponding captured sidebar peer selectors are configured; entries persist across restarts. When the capture-backed people-search selector profile is configured, refresh also searches Slack's visible people-search UI through Playwright and merges results into the directory. Without that selector profile, search is limited to previously observed users; the response reports liveSearchAvailable=false. Ambiguous results are returned without selecting one.",
             inputSchema = searchUsersSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callSearchUsers(connector, request) }
