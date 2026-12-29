@@ -95,6 +95,22 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 
 **Verification:** exact IDs/names, ambiguous names, no matches and provider disconnect.
 
+## REQ-MCP-014 — Search and persistent Slack user directory
+
+**Requirement:** Slack recipient discovery MUST be independent of message-history snapshots. Sphinx MUST maintain a workspace-scoped local user directory and provide explicit user search by canonical Slack user ID, display name, real name and username. Slack remains Playwright-only; do not introduce Slack Web/API calls.
+
+**Acceptance criteria**
+- The user directory is keyed by exact `(provider, workspace ID, user ID)` and persists across Sphinx restarts in the existing local application database.
+- Store only identity/profile fields needed for recipient resolution: user ID, display name, real name, username, bot/deleted/restricted flags when observable, and first-seen/last-seen/updated timestamps. Never store cookies, tokens, private profile data or raw session state.
+- Index every user observed in message authors, mentions and exact DM peer/member DOM evidence. Merge partial observations without erasing previously known non-null fields.
+- Expose `sphinx_search_users` with exact-ID lookup and case-insensitive exact/prefix/substring name matching. Return stable IDs and field-level match reasons; return all ambiguous candidates, never choose one.
+- Provide a Playwright-only, workspace-scoped live search fallback for users absent from or stale in the local index. Search UI selectors must be explicitly captured/configured and validated as a complete set; absent selectors return a typed unsupported-capability result, never a fabricated empty result.
+- Live search results are merged into the persistent directory. Refreshing must use the same Playwright profile mutex as watcher and read tools; it must not race browser ownership.
+- `sphinx_resolve_destination(USER)` searches the directory and may use the live search fallback. Exact canonical user IDs are accepted only when confirmed as a user in the configured workspace; IDs are never inferred from message IDs, conversation IDs or group-DM IDs.
+- DM sending continues to use the resolved canonical user ID and the existing exact peer verification, allowlist, manual confirmation, audit and final pre-click authorization. Directory membership never grants send permission.
+- Deleted/bot/restricted identities are reported as metadata and are not silently converted to human users. Ambiguous names must be disambiguated before sending.
+
+**Verification:** persistence/restart, partial-record merge, exact ID, display name, real name, username, case-insensitive/prefix/substring search, ambiguous names, stale/missing index live fallback, unsupported selectors, workspace isolation, deleted/bot metadata, and proof that directory/search cannot bypass the existing send authorization or confirmation gates.
 ## REQ-MCP-005 — Manual send with explicit confirmation
 
 **Requirement:** Support operator-requested messages to a user, channel or group direct-message via MCP. Sending MUST use prepare then confirm; preparing has no provider side effect.
