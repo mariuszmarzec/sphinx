@@ -56,13 +56,13 @@ retried after an ambiguous provider outcome.
 Full deterministic offline regression:
 
 ```bash
-./scripts/test-slack-e2e.sh offline
+bash scripts/test-slack-e2e.sh offline
 ```
 
 Quick live read-only check, bypassing MCP and every LLM/agent:
 
 ```bash
-./scripts/test-slack-e2e.sh live \
+bash scripts/test-slack-e2e.sh live \
   -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json" \
   -PslackLiveE2EWorkspaceId=T0CJ373PAR1 \
   -PslackLiveE2EScenario=resolve-user,recent,threads-view \
@@ -72,7 +72,7 @@ Quick live read-only check, bypassing MCP and every LLM/agent:
 One explicitly authorized send to a user whose DM is not open:
 
 ```bash
-./scripts/test-slack-e2e.sh live \
+bash scripts/test-slack-e2e.sh live \
   -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json" \
   -PslackLiveE2EWorkspaceId=T0CJ373PAR1 \
   -PslackLiveE2EScenario=send-user \
