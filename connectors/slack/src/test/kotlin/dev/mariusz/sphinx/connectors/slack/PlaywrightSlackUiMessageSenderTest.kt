@@ -303,6 +303,33 @@ class PlaywrightSlackUiMessageSenderTest {
 
 
     @Test
+    fun `verifies the DM peer from unique message author IDs when intro selectors are absent`() = runBlocking {
+        val session = session(
+            directMessagePeerSelectorsConfigured = false,
+            dmPeerAuthorEvidenceConfigured = true,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Send only after the unique message author proves the DM peer."
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                    body = body,
+                    requestId = "manual-send-dm-peer-from-author-evidence",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("DMOCK123", sent.value.message.reference.conversation.id.value)
+            val snapshots = session.source.readSnapshotsNow()
+            assertEquals(1, snapshots.count { it.conversationId == "DMOCK123" && it.text == body })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `one-to-one DM send still fails closed when its peer identity selectors are absent`() = runBlocking {
         val session = session(directMessagePeerSelectorsConfigured = false)
         try {
@@ -923,6 +950,7 @@ class PlaywrightSlackUiMessageSenderTest {
         sidebarDmCandidateConfigured: Boolean = false,
         sidebarPeerIdentitySelectorsConfigured: Boolean = false,
         sidebarDmCandidatePeerId: String = "UTESTER01",
+        dmPeerAuthorEvidenceConfigured: Boolean = false,
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-ui-send-test")
         val fixture = directory.resolve("dm.html")
@@ -945,6 +973,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 sidebarDmCandidateConfigured = sidebarDmCandidateConfigured,
                 sidebarPeerIdentitySelectorsConfigured = sidebarPeerIdentitySelectorsConfigured,
                 sidebarDmCandidatePeerId = sidebarDmCandidatePeerId,
+                dmPeerAuthorEvidenceConfigured = dmPeerAuthorEvidenceConfigured,
             ),
         )
         val selectors = SlackDomSelectors(
@@ -1048,6 +1077,7 @@ class PlaywrightSlackUiMessageSenderTest {
         sidebarDmCandidateConfigured: Boolean,
         sidebarPeerIdentitySelectorsConfigured: Boolean,
         sidebarDmCandidatePeerId: String,
+        dmPeerAuthorEvidenceConfigured: Boolean,
     ): String {
         val draft = initialDraft
             .replace("&", "&amp;")
@@ -1103,6 +1133,15 @@ class PlaywrightSlackUiMessageSenderTest {
               <button type="button" data-sphinx="open-dm">Message</button>
             </div>
         """.trimIndent() else ""
+        val dmPeerAuthorEvidence = if (dmPeerAuthorEvidenceConfigured) """
+            <div data-qa="message_container"
+                 data-msg-ts="1795560000.000001"
+                 data-msg-channel-id="$conversationId">
+              <button data-qa="message_sender_name" data-message-sender="UTESTER01">Sphinx Tester</button>
+              <div data-qa="message_content">Existing message from the DM peer.</div>
+              <time data-ts="1795560000.000001"></time>
+            </div>
+        """ else ""
         val groupDmHeader = if (conversationKind == "mpim") {
             val participants = groupDmParticipantIds.joinToString("\n") { participantId ->
                 """<button type="button" data-sphinx="group-member" data-member-id="$participantId">Member</button>"""
@@ -1139,7 +1178,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 $peopleSearch
                 <h2 data-sphinx="conversation-title">Sphinx Tester</h2>
                 $groupDmHeader
-                <div data-qa="messages"></div>
+                <div data-qa="messages">$dmPeerAuthorEvidence</div>
                 $composer
                 $duplicate
                 <script>
