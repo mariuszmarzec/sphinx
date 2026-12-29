@@ -519,13 +519,13 @@ class SlackMcpProviderModuleTest {
                     dmMessages.single().jsonObject.getValue("body").jsonPrimitive.content,
                 )
                 assertEquals(
-                    "BOUNDED_CAPTURED_DOM_WINDOW",
+                    "PROVIDER_HISTORY_SNAPSHOT",
                     dmHistoryJson.getValue("historyCoverage").jsonPrimitive.content,
                 )
                 assertEquals(false, dmHistoryJson.getValue("searchExhaustive").jsonPrimitive.content.toBoolean())
-                assertEquals(false, dmHistoryJson.getValue("olderSlackHistoryLoaded").jsonPrimitive.content.toBoolean())
+                assertEquals("PROVIDER_DEPENDENT", dmHistoryJson.getValue("olderSlackHistoryLoaded").jsonPrimitive.content)
                 assertEquals(
-                    "NOT_FOUND_IN_CAPTURED_WINDOW_ONLY",
+                    "NO_EXHAUSTIVE_ABSENCE_CLAIM",
                     dmHistoryJson.getValue("absenceConclusion").jsonPrimitive.content,
                 )
 
