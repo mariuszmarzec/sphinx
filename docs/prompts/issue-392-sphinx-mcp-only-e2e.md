@@ -1,91 +1,278 @@
-# PROMPT — issue #392 acceptance: offline E2E, live read-only smoke, live mutation acceptance
+# Sphinx MCP-only E2E acceptance prompt
 
-> This file defines three separate acceptance phases. Do not call a read-only live smoke test a full E2E run. Do not substitute live Slack evidence for deterministic offline tests, or offline results for live acceptance.
+## Mission
 
-## Objective
+Perform a complete, evidence-backed end-to-end acceptance of Sphinx's Slack integration. This prompt is the sole specification for the run: all scope, scenarios, safety rules, expected behavior, and reporting requirements are defined here.
 
-Complete the acceptance matrix in issue #392 against the exact current `main` SHA. Start by inspecting the repository's existing tests and documentation. Use the existing test harness only: no new Gradle `e2e` task and no alternate runner. The deliverable is an evidence-backed mapping of every issue checkbox to an executable test (class + exact method), its execution result, and any missing coverage.
+The purpose is to verify the complete path:
 
-## Non-negotiable safety boundaries
+`MCP client call -> public Sphinx MCP tool -> internal application interface -> implementation -> browser/Slack interaction -> observed result -> audit/persistence`.
 
-- Never use a personal or production Slack workspace. The only live workspace permitted by this prompt is synthetic Sphinx Lab `T0CJ373PAR1`.
-- Never change live configuration, selectors, feature flags, allowlists, browser profile, or database merely to make a test pass. Never weaken a safety gate.
-- No live mutation is authorized by this prompt. Do not call live send, prepare-send, thread-reply, reaction ADD/REMOVE, edit, delete, invite, upload, read-state mutation, or any other live state-changing operation.
-- A live operation must not be attempted merely because a destination is allowlisted or a tool is registered. Exact, current operator approval must separately specify operation, workspace, canonical destination/conversation and kind, target message/root where applicable, and exact body/emoji. Without that approval, do not invoke the mutation tool.
-- Do not use existing historical authorization, historical READ assertions, old reaction chips, or prior test results as current authorization/evidence.
-- Do not retry an ambiguous provider outcome. Correlate exact target/request/audit/read state first; never blind retry.
-- Keep evidence privacy-safe. Never export credentials, cookies, browser storage, full config, unrelated message bodies, raw DOM or private intake payloads.
+The tests must prove behavior through the public MCP boundary. A connected MCP server, a registered tool, a successful internal method call, or a passing unit test is not by itself an E2E pass.
 
-## Phase 1 — Offline full E2E (primary acceptance; MUST execute)
+Do not consult, require, or refer the operator to any issue, PR, external prompt, runbook, checklist, repository document, or other file as a source of acceptance requirements. Do not instruct the agent to read any such artifact. This file is self-contained.
 
-Use the existing Gradle/Playwright/SQLite test harness, deterministic Slack DOM fixtures, fake MCP/provider, temporary isolated browser context and temporary DB. This phase must not contact Slack or use live credentials.
+## Required execution model
 
-1. Read issue #392 and all linked acceptance references, then inspect current test source and existing harness. Identify the exact test classes/methods for every acceptance item A–G.
-2. Execute the current focused Slack connector suite and relevant Desktop suite, then the repository's required verification/build commands as documented in the repository. Do not invent a new task/runner. Record exact commands, exact tested SHA, test counts, failures/errors/skips and artifact/report locations.
-3. Exercise the public MCP boundary using the existing MCP server/test harness and actual `client.callTool(...)` calls (not just tool registration or internal helper calls). Verify returned public result, typed errors, fake-provider invocation count, UI route/DOM, and durable audit where applicable.
-4. Verify unopened-DM flows from both an unrelated channel and a different 1:1 DM. Assert exact canonical USER ID, exact DM route/workspace/kind, the captured row-owned open-DM action, READ/UNREAD/UNKNOWN gating, composer ownership and zero provider sends on every denied/ambiguous path.
-5. Verify user-directory sources independently: message author ID, mention ID and exact configured 1:1 peer ID. Verify directory persistence/restart, partial-record merge, workspace isolation, ambiguity, username/real-name search where fixture fields exist, and group-DM participants never resolving as one USER.
-6. Verify top-level sends and thread replies through public MCP calls against fake provider. Assert canonical allowlist behavior, exact target/root, side-effect cardinality, no proposal for allowlisted thread reply, no provider call on deny, no false SENT, and durable success/failure audit. Include failure, idempotency, replay and ambiguous-outcome no-retry cases.
-7. Verify reaction add/remove semantics only against synthetic fixture messages. Assert exact target, READ gate, idempotency/no-op, click cardinality, route preservation after watcher scanning, provider side-effect count and audit. These are fake/fixture mutations only, never live Slack.
-8. Verify watcher active-route preservation, partial/failure restoration, operator-navigation protection and shared browser/profile serialization using existing offline fixtures/tests.
-9. For every issue checkbox, classify coverage as EXECUTED PASS, EXECUTED FAIL, MISSING TEST, or NOT RUN. Never mark a checkbox PASS merely because a related class exists. If a case is missing, add it to the existing test harness and run it. Do not change product implementation unless required by a demonstrated failing acceptance case; keep changes narrowly scoped and explain them.
+Run two distinct test groups and report them separately:
 
-## Phase 2 — Live read-only Sphinx Lab smoke (secondary; execute only via Sphinx MCP)
+1. **Offline deterministic E2E:** mandatory. Exercise the public MCP interface with a fake Slack/browser boundary and isolated test data. These tests must not contact Slack or use live credentials.
+2. **Live Sphinx Lab acceptance:** use only the already-running Sphinx MCP integration and the synthetic workspace specified below. Read-only checks may be executed. Live mutations are prohibited unless this prompt's exact per-operation approval conditions are met; this run does not contain such approval, so do not perform live mutations.
 
-Assume Sphinx Desktop and MCP are already running and connected. Do not spend a test call checking MCP initialization, transport, token, headers or tool registration. The first call must be a functional Sphinx MCP operation such as `sphinx_search_users`.
+Do not substitute one group for the other. In particular, live read-only smoke checks do not replace offline E2E, and offline fake-provider tests do not prove live Slack behavior.
 
-Use only explicitly read-only tools and the exact workspace/fixture IDs:
-- workspace `T0CJ373PAR1`
-- existing Group DM `C0D14PH3BG8`
-- channel `C0CK3QVB8AC`
-- thread root `1794935682.674949`
+## Absolute safety boundaries
 
-For each call, record exact tool, minimal safe arguments, returned workspace/canonical IDs/kind/status/match reason/error/read-state. Do not include message bodies.
+- The only permitted live workspace is the synthetic Sphinx Lab workspace with ID `T0CJ373PAR1`.
+- Never use a personal, customer, employer, or production Slack workspace.
+- Never send a live message, reply, reaction, edit, delete, invite, upload, change read state, or perform any other live state-changing operation during this run.
+- Do not create send proposals as a workaround for the live-mutation prohibition.
+- Do not change live configuration, selectors, feature flags, allowlists, browser profile, database, environment variables, or runtime settings to make a test pass.
+- Do not weaken, bypass, or fake a safety gate.
+- Do not use previous test results, historical authorization, old READ assertions, old reaction chips, or prior audit records as evidence of current authorization or current state.
+- An allowlisted destination or registered mutation tool is not operator approval.
+- Never retry an ambiguous provider outcome. First correlate the exact request, target, audit entry, and resulting state. Never blindly repeat a potentially successful operation.
+- Keep evidence privacy-safe. Do not export credentials, tokens, cookies, browser storage, complete configuration, raw DOM, unrelated message bodies, or private payloads. Redact secrets and unrelated personal data from logs and reports.
 
-Important interpretation rules:
-- `sphinx_search_users` missing a `realName` or `username` field means that particular live attribute search is NOT VERIFIED/NOT RUN; it does not prove that the feature is unsupported. Test it offline with fixtures that contain those fields.
-- Search exact, prefix and substring only when supported by the actual public schema. Record unsupported modes as NOT VERIFIED, not product failure.
-- An empty `sphinx_resolve_destination` result for channel kind is not by itself proof of a channel resolver defect. Check the exact accepted kind/schema semantics from the runtime-provided tool contract; do not retry arbitrary kinds. If the call was schema-valid and exact canonical channel lookup still returns no channel, record the observed failure without generalizing beyond that ID/path.
-- Distinguish an unavailable passive Threads view from unsupported thread-history capability, malformed permalink support, and navigation behavior. `sphinx_threads_view` is passive; do not infer that explicit navigation is broken merely because the view is not already open.
-- `UNSUPPORTED_CAPABILITY: READ_THREADS` is evidence for that capability/path only. It is not proof that all thread UI or reply functionality is absent.
-- UNKNOWN must remain UNKNOWN. No UNREAD is not evidence of READ.
-- A pre-existing `:100:` reaction is not evidence Sphinx performed ADD.
-- Do not run the watcher, navigate the live browser, open inactive DMs, or change read state in this read-only phase.
-- If a read-only tool returns an error, record the exact error. Do not perform repeated calls after a definitive blocker or ambiguous result.
+## Test architecture requirements
 
-Live mutation scenarios are explicitly NOT RUN / BLOCKED — NO EXACT OPERATOR APPROVAL. Do not create send proposals as part of this phase.
+The offline suite must call the actual public MCP server interface using real MCP client tool-call operations (for example, the project's real `client.callTool(...)` mechanism). It must not merely inspect tool registration or call internal implementation methods directly.
 
-## Phase 3 — Live mutation acceptance (separate future execution)
+For each tested operation, verify as many of the following as apply:
 
-Do not perform this phase now. For any future run, each operation needs separate exact operator approval and must follow `docs/live-slack-e2e-runbook.md` and the relevant thread/reaction acceptance document. Each send, thread reply, reaction ADD and reaction REMOVE is a different approval. The operation must use synthetic content and the exact Sphinx Lab destination/target. A non-empty allowlist is only a technical gate, not operator approval. If any required runtime selector, exact READ evidence, target identity, audit or post-state verification is missing, stop before mutation and report BLOCKED.
+- public MCP request schema and argument validation;
+- public MCP response shape and semantic result;
+- typed errors and error classification;
+- mapping from MCP request to the internal application interface;
+- exact browser route, selected conversation, target message, and relevant DOM state;
+- fake browser/provider interaction and exact side-effect count;
+- denial behavior and proof that no provider side effect occurred;
+- persisted state and durable audit event;
+- idempotency, replay handling, and ambiguous-outcome behavior;
+- restoration of browser state and protection of operator navigation.
 
-## Reporting contract
+Use existing project test infrastructure and conventions. Do not create a parallel test runner or a new Gradle E2E task just for this work. First identify the existing test entry points and use them. If a necessary acceptance case is missing, add it to the existing test structure. Keep implementation changes limited to defects demonstrated by a failing acceptance test.
 
-Produce two separate result tables:
+## Offline deterministic E2E scenarios — all mandatory
 
-### Offline E2E
-For each issue #392 checkbox A–G:
-- scenario/checkbox ID and acceptance assertion;
-- exact test class + method;
-- whether the test was run;
-- result and concise assertion/evidence;
-- exact tested commit SHA.
+For every scenario below, execute an actual public MCP call against the offline fake environment. Assert both the externally visible response and the relevant internal/browser/provider/audit effects. A test that stops at an internal helper is not sufficient.
 
-Summarize: exact commands, total tests, passed/failed/skipped, build status, missing tests, changed files/commits (if any), and report/artifact locations.
+### A. MCP boundary and tool contract
 
-### Live Sphinx Lab read-only smoke
-- workspace and fixture IDs;
-- exact number of MCP calls;
-- per-scenario tool, safe arguments, relevant response fields, status;
-- observed errors, without extrapolating beyond the tested path.
+1. Start the MCP server through the existing test harness with an isolated fake browser/provider and temporary database.
+2. Connect a real MCP test client and invoke representative read and write-capable tools using public tool calls.
+3. Verify tool names, required/optional arguments, enum and type validation, structured response fields, and typed error serialization.
+4. Verify that a tool call reaches the intended internal application interface and then the intended implementation. Use test doubles only at the external browser/provider boundary, not by bypassing the application path.
+5. Verify that malformed or unsupported requests produce a clear error and zero browser/provider side effects.
+6. Verify that a failed operation is not reported as successful, and that no response claims a mutation occurred when the fake provider did not perform it.
 
-Use only these outcome labels: PASS, FAIL, BLOCKED, NOT RUN, NOT VERIFIED. Keep category counts arithmetically consistent with scenario rows.
+### B. User search and identity resolution
 
-### Overall
-Report separately:
-- Offline issue #392 acceptance: PASS / PARTIAL / FAIL.
-- Live read-only smoke: PASS / PARTIAL / FAIL / BLOCKED.
-- Live mutation acceptance: NOT RUN unless separately and explicitly authorized and executed.
-- Full issue #392 acceptance: ACHIEVED only when all required offline scenarios pass and any separately required live acceptance is reported honestly; otherwise NOT ACHIEVED / PARTIALLY VERIFIED.
+1. Search for a user by exact display name.
+2. Search for a user by partial display-name match and verify deterministic results.
+3. Search by username/handle.
+4. Search by exact canonical Slack user ID.
+5. Verify exact, prefix, and substring matching where the public tool schema supports those modes. Do not invent unsupported search modes.
+6. Verify ambiguity handling: multiple matches must not silently resolve to an arbitrary person.
+7. Verify not-found behavior.
+8. Verify that a group-DM conversation or participant list is never misclassified as a single USER destination.
+9. Verify identity sources independently:
+   - message author user ID;
+   - mention user ID;
+   - exact configured 1:1 conversation peer user ID.
+10. Verify directory records are merged without overwriting known fields with missing/null values.
+11. Verify directory persistence across restart, workspace isolation, and behavior with partial records.
+12. Verify that display name, real name, username, and canonical ID are not conflated. Missing attributes must remain missing rather than being fabricated.
 
-Never label this task a complete E2E merely because read-only MCP calls succeeded. Never claim a missing capability from absent data alone. Do not stop after the live smoke: Phase 1 is the primary required work and must be completed first.
+### C. Destination resolution and unopened-DM navigation
+
+1. Resolve a destination by exact canonical user ID.
+2. Resolve a destination by exact display name and username when supported by the public schema.
+3. Verify that ambiguous names are rejected and provide enough safe information to disambiguate.
+4. From an unrelated channel, request a DM operation for a user whose conversation is not currently open. Sphinx must search/resolve the user, identify the canonical USER ID, open the correct 1:1 DM, verify the resulting conversation identity, and only then continue through the requested operation's safety checks.
+5. Repeat the unopened-DM case while a different 1:1 DM is currently open.
+6. Verify that the currently open conversation is not mistaken for the requested recipient.
+7. Verify exact workspace ID, canonical user ID, conversation ID, conversation kind, and route after navigation.
+8. Verify the implementation uses the correct row-owned/open-DM action captured by the fake DOM, rather than a guessed selector or unrelated clickable element.
+9. Verify missing, ambiguous, stale, or mismatched identities stop the flow before any send.
+10. Verify that a group DM is not treated as a 1:1 DM even if the requested user appears among its participants.
+
+### D. Read-state and safety gates
+
+1. Test READ, UNREAD, and UNKNOWN independently.
+2. Only explicit, current, target-specific READ evidence may satisfy a READ requirement.
+3. UNKNOWN must remain UNKNOWN. Absence of unread markers, an empty unread list, or lack of evidence must never be treated as READ.
+4. Verify that missing, stale, contradictory, or wrong-conversation evidence denies a gated operation.
+5. Verify that READ evidence for one conversation cannot authorize an operation in another conversation.
+6. Verify that a target message's identity and conversation/root relationship are checked before a gated reaction or thread action.
+7. For every denied or ambiguous path, assert zero provider mutations and no false success audit.
+8. Verify that UI navigation required to inspect state does not silently mutate read state in the test model.
+
+### E. Top-level message send
+
+1. Invoke the public MCP send operation for an explicitly allowlisted synthetic destination.
+2. Verify destination canonicalization, workspace and conversation identity, message body preservation, and exact composer ownership.
+3. Verify that the fake provider receives exactly one send with the exact intended destination and content.
+4. Verify that successful provider confirmation produces the correct public result and durable success audit.
+5. Verify that provider rejection produces a typed failure and durable failure evidence, with no false SENT status.
+6. Verify a denied/non-allowlisted destination causes zero provider sends.
+7. Verify malformed destination, ambiguous user, wrong workspace, wrong conversation kind, missing composer, and READ/safety-gate failures all stop before the provider call.
+8. Verify idempotency and replay handling: a repeated request must not create an unintended duplicate send.
+9. Simulate a timeout/ambiguous provider response. Verify that Sphinx records an ambiguous outcome and does not automatically retry.
+10. Verify recovery/correlation behavior can determine whether the original operation took effect before any further attempt.
+
+### F. Thread replies
+
+1. Invoke the public MCP thread-reply operation against a synthetic fixture with a known thread root.
+2. Verify the exact channel/conversation, root message timestamp, thread identity, reply body, and composer target.
+3. Verify a reply is sent as a thread reply, not as a new top-level channel message.
+4. Verify exact one-call side-effect cardinality and durable audit.
+5. Verify the allowlist/safety policy for thread replies is applied to the canonical destination and exact root.
+6. Verify an allowed thread reply does not incorrectly create a top-level send proposal when the operation is directly permitted by policy.
+7. Verify denied, malformed, missing-root, wrong-channel, wrong-workspace, ambiguous, or stale-target cases produce zero provider sends.
+8. Verify provider failure, idempotency, replay, ambiguous outcome, and no-blind-retry behavior.
+
+### G. Emoji reactions
+
+1. Invoke the public MCP reaction-add operation against a synthetic fixture message.
+2. Invoke the public MCP reaction-remove operation against a synthetic fixture message.
+3. Verify exact workspace, conversation, message timestamp, and reaction identity.
+4. Verify current target-specific READ evidence is required wherever the operation's policy requires it.
+5. Verify adding an already-present reaction and removing an absent reaction follow explicit idempotent/no-op semantics.
+6. Verify each real change causes exactly one intended fake provider/UI action.
+7. Verify denial, UNKNOWN state, stale target, wrong conversation, wrong workspace, missing selector, and ambiguous target all cause zero mutation.
+8. Verify the UI remains on the intended route after any watcher scan or DOM refresh.
+9. Verify audit records distinguish ADD, REMOVE, no-op, denied, failed, and ambiguous outcomes.
+10. A reaction already present in a fixture is not evidence that the Sphinx operation added it.
+
+### H. Watcher, browser state, and concurrency
+
+1. Verify watcher scanning preserves the active route when it is not supposed to navigate.
+2. Verify route restoration after successful, partial, and failed scans.
+3. Verify operator navigation wins: the watcher must not restore an outdated route over a newer operator-selected route.
+4. Verify the same browser/profile is serialized where concurrent operations could race.
+5. Verify a browser interaction cannot act on a stale tab, stale conversation, or stale message after a route change.
+6. Verify failures during navigation or restoration are surfaced and do not produce false operation success.
+7. Verify temporary browser contexts, database state, and test fixtures are isolated and cleaned up without touching live data.
+
+### I. Persistence, audit, and failure recovery
+
+1. Verify successful and failed operations write the expected durable audit evidence.
+2. Verify denied operations do not write misleading success events.
+3. Verify audit entries identify operation type, canonical target, workspace, outcome, and correlation/idempotency information without leaking secrets or unrelated content.
+4. Verify persistence across application restart.
+5. Verify duplicate/replayed requests do not create duplicate external effects.
+6. Verify ambiguous outcomes are distinguishable from confirmed success and confirmed failure.
+7. Verify recovery inspects the exact prior operation and does not issue a blind second mutation.
+8. Verify partial writes and database failures are handled without reporting a completed provider action that did not occur.
+
+## Offline execution requirements
+
+Execute the focused Slack MCP/integration test suites and relevant Desktop/browser suites using the repository's existing test harness. Then execute the normal required verification/build checks for the affected modules using existing project commands. Do not invent commands or claim that a command ran when it did not.
+
+Record:
+
+- exact commit SHA tested;
+- exact commands executed;
+- test class and exact test method for each scenario;
+- number of tests passed, failed, skipped, and not run;
+- failures and relevant assertion messages;
+- build/verification result;
+- changed files and commit SHAs, if code was changed;
+- locations of generated test reports/artifacts.
+
+A scenario is PASS only if its public MCP call was executed and all required assertions passed. The existence of a test method is not execution evidence. A successful build is not behavioral evidence.
+
+## Live Sphinx Lab read-only acceptance
+
+Assume the Sphinx Desktop application and MCP server are already running and connected. Do not waste a test call checking MCP initialization, transport, authorization headers, tokens, or whether tools are registered. The first call must perform a useful functional operation through Sphinx MCP, such as user search.
+
+Use only the synthetic workspace and fixture identifiers below:
+
+- Workspace: `T0CJ373PAR1`
+- Existing Group DM: `C0D14PH3BG8`
+- Channel: `C0CK3QVB8AC`
+- Thread root timestamp: `1794935682.674949`
+
+Use only public Sphinx MCP tools that are explicitly read-only. Suitable checks include user search, destination resolution, passive conversation/thread inspection, and other read-only information retrieval exposed by the actual runtime tool contract.
+
+For every live call, record the exact tool name, minimal safe arguments, relevant returned canonical IDs/kinds/status/match reason/read-state, and outcome. Do not include message bodies or unrelated user data.
+
+Interpret results conservatively:
+
+- A missing `realName`, `username`, or other attribute in a live result means that attribute search is NOT VERIFIED for that live record. It does not prove the implementation is unsupported. Prove matching behavior offline with fixtures that contain the relevant fields.
+- Search only using modes/arguments exposed by the actual public tool schema. Do not invent arguments.
+- An empty destination resolution result for a particular kind is evidence only for that exact schema-valid lookup. Do not retry arbitrary destination kinds or generalize one result into a broad capability claim.
+- Distinguish an unavailable passive Threads view from unsupported thread-history retrieval, malformed permalink support, and explicit navigation behavior.
+- An `UNSUPPORTED_CAPABILITY` result is evidence only for the specific capability and path tested.
+- UNKNOWN must remain UNKNOWN. An empty unread list is not proof of READ.
+- A pre-existing reaction is not evidence that Sphinx performed an ADD.
+- Do not run a watcher, navigate the live browser, open inactive DMs, or change read state during this read-only phase.
+- If a read-only call returns a definitive error or ambiguous result, record it accurately and do not repeat calls pointlessly.
+
+Do not perform any live mutation in this run. Live send, thread reply, reaction ADD, and reaction REMOVE must each be reported as NOT RUN — no exact live mutation approval is included in this prompt.
+
+## Required final report
+
+Provide a factual report with these sections.
+
+### 1. Execution identity
+
+- Repository and branch.
+- Exact tested commit SHA.
+- Test environment description.
+- Confirmation that offline tests used fake provider/browser boundaries and did not contact Slack.
+- Confirmation that live checks used only workspace `T0CJ373PAR1`.
+
+### 2. Offline E2E results
+
+Create a table with one row for each scenario group A–I and include:
+
+- scenario group and concrete behavior tested;
+- exact test class and method(s);
+- public MCP tool(s) invoked;
+- whether execution occurred;
+- outcome: PASS, FAIL, BLOCKED, NOT RUN, or NOT VERIFIED;
+- concise evidence, including relevant assertion/provider/audit result.
+
+Include exact commands, totals for passed/failed/skipped/not-run, build status, failure details, artifacts/reports, modified files, and commit SHAs.
+
+### 3. Live read-only results
+
+For each scenario/call include:
+
+- tool name;
+- minimal safe arguments;
+- relevant response fields (canonical IDs, kind, status, match reason, read state);
+- outcome and exact observed error, if any.
+
+Include total live MCP calls. Do not expose message bodies, secrets, cookies, raw DOM, or unrelated personal data.
+
+### 4. Live mutation status
+
+Explicitly list these as NOT RUN:
+
+- top-level message send;
+- thread reply;
+- reaction ADD;
+- reaction REMOVE.
+
+Do not imply they were tested live.
+
+### 5. Defects and code changes
+
+For each defect found, describe the observed failing public MCP behavior, root cause supported by evidence, minimal correction, regression test, and verification result. If no code changes were needed, say so. If a test is missing, report it as missing; do not silently omit it.
+
+### 6. Overall acceptance
+
+Report three independent conclusions:
+
+- Offline deterministic E2E: PASS / PARTIAL / FAIL.
+- Live read-only Sphinx Lab checks: PASS / PARTIAL / FAIL / BLOCKED.
+- Live mutation acceptance: NOT RUN.
+
+The overall result must be **NOT FULLY ACCEPTED** unless all mandatory offline scenarios pass and any live acceptance explicitly required by the operator has actually been executed and verified. Do not call MCP connectivity, tool registration, a read-only smoke test, test compilation, or a list of existing test classes a full E2E pass.
+
+## Final operating instruction
+
+Complete the mandatory offline E2E work first. Do not stop after checking that MCP is connected. Do not ask the operator to consult another file or issue. Do not claim completion without executed public-boundary tests and concrete evidence. If execution is blocked, state the precise blocker, preserve the uncompleted scenarios as NOT RUN, and provide all results that were successfully obtained.
