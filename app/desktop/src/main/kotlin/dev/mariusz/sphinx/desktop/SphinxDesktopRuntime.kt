@@ -297,6 +297,48 @@ class SphinxDesktopRuntime private constructor(
                     onScanStarted = { healthTracker.scanStarted() },
                     onScanSucceeded = { cursorPersisted -> healthTracker.scanSucceeded(cursorPersisted) },
                     diagnostics = diagnostics,
+                    onUsersObserved = { snapshots ->
+                        val workspaceId = loaded.browser.workspaceId
+                            ?: Regex("/client/([A-Z0-9-]+)/?").find(loaded.browser.workspaceUrl)?.groupValues?.get(1)
+                            ?: throw IllegalStateException("SLACK_WORKSPACE_ID_UNAVAILABLE_FOR_USER_INDEX")
+                        val indexedAt = Instant.now()
+                        val entries = buildList {
+                            add(
+                                dev.mariusz.sphinx.connectors.slack.SlackUserDirectoryEntry(
+                                    workspaceId = workspaceId,
+                                    userId = loaded.browser.currentUserId,
+                                    firstSeenAt = indexedAt,
+                                    lastSeenAt = indexedAt,
+                                    updatedAt = indexedAt,
+                                ),
+                            )
+                            snapshots.forEach { snapshot ->
+                                add(
+                                    dev.mariusz.sphinx.connectors.slack.SlackUserDirectoryEntry(
+                                        workspaceId = workspaceId,
+                                        userId = snapshot.senderId,
+                                        displayName = snapshot.senderDisplayName.takeIf(String::isNotBlank),
+                                        username = snapshot.senderUsername?.takeIf(String::isNotBlank),
+                                        firstSeenAt = snapshot.collectedAt,
+                                        lastSeenAt = snapshot.collectedAt,
+                                        updatedAt = indexedAt,
+                                    ),
+                                )
+                                snapshot.mentionedUserIds.forEach { userId ->
+                                    add(
+                                        dev.mariusz.sphinx.connectors.slack.SlackUserDirectoryEntry(
+                                            workspaceId = workspaceId,
+                                            userId = userId,
+                                            firstSeenAt = snapshot.collectedAt,
+                                            lastSeenAt = snapshot.collectedAt,
+                                            updatedAt = indexedAt,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                        userDirectoryStore.upsert(entries)
+                    },
                 )
                 initializedSlackSource = source
                 val allowlistConfigResult = runCatching { loadOutboundAllowlist(root) }
