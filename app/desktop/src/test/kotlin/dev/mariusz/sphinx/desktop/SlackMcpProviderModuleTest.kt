@@ -199,6 +199,7 @@ class SlackMcpProviderModuleTest {
                         "sphinx_message_by_permalink",
                         "sphinx_thread_by_permalink",
                         "sphinx_resolve_destination",
+                        "sphinx_search_users",
                         "sphinx_threads_view",
                         "sphinx_navigate_threads_view",
                         "sphinx_prepare_manual_send",
@@ -214,6 +215,7 @@ class SlackMcpProviderModuleTest {
                     "sphinx_conversation_history",
                     "sphinx_message_by_permalink",
                     "sphinx_resolve_destination",
+                    "sphinx_search_users",
                     "resolve_destination",
                 )
                 tools.filter { it.name in liveScanToolNames }.forEach { tool ->
