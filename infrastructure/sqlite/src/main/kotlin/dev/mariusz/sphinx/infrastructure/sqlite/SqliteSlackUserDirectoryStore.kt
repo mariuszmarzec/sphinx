@@ -21,7 +21,7 @@ class SqliteSlackUserDirectoryStore(databasePath: Path) : SlackUserDirectoryStor
 
     init {
         val absolutePath = databasePath.toAbsolutePath()
-        absolutePath.parent?.let(Files::createDirectories)
+        absolutePath.parent?.let { Files.createDirectories(it) }
         connection = DriverManager.getConnection("jdbc:sqlite:$absolutePath")
         initializeSqliteConnection(connection) { database ->
             database.createStatement().use { statement ->
