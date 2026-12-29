@@ -168,6 +168,7 @@ object SlackLiveE2ERunner {
                                 match.user.isRestricted?.let { "restricted=$it" },
                             )
                         }.distinct().sorted()
+                        val matchTypes = directoryMatches.map { it.matchType }.toSet()
                         when {
                             users.size != count -> Outcome(scenario, "FAIL", "USER search returned a non-USER destination candidate.")
                             candidateIds != directoryIds -> Outcome(
@@ -178,11 +179,73 @@ object SlackLiveE2ERunner {
                             count != expected -> Outcome(scenario, "FAIL", "Expected $expected candidate(s), received $count.")
                             expectedUserId != null && (candidateIds.singleOrNull() != expectedUserId || expectedUserId !in directoryIds) ->
                                 Outcome(scenario, "FAIL", "Expected canonical user ID $expectedUserId; received ${candidateIds.singleOrNull() ?: "no unique USER"}.")
-                            else -> Outcome(
-                                scenario,
-                                "PASS",
-                                "Verified $count canonical USER candidate(s) against ${directoryMatches.size} directory match(es); matchedFields=${matchTypes.sorted().joinToString().ifBlank { "none" }}; accountFlags=${accountFlags.joinToString().ifBlank { "not exposed" }}; liveSearchAvailable=${api.supportsLiveUserSearch}.",
-                            )
+                            else -> {
+                                val variantChecks = mutableListOf<String>()
+                                var variantFailure: String? = null
+                                for (user in users) {
+                                    val id = user.userId.value
+                                    val displayName = directoryMatches.firstOrNull { it.user.userId == id }?.user?.displayName
+                                    if (!displayName.isNullOrBlank()) {
+                                        val swapped = displayName.swapCase()
+                                        val caseMatches = api.searchUserDirectory(swapped, options.int("limit", 20))
+                                        val caseIds = caseMatches.map { it.user.userId }.toSet()
+                                        if (id !in caseIds || !caseMatches.any { it.user.userId == id && dev.mariusz.sphinx.connectors.slack.SlackUserMatchField.DISPLAY_NAME in it.matchedFields }) {
+                                            variantFailure = "Case-insensitive display-name search did not preserve canonical USER ID $id."
+                                            break
+                                        }
+                                        variantChecks += "displayNameCase=PASS"
+                                        if (displayName.length > 4) {
+                                            val prefix = displayName.take(3)
+                                            val substring = displayName.substring(1, 4)
+                                            val prefixMatch = api.searchUserDirectory(prefix, options.int("limit", 20))
+                                                .firstOrNull { it.user.userId == id }
+                                            val substringMatch = api.searchUserDirectory(substring, options.int("limit", 20))
+                                                .firstOrNull { it.user.userId == id }
+                                            if (prefixMatch == null || substringMatch == null) {
+                                                variantFailure = "Prefix/substring directory search failed for canonical USER ID $id."
+                                                break
+                                            }
+                                            variantChecks += "prefix=${prefixMatch.matchType};substring=${substringMatch.matchType}"
+                                        }
+                                    }
+                                    val entry = directoryMatches.firstOrNull { it.user.userId == id }?.user
+                                    for ((fieldName, fieldValue, matchField) in listOf(
+                                        Triple("realName", entry?.realName, dev.mariusz.sphinx.connectors.slack.SlackUserMatchField.REAL_NAME),
+                                        Triple("username", entry?.username, dev.mariusz.sphinx.connectors.slack.SlackUserMatchField.USERNAME),
+                                    )) {
+                                        if (!fieldValue.isNullOrBlank()) {
+                                            val fieldMatches = api.searchUserDirectory(fieldValue, options.int("limit", 20))
+                                            val fieldMatch = fieldMatches.firstOrNull { it.user.userId == id }
+                                            val resolvedIds = resolveCachedUserIds(api, fieldValue, options.int("limit", 20))
+                                            if (fieldMatch == null || matchField !in fieldMatch.matchedFields || resolvedIds?.contains(id) != true) {
+                                                variantFailure = "$fieldName search did not resolve canonical USER ID $id."
+                                                break
+                                            }
+                                            variantChecks += "$fieldName=PASS"
+                                        } else {
+                                            variantChecks += "$fieldName=NOT_EXPOSED"
+                                        }
+                                    }
+                                    if (variantFailure != null) break
+                                }
+                                val noResultQuery = "__sphinx_e2e_no_such_user_6d72a9__"
+                                val noResultMatches = api.searchUserDirectory(noResultQuery, options.int("limit", 20))
+                                val noResultIds = resolveCachedUserIds(api, noResultQuery, options.int("limit", 20))
+                                val groupDmAsUserMatches = api.searchUserDirectory("C0D14PH3BG8", options.int("limit", 20))
+                                val groupDmAsUserIds = resolveCachedUserIds(api, "C0D14PH3BG8", options.int("limit", 20))
+                                when {
+                                    variantFailure != null -> Outcome(scenario, "FAIL", variantFailure)
+                                    noResultMatches.isNotEmpty() || !noResultIds.isNullOrEmpty() ->
+                                        Outcome(scenario, "FAIL", "Non-existent user query unexpectedly returned a candidate.")
+                                    groupDmAsUserMatches.isNotEmpty() || !groupDmAsUserIds.isNullOrEmpty() ->
+                                        Outcome(scenario, "FAIL", "Group DM C0D14PH3BG8 was incorrectly returned as an individual USER.")
+                                    else -> Outcome(
+                                        scenario,
+                                        "PASS",
+                                        "Verified $count canonical USER candidate(s); matchedFields=${matchTypes.sorted().joinToString().ifBlank { "none" }}; matchTypes=${matchTypes.sorted().joinToString().ifBlank { "none" }}; accountFlags=${accountFlags.joinToString().ifBlank { "not exposed" }}; variants=${variantChecks.distinct().joinToString()}; noResults=PASS; groupDMNotUser=PASS; liveSearchAvailable=${api.supportsLiveUserSearch}.",
+                                    )
+                                }
+                            }
                         }
                     }
                     is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
@@ -507,6 +570,28 @@ object SlackLiveE2ERunner {
             else -> Outcome(scenario, "BLOCKED", "Scenario is not supported by this runner.")
         }
     }
+
+    private suspend fun resolveCachedUserIds(
+        api: SlackApplicationApi,
+        query: String,
+        limit: Int,
+    ): Set<String>? = when (
+        val result = api.resolveDestination(
+            DestinationQuery(api.workspace, DestinationKind.USER, query, limit = limit, refresh = false),
+        )
+    ) {
+        is ConnectorResult.Success -> result.value.candidates.mapNotNull { (it as? MessagingDestination.User)?.userId?.value }.toSet()
+            .takeIf { it.size == result.value.candidates.size }
+        is ConnectorResult.Failure -> null
+    }
+
+    private fun String.swapCase(): String = map { char ->
+        when {
+            char.isLowerCase() -> char.uppercaseChar()
+            char.isUpperCase() -> char.lowercaseChar()
+            else -> char
+        }
+    }.joinToString("")
 
     private fun sendResult(
         scenario: String,
