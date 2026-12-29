@@ -1044,6 +1044,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 profileDirectory = directory.resolve("profile"),
                 cursorFile = directory.resolve("cursor.json"),
                 selectors = selectors,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
                 mockFixturePath = fixture,
                 emitExistingMessagesOnFirstScan = true,
                 headless = true,
