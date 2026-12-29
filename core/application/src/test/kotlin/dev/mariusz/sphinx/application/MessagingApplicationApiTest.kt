@@ -29,7 +29,7 @@ class MessagingApplicationApiTest {
     fun delegatesTypedOperationsToTheSharedConnector() = runBlocking {
         val connector = RecordingConnector()
         val api = MessagingApplicationApi(connector, workspace, currentUser)
-        val recent = RecentMessagesQuery(workspace = workspace, operatorUser = operator)
+        val recent = RecentMessagesQuery(workspace = workspace, currentUserUser = currentUser)
 
         assertEquals(ConnectorResult.Success(MessagePage(emptyList())), api.getRecentMessages(recent))
         assertEquals(recent, connector.recentQuery)
@@ -47,7 +47,7 @@ class MessagingApplicationApiTest {
 
         assertEquals(connector.descriptor, api.descriptor)
         assertEquals(workspace, api.workspace)
-        assertEquals(operator, api.operator)
+        assertEquals(currentUser, api.currentUser)
     }
 
     private class RecordingConnector : MessagingConnector {
