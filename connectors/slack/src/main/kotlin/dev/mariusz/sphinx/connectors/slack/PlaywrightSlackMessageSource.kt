@@ -2818,8 +2818,8 @@ class PlaywrightSlackMessageSource(
         // Stable Slack USER ID is authoritative. Username is an optional additional
         // check when the captured DOM actually exposes it; missing username selectors
         // must not invalidate an otherwise exact peer identity.
-        return expectedUsername == null || peer.second == null ||
-            peer.second.equals(expectedUsername.trim().removePrefix("@"), ignoreCase = true)
+        return expectedUsername == null ||
+            peer.second?.equals(expectedUsername.trim().removePrefix("@"), ignoreCase = true) == true
     }
 
     private fun uniqueVisibleComposerRoot(page: Page): Locator? {
