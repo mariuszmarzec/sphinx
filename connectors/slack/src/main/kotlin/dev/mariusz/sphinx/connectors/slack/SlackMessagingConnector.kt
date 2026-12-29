@@ -1051,6 +1051,9 @@ class SlackMessagingConnector(
     /** Offer Desktop approval only for NO_MATCH with a valid, non-empty allowlist. */
     fun canPrepareManualApproval(command: SendMessageCommand): Boolean {
         if (command.destination.workspace != workspace || command.body.isBlank()) return false
+        // Explicit mentions carry additional user identities that are not represented in
+        // the destination/body-only Desktop confirmation panel. Fail closed for proposals.
+        if (command.mentions.isNotEmpty()) return false
         // Preserve the existing top-level proposal behavior even when the live sender is
         // unavailable; approval can still be prepared and will fail closed at confirmation.
         // Thread proposals additionally require the dedicated thread-send capability.
@@ -1071,6 +1074,9 @@ class SlackMessagingConnector(
         }
         if (command.destination.workspace != workspace) {
             return sendFailure("WORKSPACE_MISMATCH", "Operator-approved sends must target the configured Slack workspace.")
+        }
+        if (command.mentions.isNotEmpty()) {
+            return sendFailure("MENTION_APPROVAL_UNSUPPORTED", "Explicit @mentions require a canonical allowlisted send; destination-only Desktop proposals cannot authorize mention targets.")
         }
         if (command.body.isBlank()) return sendFailure("EMPTY_MESSAGE", "Message body must not be blank.")
         if (command.requestId.isBlank()) return sendFailure("INVALID_REQUEST_ID", "Request ID must not be blank.")
