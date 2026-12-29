@@ -347,22 +347,40 @@ class SlackMessagingConnector(
             return invalidQuery("PROVIDER_MISMATCH")
         }
 
+        val requestedConversationId = query.conversation.id.value
         val targetedHistoryReader = if (query.refresh) {
             (source as? SlackConversationHistoryReader)
                 ?.takeIf { it.supportsTargetedConversationHistory }
         } else {
             null
         }
+        val cachedTargetedHistory = if (targetedHistoryReader == null && !query.refresh) {
+            readCachedTargetedHistory(requestedConversationId)
+        } else {
+            null
+        }
         // A targeted history refresh must not depend on a successful workspace-wide
         // watcher scan. Use any cached snapshots only as metadata enrichment; if no
         // cache exists, the exact-conversation reader can still perform the read.
-        val loaded = if (targetedHistoryReader != null) {
-            loadSnapshots(refresh = false, traceId = traceId) ?: SnapshotRead(
-                snapshots = emptyList(),
+        val loadedFromWatcher = if (targetedHistoryReader != null) {
+            loadSnapshots(refresh = false, traceId = traceId)
+        } else {
+            loadSnapshots(query.refresh, traceId)
+        }
+        val loaded = loadedFromWatcher ?: if (targetedHistoryReader != null || cachedTargetedHistory != null) {
+            val fallbackSnapshots = cachedTargetedHistory?.first.orEmpty()
+            SnapshotRead(
+                snapshots = fallbackSnapshots,
                 ambiguousSnapshotKeys = emptySet(),
-                observation = null,
-                sourceMode = source.sourceMode,
-                sourceTraceId = traceId,
+                observation = cachedTargetedHistory?.let { cached ->
+                    SlackSnapshotObservation(
+                        snapshots = cached.first,
+                        discoveredConversationIds = setOf(requestedConversationId),
+                        observedConversationIds = setOf(requestedConversationId),
+                    )
+                },
+                sourceMode = fallbackSnapshots.firstOrNull()?.sourceMode ?: source.sourceMode,
+                sourceTraceId = fallbackSnapshots.firstOrNull()?.traceId ?: traceId,
                 freshness = MessageReadFreshness(
                     sourceState = healthTracker?.snapshot()?.state?.name ?: "CONNECTED",
                     lastSuccessfulScanAt = healthTracker?.snapshot()?.lastSuccessfulScanAt,
@@ -371,16 +389,15 @@ class SlackMessagingConnector(
                 ),
             )
         } else {
-            loadSnapshots(query.refresh, traceId)
+            null
         }
         if (loaded == null) {
             diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
             return unavailableReadResult()
         }
-        val requestedConversationId = query.conversation.id.value
         val observation = loaded.observation
         if (observation != null && requestedConversationId !in observation.observedConversationIds &&
-            targetedHistoryReader == null
+            targetedHistoryReader == null && cachedTargetedHistory == null
         ) {
             val blockedReason = observation.blockedConversationReasons[requestedConversationId]
             val failureCode = when {
