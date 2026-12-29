@@ -108,40 +108,24 @@ class SqliteSlackUserDirectoryStore(databasePath: Path) : SlackUserDirectoryStor
         require(query.isNotBlank())
         require(limit in 1..100)
         mutex.withLock {
-            val rows = connection.prepareStatement(
-                """
-                SELECT * FROM slack_user_directory
-                WHERE workspace_id = ?
-                  AND (user_id = ? OR lower(display_name) = lower(?) OR lower(real_name) = lower(?)
-                       OR lower(username) = lower(?) OR lower(display_name) LIKE lower(?)
-                       OR lower(real_name) LIKE lower(?) OR lower(username) LIKE lower(?))
-                """.trimIndent(),
+            val matches = connection.prepareStatement(
+                "SELECT * FROM slack_user_directory WHERE workspace_id = ?",
             ).use { statement ->
-                val pattern = "%$query%"
                 statement.setString(1, workspaceId)
-                statement.setString(2, query)
-                statement.setString(3, query)
-                statement.setString(4, query)
-                statement.setString(5, query)
-                statement.setString(6, pattern)
-                statement.setString(7, pattern)
-                statement.setString(8, pattern)
                 statement.executeQuery().use { result ->
                     buildList {
                         while (result.next()) {
                             val entry = result.toEntry()
                             val fields = buildSet {
                                 if (entry.userId == query) add(SlackUserMatchField.USER_ID)
-                                if (entry.displayName?.equals(query, true) == true) add(SlackUserMatchField.DISPLAY_NAME)
-                                if (entry.realName?.equals(query, true) == true) add(SlackUserMatchField.REAL_NAME)
-                                if (entry.username?.equals(query, true) == true) add(SlackUserMatchField.USERNAME)
                                 if (entry.displayName?.contains(query, true) == true) add(SlackUserMatchField.DISPLAY_NAME)
                                 if (entry.realName?.contains(query, true) == true) add(SlackUserMatchField.REAL_NAME)
                                 if (entry.username?.contains(query, true) == true) add(SlackUserMatchField.USERNAME)
                             }
+                            if (fields.isEmpty()) continue
                             val exactId = SlackUserMatchField.USER_ID in fields
-                            val exactName = fields.any { it != SlackUserMatchField.USER_ID } &&
-                                listOf(entry.displayName, entry.realName, entry.username).any { it?.equals(query, true) == true }
+                            val exactName = listOf(entry.displayName, entry.realName, entry.username)
+                                .any { it?.equals(query, true) == true }
                             val prefix = listOf(entry.displayName, entry.realName, entry.username)
                                 .any { it?.startsWith(query, true) == true }
                             val matchType = when {
@@ -155,7 +139,7 @@ class SqliteSlackUserDirectoryStore(databasePath: Path) : SlackUserDirectoryStor
                     }
                 }
             }
-            rows.sortedWith(
+            matches.sortedWith(
                 compareBy<SlackUserSearchMatch> {
                     when (it.matchType) { "EXACT_ID" -> 0; "EXACT_NAME" -> 1; "PREFIX" -> 2; else -> 3 }
                 }.thenBy { it.user.displayName.orEmpty().lowercase() }.thenBy { it.user.userId },
