@@ -489,6 +489,7 @@ class SphinxDesktopRuntime private constructor(
                         connector = slackConnector,
                         workspace = slackConnector.workspaceReference,
                         currentUser = slackConnector.operatorReference,
+                        reactionProposalService = emojiReactionProposalService,
                     ),
                     slackConnector = slackConnector,
                 )
