@@ -1128,6 +1128,95 @@ class SlackMcpProviderModuleTest {
     }
 
     @Test
+    fun `public MCP rejects outbound mentions without exact directory identity and never sends`() = runBlocking {
+        val reader = FakeReader(
+            snapshots = emptyList(),
+            supportsManualSend = true,
+            messageSendHandler = { command ->
+                ConnectorResult.Success(sentMessage(command))
+            },
+        )
+        val connector = SlackMessagingConnector(
+            source = reader,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            sendMessagesEnabled = true,
+            outboundPolicy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/user/U-ALLOWED$")),
+            ),
+            outboundDenialNotifier = OutboundDenialNotifier { },
+        )
+        val manualSendService = ManualSendConfirmationService(sender = connector)
+        val module = SlackMcpProviderModule(
+            connectorProvider = { connector },
+            manualSendConfirmationServiceProvider = { manualSendService },
+        )
+        val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0),
+            providerLifecycle = registry,
+            serverFactory = registry::create,
+        )
+        val httpClient = HttpClient(CIO)
+
+        try {
+            val diagnostics = host.start()
+            val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+            try {
+                val sendTool = client.listTools().tools.single { it.name == "sphinx_send_message" }
+                assertTrue("mentions" in sendTool.inputSchema.properties.orEmpty().keys)
+
+                val mismatch = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "USER",
+                        "destinationId" to "U-ALLOWED",
+                        "body" to "Hey {{@UPEER001}}",
+                        "mentions" to listOf("UOTHER001"),
+                        "requestId" to "mention-token-mismatch",
+                    ),
+                )
+                assertTrue(mismatch.isError == true)
+                val mismatchJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(mismatch.content.single()).text,
+                ).jsonObject
+                assertEquals("INVALID_MENTION_TOKENS", mismatchJson.getValue("error").jsonPrimitive.content)
+                assertTrue(reader.sentCommands.isEmpty())
+
+                val unknownUser = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "USER",
+                        "destinationId" to "U-ALLOWED",
+                        "body" to "Hey {{@UPEER001}}",
+                        "mentions" to listOf("UPEER001"),
+                        "requestId" to "mention-user-not-indexed",
+                    ),
+                )
+                assertTrue(unknownUser.isError == true)
+                val unknownJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(unknownUser.content.single()).text,
+                ).jsonObject
+                assertEquals(
+                    "MENTION_USER_NOT_FOUND_OR_AMBIGUOUS",
+                    unknownJson.getValue("error").jsonPrimitive.content,
+                )
+                assertTrue(reader.sentCommands.isEmpty(), "Unknown mention identities must never reach the provider")
+                assertTrue(manualSendService.pendingProposals().isEmpty(), "Mention sends must not fall back to destination-only Desktop approval")
+            } finally {
+                (client.transport as StreamableHttpClientTransport).terminateSession()
+                client.close()
+            }
+        } finally {
+            httpClient.close()
+            registry.stop()
+        }
+    }
+
+    @Test
     fun `reports explicit unread conversations and filters unread messages through MCP`() = runBlocking {
         val unreadMessageId = "1794935736.924989"
         val reader = FakeReader(
