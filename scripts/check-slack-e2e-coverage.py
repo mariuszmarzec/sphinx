@@ -12,6 +12,8 @@ MATRIX = ROOT / "docs/mock-slack-test-matrix.md"
 CATALOG = ROOT / "docs/slack-e2e-scenarios.md"
 RUNBOOK = ROOT / "docs/live-slack-e2e-runbook.md"
 RUNNER = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackLiveE2ERunner.kt"
+SLACK_API = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackApplicationApi.kt"
+MCP_ADAPTER = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackMcpProviderModule.kt"
 TEST_ROOTS = [ROOT / "core", ROOT / "connectors", ROOT / "app", ROOT / "infrastructure"]
 TICK = chr(96)
 
@@ -125,17 +127,54 @@ def check_live_catalog(catalog: str, runbook: str, runner: str) -> int:
     return checked
 
 
+def check_shared_application_boundary(runner: str, facade: str, mcp_adapter: str) -> None:
+    # Live E2E and MCP must go through the same in-process facade; only composition
+    # code at the top of the MCP adapter/runtime may receive the concrete connector.
+    forbidden_runner_symbols = ("SlackMessagingConnector", "slackConnector")
+    for symbol in forbidden_runner_symbols:
+        if symbol in runner:
+            fail(f"Live runner bypasses SlackApplicationApi through {symbol}.")
+
+    helper_start = mcp_adapter.find("private suspend fun callUnreadConversations(")
+    if helper_start < 0:
+        fail("Could not locate MCP operation handlers for the application-boundary audit.")
+    if "SlackMessagingConnector" in mcp_adapter[helper_start:]:
+        fail("MCP operation handlers depend directly on SlackMessagingConnector instead of SlackApplicationApi.")
+
+    required_facade_methods = {
+        "getRecentMessages",
+        "getConversationHistory",
+        "resolveDestination",
+        "sendMessage",
+        "modifyReaction",
+        "readMessageByPermalink",
+        "readThreadByPermalink",
+        "readConversationReadStatesNow",
+        "inspectGlobalThreadsViewNow",
+        "navigateGlobalThreadsViewNow",
+        "searchUserDirectory",
+        "outboundDecision",
+        "canPrepareManualApproval",
+    }
+    missing = sorted(method for method in required_facade_methods if not re.search(rf"\\b{method}\\s*\\(", facade))
+    if missing:
+        fail("SlackApplicationApi is missing facade operations: " + ", ".join(missing))
+    print("PASS: MCP handlers and live E2E use the shared SlackApplicationApi; connector remains behind the facade.")
+
+
 def main() -> None:
-    for path in (MATRIX, CATALOG, RUNBOOK, RUNNER):
+    for path in (MATRIX, CATALOG, RUNBOOK, RUNNER, SLACK_API, MCP_ADAPTER):
         if not path.is_file():
             fail(f"Required E2E coverage file is missing: {path.relative_to(ROOT)}")
 
     offline_count = check_offline_matrix(MATRIX.read_text(encoding="utf-8"))
-    live_count = check_live_catalog(
-        CATALOG.read_text(encoding="utf-8"),
-        RUNBOOK.read_text(encoding="utf-8"),
-        RUNNER.read_text(encoding="utf-8"),
-    )
+    catalog = CATALOG.read_text(encoding="utf-8")
+    runbook = RUNBOOK.read_text(encoding="utf-8")
+    runner = RUNNER.read_text(encoding="utf-8")
+    facade = SLACK_API.read_text(encoding="utf-8")
+    mcp_adapter = MCP_ADAPTER.read_text(encoding="utf-8")
+    live_count = check_live_catalog(catalog, runbook, runner)
+    check_shared_application_boundary(runner, facade, mcp_adapter)
     print(f"PASS: E2E coverage audit complete (offline references={offline_count}, live scenarios={live_count}).")
 
 
