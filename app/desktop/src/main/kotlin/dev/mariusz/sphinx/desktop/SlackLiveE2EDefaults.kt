@@ -51,15 +51,15 @@ internal data class SlackLiveE2EDefaults(
                 ?: configuredWorkspaceId
             resolved["workspace-id"] = expectedWorkspaceId
 
+            val userQueryWasSupplied = !resolved["user-query"].isNullOrBlank()
             if (resolved["scenario"].isNullOrBlank()) {
-                resolved["scenario"] = if (currentUserId != null) {
+                resolved["scenario"] = if (currentUserId != null || userQueryWasSupplied) {
                     DEFAULT_SCENARIOS
                 } else {
                     DEFAULT_SCENARIOS_WITHOUT_USER
                 }
             }
 
-            val userQueryWasSupplied = !resolved["user-query"].isNullOrBlank()
             if (!userQueryWasSupplied && currentUserId != null) {
                 resolved["user-query"] = currentUserId
                 if (resolved["expect-user-id"].isNullOrBlank()) {
