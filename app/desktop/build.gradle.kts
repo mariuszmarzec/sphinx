@@ -81,3 +81,77 @@ compose.desktop {
         }
     }
 }
+
+
+/**
+ * Local live Slack E2E runner. It creates the normal Slack connector and the in-process
+ * application API, but deliberately does not start MCP, the watcher or the Manul intake.
+ *
+ * Example:
+ * ./gradlew :app:desktop:liveSlackE2E \
+ *   -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json" \
+ *   -PslackLiveE2EWorkspaceId=T0CJ373PAR1 \
+ *   -PslackLiveE2EScenario=resolve-user,recent
+ */
+tasks.register<JavaExec>("liveSlackE2E") {
+    group = "verification"
+    description = "Run local live Slack scenarios through the application API, without MCP or an LLM."
+    dependsOn(tasks.named("classes"))
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("dev.mariusz.sphinx.desktop.SlackLiveE2ERunner")
+
+    doFirst {
+        fun requiredProperty(name: String): String =
+            project.providers.gradleProperty(name).orNull
+                ?.takeIf(String::isNotBlank)
+                ?: error("Set -P$name=...")
+
+        val cliArgs = mutableListOf(
+            "--config", requiredProperty("slackLiveE2EConfig"),
+            "--workspace-id", requiredProperty("slackLiveE2EWorkspaceId"),
+            "--scenario", requiredProperty("slackLiveE2EScenario"),
+        )
+        val optionalProperties = mapOf(
+            "slackLiveE2EUserQuery" to "user-query",
+            "slackLiveE2EExpectedUserId" to "expect-user-id",
+            "slackLiveE2EExpectedDestinationId" to "expect-destination-id",
+            "slackLiveE2EQueryWorkspaceId" to "query-workspace-id",
+            "slackLiveE2EInvalidCase" to "invalid-case",
+            "slackLiveE2EExpectMessageId" to "expect-message-id",
+            "slackLiveE2EExpectThreadRoot" to "expect-thread-root",
+            "slackLiveE2EExpectReadState" to "expect-read-state",
+            "slackLiveE2EQuery" to "query",
+            "slackLiveE2EDestinationKind" to "destination-kind",
+            "slackLiveE2EDestinationId" to "destination-id",
+            "slackLiveE2EConversationId" to "conversation-id",
+            "slackLiveE2EConversationKind" to "conversation-kind",
+            "slackLiveE2EMessagePermalink" to "permalink",
+            "slackLiveE2EMessageId" to "message-id",
+            "slackLiveE2EEmoji" to "emoji",
+            "slackLiveE2EAction" to "action",
+            "slackLiveE2EMessage" to "message",
+            "slackLiveE2ERequestId" to "request-id",
+            "slackLiveE2EThreadRoot" to "thread-root",
+            "slackLiveE2ELimit" to "limit",
+            "slackLiveE2EExpectCount" to "expect-count",
+            "slackLiveE2EDirection" to "direction",
+            "slackLiveE2EReport" to "report",
+        )
+        optionalProperties.forEach { (property, argument) ->
+            project.providers.gradleProperty(property).orNull
+                ?.takeIf(String::isNotBlank)
+                ?.let { cliArgs += listOf("--$argument", it) }
+        }
+        val authorizationProperties = mapOf(
+            "slackLiveE2EAuthorizeSend" to "authorize-send",
+            "slackLiveE2EAuthorizeReaction" to "authorize-reaction",
+            "slackLiveE2EAuthorizeNavigation" to "authorize-navigation",
+        )
+        authorizationProperties.forEach { (property, argument) ->
+            project.providers.gradleProperty(property).orNull
+                ?.takeIf(String::isNotBlank)
+                ?.let { cliArgs += listOf("--$argument", it) }
+        }
+        setArgs(cliArgs)
+    }
+}

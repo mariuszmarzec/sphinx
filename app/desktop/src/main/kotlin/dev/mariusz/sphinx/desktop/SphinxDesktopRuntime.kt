@@ -7,6 +7,7 @@ import dev.mariusz.sphinx.application.SlackDiagnosticEvent
 import dev.mariusz.sphinx.application.IntakeLogRecord
 import dev.mariusz.sphinx.application.InboxService
 import dev.mariusz.sphinx.application.ManualSendConfirmationService
+import dev.mariusz.sphinx.application.MessagingApplicationApi
 import dev.mariusz.sphinx.automation.AutomationConfig
 import dev.mariusz.sphinx.automation.AutomationOrchestrator
 import dev.mariusz.sphinx.automation.AutomationService
@@ -80,6 +81,7 @@ class SphinxDesktopRuntime private constructor(
     val startupMessage: String?,
     private val automationOrchestrator: AutomationOrchestrator?,
     private val userDirectoryStore: SqliteSlackUserDirectoryStore? = null,
+    val applicationApi: SlackApplicationApi? = null,
 ) : AutoCloseable {
     private var collectorJob: Job? = null
     private var mcpStartJob: Job? = null
@@ -158,6 +160,23 @@ class SphinxDesktopRuntime private constructor(
             create(appDirectory, appDirectory.resolve("sphinx.json"))
 
         /**
+         * Builds the same Slack connector/application API for a local E2E process without
+         * starting MCP, the background watcher, or constructing/invoking the Manul intake adapter.
+         * The caller owns the runtime and must not call [start] for a test-only session.
+         */
+        internal fun createForE2E(
+            appDirectory: Path,
+            configFile: Path,
+            browserProfileDirectory: Path = defaultAppDataDirectory().resolve("slack-browser-profile"),
+        ): SphinxDesktopRuntime = create(
+            appDirectory = appDirectory,
+            configFile = configFile,
+            defaultProfileDirectory = browserProfileDirectory,
+            enableMcp = false,
+            enableBackgroundIntake = false,
+        )
+
+        /**
          * Test seam for exercising the degraded-runtime path after the Slack source,
          * automation service and MCP provider references have been initialized.
          * Production callers use [create] and never supply a hook.
@@ -172,6 +191,9 @@ class SphinxDesktopRuntime private constructor(
             appDirectory: Path,
             configFile: Path,
             initializationHook: ((PlaywrightSlackMessageSource, AutomationOrchestrator, CoroutineScope) -> Unit)? = null,
+            defaultProfileDirectory: Path = appDirectory.resolve("slack-browser-profile"),
+            enableMcp: Boolean = true,
+            enableBackgroundIntake: Boolean = true,
         ): SphinxDesktopRuntime {
             Files.createDirectories(appDirectory)
             configFile.parent?.let { Files.createDirectories(it) }
@@ -259,16 +281,20 @@ class SphinxDesktopRuntime private constructor(
                     manualSendConfirmationServiceProvider = { manualSendServiceRef.get() },
                     emojiReactionProposalServiceProvider = { emojiReactionProposalServiceRef.get() },
                 )
-                mcpHost = try {
-                    createMcpHost(root, listOf(slackMcpProvider))
-                } catch (error: Exception) {
-                    mcpConfigFailure = error::class.simpleName ?: "INVALID_MCP_CONFIG"
-                    DesktopCrashDiagnostics.recordBackgroundFailure("MCP_HOST", "CONFIGURATION", error)
+                mcpHost = if (enableMcp) {
+                    try {
+                        createMcpHost(root, listOf(slackMcpProvider))
+                    } catch (error: Exception) {
+                        mcpConfigFailure = error::class.simpleName ?: "INVALID_MCP_CONFIG"
+                        DesktopCrashDiagnostics.recordBackgroundFailure("MCP_HOST", "CONFIGURATION", error)
+                        null
+                    }
+                } else {
                     null
                 }
                 val loaded = SlackBrowserConfigLoader.load(
                     file = configFile,
-                    defaultProfileDirectory = appDirectory.resolve("slack-browser-profile"),
+                    defaultProfileDirectory = defaultProfileDirectory,
                 )
                 val manul = root["manul"]?.jsonObject
                 val shellExecutable = manul?.get("shellExecutable")?.jsonPrimitive?.contentOrNull ?: "zsh"
@@ -404,23 +430,27 @@ class SphinxDesktopRuntime private constructor(
 
                 val workspaceReference = slackConnector.workspaceReference
 
-                val service = SlackIntakeService(
-                    settings = loaded.intake,
-                    inboxRepository = repository,
-                    taskProcessor = ManulPromptAdapter(
-                        shellExecutable = shellExecutable,
-                        shellCommand = shellCommand,
+                val service = if (enableBackgroundIntake) {
+                    SlackIntakeService(
+                        settings = loaded.intake,
+                        inboxRepository = repository,
+                        taskProcessor = ManulPromptAdapter(
+                            shellExecutable = shellExecutable,
+                            shellCommand = shellCommand,
+                            diagnostics = diagnostics,
+                        ),
+                        eventLogger = log,
+                        automationService = automationOrchestrator,
+                        automaticMessageSender = { command, type, trigger ->
+                            slackConnector.sendAutomatedMessage(command, type, trigger, automationOrchestrator)
+                        },
+                        workspaceReference = workspaceReference,
+                        scope = scope,
                         diagnostics = diagnostics,
-                    ),
-                    eventLogger = log,
-                    automationService = automationOrchestrator,
-                    automaticMessageSender = { command, type, trigger ->
-                        slackConnector.sendAutomatedMessage(command, type, trigger, automationOrchestrator)
-                    },
-                    workspaceReference = workspaceReference,
-                    scope = scope,
-                    diagnostics = diagnostics,
-                )
+                    )
+                } else {
+                    null
+                }
                 initializationHook?.invoke(source, automationOrchestrator, scope)
                 val emojiReactionProposalStore = SqliteEmojiReactionProposalStore(appDirectory.resolve("emoji_reactions.db"))
                 val emojiReactionProposalService = EmojiReactionProposalService(
@@ -454,6 +484,15 @@ class SphinxDesktopRuntime private constructor(
                     },
                     automationOrchestrator = automationOrchestrator,
                     userDirectoryStore = userDirectoryStore,
+                    applicationApi = SlackApplicationApi(
+                        messaging = MessagingApplicationApi(
+                            connector = slackConnector,
+                            workspace = slackConnector.workspaceReference,
+                            currentUser = slackConnector.operatorReference,
+                            reactionProposalService = emojiReactionProposalService,
+                        ),
+                        connector = slackConnector,
+                    ),
                 )
             } catch (error: Exception) {
                 DesktopCrashDiagnostics.recordBackgroundFailure("RUNTIME_CREATE", "INITIALIZATION", error)
