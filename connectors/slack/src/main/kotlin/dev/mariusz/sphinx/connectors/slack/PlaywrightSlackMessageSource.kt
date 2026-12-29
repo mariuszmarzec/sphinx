@@ -1866,7 +1866,7 @@ class PlaywrightSlackMessageSource(
                     if (!activeConversationIsRead(activePage, target.conversationId)) {
                         return@withContext null
                     }
-                    if (findVisibleMessageContainer(activePage, target.conversationId, target.messageId) == null) {
+                    if (findVisibleMessageContainer(activePage, target.conversationId, target.messageId, target.threadRootMessageId) == null) {
                         return@withContext null
                     }
                     reactionAuthorizationDestinationOnPage(activePage, target, command)
@@ -1928,7 +1928,7 @@ class PlaywrightSlackMessageSource(
                         )
                     }
 
-                    val initialMessage = findVisibleMessageContainer(activePage, target.conversationId, target.messageId)
+                    val initialMessage = findVisibleMessageContainer(activePage, target.conversationId, target.messageId, target.threadRootMessageId)
                         ?: return@withContext reactionTargetFailure(command, "SLACK_REACTION_MESSAGE_NOT_VISIBLE")
                     val initialState = readOperatorReactionState(initialMessage, command.emoji)
                         ?: return@withContext reactionOutcomeUnknown(command, "SLACK_REACTION_STATE_UNCONFIRMED")
@@ -2029,6 +2029,7 @@ class PlaywrightSlackMessageSource(
             conversationId = conversationId,
             conversationKind = conversation.kind,
             messageId = command.message.id.value,
+            threadRootMessageId = command.threadRootMessageId,
         )
     }
 
@@ -2057,6 +2058,7 @@ class PlaywrightSlackMessageSource(
                 MessagingDestination.Channel(
                     workspace = conversation.workspace,
                     conversationId = ConversationId(target.conversationId),
+                    displayName = title.innerText().trim().takeIf(String::isNotBlank),
                     channelName = channelName,
                 )
             }
@@ -2065,6 +2067,7 @@ class PlaywrightSlackMessageSource(
                 MessagingDestination.User(
                     workspace = conversation.workspace,
                     userId = UserId(peer.first),
+                    displayName = readActiveConversationTitle(page),
                     username = peer.second,
                 )
             }
@@ -2073,6 +2076,7 @@ class PlaywrightSlackMessageSource(
             ConversationKind.GROUP_DIRECT_MESSAGE -> MessagingDestination.GroupDirectMessage(
                 workspace = conversation.workspace,
                 conversationId = ConversationId(target.conversationId),
+                displayName = readActiveConversationTitle(page),
             )
         }
     }
@@ -2082,6 +2086,14 @@ class PlaywrightSlackMessageSource(
      * those selectors are absent/unusable) the unique non-operator sender ID among
      * message containers bound to this exact 1:1 conversation.
      */
+    private fun readActiveConversationTitle(page: Page): String? {
+        val titles = page.locator(config.selectors.conversationTitle)
+        if (titles.count() != 1) return null
+        val title = titles.first()
+        if (!runCatching { title.isVisible }.getOrDefault(false)) return null
+        return runCatching { title.innerText().trim() }.getOrNull()?.takeIf(String::isNotBlank)
+    }
+
     private fun activeDirectMessagePeer(page: Page, conversationId: String): Pair<String, String?>? {
         val selectors = config.selectors
         val rowSelector = selectors.directMessagePeerRowSelector
@@ -2209,21 +2221,61 @@ class PlaywrightSlackMessageSource(
      * The message must carry both the message identity and the conversation scope
      * attribute; a missing scope keeps the target unconfirmed.
      */
-    private fun findVisibleMessageContainer(page: Page, conversationId: String, messageId: String): Locator? {
+    private fun findVisibleMessageContainer(
+        page: Page,
+        conversationId: String,
+        messageId: String,
+        threadRootMessageId: String? = null,
+    ): Locator? {
         val conversationAttribute = config.selectors.messageConversationIdAttribute ?: return null
-        val messages = page.locator(config.selectors.messageContainers)
-        val matchingMessages = buildList {
-            for (index in 0 until messages.count()) {
-                val message = messages.nth(index)
-                if (message.getAttribute(conversationAttribute) != conversationId) continue
-                if (message.getAttribute(config.selectors.messageIdAttribute) != messageId) continue
-                if (!runCatching { message.isVisible }.getOrDefault(false)) continue
-                add(message)
+        if (threadRootMessageId == null) {
+            val messages = page.locator(config.selectors.messageContainers)
+            val matchingMessages = buildList {
+                for (index in 0 until messages.count()) {
+                    val message = messages.nth(index)
+                    if (message.getAttribute(conversationAttribute) != conversationId) continue
+                    if (message.getAttribute(config.selectors.messageIdAttribute) != messageId) continue
+                    if (!runCatching { message.isVisible }.getOrDefault(false)) continue
+                    add(message)
+                }
+            }
+            return matchingMessages.singleOrNull()
+        }
+
+        // Thread replies are actionable only when the exact root message owns one visible,
+        // captured thread context and exactly one visible reply with this provider message ID.
+        val threadContextSelector = config.selectors.threadContextSelector ?: return null
+        val replySelector = config.selectors.threadMessageContainers ?: return null
+        val replyIdAttribute = config.selectors.threadMessageIdAttribute ?: return null
+        val rootMessages = page.locator(config.selectors.messageContainers)
+        val roots = buildList {
+            for (index in 0 until rootMessages.count()) {
+                val root = rootMessages.nth(index)
+                if (root.getAttribute(conversationAttribute) != conversationId) continue
+                if (root.getAttribute(config.selectors.messageIdAttribute) != threadRootMessageId) continue
+                if (!runCatching { root.isVisible }.getOrDefault(false)) continue
+                add(root)
             }
         }
-        // Slack may render hidden/virtualized duplicates. Only one visible exact
-        // message container is sufficient evidence for an outbound mutation.
-        return matchingMessages.singleOrNull()
+        val root = roots.singleOrNull() ?: return null
+        val contexts = root.locator(threadContextSelector)
+        val visibleContexts = buildList {
+            for (index in 0 until contexts.count()) {
+                val context = contexts.nth(index)
+                if (runCatching { context.isVisible }.getOrDefault(false)) add(context)
+            }
+        }
+        val context = visibleContexts.singleOrNull() ?: return null
+        val replies = context.locator(replySelector)
+        val matches = buildList {
+            for (index in 0 until replies.count()) {
+                val reply = replies.nth(index)
+                if (reply.getAttribute(replyIdAttribute) != messageId) continue
+                if (!runCatching { reply.isVisible }.getOrDefault(false)) continue
+                add(reply)
+            }
+        }
+        return matches.singleOrNull()
     }
 
     /** Read the emoji identity from the chip itself or its uniquely captured child element. */
@@ -2641,7 +2693,7 @@ class PlaywrightSlackMessageSource(
         if (currentConversationIdForSend(page, target.workspaceId, currentPageUrl) != target.conversationId) return null
         if (activeConversationKind(page, target.conversationId) != target.conversationKind) return null
         if (!activeConversationIsRead(page, target.conversationId)) return null
-        return findVisibleMessageContainer(page, target.conversationId, target.messageId)
+        return findVisibleMessageContainer(page, target.conversationId, target.messageId, target.threadRootMessageId)
     }
 
     /** Return the unique visible navigation-row kind for an exact conversation ID. */
@@ -2703,6 +2755,7 @@ class PlaywrightSlackMessageSource(
         val conversationId: String,
         val conversationKind: ConversationKind,
         val messageId: String,
+        val threadRootMessageId: String? = null,
     )
 
     private data class ReactionPickerBinding(
@@ -3001,7 +3054,13 @@ class PlaywrightSlackMessageSource(
         return when (destination) {
             is MessagingDestination.User -> {
                 if (!conversationId.startsWith("D") || kind != ConversationKind.DIRECT_MESSAGE) return null
-                if (!hasConfirmedDirectMessagePeer(page, destination.userId.value, destination.username)) return null
+                if (!hasConfirmedDirectMessagePeer(
+                        page = page,
+                        userId = destination.userId.value,
+                        expectedUsername = destination.username,
+                        expectedDisplayName = destination.displayName,
+                    )
+                ) return null
                 SendTarget(conversationId, kind)
             }
             is MessagingDestination.Channel -> {
@@ -3009,16 +3068,13 @@ class PlaywrightSlackMessageSource(
                     !conversationId.startsWith("C") ||
                     kind !in setOf(ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL)
                 ) return null
-                val requestedChannelName = destination.channelName
-                if (requestedChannelName != null) {
-                    val titles = page.locator(config.selectors.conversationTitle)
-                    if (titles.count() != 1) return null
-                    if (!runCatching { titles.first().isVisible }.getOrDefault(false)) return null
-                    val currentName = runCatching {
-                        titles.first().innerText().trim().removePrefix("#").trim()
-                    }.getOrNull()?.takeIf(String::isNotBlank) ?: return null
-                    val approvedName = requestedChannelName.trim().removePrefix("#").trim()
-                    if (currentName != approvedName) return null
+                if (destination.channelName != null || destination.displayName != null) {
+                    val currentTitle = readActiveConversationTitle(page) ?: return null
+                    val currentName = currentTitle.removePrefix("#").trim()
+                    val approvedChannelName = destination.channelName?.trim()?.removePrefix("#")?.trim()
+                    val approvedDisplayName = destination.displayName?.trim()?.removePrefix("#")?.trim()
+                    if (approvedChannelName != null && currentName != approvedChannelName) return null
+                    if (approvedDisplayName != null && currentName != approvedDisplayName) return null
                 }
                 SendTarget(conversationId, kind)
             }
@@ -3027,6 +3083,10 @@ class PlaywrightSlackMessageSource(
                     conversationId != destination.conversationId.value ||
                     kind != ConversationKind.GROUP_DIRECT_MESSAGE
                 ) return null
+                if (destination.displayName != null) {
+                    val currentName = readActiveConversationTitle(page) ?: return null
+                    if (currentName != destination.displayName.trim()) return null
+                }
                 val actualParticipants = if (supportsGroupDirectMessageParticipantEvidence) {
                     readGroupDirectMessageParticipantIds(page, conversationId) ?: return null
                 } else {
@@ -3063,6 +3123,7 @@ class PlaywrightSlackMessageSource(
         page: Page,
         userId: String,
         expectedUsername: String? = null,
+        expectedDisplayName: String? = null,
     ): Boolean {
         if (!userId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
         // These selectors come from the captured DM introduction row; a generic
@@ -3080,15 +3141,21 @@ class PlaywrightSlackMessageSource(
         if (!runCatching { peerLink.isVisible }.getOrDefault(false) ||
             peerLink.getAttribute(memberIdAttribute) != userId
         ) return false
-        if (expectedUsername == null) return true
-        val usernameSelector = config.selectors.directMessagePeerUsernameSelector ?: return false
-        val usernameNodes = peerLink.locator(usernameSelector)
-        if (usernameNodes.count() != 1) return false
-        if (!runCatching { usernameNodes.first().isVisible }.getOrDefault(false)) return false
-        val currentUsername = runCatching {
-            usernameNodes.first().innerText().trim().removePrefix("@")
-        }.getOrNull()?.takeIf(String::isNotBlank) ?: return false
-        return currentUsername == expectedUsername.trim().removePrefix("@")
+        if (expectedUsername != null) {
+            val usernameSelector = config.selectors.directMessagePeerUsernameSelector ?: return false
+            val usernameNodes = peerLink.locator(usernameSelector)
+            if (usernameNodes.count() != 1) return false
+            if (!runCatching { usernameNodes.first().isVisible }.getOrDefault(false)) return false
+            val currentUsername = runCatching {
+                usernameNodes.first().innerText().trim().removePrefix("@")
+            }.getOrNull()?.takeIf(String::isNotBlank) ?: return false
+            if (currentUsername != expectedUsername.trim().removePrefix("@")) return false
+        }
+        if (expectedDisplayName != null) {
+            val currentDisplayName = readActiveConversationTitle(page) ?: return false
+            if (currentDisplayName != expectedDisplayName.trim()) return false
+        }
+        return true
     }
 
     private fun uniqueVisibleComposerRoot(page: Page): Locator? {
