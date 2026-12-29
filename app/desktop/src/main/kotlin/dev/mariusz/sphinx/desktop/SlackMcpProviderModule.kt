@@ -25,6 +25,8 @@ import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.ThreadReference
+import dev.mariusz.sphinx.domain.UserId
+import dev.mariusz.sphinx.domain.UserReference
 import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.DenialReason
 import dev.mariusz.sphinx.mcp.McpProviderDiagnostics
