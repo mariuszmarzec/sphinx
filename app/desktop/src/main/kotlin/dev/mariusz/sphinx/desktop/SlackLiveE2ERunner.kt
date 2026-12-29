@@ -15,7 +15,6 @@ import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessagePageRequest
 import dev.mariusz.sphinx.domain.MessageReference
 import dev.mariusz.sphinx.domain.MessagingDestination
-import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.PageDirection
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
@@ -24,7 +23,6 @@ import dev.mariusz.sphinx.domain.ThreadReference
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.Instant
 import kotlin.system.exitProcess
 
 /**
@@ -66,7 +64,29 @@ object SlackLiveE2ERunner {
         val configFile = Path.of(options.required("config")).toAbsolutePath().normalize()
         val expectedWorkspaceId = options.required("workspace-id")
         val scenarios = options.required("scenario").split(',').map(String::trim).filter(String::isNotEmpty)
-            .flatMap { if (it == "all") listOf("resolve-user", "resolve", "recent", "history", "message-permalink", "thread-permalink", "threads-view", "read-state") else listOf(it) }
+            .flatMap { requested ->
+                if (requested != "all") {
+                    listOf(requested)
+                } else {
+                    buildList {
+                        // These three scenarios need no target-specific input and are always read-only.
+                        add("recent")
+                        add("threads-view")
+                        add("read-state")
+                        if (options["user-query"].isNullOrBlank().not()) add("resolve-user")
+                        if (!options["query"].isNullOrBlank() && !options["destination-kind"].isNullOrBlank()) {
+                            add("resolve")
+                        }
+                        if (!options["conversation-id"].isNullOrBlank() &&
+                            !options["conversation-kind"].isNullOrBlank()
+                        ) add("history")
+                        if (!options["permalink"].isNullOrBlank()) {
+                            add("message-permalink")
+                            add("thread-permalink")
+                        }
+                    }
+                }
+            }.distinct()
 
         require(Files.isRegularFile(configFile)) { "Config file does not exist: $configFile" }
         require(expectedWorkspaceId.matches(Regex("^T[A-Z0-9]{6,30}$"))) {
@@ -136,7 +156,7 @@ object SlackLiveE2ERunner {
                 when (result) {
                     is ConnectorResult.Success -> {
                         val count = result.value.candidates.size
-                        val expected = options.int("expect-count", 1)
+                        val expected = options.intOrNull("expect-count") ?: 1
                         if (count != expected) Outcome(scenario, "FAIL", "Expected $expected candidate(s), received $count.")
                         else Outcome(scenario, "PASS", "Resolved exactly $count user candidate(s); ambiguity is preserved.")
                     }
@@ -319,9 +339,22 @@ object SlackLiveE2ERunner {
                     action = action,
                     requestId = options.required("request-id"),
                 )
-                when (val result = api.modifyReaction(command)) {
-                    is ConnectorResult.Success -> Outcome(scenario, "PASS", "${action.name} confirmed by provider for the exact target.")
-                    is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
+                val proposal = api.modifyReaction(command)
+                when (proposal.status) {
+                    dev.mariusz.sphinx.application.EmojiReactionProposalStatus.CONSUMED ->
+                        if (proposal.outcome != null) {
+                            Outcome(scenario, "PASS", "${action.name} confirmed for the exact target; durable request identity consumed.")
+                        } else {
+                            Outcome(scenario, "FAIL", proposal.failureCode ?: "Reaction outcome was not confirmed; request is non-retryable.")
+                        }
+                    dev.mariusz.sphinx.application.EmojiReactionProposalStatus.DENIED ->
+                        Outcome(scenario, "BLOCKED", proposal.denialReason ?: "Reaction was denied by outbound authorization.")
+                    dev.mariusz.sphinx.application.EmojiReactionProposalStatus.EXPIRED ->
+                        Outcome(scenario, "BLOCKED", "Reaction request expired before execution.")
+                    dev.mariusz.sphinx.application.EmojiReactionProposalStatus.CONFIRMING ->
+                        Outcome(scenario, "BLOCKED", "Reaction request is already in flight; do not retry.")
+                    dev.mariusz.sphinx.application.EmojiReactionProposalStatus.PENDING_REVIEW ->
+                        Outcome(scenario, "BLOCKED", "Reaction was not executed; no durable execution claim was obtained.")
                 }
             }
             else -> Outcome(scenario, "BLOCKED", "Scenario is not supported by this runner.")
@@ -390,8 +423,10 @@ object SlackLiveE2ERunner {
             ?: throw ScenarioBlocked("Missing or invalid --$key; expected ${enumValues<T>().joinToString()}.")
     
     private inline fun <reified T : Enum<T>> Map<String, String>.enumOr(key: String, default: T): T =
-        this[key]?.let { raw -> enumValues<T>().firstOrNull { it.name.equals(raw, ignoreCase = true) } }
-            ?: default
+        this[key]?.let { raw ->
+            enumValues<T>().firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                ?: throw ScenarioBlocked("Invalid --$key; expected ${enumValues<T>().joinToString()}.")
+        } ?: default
 
     private fun Map<String, String>.boolean(key: String): Boolean =
         this[key]?.toBooleanStrictOrNull() ?: false
