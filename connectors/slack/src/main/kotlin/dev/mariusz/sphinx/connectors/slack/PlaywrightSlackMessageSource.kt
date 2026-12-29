@@ -1989,9 +1989,6 @@ class PlaywrightSlackMessageSource(
      */
     private fun activeConversationIsRead(page: Page, conversationId: String): Boolean {
         val selectors = config.selectors
-        val hasSidebarPeerIdentitySelectors =
-            !selectors.directMessageSidebarPeerSelector.isNullOrBlank() &&
-                !selectors.directMessageSidebarPeerMemberIdAttribute.isNullOrBlank()
         val rows = page.locator(selectors.conversationItems)
         val matchingRows = buildList {
             for (index in 0 until rows.count()) {
@@ -2565,6 +2562,9 @@ class PlaywrightSlackMessageSource(
         }
 
         val selectors = config.selectors
+        val hasSidebarPeerIdentitySelectors =
+            !selectors.directMessageSidebarPeerSelector.isNullOrBlank() &&
+                !selectors.directMessageSidebarPeerMemberIdAttribute.isNullOrBlank()
         val rows = page.locator(selectors.conversationItems)
         val matchingRows = buildList {
             for (index in 0 until rows.count()) {
