@@ -48,6 +48,67 @@ import kotlin.test.assertTrue
 
 class SlackMessagingConnectorTest {
     @Test
+    fun `recipient resolver uses persisted directory entries beyond current message snapshots`() = runBlocking {
+        val now = Instant.parse("2026-12-29T10:00:00Z")
+        val store = object : SlackUserDirectoryStore {
+            private val entries = mutableMapOf<String, SlackUserDirectoryEntry>()
+            override suspend fun upsert(entries: List<SlackUserDirectoryEntry>) {
+                entries.forEach { entry ->
+                    val old = this.entries[entry.userId]
+                    this.entries[entry.userId] = if (old == null) entry else old.copy(
+                        displayName = entry.displayName ?: old.displayName,
+                        username = entry.username ?: old.username,
+                        lastSeenAt = maxOf(old.lastSeenAt, entry.lastSeenAt),
+                    )
+                }
+            }
+            override suspend fun search(workspaceId: String, query: String, limit: Int): List<SlackUserSearchMatch> =
+                entries.values.filter { entry ->
+                    entry.workspaceId == workspaceId &&
+                        (entry.userId == query || entry.displayName?.contains(query, true) == true ||
+                            entry.realName?.contains(query, true) == true || entry.username?.contains(query, true) == true)
+                }.take(limit).map { entry ->
+                    SlackUserSearchMatch(entry, setOf(SlackUserMatchField.DISPLAY_NAME), "EXACT_NAME")
+                }
+        }
+        store.upsert(
+            listOf(
+                SlackUserDirectoryEntry(
+                    workspaceId = "T-TEST",
+                    userId = "U-MARCU",
+                    displayName = "MarcuTester",
+                    realName = "Marcus Tester",
+                    username = "marcus.tester",
+                    firstSeenAt = now,
+                    lastSeenAt = now,
+                    updatedAt = now,
+                ),
+            ),
+        )
+        val connector = SlackMessagingConnector(
+            source = FakeReader(emptyList()),
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            userDirectoryStore = store,
+        )
+
+        val byDisplayName = assertDestinationSuccess(
+            connector.resolveDestination(
+                DestinationQuery(connector.workspaceReference, DestinationKind.USER, "MarcuTester", refresh = false),
+            ),
+        ).candidates
+        assertEquals("U-MARCU", (byDisplayName.single() as MessagingDestination.User).userId.value)
+
+        val byId = assertDestinationSuccess(
+            connector.resolveDestination(
+                DestinationQuery(connector.workspaceReference, DestinationKind.USER, "U-MARCU", refresh = false),
+            ),
+        ).candidates
+        assertEquals("U-MARCU", (byId.single() as MessagingDestination.User).userId.value)
+    }
+
+    @Test
     fun `group direct message resolver keeps exact conversation identity distinct from users and channels`() = runBlocking {
         val group = message(
             id = "1798313796.826799",
