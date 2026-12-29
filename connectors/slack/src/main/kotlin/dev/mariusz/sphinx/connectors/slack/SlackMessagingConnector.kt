@@ -547,7 +547,7 @@ class SlackMessagingConnector(
             reasonCode = when {
                 !query.refresh && cachedTargetedHistory != null -> "CACHE_HIT_TARGETED_HISTORY"
                 !query.refresh -> "CACHE_HIT"
-                historyObservation == null -> "REFRESHED_BOUNDED_CAPTURE"
+                historyObservation == null -> "REFRESHED"
                 historyObservation.reachedConversationStart -> "REFRESHED_HISTORY_REACHED_START"
                 else -> "REFRESHED_HISTORY_PARTIAL"
             },
