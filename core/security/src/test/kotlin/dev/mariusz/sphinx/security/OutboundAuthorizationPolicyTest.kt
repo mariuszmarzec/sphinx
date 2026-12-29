@@ -243,6 +243,7 @@ class OutboundAuthorizationPolicyTest {
             ),
         )
         assertAllowed(policy.evaluate(channelDest(channelName = "ventures-engineer-android")))
+        assertAllowed(policy.evaluate(channelDest(displayName = "ventures-engineer-android")))
         assertDenied(policy.evaluate(channelDest(channelName = "other-ventures-engineer-android")), DenialReason.NO_MATCH)
         assertDenied(policy.evaluate(userDest(username = "ventures-engineer-android")), DenialReason.NO_MATCH)
 
@@ -256,18 +257,80 @@ class OutboundAuthorizationPolicyTest {
     }
 
     @Test
-    fun slackUserNameRuleUsesUsernameAndNeverDisplayName() {
+    fun slackUserNameRuleMatchesUsernameOrDisplayNameButKeepsExactUserIdentity() {
         val policy = OutboundAuthorizationPolicy(
             OutboundAllowlistConfig(
                 slackNameRules = listOf(
-                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.USER, "^buildbot-.*$"),
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.USER, "(?i)^buildbot-.*$"),
                 ),
             ),
         )
-        assertAllowed(policy.evaluate(userDest(displayName = "CI Bot", username = "buildbot-release")))
-        assertDenied(policy.evaluate(userDest(displayName = "buildbot-release")), DenialReason.NO_MATCH)
+        assertAllowed(policy.evaluate(userDest(userId = "U123456", displayName = "CI Bot", username = "buildbot-release")))
+        assertAllowed(policy.evaluate(userDest(userId = "U123456", displayName = "BuildBot-Release")))
         assertDenied(policy.evaluate(userDest(displayName = "CI Bot", username = "other-user")), DenialReason.NO_MATCH)
         assertDenied(policy.evaluate(channelDest(channelName = "buildbot-release")), DenialReason.NO_MATCH)
+
+        val foreignWorkspace = WorkspaceReference(providerRef, WorkspaceId("T999999"))
+        val foreignUser = MessagingDestination.User(foreignWorkspace, UserId("U123456"), displayName = "buildbot-release")
+        assertDenied(policy.evaluate(foreignUser), DenialReason.NO_MATCH)
+    }
+
+    @Test
+    fun groupDmDisplayNameRuleMatchesOnlyTheExactTypedGroupConversation() {
+        val group = MessagingDestination.GroupDirectMessage(
+            workspace = workspaceRef,
+            conversationId = ConversationId("C0D14PH3BG8"),
+            displayName = "MarcuTester, Mariusz",
+        )
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule(
+                        "T123456",
+                        SlackNameDestinationKind.GROUP_DIRECT_MESSAGE,
+                        "(?i)^marcutester, mariusz$",
+                    ),
+                ),
+            ),
+        )
+        assertAllowed(policy.evaluate(group))
+        assertDenied(
+            policy.evaluate(group.copy(displayName = "MarcuTester, Someone Else")),
+            DenialReason.NO_MATCH,
+        )
+        assertDenied(
+            policy.evaluate(userDest(displayName = "MarcuTester")),
+            DenialReason.NO_MATCH,
+        )
+        assertDenied(
+            policy.evaluate(
+                group.copy(workspace = WorkspaceReference(providerRef, WorkspaceId("T999999"))),
+            ),
+            DenialReason.NO_MATCH,
+        )
+    }
+
+    @Test
+    fun reactionNameLookupSupportsGroupDisplayNameWithoutUsingMemberIdentity() {
+        val command = reactionCommand(ConversationKind.GROUP_DIRECT_MESSAGE, "C0D14PH3BG8")
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(
+                slackNameRules = listOf(
+                    SlackNameAllowlistRule("T123456", SlackNameDestinationKind.GROUP_DIRECT_MESSAGE, "^MarcuTester, Mariusz$"),
+                ),
+            ),
+        )
+        assertTrue(policy.requiresReactionAuthorizationDestinationResolution(command))
+        assertAllowed(
+            policy.evaluate(
+                command,
+                MessagingDestination.GroupDirectMessage(
+                    workspace = workspaceRef,
+                    conversationId = ConversationId("C0D14PH3BG8"),
+                    displayName = "MarcuTester, Mariusz",
+                ),
+            ),
+        )
     }
 
     @Test
