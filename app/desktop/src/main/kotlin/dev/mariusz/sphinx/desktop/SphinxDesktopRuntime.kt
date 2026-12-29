@@ -339,6 +339,9 @@ class SphinxDesktopRuntime private constructor(
                         }
                         userDirectoryStore.upsert(entries)
                     },
+                    onUserDirectoryEntriesObserved = { entries ->
+                        userDirectoryStore.upsert(entries)
+                    },
                 )
                 initializedSlackSource = source
                 val allowlistConfigResult = runCatching { loadOutboundAllowlist(root) }
