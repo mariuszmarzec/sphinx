@@ -555,6 +555,8 @@ class SlackMcpProviderModuleTest {
                     it.jsonPrimitive.content == "USER_ID"
                 })
                 assertEquals(false.toString(), exactMatch.getValue("isBot").jsonPrimitive.content)
+                assertEquals(false.toString(), exactMatch.getValue("isDeleted").jsonPrimitive.content)
+                assertEquals(false.toString(), exactMatch.getValue("isRestricted").jsonPrimitive.content)
 
                 val byRealName = client.callTool(
                     name = "sphinx_search_users",
