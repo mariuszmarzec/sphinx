@@ -37,6 +37,9 @@ data class SlackConversationHistoryObservation(
 
 /** Optional provider capability for traversing older virtualized messages in one conversation. */
 interface SlackConversationHistoryReader {
+    val supportsTargetedConversationHistory: Boolean
+        get() = true
+
     suspend fun readConversationHistoryNow(
         conversationId: String,
         traceId: String,
