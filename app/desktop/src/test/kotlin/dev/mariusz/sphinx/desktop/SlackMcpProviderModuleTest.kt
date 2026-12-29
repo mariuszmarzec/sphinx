@@ -497,6 +497,15 @@ class SlackMcpProviderModuleTest {
                     ),
                 )
                 assertEquals(
+                    "PROVIDER_MISMATCH",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_search_users",
+                            arguments = mapOf("providerId" to "teams", "workspaceId" to "T-TEST", "query" to "Alex"),
+                        ),
+                    ),
+                )
+                assertEquals(
                     "WORKSPACE_MISMATCH",
                     errorCode(
                         client.callTool(
@@ -597,6 +606,16 @@ class SlackMcpProviderModuleTest {
                     it.jsonObject.getValue("matchType").jsonPrimitive.content == "SUBSTRING"
                 })
 
+                assertEquals(
+                    "USER_SEARCH_NOT_CONFIGURED",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_search_users",
+                            arguments = mapOf("workspaceId" to "T-TEST", "query" to "__no_such_sphinx_user__"),
+                        ),
+                    ),
+                    "A missing live people-search selector profile must not be reported as a successful empty search.",
+                )
                 val noUsers = client.callTool(
                     name = "sphinx_search_users",
                     arguments = mapOf(
