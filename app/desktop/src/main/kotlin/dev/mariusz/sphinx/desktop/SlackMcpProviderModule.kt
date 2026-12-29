@@ -786,6 +786,7 @@ class SlackMcpProviderModule(
         if (providerId != null && providerId != connector.providerId) {
             return success(buildJsonObject { put("candidates", JsonArray(emptyList())) })
         }
+        val refresh = args.bool("refresh") ?: true
         return when (
             val result = connector.resolveDestination(
                 DestinationQuery(
@@ -793,12 +794,17 @@ class SlackMcpProviderModule(
                     kind = DestinationKind.USER,
                     searchTerm = term,
                     limit = limit,
-                    refresh = args.bool("refresh") ?: true,
+                    refresh = refresh,
                 ),
             )
         ) {
             is ConnectorResult.Success -> {
                 val matches = connector.searchUserDirectory(term, limit)
+                if (refresh && matches.isEmpty() && result.value.candidates.isEmpty() &&
+                    !connector.supportsLiveUserSearch
+                ) {
+                    return toolError("USER_SEARCH_NOT_CONFIGURED")
+                }
                 success(
                     buildJsonObject {
                         put("query", term)
