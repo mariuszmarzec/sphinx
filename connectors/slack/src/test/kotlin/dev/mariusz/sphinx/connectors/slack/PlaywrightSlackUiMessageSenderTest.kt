@@ -85,6 +85,27 @@ class PlaywrightSlackUiMessageSenderTest {
         }
     }
     @Test
+    fun `finds and opens an unopened DM by exact Slack user ID`() = runBlocking {
+        val session = session(conversationId = "CMOCK123", conversationKind = "channel", userSearchConfigured = true)
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Message found by canonical Slack user ID."
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(workspace, UserId("UTESTER01"), null),
+                    body = body,
+                    requestId = "manual-send-unopened-dm-by-id",
+                ),
+            ) { null }
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("DMOCK456", sent.value.message.reference.conversation.id.value)
+            assertEquals(1, session.source.readSnapshotsNow().count { it.conversationId == "DMOCK456" && it.text == body })
+        } finally {
+            session.close()
+        }
+    }
+    @Test
     fun `sends a thread reply through the canonical Threads card and verifies it under the exact root`() = runBlocking {
         val session = threadSession()
         try {
