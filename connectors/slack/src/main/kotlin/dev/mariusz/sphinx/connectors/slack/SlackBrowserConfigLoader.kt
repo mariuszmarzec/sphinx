@@ -79,6 +79,16 @@ object SlackBrowserConfigLoader {
         require(!currentUserId.startsWith("YOUR_") && !workspaceUrl.contains("YOUR_")) {
             "Replace Slack workspaceUrl and currentUserId placeholders before starting the watcher."
         }
+        val mentionSuggestionSelectors = selectorsJson["mentionSuggestions"]?.jsonObject?.let { mentionJson ->
+            SlackMentionDomSelectors(
+                suggestionItemsSelector = requiredString(mentionJson, "suggestionItemsSelector"),
+                suggestionUserIdAttribute = requiredString(mentionJson, "suggestionUserIdAttribute"),
+                suggestionDisplayNameSelector = requiredString(mentionJson, "suggestionDisplayNameSelector"),
+                selectedMentionSelector = requiredString(mentionJson, "selectedMentionSelector"),
+                selectedMentionUserIdAttribute = requiredString(mentionJson, "selectedMentionUserIdAttribute"),
+            )
+        }
+
         val userSearchSelectors = selectorsJson["userSearch"]?.jsonObject?.let { searchJson ->
             SlackUserSearchDomSelectors(
                 searchTriggerSelector = requiredString(searchJson, "searchTriggerSelector"),
@@ -149,6 +159,7 @@ object SlackBrowserConfigLoader {
             senderUsernameSelector = optionalString(selectorsJson, "senderUsernameSelector"),
             directMessagePeerUsernameSelector = optionalString(selectorsJson, "directMessagePeerUsernameSelector"),
             reactions = reactionSelectors,
+            mentionSuggestions = mentionSuggestionSelectors,
             userSearch = userSearchSelectors,
         )
 
