@@ -164,7 +164,7 @@ class PlaywrightSlackMessageSource(
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
     private val onUsersObserved: suspend (List<SlackMessageSnapshot>) -> Unit = {},
     private val onUserDirectoryEntriesObserved: suspend (List<SlackUserDirectoryEntry>) -> Unit = {},
-) : MessageSource, SlackSnapshotReader, SlackConversationHistoryReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, AutoCloseable {
+) : MessageSource, SlackSnapshotReader, SlackConversationHistoryReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, SlackUserDirectorySearchReader, AutoCloseable {
     /**
      * Global SEND_MESSAGES capability means the exact composer/send-control profile exists.
      * Recipient identity is validated separately for each typed destination in resolveSendTarget:
@@ -582,6 +582,84 @@ class PlaywrightSlackMessageSource(
                     scrollIterations = iterations,
                     initialVisibleMessageCount = initialVisibleMessageCount ?: captured.size,
                 )
+            }
+        }
+    }
+
+    override val supportsUserDirectorySearch: Boolean
+        get() = config.selectors.userSearch?.let { runCatching { it.validate() }.isSuccess } == true
+
+    /**
+     * Search the captured Slack people-search UI without opening a conversation.
+     * The configured result selector must target people rows only; every returned
+     * member ID is read from its captured provider-ID attribute.
+     */
+    override suspend fun searchUsersNow(query: String, traceId: String): List<SlackUserDirectoryEntry> {
+        require(query.isNotBlank()) { "SLACK_USER_SEARCH_QUERY_EMPTY" }
+        require(traceId.isNotBlank()) { "traceId must not be blank" }
+        val searchSelectors = config.selectors.userSearch
+            ?: throw IllegalStateException("SLACK_USER_SEARCH_SELECTORS_NOT_CONFIGURED")
+        searchSelectors.validate()
+        return profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                val activePage = ensureBrowser(traceId)
+                val workspaceId = config.workspaceId ?: extractSlackWorkspaceId(config.workspaceUrl)
+                    ?: throw IllegalStateException("SLACK_WORKSPACE_ID_UNAVAILABLE")
+                require(isConfiguredWorkspacePage(activePage.url())) {
+                    "SLACK_USER_SEARCH_WRONG_WORKSPACE"
+                }
+                val originalUrl = activePage.url()
+                try {
+                    val trigger = activePage.locator(searchSelectors.searchTriggerSelector)
+                    require(trigger.count() == 1 && trigger.first().isVisible) {
+                        "SLACK_USER_SEARCH_TRIGGER_NOT_UNIQUE_OR_VISIBLE"
+                    }
+                    trigger.first().click()
+                    val input = activePage.locator(searchSelectors.searchInputSelector)
+                    require(input.count() == 1) { "SLACK_USER_SEARCH_INPUT_NOT_UNIQUE" }
+                    input.first().waitFor(
+                        com.microsoft.playwright.options.Locator.WaitForOptions()
+                            .setState(WaitForSelectorState.VISIBLE)
+                            .setTimeout(config.navigationTimeoutMillis),
+                    )
+                    input.first().fill(query)
+                    activePage.waitForTimeout(500.0)
+                    val rows = activePage.locator(searchSelectors.userResultItemsSelector)
+                    val now = Instant.now()
+                    buildList {
+                        for (index in 0 until rows.count().coerceAtMost(100)) {
+                            val row = rows.nth(index)
+                            if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                            val userId = row.getAttribute(searchSelectors.userIdAttribute)
+                                ?.takeIf { it.startsWith("U") && it.length in 5..32 } ?: continue
+                            fun readField(selector: String?): String? {
+                                if (selector == null) return null
+                                val field = row.locator(selector)
+                                if (field.count() != 1) return null
+                                return runCatching { field.first().innerText().trim() }
+                                    .getOrNull()?.takeIf(String::isNotBlank)
+                            }
+                            add(
+                                SlackUserDirectoryEntry(
+                                    workspaceId = workspaceId,
+                                    userId = userId,
+                                    displayName = readField(searchSelectors.displayNameSelector),
+                                    realName = readField(searchSelectors.realNameSelector),
+                                    username = readField(searchSelectors.usernameSelector)?.removePrefix("@"),
+                                    firstSeenAt = now,
+                                    lastSeenAt = now,
+                                    updatedAt = now,
+                                ),
+                            )
+                        }
+                    }.distinctBy { it.userId }
+                } finally {
+                    runCatching { activePage.keyboard().press("Escape") }
+                }.also {
+                    require(activePage.url() == originalUrl) {
+                        "SLACK_USER_SEARCH_CHANGED_CONVERSATION_ROUTE"
+                    }
+                }
             }
         }
     }
