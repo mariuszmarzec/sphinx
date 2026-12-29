@@ -1357,7 +1357,7 @@ class SlackMcpProviderModule(
             put("workspaceId", stringSchema("Exact configured Slack workspace ID"))
             put("query", stringSchema("Slack user ID, display name, real name or username"))
             put("limit", integerSchema("Maximum candidates to return from 1 to 100", 1, 100, 20))
-            put("refresh", booleanSchema("Refresh the guarded Slack browser snapshot before searching; defaults to true. This does not crawl the full member directory."))
+            put("refresh", booleanSchema("Refresh the guarded Slack browser snapshot and, when the captured people-search selectors are configured, search the live Slack people UI through Playwright; defaults to true. Set false for local-index-only search."))
         },
         required = listOf("query"),
     )
