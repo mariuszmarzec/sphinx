@@ -73,7 +73,7 @@ object SlackLiveE2ERunner {
                         add("recent")
                         add("threads-view")
                         add("read-state")
-                        if (options["user-query"].isNullOrBlank().not()) add("resolve-user")
+                        if (!options["user-query"].isNullOrBlank()) add("resolve-user")
                         if (!options["query"].isNullOrBlank() && !options["destination-kind"].isNullOrBlank()) {
                             add("resolve")
                         }
