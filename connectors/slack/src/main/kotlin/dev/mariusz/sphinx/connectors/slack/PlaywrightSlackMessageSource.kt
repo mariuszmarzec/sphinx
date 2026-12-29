@@ -618,7 +618,7 @@ class PlaywrightSlackMessageSource(
                     val input = activePage.locator(searchSelectors.searchInputSelector)
                     require(input.count() == 1) { "SLACK_USER_SEARCH_INPUT_NOT_UNIQUE" }
                     input.first().waitFor(
-                        com.microsoft.playwright.Locator.WaitForOptions()
+                        Locator.WaitForOptions()
                             .setState(WaitForSelectorState.VISIBLE)
                             .setTimeout(config.navigationTimeoutMillis),
                     )
