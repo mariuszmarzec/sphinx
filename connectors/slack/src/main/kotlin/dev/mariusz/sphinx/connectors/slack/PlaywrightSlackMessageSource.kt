@@ -314,7 +314,8 @@ class PlaywrightSlackMessageSource(
         readSnapshotObservationNow(traceId).snapshots
 
     override val supportsTargetedConversationHistory: Boolean
-        get() = config.mockFixturePath == null
+        get() = config.mockFixturePath == null &&
+            !config.selectors.messageConversationIdAttribute.isNullOrBlank()
 
     override suspend fun readConversationHistoryNow(
         conversationId: String,
@@ -333,6 +334,9 @@ class PlaywrightSlackMessageSource(
                     throw IllegalStateException("NOT_CONFIGURED_WORKSPACE")
                 }
                 val selectors = config.selectors
+                require(!selectors.messageConversationIdAttribute.isNullOrBlank()) {
+                    "MESSAGE_CONVERSATION_ID_EVIDENCE_REQUIRED"
+                }
                 val row = activePage.locator(
                     selectors.conversationItems + "[" + selectors.conversationIdAttribute + "='" + conversationId + "']",
                 )
