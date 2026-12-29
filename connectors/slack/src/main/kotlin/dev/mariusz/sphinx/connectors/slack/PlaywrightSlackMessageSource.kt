@@ -2790,6 +2790,29 @@ class PlaywrightSlackMessageSource(
         expectedUsername: String? = null,
     ): Boolean {
         if (!userId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
+        val selectors = config.selectors
+        val sidebarPeerSelector = selectors.directMessageSidebarPeerSelector
+        val sidebarPeerIdAttribute = selectors.directMessageSidebarPeerMemberIdAttribute
+        if (!sidebarPeerSelector.isNullOrBlank() && !sidebarPeerIdAttribute.isNullOrBlank()) {
+            val rows = page.locator(selectors.conversationItems)
+            val matchingRows = buildList {
+                for (index in 0 until rows.count()) {
+                    val row = rows.nth(index)
+                    if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                    if (row.getAttribute(selectors.conversationIdAttribute) != conversationId) continue
+                    val kind = row.getAttribute(selectors.conversationKindAttribute)
+                        ?.let { runCatching { parseConversationKind(it) }.getOrNull() }
+                    if (kind == ConversationKind.DIRECT_MESSAGE) add(row)
+                }
+            }
+            val row = matchingRows.singleOrNull()
+            if (row != null) {
+                val peerNodes = row.locator(sidebarPeerSelector)
+                if (peerNodes.count() == 1 &&
+                    peerNodes.first().getAttribute(sidebarPeerIdAttribute) == userId
+                ) return true
+            }
+        }
         val peer = activeDirectMessagePeer(page, conversationId) ?: return false
         if (peer.first != userId) return false
         // Stable Slack USER ID is authoritative. Username is an optional additional
