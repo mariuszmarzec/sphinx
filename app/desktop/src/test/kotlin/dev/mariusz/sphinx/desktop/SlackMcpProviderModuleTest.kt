@@ -524,14 +524,17 @@ class SlackMcpProviderModuleTest {
                     dmMessages.single().jsonObject.getValue("body").jsonPrimitive.content,
                 )
                 assertEquals(
-                    "PROVIDER_HISTORY_SNAPSHOT",
+                    "TARGETED_UI_TRAVERSAL",
                     dmHistoryJson.getValue("historyCoverage").jsonPrimitive.content,
                 )
                 assertEquals(false, dmHistoryJson.getValue("searchExhaustive").jsonPrimitive.content.toBoolean())
-                assertEquals(JsonNull, dmHistoryJson.getValue("olderSlackHistoryLoaded"))
-                assertEquals(JsonNull, dmHistoryJson.getValue("reachedConversationStart"))
-                assertEquals(JsonNull, dmHistoryJson.getValue("historyTraversal"))
-                assertEquals(JsonNull, dmHistoryJson.getValue("historyScrollIterations"))
+                assertEquals(true, dmHistoryJson.getValue("olderSlackHistoryLoaded").jsonPrimitive.content.toBoolean())
+                assertEquals(true, dmHistoryJson.getValue("reachedConversationStart").jsonPrimitive.content.toBoolean())
+                assertEquals(
+                    "REACHED_CONVERSATION_START",
+                    dmHistoryJson.getValue("historyTraversal").jsonPrimitive.content,
+                )
+                assertEquals(3, dmHistoryJson.getValue("historyScrollIterations").jsonPrimitive.content.toInt())
                 assertEquals(
                     "NO_EXHAUSTIVE_ABSENCE_CLAIM",
                     dmHistoryJson.getValue("absenceConclusion").jsonPrimitive.content,
