@@ -748,6 +748,9 @@ class SlackMessagingConnector(
         )
     }
 
+    val supportsLiveUserSearch: Boolean
+        get() = (source as? SlackUserDirectorySearchReader)?.supportsUserDirectorySearch == true
+
     suspend fun searchUserDirectory(query: String, limit: Int = 50): List<SlackUserSearchMatch> {
         require(query.isNotBlank())
         require(limit in 1..100)
@@ -774,7 +777,7 @@ class SlackMessagingConnector(
             }
 
         val candidates = when (query.kind) {
-            DestinationKind.USER -> resolveUsers(loaded.snapshots, term)
+            DestinationKind.USER -> resolveUsers(loaded.snapshots, term, query.refresh, traceId)
             DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
             DestinationKind.GROUP_DIRECT_MESSAGE -> resolveGroupDirectMessages(loaded.snapshots, term)
         }
@@ -1533,7 +1536,12 @@ class SlackMessagingConnector(
         snapshots to metadata
     }
 
-    private suspend fun resolveUsers(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
+    private suspend fun resolveUsers(
+        snapshots: List<SlackMessageSnapshot>,
+        term: String,
+        refresh: Boolean,
+        traceId: String,
+    ): List<MessagingDestination> {
         val store = userDirectoryStore
         if (store == null) {
             val users = buildList {
@@ -1594,6 +1602,11 @@ class SlackMessagingConnector(
             }
         }
         store.upsert(observed)
+        val liveSearch = source as? SlackUserDirectorySearchReader
+        if (refresh && liveSearch?.supportsUserDirectorySearch == true) {
+            val liveEntries = liveSearch.searchUsersNow(term, traceId)
+            store.upsert(liveEntries)
+        }
         val matches = store.search(workspace.id.value, term, 100)
         return toUserDestinations(matches.map { match ->
             UserReference(
