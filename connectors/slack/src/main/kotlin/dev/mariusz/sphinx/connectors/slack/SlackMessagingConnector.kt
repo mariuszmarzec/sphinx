@@ -770,24 +770,27 @@ class SlackMessagingConnector(
             diagnosticRead(traceId, operation, "DENIED", reasonCode = "EMPTY_SEARCH_TERM")
             return invalidQuery("EMPTY_SEARCH_TERM")
         }
+        // User lookup is backed by the persistent directory and must not fail merely
+        // because no message-history snapshot has been collected yet. Snapshot reads
+        // remain mandatory for channel and group-DM discovery.
         val loaded = loadSnapshots(query.refresh, traceId)
-            ?: run {
-                diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
-                return unavailableReadResult()
-            }
+        if (loaded == null && query.kind != DestinationKind.USER) {
+            diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
+            return unavailableReadResult()
+        }
 
         val candidates = when (query.kind) {
-            DestinationKind.USER -> resolveUsers(loaded.snapshots, term, query.refresh, traceId)
-            DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
-            DestinationKind.GROUP_DIRECT_MESSAGE -> resolveGroupDirectMessages(loaded.snapshots, term)
+            DestinationKind.USER -> resolveUsers(loaded?.snapshots.orEmpty(), term, query.refresh, traceId)
+            DestinationKind.CHANNEL -> resolveChannels(loaded?.snapshots.orEmpty(), term)
+            DestinationKind.GROUP_DIRECT_MESSAGE -> resolveGroupDirectMessages(loaded?.snapshots.orEmpty(), term)
         }
         diagnosticRead(
             traceId = traceId,
             operation = operation,
             outcome = "SUCCEEDED",
-            sourceMode = loaded.sourceMode,
-            sourceTraceId = loaded.sourceTraceId,
-            reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
+            sourceMode = loaded?.sourceMode ?: "USER_DIRECTORY",
+            sourceTraceId = loaded?.sourceTraceId,
+            reasonCode = if (loaded == null) "USER_DIRECTORY_ONLY" else if (query.refresh) "REFRESHED" else "CACHE_HIT",
             conversationCount = candidates.size,
             durationMillis = elapsedMillis(startedAt),
         )
