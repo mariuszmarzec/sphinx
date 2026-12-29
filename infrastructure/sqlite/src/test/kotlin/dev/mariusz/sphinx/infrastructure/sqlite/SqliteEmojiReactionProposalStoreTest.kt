@@ -54,6 +54,37 @@ class SqliteEmojiReactionProposalStoreTest {
     }
 
     @Test
+    fun `thread reply root identity persists across store restart and participates in request fingerprint`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-thread-reaction-store-restart")
+        val database = directory.resolve("reactions.db")
+        val command = command().copy(threadRootMessageId = "1794935600.123456")
+        val first = SqliteEmojiReactionProposalStore(database, clock)
+        val inserted = first.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
+        assertEquals("1794935600.123456", inserted.threadRootMessageId)
+        first.close()
+
+        val reopened = SqliteEmojiReactionProposalStore(database, clock)
+        try {
+            val read = reopened.find("T-TEST", command.requestId)
+            assertNotNull(read)
+            assertEquals("1794935600.123456", read.threadRootMessageId)
+            assertEquals("1794935600.123456", read.toCommand().threadRootMessageId)
+            assertTrue(read.toCommand().hasSameReactionPayload(command))
+            assertFailsWith<IllegalStateException> {
+                runBlocking {
+                    reopened.prepare(
+                        command.copy(threadRootMessageId = "1794935600.999999"),
+                        "slack://T-TEST/channel/C-TEST",
+                        now.plusSeconds(300),
+                    )
+                }
+            }
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
     fun `same request replays while a different exact message conflicts`() = runBlocking {
         val store = store()
         val command = command()
