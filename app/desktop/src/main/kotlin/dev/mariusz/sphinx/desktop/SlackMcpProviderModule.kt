@@ -786,13 +786,32 @@ class SlackMcpProviderModule(
                 ),
             )
         ) {
-            is ConnectorResult.Success -> success(
-                buildJsonObject {
-                    put("query", term)
-                    put("workspaceId", connector.workspaceReference.id.value)
-                    put("candidates", JsonArray(result.value.candidates.map(::destinationJson)))
-                },
-            )
+            is ConnectorResult.Success -> {
+                val matches = connector.searchUserDirectory(term, limit)
+                success(
+                    buildJsonObject {
+                        put("query", term)
+                        put("workspaceId", connector.workspaceReference.id.value)
+                        put("candidates", JsonArray(result.value.candidates.map(::destinationJson)))
+                        put(
+                            "matches",
+                            JsonArray(matches.map { match ->
+                                buildJsonObject {
+                                    put("userId", match.user.userId)
+                                    match.user.displayName?.let { put("displayName", it) }
+                                    match.user.realName?.let { put("realName", it) }
+                                    match.user.username?.let { put("username", it) }
+                                    put("matchType", match.matchType)
+                                    put("matchedFields", JsonArray(match.matchedFields.sortedBy { it.name }.map { JsonPrimitive(it.name) }))
+                                    match.user.isBot?.let { put("isBot", it) }
+                                    match.user.isDeleted?.let { put("isDeleted", it) }
+                                    match.user.isRestricted?.let { put("isRestricted", it) }
+                                }
+                            }),
+                        )
+                    },
+                )
+            }
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
