@@ -352,7 +352,18 @@ data class SendMessageCommand(
     val body: String,
     val thread: ThreadReference? = null,
     val requestId: String,
-)
+    /** Explicit workspace-scoped USER identities represented by {{@USER_ID}} body tokens. */
+    val mentions: List<UserReference> = emptyList(),
+) {
+    init {
+        require(mentions.map { it.id }.distinct().size == mentions.size) {
+            "Outbound message mention user IDs must be unique"
+        }
+        require(mentions.all { it.workspace == destination.workspace }) {
+            "Outbound message mentions must belong to the exact destination workspace"
+        }
+    }
+}
 
 data class SentMessage(
     val message: NormalizedMessage,
