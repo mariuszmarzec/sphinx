@@ -2725,7 +2725,7 @@ class PlaywrightSlackMessageSource(
         return when (destination) {
             is MessagingDestination.User -> {
                 if (!conversationId.startsWith("D") || kind != ConversationKind.DIRECT_MESSAGE) return null
-                if (!hasConfirmedDirectMessagePeer(page, destination.userId.value, destination.username)) return null
+                if (!hasConfirmedDirectMessagePeer(page, conversationId, destination.userId.value, destination.username)) return null
                 SendTarget(conversationId, kind)
             }
             is MessagingDestination.Channel -> {
@@ -2785,34 +2785,18 @@ class PlaywrightSlackMessageSource(
 
     private fun hasConfirmedDirectMessagePeer(
         page: Page,
+        conversationId: String,
         userId: String,
         expectedUsername: String? = null,
     ): Boolean {
         if (!userId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
-        // These selectors come from the captured DM introduction row; a generic
-        // mention elsewhere in message history is not sufficient peer evidence.
-        val rowSelector = config.selectors.directMessagePeerRowSelector ?: return false
-        val memberSelector = config.selectors.directMessagePeerMemberSelector ?: return false
-        val memberIdAttribute = config.selectors.directMessagePeerMemberIdAttribute ?: return false
-        val introRows = page.locator(rowSelector)
-        if (introRows.count() != 1) return false
-        val introRow = introRows.first()
-        if (!runCatching { introRow.isVisible }.getOrDefault(false)) return false
-        val memberLinks = introRow.locator(memberSelector)
-        if (memberLinks.count() != 1) return false
-        val peerLink = memberLinks.first()
-        if (!runCatching { peerLink.isVisible }.getOrDefault(false) ||
-            peerLink.getAttribute(memberIdAttribute) != userId
-        ) return false
-        if (expectedUsername == null) return true
-        val usernameSelector = config.selectors.directMessagePeerUsernameSelector ?: return false
-        val usernameNodes = peerLink.locator(usernameSelector)
-        if (usernameNodes.count() != 1) return false
-        if (!runCatching { usernameNodes.first().isVisible }.getOrDefault(false)) return false
-        val currentUsername = runCatching {
-            usernameNodes.first().innerText().trim().removePrefix("@")
-        }.getOrNull()?.takeIf(String::isNotBlank) ?: return false
-        return currentUsername == expectedUsername.trim().removePrefix("@")
+        val peer = activeDirectMessagePeer(page, conversationId) ?: return false
+        if (peer.first != userId) return false
+        // Stable Slack USER ID is authoritative. Username is an optional additional
+        // check when the captured DOM actually exposes it; missing username selectors
+        // must not invalidate an otherwise exact peer identity.
+        return expectedUsername == null || peer.second == null ||
+            peer.second.equals(expectedUsername.trim().removePrefix("@"), ignoreCase = true)
     }
 
     private fun uniqueVisibleComposerRoot(page: Page): Locator? {
