@@ -27,6 +27,7 @@ import dev.mariusz.sphinx.infrastructure.sqlite.SqliteAutomationGuardrailStore
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteEmojiReactionProposalStore
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteOutboundAuditStore
+import dev.mariusz.sphinx.infrastructure.sqlite.SqliteSlackUserDirectoryStore
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.SlackNameAllowlistRule
 import dev.mariusz.sphinx.security.SlackNameDestinationKind
@@ -78,6 +79,7 @@ class SphinxDesktopRuntime private constructor(
     val sendMessagesSupported: Boolean,
     val startupMessage: String?,
     private val automationOrchestrator: AutomationOrchestrator?,
+    private val userDirectoryStore: SqliteSlackUserDirectoryStore? = null,
 ) : AutoCloseable {
     private var collectorJob: Job? = null
     private var mcpStartJob: Job? = null
@@ -129,6 +131,7 @@ class SphinxDesktopRuntime private constructor(
         attempt { healthTracker.markStopped() }
         attempt { repository.close() }
         attempt { outboundAuditStore.close() }
+        attempt { userDirectoryStore?.close() }
         attempt { emojiReactionProposalService?.close() }
         attempt { automationOrchestrator?.shutdown() }
         attempt { guardrailStore?.close() }
@@ -174,6 +177,7 @@ class SphinxDesktopRuntime private constructor(
             configFile.parent?.let { Files.createDirectories(it) }
             val repository = SqliteInboxRepository(appDirectory.resolve("inbox.db"))
             val outboundAuditStore = SqliteOutboundAuditStore(appDirectory.resolve("inbox.db"))
+            val userDirectoryStore = SqliteSlackUserDirectoryStore(appDirectory.resolve("inbox.db"))
             var guardrailStore: SqliteAutomationGuardrailStore? = null
             var initializedSlackSource: PlaywrightSlackMessageSource? = null
             var initializedAutomationOrchestrator: AutomationOrchestrator? = null
@@ -236,6 +240,7 @@ class SphinxDesktopRuntime private constructor(
                     sendMessagesSupported = false,
                     startupMessage = "Slack watcher is not configured. Create $configFile using config/sphinx.example.json; no Slack session is started.",
                     automationOrchestrator = null,
+                    userDirectoryStore = userDirectoryStore,
                 )
             }
 
@@ -343,6 +348,7 @@ class SphinxDesktopRuntime private constructor(
                         outboundAuditRecorder = outboundAuditStore,
                         outboundDenialNotifier = outboundAuditStore,
                         diagnostics = diagnostics,
+                        userDirectoryStore = userDirectoryStore,
                     )
                 slackConnectorRef.set(slackConnector)
                 val manualSendConfirmationService = ManualSendConfirmationService(
@@ -402,6 +408,7 @@ class SphinxDesktopRuntime private constructor(
                         else append(" Manual Slack sending remains disabled; it requires slack.sendMessagesEnabled=true, a valid non-empty outbound.allowlistRegex, and the complete captured composer/peer selector profile.")
                     },
                     automationOrchestrator = automationOrchestrator,
+                    userDirectoryStore = userDirectoryStore,
                 )
             } catch (error: Exception) {
                 DesktopCrashDiagnostics.recordBackgroundFailure("RUNTIME_CREATE", "INITIALIZATION", error)
@@ -427,6 +434,7 @@ class SphinxDesktopRuntime private constructor(
                 cleanupInitializationResource { initializedSlackSource?.close() }
                 cleanupInitializationResource { initializedAutomationOrchestrator?.shutdown() }
                 cleanupInitializationResource { scope.cancel() }
+                cleanupInitializationResource { userDirectoryStore.close() }
                 cleanupInitializationResource { repository.close() }
 
                 SphinxDesktopRuntime(
