@@ -103,6 +103,7 @@ class SlackMessagingConnector(
     private val outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
     private val outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
+    private val userDirectoryStore: SlackUserDirectoryStore? = null,
 ) : CapabilityAwareMessagingConnector(
     descriptor = createDescriptor(
         workspaceName,
@@ -747,6 +748,15 @@ class SlackMessagingConnector(
         )
     }
 
+    val supportsLiveUserSearch: Boolean
+        get() = (source as? SlackUserDirectorySearchReader)?.supportsUserDirectorySearch == true
+
+    suspend fun searchUserDirectory(query: String, limit: Int = 50): List<SlackUserSearchMatch> {
+        require(query.isNotBlank())
+        require(limit in 1..100)
+        return userDirectoryStore?.search(workspace.id.value, query.trim(), limit).orEmpty()
+    }
+
     override suspend fun resolve(query: DestinationQuery): ConnectorResult<DestinationResolution> {
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
@@ -760,24 +770,27 @@ class SlackMessagingConnector(
             diagnosticRead(traceId, operation, "DENIED", reasonCode = "EMPTY_SEARCH_TERM")
             return invalidQuery("EMPTY_SEARCH_TERM")
         }
+        // User lookup is backed by the persistent directory and must not fail merely
+        // because no message-history snapshot has been collected yet. Snapshot reads
+        // remain mandatory for channel and group-DM discovery.
         val loaded = loadSnapshots(query.refresh, traceId)
-            ?: run {
-                diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
-                return unavailableReadResult()
-            }
+        if (loaded == null && query.kind != DestinationKind.USER) {
+            diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
+            return unavailableReadResult()
+        }
 
         val candidates = when (query.kind) {
-            DestinationKind.USER -> resolveUsers(loaded.snapshots, term)
-            DestinationKind.CHANNEL -> resolveChannels(loaded.snapshots, term)
-            DestinationKind.GROUP_DIRECT_MESSAGE -> resolveGroupDirectMessages(loaded.snapshots, term)
+            DestinationKind.USER -> resolveUsers(loaded?.snapshots.orEmpty(), term, query.refresh, traceId)
+            DestinationKind.CHANNEL -> resolveChannels(loaded?.snapshots.orEmpty(), term)
+            DestinationKind.GROUP_DIRECT_MESSAGE -> resolveGroupDirectMessages(loaded?.snapshots.orEmpty(), term)
         }
         diagnosticRead(
             traceId = traceId,
             operation = operation,
             outcome = "SUCCEEDED",
-            sourceMode = loaded.sourceMode,
-            sourceTraceId = loaded.sourceTraceId,
-            reasonCode = if (query.refresh) "REFRESHED" else "CACHE_HIT",
+            sourceMode = loaded?.sourceMode ?: "USER_DIRECTORY",
+            sourceTraceId = loaded?.sourceTraceId,
+            reasonCode = if (loaded == null) "USER_DIRECTORY_ONLY" else if (query.refresh) "REFRESHED" else "CACHE_HIT",
             conversationCount = candidates.size,
             durationMillis = elapsedMillis(startedAt),
         )
@@ -1038,10 +1051,10 @@ class SlackMessagingConnector(
     /** Offer Desktop approval only for NO_MATCH with a valid, non-empty allowlist. */
     fun canPrepareManualApproval(command: SendMessageCommand): Boolean {
         if (command.destination.workspace != workspace || command.body.isBlank()) return false
-        // Thread replies are authorized only by the exact channel allowlist. They never
-        // receive a one-time confirmation exception: an allowlisted channel sends directly,
-        // while a non-allowlisted channel fails closed without creating a Desktop proposal.
-        if (command.thread != null) return false
+        // Preserve the existing top-level proposal behavior even when the live sender is
+        // unavailable; approval can still be prepared and will fail closed at confirmation.
+        // Thread proposals additionally require the dedicated thread-send capability.
+        if (command.thread != null && uiMessageSender?.supportsThreadSend != true) return false
         val decision = outboundPolicy.evaluate(command)
         return decision is OutboundDecision.Denied &&
             decision.reason == DenialReason.NO_MATCH &&
@@ -1526,45 +1539,108 @@ class SlackMessagingConnector(
         snapshots to metadata
     }
 
-    private fun resolveUsers(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
-        val users = buildList {
-            add(operator)
-            snapshots.forEach { snapshot ->
-                add(
-                    UserReference(
-                        workspace = workspace,
-                        id = UserId(snapshot.senderId),
-                        displayName = snapshot.senderDisplayName,
-                        username = snapshot.senderUsername,
-                    ),
-                )
-                snapshot.mentionedUserIds.forEach { id ->
-                    add(UserReference(workspace, UserId(id)))
+    private suspend fun resolveUsers(
+        snapshots: List<SlackMessageSnapshot>,
+        term: String,
+        refresh: Boolean,
+        traceId: String,
+    ): List<MessagingDestination> {
+        val store = userDirectoryStore
+        if (store == null) {
+            val users = buildList {
+                add(operator)
+                snapshots.forEach { snapshot ->
+                    add(UserReference(workspace, UserId(snapshot.senderId), snapshot.senderDisplayName, snapshot.senderUsername))
+                    snapshot.mentionedUserIds.forEach { id -> add(UserReference(workspace, UserId(id))) }
                 }
+            }.groupBy { it.id }.values.map { references ->
+                references.firstOrNull { !it.username.isNullOrBlank() }
+                    ?: references.firstOrNull { !it.displayName.isNullOrBlank() }
+                    ?: references.first()
             }
-        }.groupBy { it.id }.values.map { references ->
-            references.firstOrNull { !it.username.isNullOrBlank() }
-                ?: references.firstOrNull { !it.displayName.isNullOrBlank() }
-                ?: references.first()
-        }
-        val exactId = users.filter { it.id.value == term }
-        val matched = if (exactId.isNotEmpty()) exactId else {
+            val exactId = users.filter { it.id.value == term }
             val exactName = users.filter {
                 it.displayName?.equals(term, ignoreCase = true) == true ||
                     it.username?.equals(term, ignoreCase = true) == true
             }
-            if (exactName.isNotEmpty()) exactName else users.filter {
-                it.displayName?.contains(term, ignoreCase = true) == true ||
-                    it.username?.contains(term, ignoreCase = true) == true
+            val matched = when {
+                exactId.isNotEmpty() -> exactId
+                exactName.isNotEmpty() -> exactName
+                else -> users.filter {
+                    it.displayName?.contains(term, ignoreCase = true) == true ||
+                        it.username?.contains(term, ignoreCase = true) == true
+                }
+            }
+            return toUserDestinations(matched)
+        }
+
+        val now = clock.instant()
+        val observed = buildList {
+            add(SlackUserDirectoryEntry(
+                workspaceId = workspace.id.value,
+                userId = operator.id.value,
+                firstSeenAt = now,
+                lastSeenAt = now,
+                updatedAt = now,
+            ))
+            snapshots.forEach { snapshot ->
+                add(SlackUserDirectoryEntry(
+                    workspaceId = workspace.id.value,
+                    userId = snapshot.senderId,
+                    displayName = snapshot.senderDisplayName.takeIf(String::isNotBlank),
+                    username = snapshot.senderUsername?.takeIf(String::isNotBlank),
+                    firstSeenAt = snapshot.collectedAt,
+                    lastSeenAt = snapshot.collectedAt,
+                    updatedAt = now,
+                ))
+                snapshot.mentionedUserIds.forEach { id ->
+                    add(SlackUserDirectoryEntry(
+                        workspaceId = workspace.id.value,
+                        userId = id,
+                        firstSeenAt = snapshot.collectedAt,
+                        lastSeenAt = snapshot.collectedAt,
+                        updatedAt = now,
+                    ))
+                }
             }
         }
-        return matched.sortedWith(compareBy<UserReference> { it.displayName.orEmpty().lowercase() }.thenBy { it.id.value })
-            .map { reference ->
-                val candidate = MessagingDestination.User(workspace, reference.id, reference.displayName, reference.username)
-                if (outboundPolicy.requiresSlackNameRevalidation(candidate)) candidate
-                else candidate.copy(username = null)
+        store.upsert(observed)
+        val liveSearch = source as? SlackUserDirectorySearchReader
+        if (refresh && liveSearch?.supportsUserDirectorySearch == true) {
+            try {
+                val liveEntries = liveSearch.searchUsersNow(term, traceId)
+                store.upsert(liveEntries)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                diagnosticRead(
+                    traceId = traceId,
+                    operation = "sphinx_search_users",
+                    outcome = "DEGRADED",
+                    reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                        ?: "LIVE_USER_SEARCH_FAILED",
+                )
             }
+        }
+        val matches = store.search(workspace.id.value, term, 100)
+        return toUserDestinations(matches.map { match ->
+            UserReference(
+                workspace = workspace,
+                id = UserId(match.user.userId),
+                displayName = match.user.displayName ?: match.user.realName,
+                username = match.user.username,
+            )
+        })
     }
+
+    private fun toUserDestinations(users: List<UserReference>): List<MessagingDestination> =
+        users.distinctBy { it.id }.sortedWith(
+            compareBy<UserReference> { it.displayName.orEmpty().lowercase() }.thenBy { it.id.value },
+        ).map { reference ->
+            val candidate = MessagingDestination.User(workspace, reference.id, reference.displayName, reference.username)
+            if (outboundPolicy.requiresSlackNameRevalidation(candidate)) candidate
+            else candidate.copy(username = null)
+        }
 
     private fun resolveChannels(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
         val channels = snapshots.asSequence()

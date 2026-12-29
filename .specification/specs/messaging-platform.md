@@ -95,27 +95,40 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 
 **Verification:** exact IDs/names, ambiguous names, no matches and provider disconnect.
 
-## REQ-MCP-005 — Manual send and allowlist authorization
+## REQ-MCP-014 — Search and persistent Slack user directory
 
-**Requirement:** Support operator-requested messages to a user, channel or group direct-message via MCP. A destination that matches the outbound allowlist is sent directly without Desktop confirmation. A non-thread destination with a valid, non-empty allowlist but no matching rule may use the prepare/confirm one-time exception; preparing has no provider side effect. Thread replies are authorized only by the exact channel destination allowlist and never use a confirmation exception.
+**Requirement:** Slack recipient discovery MUST be independent of message-history snapshots. Sphinx MUST maintain a workspace-scoped local user directory and provide explicit user search by canonical Slack user ID, display name, real name and username. Slack remains Playwright-only; do not introduce Slack Web/API calls.
+
+**Acceptance criteria**
+- The user directory is keyed by exact `(provider, workspace ID, user ID)` and persists across Sphinx restarts in the existing local application database.
+- Store only identity/profile fields needed for recipient resolution: user ID, display name, real name, username, bot/deleted/restricted flags when observable, and first-seen/last-seen/updated timestamps. Never store cookies, tokens, private profile data or raw session state.
+- Index every user observed in message authors, mentions and exact DM peer/member DOM evidence. Merge partial observations without erasing previously known non-null fields.
+- Expose `sphinx_search_users` with exact-ID lookup and case-insensitive exact/prefix/substring name matching. Return stable IDs and field-level match reasons; return all ambiguous candidates, never choose one.
+- Provide a Playwright-only, workspace-scoped live search fallback for users absent from or stale in the local index. Search UI selectors must be explicitly captured/configured and validated as a complete set; absent selectors return a typed unsupported-capability result, never a fabricated empty result.
+- Live search results are merged into the persistent directory. Refreshing must use the same Playwright profile mutex as watcher and read tools; it must not race browser ownership.
+- `sphinx_resolve_destination(USER)` searches the directory and may use the live search fallback. Exact canonical user IDs are accepted only when confirmed as a user in the configured workspace; IDs are never inferred from message IDs, conversation IDs or group-DM IDs.
+- DM sending continues to use the resolved canonical user ID and the existing exact peer verification, allowlist, manual confirmation, audit and final pre-click authorization. Directory membership never grants send permission.
+- Deleted/bot/restricted identities are reported as metadata and are not silently converted to human users. Ambiguous names must be disambiguated before sending.
+
+**Verification:** persistence/restart, partial-record merge, exact ID, display name, real name, username, case-insensitive/prefix/substring search, ambiguous names, stale/missing index live fallback, unsupported selectors, workspace isolation, deleted/bot metadata, and proof that directory/search cannot bypass the existing send authorization or confirmation gates.
+## REQ-MCP-005 — Manual send with explicit confirmation
+
+**Requirement:** Support operator-requested messages to a user, channel or group direct-message via MCP. Sending MUST use prepare then confirm; preparing has no provider side effect.
 
 **Acceptance criteria**
 - Prepare accepts user/channel/group-DM destination, body and optional thread reference.
 - Self-DM is valid: a USER destination that equals the configured current user is not rejected solely due to that equality.
 - Group-DM sending is capability-gated until live structural evidence proves exact route/sidebar identity, complete stable participant set, composer-bound conversation ID and uniquely owned Send control. Missing/partial evidence returns typed unsupported/failed-closed status.
-- Preparation validates destination/limits/capabilities and evaluates allowlist; returns a pending-send reference only for eligible non-thread destinations.
-- An allowlisted channel authorizes top-level messages and replies in its threads using the same canonical channel destination. A thread root/timestamp does not create a separate authorization identity.
-- An allowlisted thread reply is sent directly through the verified thread composer without Desktop confirmation. The thread capability flag and exact composer/root/post-send verification remain mandatory capability and safety gates.
-- A thread reply to a non-allowlisted channel is denied; it MUST NOT create a one-time Desktop confirmation proposal.
-- For eligible non-thread exceptions, Sphinx UI shows exact provider, workspace, destination and body.
-- Only a confirmation action originating in Sphinx UI can authorize a non-thread exception; an LLM/tool call alone cannot manufacture approval.
+- Preparation validates destination/limits/capabilities and evaluates allowlist; returns a pending-send reference.
+- Sphinx UI shows exact provider, workspace, destination, thread and body.
+- Only a confirmation action originating in Sphinx UI can authorize a send; an LLM/tool call alone cannot manufacture approval.
 - Confirmation is single-use, expires after five minutes and is bound to exact destination/body. Any edit invalidates it.
 - Re-evaluate allowlist immediately before provider side effect.
 - Denied/expired/duplicate confirmation causes zero provider side effects.
 - Return provider message ID/permalink when available and an audit reference.
-- Non-thread manual exceptions remain confirmation-gated even when automation is enabled; allowlisted thread replies remain direct and are still subject to the shared policy and durable audit.
+- Manual sends remain confirmation-gated even when automation is enabled.
 
-**Verification:** tests for allowlisted thread replies sent directly with no pending proposal, unallowlisted thread replies denied with zero provider side effects and no proposal, plus non-thread prepare-without-send, UI-only approval, tampering, expiry, single use, allowlist reload and duplicate prevention.
+**Verification:** tests for prepare-without-send, UI-only approval, tampering, expiry, single use, allowlist reload and duplicate prevention.
 
 ## REQ-SEC-001 — Shared regex outbound allowlist
 

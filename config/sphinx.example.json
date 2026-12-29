@@ -13,7 +13,7 @@
     "macOsBackgroundLaunch": false,
     "leaveUnseenMessagesUnreadPreferenceConfirmed": true,
     "readOnlyNavigationAttestationWorkspaceId": "T0CJ373PAR1",
-    "sendMessagesEnabled": true,
+    "sendMessagesEnabled": false,
     "threadRepliesEnabled": false,
     "includeDirectMessages": true,
     "includeGroupDirectMessages": true,
@@ -109,15 +109,11 @@
     ]
   },
   "outbound": {
-    "allowlistRegex": [
-      "^slack://T0CJ373PAR1/group/C0D14PH3BG8$",
-      "^slack://T0CJ373PAR1/channel/C0CK3QVB8AC$",
-      "^slack://T0CJ373PAR1/user/U0CJD7XMS12$"
-    ],
+    "allowlistRegex": [],
     "slackNameAllowlist": [],
     "automation": {
       "automaticMessages": {
-        "enabled": true
+        "enabled": false
       },
       "automaticReplies": {
         "enabled": false
