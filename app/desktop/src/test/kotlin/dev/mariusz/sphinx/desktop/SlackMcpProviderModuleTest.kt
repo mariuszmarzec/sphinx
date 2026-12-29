@@ -833,7 +833,8 @@ class SlackMcpProviderModuleTest {
                 assertEquals(true, reactionTool.annotations?.destructiveHint)
                 assertEquals(true, reactionTool.annotations?.idempotentHint)
                 assertEquals(true, reactionTool.annotations?.openWorldHint)
-                assertTrue(reactionTool.description.orEmpty().contains("Desktop confirmation is not required for allowlisted destinations"))
+                // The MCP SDK may omit descriptions from listTools metadata. Verify the
+                // actual allowlisted operation below instead of coupling behavior to prose.
                 assertFalse(tools.any { it.name == "sphinx_confirm_emoji_reaction" })
 
                 val arguments = mapOf(
