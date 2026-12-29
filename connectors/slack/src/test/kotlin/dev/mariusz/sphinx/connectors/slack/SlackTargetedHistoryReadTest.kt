@@ -76,7 +76,7 @@ class SlackTargetedHistoryReadTest {
         assertEquals("HISTORY_CURSOR_CACHE_EXPIRED", expiredError.code)
         assertEquals(1, source.historyReadCount)
 
-        val destinationResult = connector.resolve(
+        val destinationResult = connector.resolveDestination(
             DestinationQuery(
                 workspace = connector.workspaceReference,
                 kind = DestinationKind.USER,
