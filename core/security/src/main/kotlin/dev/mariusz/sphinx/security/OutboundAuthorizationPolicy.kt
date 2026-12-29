@@ -591,6 +591,7 @@ data class OutboundAuditRecord(
                 bodyLength = 0,
                 providerMessageId = command.message.id.value,
                 providerPermalink = null,
+                threadRootMessageId = command.threadRootMessageId,
                 error = error,
             )
         }
