@@ -162,7 +162,7 @@ class PlaywrightSlackMessageSource(
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
-) : MessageSource, SlackSnapshotReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, AutoCloseable {
+) : MessageSource, SlackSnapshotReader, SlackConversationHistoryReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, AutoCloseable {
     /**
      * Global SEND_MESSAGES capability means the exact composer/send-control profile exists.
      * Recipient identity is validated separately for each typed destination in resolveSendTarget:
@@ -312,6 +312,199 @@ class PlaywrightSlackMessageSource(
 
     override suspend fun readSnapshotsNow(traceId: String): List<SlackMessageSnapshot> =
         readSnapshotObservationNow(traceId).snapshots
+
+    override suspend fun readConversationHistoryNow(
+        conversationId: String,
+        traceId: String,
+    ): SlackConversationHistoryObservation? {
+        require(isValidConversationId(conversationId)) { "INVALID_CONVERSATION_ID" }
+        require(traceId.isNotBlank()) { "traceId must not be blank" }
+        if (config.mockFixturePath != null) return null
+
+        return profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                val activePage = ensureBrowser(traceId)
+                val workspaceId = config.workspaceId ?: extractSlackWorkspaceId(config.workspaceUrl)
+                    ?: throw IllegalStateException("SLACK_WORKSPACE_ID_UNAVAILABLE")
+                if (!isConfiguredWorkspacePage(activePage.url())) {
+                    throw IllegalStateException("NOT_CONFIGURED_WORKSPACE")
+                }
+                val selectors = config.selectors
+                val row = activePage.locator(
+                    selectors.conversationItems + "[" + selectors.conversationIdAttribute + "='" + conversationId + "']",
+                )
+                require(row.count() == 1) {
+                    if (row.count() == 0) "CONVERSATION_NOT_FOUND" else "AMBIGUOUS_CONVERSATION_SELECTOR"
+                }
+                val item = row.first()
+                val kindText = item.getAttribute(selectors.conversationKindAttribute)
+                    ?.takeIf(String::isNotBlank) ?: throw IllegalStateException("MISSING_CONVERSATION_KIND")
+                val target = SlackConversationTarget(
+                    id = conversationId,
+                    name = runCatching { item.innerText().trim() }.getOrDefault(conversationId),
+                    kind = parseConversationKind(kindText),
+                    hasHref = item.getAttribute("href") != null,
+                    readState = conversationReadState(item, selectors),
+                    isStarred = explicitConversationStarredState(item, selectors),
+                    sectionId = explicitConversationSectionId(item, selectors),
+                )
+                val opened = activateLiveConversation(traceId, activePage, item, target, workspaceId)
+                require(opened && currentSlackConversationId(activePage.url(), workspaceId) == conversationId) {
+                    "CONVERSATION_NAVIGATION_BLOCKED_OR_ROUTE_MISMATCH"
+                }
+                val title = activePage.locator(selectors.conversationTitle)
+                val conversationName = if (title.count() == 1) {
+                    runCatching { title.first().innerText().trim() }.getOrDefault(target.name)
+                        .ifBlank { target.name }
+                } else target.name
+
+                val args = mapOf(
+                    "conversationId" to conversationId,
+                    "messageContainers" to selectors.messageContainers,
+                    "messageConversationIdAttribute" to selectors.messageConversationIdAttribute,
+                    "messageIdAttribute" to selectors.messageIdAttribute,
+                    "messageText" to selectors.messageText,
+                    "senderName" to selectors.senderName,
+                    "senderIdSelector" to selectors.senderIdSelector,
+                    "senderIdAttribute" to selectors.senderIdAttribute,
+                    "timestampSelector" to selectors.timestampSelector,
+                    "timestampAttribute" to selectors.timestampAttribute,
+                    "permalinkSelector" to selectors.permalinkSelector,
+                    "threadRootAttribute" to selectors.threadRootAttribute,
+                    "mentionTargetSelector" to selectors.mentionTargetSelector,
+                    "mentionTargetAttribute" to selectors.mentionTargetAttribute,
+                )
+                val script = """
+                    (arg) => {
+                      const nodes = () => [...document.querySelectorAll(arg.messageContainers)].filter(el =>
+                        !arg.messageConversationIdAttribute ||
+                        el.getAttribute(arg.messageConversationIdAttribute) === arg.conversationId
+                      );
+                      const current = nodes();
+                      let scroller = null;
+                      for (let node = current[0]?.parentElement; node && node !== document.body; node = node.parentElement) {
+                        const style = getComputedStyle(node);
+                        if (node.scrollHeight > node.clientHeight + 20 && /(auto|scroll)/.test(style.overflowY)) {
+                          scroller = node;
+                          break;
+                        }
+                      }
+                      if (!scroller) return JSON.stringify({ error: "HISTORY_SCROLL_CONTAINER_NOT_FOUND" });
+                      const read = (root, selector) => selector ? root.querySelector(selector) : null;
+                      const values = current.map(el => {
+                        const sender = read(el, arg.senderIdSelector);
+                        const timestamp = read(el, arg.timestampSelector);
+                        const text = read(el, arg.messageText);
+                        const name = read(el, arg.senderName);
+                        const permalink = read(el, arg.permalinkSelector);
+                        const mentions = arg.mentionTargetSelector
+                          ? [...el.querySelectorAll(arg.mentionTargetSelector)].map(n => n.getAttribute(arg.mentionTargetAttribute)).filter(Boolean)
+                          : [];
+                        return {
+                          id: el.getAttribute(arg.messageIdAttribute),
+                          senderId: sender?.getAttribute(arg.senderIdAttribute) ?? null,
+                          senderName: name?.innerText?.trim() ?? "",
+                          timestamp: timestamp?.getAttribute(arg.timestampAttribute) ?? null,
+                          text: text?.innerText?.trim() ?? "",
+                          permalink: permalink?.getAttribute("href") ?? null,
+                          threadRoot: arg.threadRootAttribute ? el.getAttribute(arg.threadRootAttribute) : null,
+                          mentions
+                        };
+                      });
+                      const top = scroller.scrollTop;
+                      const height = scroller.clientHeight;
+                      const before = scroller.scrollHeight;
+                      if (top > 1) scroller.scrollTop = Math.max(0, top - Math.max(200, height * 0.75));
+                      return JSON.stringify({ messages: values, top, height, scrollHeight: before, nextTop: scroller.scrollTop });
+                    }
+                """.trimIndent()
+                val captured = linkedMapOf<String, SlackMessageSnapshot>()
+                var reachedStart = false
+                var iterations = 0
+                while (iterations < 120 && captured.size < 10_000) {
+                    val raw = activePage.evaluate(script, args) as? String
+                        ?: throw IllegalStateException("SLACK_HISTORY_DOM_CAPTURE_FAILED")
+                    val payload = Json.parseToJsonElement(raw).jsonObject
+                    val error = payload["error"]?.jsonPrimitive?.contentOrNull
+                    if (error != null) throw IllegalStateException(error)
+                    val messages = payload["messages"]?.jsonArray ?: JsonArray(emptyList())
+                    for (entry in messages) {
+                        val value = entry.jsonObject
+                        fun field(name: String): String? =
+                            value[name]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+                        val messageId = field("id")?.takeIf(::isValidMessageId) ?: continue
+                        val senderId = field("senderId") ?: continue
+                        val sentAt = field("timestamp")?.let(::parseSlackTimestamp) ?: continue
+                        val text = field("text") ?: continue
+                        if (text.isBlank()) continue
+                        val rawPermalink = field("permalink")
+                        val permalink = rawPermalink?.let {
+                            SlackPermalinkResolver.resolve(
+                                currentPageUrl = activePage.url(),
+                                rawHref = it,
+                                expectedConversationId = conversationId,
+                                expectedMessageTimestamp = messageId,
+                            )
+                        }
+                        val mentions = value["mentions"]?.jsonArray
+                            ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                            ?.toSet().orEmpty()
+                        captured.putIfAbsent(
+                            messageId,
+                            SlackMessageSnapshot(
+                                workspaceName = config.workspaceName,
+                                workspaceUrl = config.workspaceUrl,
+                                conversationId = conversationId,
+                                conversationName = conversationName,
+                                conversationKind = target.kind,
+                                messageTs = messageId,
+                                senderId = senderId,
+                                senderDisplayName = field("senderName") ?: "Unknown sender",
+                                senderUsername = null,
+                                text = text,
+                                sentAt = sentAt,
+                                collectedAt = Instant.now(),
+                                permalink = permalink,
+                                threadRootTs = field("threadRoot"),
+                                threadContextText = null,
+                                threadMessages = emptyList(),
+                                mentionedUserIds = mentions,
+                                hasHereMention = HERE_MENTION.containsMatchIn(text),
+                                attachments = emptyList(),
+                                traceId = traceId,
+                                sourceMode = "LIVE",
+                                conversationReadState = target.readState,
+                                conversationIsStarred = target.isStarred,
+                                conversationSectionId = target.sectionId,
+                            ),
+                        )
+                    }
+                    val top = payload["top"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0
+                    val nextTop = payload["nextTop"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: top
+                    if (top <= 1.0) {
+                        reachedStart = true
+                        break
+                    }
+                    if (nextTop >= top - 1.0) break
+                    iterations += 1
+                    activePage.waitForTimeout(350.0)
+                }
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "CONVERSATION_HISTORY_BACKFILL",
+                    outcome = if (reachedStart) "SUCCEEDED" else "PARTIAL",
+                    conversationId = conversationId,
+                    messageCount = captured.size,
+                    reasonCode = if (reachedStart) "REACHED_CONVERSATION_START" else "HISTORY_SCROLL_LIMIT_OR_NO_PROGRESS",
+                )
+                SlackConversationHistoryObservation(
+                    snapshots = captured.values.sortedBy { it.sentAt },
+                    reachedConversationStart = reachedStart,
+                    scrollIterations = iterations,
+                )
+            }
+        }
+    }
 
     override suspend fun readSnapshotObservationNow(traceId: String): SlackSnapshotObservation {
         require(traceId.isNotBlank()) { "traceId must not be blank" }
