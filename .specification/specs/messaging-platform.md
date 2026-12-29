@@ -606,4 +606,23 @@ The existing verification boundary (REQ-TEST-001) requires isolated tests and pr
 | REQ-TEST-001 | #13 |
 | REQ-OPS-001 / runbook | #15 |
 
-All requirements in this file are proposed and MUST NOT be implemented until this Specification PR is human-approved and merged.
+
+
+## REQ-CONFIG-001 — Split app and workspace configuration ownership
+
+**Status:** Approved by the operator's explicit implementation request on 2026-12-29; implementation tracked in issue [#402](https://github.com/mariuszmarzec/sphinx/issues/402).
+
+**Requirement:** Sphinx MUST separate operator workspace data from application/service settings and from provider implementation behavior. The user workspace document MUST NOT be able to override selectors, interaction strategies, provider capability flags, polling policy or implementation defaults.
+
+**Acceptance criteria**
+- `sphinx.json` contains application/service settings only, including MCP transport, Manul command configuration and autonomous messaging guardrails.
+- `workspace.json`, with an explicit schema version, contains provider/workspace identity, browser profile location, read-state preference, intake preferences and workspace-scoped outbound allowlists.
+- Slack DOM selectors, browser interaction strategies, polling/timeout tuning and provider capability flags are loaded from versioned repository-owned provider resources.
+- Runtime ignores legacy implementation keys in user JSON and fails closed on unknown schema versions or unsupported providers.
+- The installer migrates the former combined config without losing workspace identity, intake filters or security allowlists; a timestamped backup is created before legacy Slack fields are removed from the app config.
+- MCP, Manul and automation settings survive migration unchanged.
+- The migration command remains dry-run by default; source pruning requires an explicit option and an already-written workspace-only destination.
+
+**Verification:** loader isolation tests, schema/provider validation tests, legacy migration and backup tests, installer re-run/upgrade tests, `sphinx doctor` validation, and the full Gradle build.
+
+All requirements in this file are approved or individually marked proposed; no other proposed requirement is authorized by this amendment.
