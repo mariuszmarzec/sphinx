@@ -133,7 +133,7 @@ def check_issue_392_scenario_ids(coverage: str) -> int:
     expected_counts = {"A": 19, "B": 15, "C": 19, "D": 14, "E": 11, "G": 11, "K": 6}
     rows = [
         line for line in coverage.splitlines()
-        if re.match(r"^\\|\\s*[ABCDEGK]\\d{2}\\s*\\|", line)
+        if re.match(r"^\|\s*[ABCDEGK]\d{2}\s*\|", line)
     ]
     parsed: list[tuple[str, str, str]] = []
     for line in rows:
@@ -161,7 +161,7 @@ def check_issue_392_scenario_ids(coverage: str) -> int:
         fail("Issue #392 coverage row count does not match the source checklist.")
 
     reference_pattern = re.compile(
-        re.escape(TICK) + r"([A-Za-z0-9_]+Test)\\.([^" + re.escape(TICK) + r"]+)" + re.escape(TICK)
+        re.escape(TICK) + r"([A-Za-z0-9_]+Test)\.([^" + re.escape(TICK) + r"]+)" + re.escape(TICK)
     )
     checked_refs = 0
     for scenario_id, disposition, evidence in parsed:
