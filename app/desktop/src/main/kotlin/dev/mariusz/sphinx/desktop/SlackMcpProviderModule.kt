@@ -84,7 +84,12 @@ class SlackMcpProviderModule(
     override fun registerTools(server: Server) {
         check(started) { "Slack MCP provider is not started" }
         val connector = checkNotNull(connectorProvider()) { "Slack connector is not configured" }
-        val applicationApi = MessagingApplicationApi(connector, connector.workspaceReference, connector.operatorReference)
+        val applicationApi = MessagingApplicationApi(
+            connector = connector,
+            workspace = connector.workspaceReference,
+            currentUser = connector.operatorReference,
+            reactionProposalService = emojiReactionProposalServiceProvider(),
+        )
 
         server.addTool(
             name = UNREAD_CONVERSATIONS_TOOL,
@@ -201,7 +206,7 @@ class SlackMcpProviderModule(
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(applicationApi, connector, request) }
 
-        emojiReactionProposalServiceProvider()?.let { service ->
+        emojiReactionProposalServiceProvider()?.let { _ ->
             if (connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
                 server.addTool(
                     name = MODIFY_EMOJI_REACTION_TOOL,
@@ -209,14 +214,14 @@ class SlackMcpProviderModule(
                     description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID. Sphinx first uses the exact DM introduction-row peer selectors when configured; otherwise it may resolve the sole non-operator U… sender from message containers explicitly bound to that exact D… conversation. If zero or multiple peer IDs are evidenced, fail closed. Never add a /dm/{conversationId} allowlist rule. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is registered only when all reaction DOM selectors and the positive read-state gate are configured.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
-                ) { request -> callModifyEmojiReaction(connector, service, request) }
+                ) { request -> callModifyEmojiReaction(applicationApi, connector, request) }
                 server.addTool(
                     name = "modify_emoji_reaction",
                     title = "Modify a Slack emoji reaction",
                     description = "Compatibility alias for sphinx_modify_emoji_reaction. Exact allowlisted targets are mutated directly without Desktop confirmation.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
-                ) { request -> callModifyEmojiReaction(connector, service, request) }
+                ) { request -> callModifyEmojiReaction(applicationApi, connector, request) }
             }
         }
     }
@@ -866,8 +871,8 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callModifyEmojiReaction(
+        applicationApi: MessagingApplicationApi,
         connector: SlackMessagingConnector,
-        service: EmojiReactionProposalService,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments ?: return toolError("MISSING_ARGUMENTS")
@@ -920,7 +925,7 @@ class SlackMcpProviderModule(
         )
 
         val proposal = try {
-            service.executeIfAllowlisted(command)
+            applicationApi.modifyReaction(command)
         } catch (error: IllegalStateException) {
             return if (error.message.orEmpty().contains("Request ID")) {
                 toolError("REQUEST_ID_CONFLICT")
