@@ -556,6 +556,14 @@ object SlackLiveE2ERunner {
         return parsed
     }
 
+    private fun Map<String, String>.workspaceOverride(workspace: dev.mariusz.sphinx.domain.WorkspaceReference): dev.mariusz.sphinx.domain.WorkspaceReference =
+        this["query-workspace-id"]?.let { raw ->
+            if (!raw.matches(Regex("^T[A-Z0-9]{6,30}$"))) {
+                throw ScenarioBlocked("--query-workspace-id must be a real Slack workspace ID.")
+            }
+            workspace.copy(id = WorkspaceId(raw))
+        } ?: workspace
+
     private fun Map<String, String>.required(key: String): String =
         this[key]?.takeIf(String::isNotBlank) ?: throw ScenarioBlocked("Missing --$key.")
 
