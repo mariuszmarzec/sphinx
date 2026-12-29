@@ -2723,9 +2723,10 @@ class PlaywrightSlackMessageSource(
 
     /**
      * Navigate only to the exact workspace-scoped destination requested by the caller.
-     * A 1:1 DM must be located by a captured peer USER ID in its sidebar row; group DMs
-     * are located by exact conversation ID and additionally require a complete participant
-     * set bound to that same conversation. No label/index guessing is permitted.
+     * A 1:1 DM may be located by a stable sidebar peer USER ID, or by a unique visible
+     * name-matched candidate row when that selector is unavailable. The active conversation's
+     * exact peer USER ID must then be verified before sending; names never authorize a send.
+     * Group DMs are located by exact conversation ID and use their separate identity rules.
      */
     private fun ensureSendTargetConversation(
         page: Page,
