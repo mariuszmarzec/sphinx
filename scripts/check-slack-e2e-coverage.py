@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MATRIX = ROOT / "docs/mock-slack-test-matrix.md"
 CATALOG = ROOT / "docs/slack-e2e-scenarios.md"
 RUNBOOK = ROOT / "docs/live-slack-e2e-runbook.md"
+ISSUE_392 = ROOT / "docs/prompts/issue-392-sphinx-mcp-only-e2e.md"
 RUNNER = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackLiveE2ERunner.kt"
 SLACK_API = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackApplicationApi.kt"
 MCP_ADAPTER = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackMcpProviderModule.kt"
@@ -127,6 +128,28 @@ def check_live_catalog(catalog: str, runbook: str, runner: str) -> int:
     return checked
 
 
+def check_issue_392_scenario_ids(issue_prompt: str, catalog: str) -> int:
+    issue_ids = set(re.findall(r"\\b[ABCDE]\\d{2}\\b", issue_prompt))
+    catalog_rows = [
+        line for line in catalog.splitlines()
+        if re.match(r"^\\|\\s*[ABCDE]\\d{2}\\s*\\|", line)
+    ]
+    catalog_ids = {
+        re.match(r"^\\|\\s*([ABCDE]\\d{2})\\s*\\|", line).group(1)
+        for line in catalog_rows
+    }
+    missing = sorted(issue_ids - catalog_ids)
+    extra = sorted(catalog_ids - issue_ids)
+    if missing:
+        fail("Issue #392 scenarios missing from the catalog: " + ", ".join(missing))
+    if extra:
+        fail("Catalog contains IDs not present in issue #392: " + ", ".join(extra))
+    if len(catalog_rows) != len(issue_ids):
+        fail("Issue #392 catalog contains duplicate or malformed scenario ID rows.")
+    print(f"PASS: all {len(issue_ids)} issue #392 scenario IDs have an explicit disposition.")
+    return len(issue_ids)
+
+
 def check_shared_application_boundary(runner: str, facade: str, mcp_adapter: str) -> None:
     # Live E2E and MCP must go through the same in-process facade; only composition
     # code at the top of the MCP adapter/runtime may receive the concrete connector.
@@ -163,7 +186,7 @@ def check_shared_application_boundary(runner: str, facade: str, mcp_adapter: str
 
 
 def main() -> None:
-    for path in (MATRIX, CATALOG, RUNBOOK, RUNNER, SLACK_API, MCP_ADAPTER):
+    for path in (MATRIX, CATALOG, RUNBOOK, ISSUE_392, RUNNER, SLACK_API, MCP_ADAPTER):
         if not path.is_file():
             fail(f"Required E2E coverage file is missing: {path.relative_to(ROOT)}")
 
@@ -174,8 +197,12 @@ def main() -> None:
     facade = SLACK_API.read_text(encoding="utf-8")
     mcp_adapter = MCP_ADAPTER.read_text(encoding="utf-8")
     live_count = check_live_catalog(catalog, runbook, runner)
+    issue_count = check_issue_392_scenario_ids(ISSUE_392.read_text(encoding="utf-8"), catalog)
     check_shared_application_boundary(runner, facade, mcp_adapter)
-    print(f"PASS: E2E coverage audit complete (offline references={offline_count}, live scenarios={live_count}).")
+    print(
+        f"PASS: E2E coverage audit complete "
+        f"(offline references={offline_count}, live scenarios={live_count}, issue #392 IDs={issue_count})."
+    )
 
 
 if __name__ == "__main__":
