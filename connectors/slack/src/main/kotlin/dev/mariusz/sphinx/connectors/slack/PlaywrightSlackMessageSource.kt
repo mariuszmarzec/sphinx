@@ -162,7 +162,9 @@ class PlaywrightSlackMessageSource(
     private val onScanStarted: () -> Unit = {},
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
-) : MessageSource, SlackSnapshotReader, SlackConversationHistoryReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, AutoCloseable {
+    private val onUsersObserved: suspend (List<SlackMessageSnapshot>) -> Unit = {},
+    private val onUserDirectoryEntriesObserved: suspend (List<SlackUserDirectoryEntry>) -> Unit = {},
+) : MessageSource, SlackSnapshotReader, SlackConversationHistoryReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, SlackUserDirectorySearchReader, AutoCloseable {
     /**
      * Global SEND_MESSAGES capability means the exact composer/send-control profile exists.
      * Recipient identity is validated separately for each typed destination in resolveSendTarget:
@@ -584,6 +586,84 @@ class PlaywrightSlackMessageSource(
         }
     }
 
+    override val supportsUserDirectorySearch: Boolean
+        get() = config.selectors.userSearch?.let { runCatching { it.validate() }.isSuccess } == true
+
+    /**
+     * Search the captured Slack people-search UI without opening a conversation.
+     * The configured result selector must target people rows only; every returned
+     * member ID is read from its captured provider-ID attribute.
+     */
+    override suspend fun searchUsersNow(query: String, traceId: String): List<SlackUserDirectoryEntry> {
+        require(query.isNotBlank()) { "SLACK_USER_SEARCH_QUERY_EMPTY" }
+        require(traceId.isNotBlank()) { "traceId must not be blank" }
+        val searchSelectors = config.selectors.userSearch
+            ?: throw IllegalStateException("SLACK_USER_SEARCH_SELECTORS_NOT_CONFIGURED")
+        searchSelectors.validate()
+        return profileScanMutex.withLock {
+            withContext(browserDispatcher) {
+                val activePage = ensureBrowser(traceId)
+                val workspaceId = config.workspaceId ?: extractSlackWorkspaceId(config.workspaceUrl)
+                    ?: throw IllegalStateException("SLACK_WORKSPACE_ID_UNAVAILABLE")
+                require(isConfiguredWorkspacePage(activePage.url())) {
+                    "SLACK_USER_SEARCH_WRONG_WORKSPACE"
+                }
+                val originalUrl = activePage.url()
+                val results = try {
+                    val trigger = activePage.locator(searchSelectors.searchTriggerSelector)
+                    require(trigger.count() == 1 && trigger.first().isVisible) {
+                        "SLACK_USER_SEARCH_TRIGGER_NOT_UNIQUE_OR_VISIBLE"
+                    }
+                    trigger.first().click()
+                    val input = activePage.locator(searchSelectors.searchInputSelector)
+                    require(input.count() == 1) { "SLACK_USER_SEARCH_INPUT_NOT_UNIQUE" }
+                    input.first().waitFor(
+                        Locator.WaitForOptions()
+                            .setState(WaitForSelectorState.VISIBLE)
+                            .setTimeout(config.navigationTimeoutMillis),
+                    )
+                    input.first().fill(query)
+                    activePage.waitForTimeout(500.0)
+                    val rows = activePage.locator(searchSelectors.userResultItemsSelector)
+                    val now = Instant.now()
+                    buildList {
+                        for (index in 0 until rows.count().coerceAtMost(100)) {
+                            val row = rows.nth(index)
+                            if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                            val userId = row.getAttribute(searchSelectors.userIdAttribute)
+                                ?.takeIf { it.startsWith("U") && it.length in 5..32 } ?: continue
+                            fun readField(selector: String?): String? {
+                                if (selector == null) return null
+                                val field = row.locator(selector)
+                                if (field.count() != 1) return null
+                                return runCatching { field.first().innerText().trim() }
+                                    .getOrNull()?.takeIf(String::isNotBlank)
+                            }
+                            add(
+                                SlackUserDirectoryEntry(
+                                    workspaceId = workspaceId,
+                                    userId = userId,
+                                    displayName = readField(searchSelectors.displayNameSelector),
+                                    realName = readField(searchSelectors.realNameSelector),
+                                    username = readField(searchSelectors.usernameSelector)?.removePrefix("@"),
+                                    firstSeenAt = now,
+                                    lastSeenAt = now,
+                                    updatedAt = now,
+                                ),
+                            )
+                        }
+                    }.distinctBy { it.userId }
+                } finally {
+                    runCatching { activePage.keyboard().press("Escape") }
+                }
+                require(activePage.url() == originalUrl) {
+                    "SLACK_USER_SEARCH_CHANGED_CONVERSATION_ROUTE"
+                }
+                results
+            }
+        }
+    }
+
     override suspend fun readSnapshotObservationNow(traceId: String): SlackSnapshotObservation {
         require(traceId.isNotBlank()) { "traceId must not be blank" }
         val startedAt = System.nanoTime()
@@ -594,6 +674,19 @@ class PlaywrightSlackMessageSource(
                 withContext(browserDispatcher) { scanOnce(traceId) }
             }
             reportScanSucceeded(cursorPersisted = false)
+            try {
+                onUsersObserved(scan.messages)
+                onUserDirectoryEntriesObserved(profileScanMutex.withLock { withContext(browserDispatcher) { readVisibleDirectMessagePeerEntries() } })
+            } catch (indexError: CancellationException) {
+                throw indexError
+            } catch (indexError: Exception) {
+                emitDiagnostic(
+                    traceId = traceId,
+                    stage = "USER_DIRECTORY_INDEX_FAILED",
+                    outcome = "DEGRADED",
+                    reasonCode = indexError::class.simpleName ?: "UNKNOWN_ERROR",
+                )
+            }
             emitDiagnostic(
                 traceId = traceId,
                 stage = "OBSERVATION_SCAN_COMPLETED",
@@ -623,6 +716,45 @@ class PlaywrightSlackMessageSource(
             reportScanError(error)
             throw error
         }
+    }
+
+    /**
+     * Index exact one-to-one DM peers from visible sidebar rows. The member ID is read
+     * only through the explicitly captured peer selector; group-DM rows are excluded.
+     */
+    private fun readVisibleDirectMessagePeerEntries(): List<SlackUserDirectoryEntry> {
+        val selectors = config.selectors
+        val peerSelector = selectors.directMessageSidebarPeerSelector ?: return emptyList()
+        val peerIdAttribute = selectors.directMessageSidebarPeerMemberIdAttribute ?: return emptyList()
+        val workspaceId = config.workspaceId ?: extractSlackWorkspaceId(config.workspaceUrl) ?: return emptyList()
+        val activePage = page?.takeIf { runCatching { !it.isClosed }.getOrDefault(false) } ?: return emptyList()
+        val rows = activePage.locator(selectors.conversationItems)
+        val now = Instant.now()
+        return buildList {
+            for (index in 0 until rows.count()) {
+                val row = rows.nth(index)
+                if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                val kind = row.getAttribute(selectors.conversationKindAttribute)
+                    ?.let { runCatching { parseConversationKind(it) }.getOrNull() }
+                if (kind != ConversationKind.DIRECT_MESSAGE) continue
+                val members = row.locator(peerSelector)
+                if (members.count() != 1) continue
+                val userId = members.first().getAttribute(peerIdAttribute)
+                    ?.takeIf { it.startsWith("U") && it.length in 5..32 } ?: continue
+                val displayName = runCatching { row.innerText().trim() }
+                    .getOrNull()?.takeIf(String::isNotBlank)
+                add(
+                    SlackUserDirectoryEntry(
+                        workspaceId = workspaceId,
+                        userId = userId,
+                        displayName = displayName,
+                        firstSeenAt = now,
+                        lastSeenAt = now,
+                        updatedAt = now,
+                    ),
+                )
+            }
+        }.distinctBy { it.userId }
     }
 
     /**
@@ -3065,6 +3197,19 @@ class PlaywrightSlackMessageSource(
                     messageCount = cursor.values.sumOf { it.size },
                 )
                 val scan = withContext(browserDispatcher) { scanOnce(traceId, preserveActiveConversation = true) }
+                try {
+                    onUsersObserved(scan.messages)
+                    onUserDirectoryEntriesObserved(withContext(browserDispatcher) { readVisibleDirectMessagePeerEntries() })
+                } catch (indexError: CancellationException) {
+                    throw indexError
+                } catch (indexError: Exception) {
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "USER_DIRECTORY_INDEX_FAILED",
+                        outcome = "DEGRADED",
+                        reasonCode = indexError::class.simpleName ?: "UNKNOWN_ERROR",
+                    )
+                }
                 scannedConversationCount = scan.conversationIds.size
                 for (conversationId in scan.conversationIds) {
                     val messages = scan.messages

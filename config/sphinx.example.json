@@ -13,7 +13,7 @@
     "macOsBackgroundLaunch": false,
     "leaveUnseenMessagesUnreadPreferenceConfirmed": true,
     "readOnlyNavigationAttestationWorkspaceId": "T0CJ373PAR1",
-    "sendMessagesEnabled": true,
+    "sendMessagesEnabled": false,
     "threadRepliesEnabled": false,
     "includeDirectMessages": true,
     "includeGroupDirectMessages": true,

@@ -7,6 +7,7 @@ dependencies {
     implementation(project(":core:application"))
     implementation(project(":core:security"))
     implementation(project(":core:automation"))
+    implementation(project(":connectors:slack"))
     implementation(libs.coroutines.core)
     implementation(libs.sqlite.jdbc)
     testImplementation(kotlin("test-junit5"))

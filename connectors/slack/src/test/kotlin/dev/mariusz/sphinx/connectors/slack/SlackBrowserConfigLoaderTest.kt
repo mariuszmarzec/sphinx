@@ -163,6 +163,40 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `people search selectors load only from an explicit captured profile`() {
+        val settings = loadSettings(
+            null,
+            userSearchProperties = """{
+                "searchTriggerSelector": "button[data-captured-search]",
+                "searchInputSelector": "input[data-captured-search-input]",
+                "userResultItemsSelector": "[data-captured-user-result]",
+                "userIdAttribute": "data-member-id",
+                "displayNameSelector": ".captured-display-name",
+                "realNameSelector": ".captured-real-name",
+                "usernameSelector": ".captured-username"
+            }""".trimIndent(),
+        )
+        val search = requireNotNull(settings.browser.selectors.userSearch)
+        assertEquals("button[data-captured-search]", search.searchTriggerSelector)
+        assertEquals("data-member-id", search.userIdAttribute)
+        search.validate()
+        assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
+        assertFalse(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
+    }
+
+    @Test
+    fun `partial people search selector profile is rejected`() {
+        assertFailsWith<IllegalArgumentException> {
+            loadSettings(
+                null,
+                userSearchProperties = """{
+                    "searchTriggerSelector": "button[data-search]"
+                }""".trimIndent(),
+            )
+        }
+    }
+
+    @Test
     fun `group DM send requires the composer while member selectors are optional`() {
         val withoutEvidence = PlaywrightSlackMessageSource(
             loadSettings(pollInterval = null, includeSendSelectors = true).browser,
@@ -351,6 +385,7 @@ class SlackBrowserConfigLoaderTest {
         workspaceId: String? = null,
         initialConversationUrl: String? = null,
         readOnlyNavigationAttestationWorkspaceId: String? = null,
+        userSearchProperties: String? = null,
     ): LoadedSlackSettings {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
@@ -374,6 +409,9 @@ class SlackBrowserConfigLoaderTest {
         } else ""
         val reactionSelectorProperties = reactionProperties?.let { """,
                   "reactions": $it
+            """ } ?: ""
+        val userSearchSelectorProperties = userSearchProperties?.let { """,
+                  "userSearch": $it
             """ } ?: ""
         val config = """
             {
@@ -406,7 +444,7 @@ class SlackBrowserConfigLoaderTest {
                   "mentionTargetSelector": "[data-mention]",
                   "mentionTargetAttribute": "data-user-id",
                   "attachmentSelector": "[data-file-id]",
-                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties$nameSelectorProperties$reactionSelectorProperties
+                  "attachmentIdAttribute": "data-file-id"$sendSelectorProperties$nameSelectorProperties$reactionSelectorProperties$userSearchSelectorProperties
                 }
               }
             }
