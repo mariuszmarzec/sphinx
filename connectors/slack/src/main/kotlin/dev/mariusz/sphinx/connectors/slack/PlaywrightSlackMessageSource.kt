@@ -1880,8 +1880,9 @@ class PlaywrightSlackMessageSource(
     }
 
     /**
-     * Exact peer evidence from the configured DM introduction row. Display names,
-     * message authors and arbitrary member links elsewhere on the page are not used.
+     * Exact peer evidence from the configured DM introduction row, or (only when
+     * those selectors are absent/unusable) the unique non-operator sender ID among
+     * message containers bound to this exact 1:1 conversation.
      */
     private fun activeDirectMessagePeer(page: Page, conversationId: String): Pair<String, String?>? {
         val selectors = config.selectors
