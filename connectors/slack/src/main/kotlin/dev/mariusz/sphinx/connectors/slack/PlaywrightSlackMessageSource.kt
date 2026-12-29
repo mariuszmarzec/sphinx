@@ -4336,12 +4336,18 @@ class PlaywrightSlackMessageSource(
         profileScanMutex.withLock {
             withContext(browserDispatcher) {
                 val activePage = page?.takeIf { !it.isClosed } ?: error("Mock browser page is not open")
+                val rows = activePage.locator(
+                    config.selectors.conversationItems + "[" +
+                        config.selectors.conversationIdAttribute + "='" + conversationId + "']",
+                )
+                require(rows.count() == 1) { "Mock conversation identity is missing or ambiguous" }
+                rows.first().click()
                 val workspaceId = extractMockWorkspaceId(config.workspaceUrl)
                     ?: error("Mock workspace ID is unavailable")
-                activePage.evaluate(
-                    "route => { window.location.hash = route; }",
-                    "/client/$workspaceId/$conversationId",
-                )
+                check(
+                    extractMockWorkspaceId(activePage.url()) == workspaceId &&
+                        extractMockConversationId(activePage.url()) == conversationId,
+                ) { "Mock conversation route did not update to the exact target" }
             }
         }
     }
