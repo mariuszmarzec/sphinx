@@ -21,8 +21,8 @@ class SlackTargetedHistoryReadTest {
         val connector = SlackMessagingConnector(
             source = source,
             workspaceName = "Sphinx Test",
-            workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
-            currentUserId = "U-OPERATOR",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/TTEST12345",
+            currentUserId = "UOPERATOR1",
             threadContextSupported = false,
         )
         val conversation = ScopedConversationReference(
@@ -60,8 +60,8 @@ class SlackTargetedHistoryReadTest {
         val restartedConnector = SlackMessagingConnector(
             source = source,
             workspaceName = "Sphinx Test",
-            workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
-            currentUserId = "U-OPERATOR",
+            workspaceUrl = "https://sphinx-lab.slack.com/client/TTEST12345",
+            currentUserId = "UOPERATOR1",
             threadContextSupported = false,
         )
         val expiredCursorResult = restartedConnector.getConversationHistory(
@@ -82,7 +82,7 @@ class SlackTargetedHistoryReadTest {
         )
         val resolution = assertIs<ConnectorResult.Success<DestinationResolution>>(destinationResult).value
         val destination = assertIs<MessagingDestination.User>(resolution.candidates.single())
-        assertEquals("U-MARCUTESTER", destination.userId.value)
+        assertEquals("UMARCUTESTER1", destination.userId.value)
     }
 
     private class TargetedHistoryOnlySource :
@@ -109,12 +109,12 @@ class SlackTargetedHistoryReadTest {
             snapshots = listOf(
                 SlackMessageSnapshot(
                     workspaceName = "Sphinx Test",
-                    workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
+                    workspaceUrl = "https://sphinx-lab.slack.com/client/TTEST12345",
                     conversationId = conversationId,
                     conversationName = "MarcuTester",
                     conversationKind = ConversationKind.DIRECT_MESSAGE,
                     messageTs = "200.1",
-                    senderId = "U-MARCUTESTER",
+                    senderId = "UMARCUTESTER1",
                     senderDisplayName = "MarcuTester",
                     senderUsername = null,
                     text = "czesc jak sie masz?",
@@ -133,12 +133,12 @@ class SlackTargetedHistoryReadTest {
                 ),
                 SlackMessageSnapshot(
                     workspaceName = "Sphinx Test",
-                    workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
+                    workspaceUrl = "https://sphinx-lab.slack.com/client/TTEST12345",
                     conversationId = conversationId,
                     conversationName = "MarcuTester",
                     conversationKind = ConversationKind.DIRECT_MESSAGE,
                     messageTs = "200.2",
-                    senderId = "U-MARCUTESTER",
+                    senderId = "UMARCUTESTER1",
                     senderDisplayName = "MarcuTester",
                     senderUsername = null,
                     text = "follow-up message",
