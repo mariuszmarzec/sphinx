@@ -227,9 +227,9 @@ class SlackMcpProviderModuleTest {
                 assertEquals(true, passiveThreadsTool.annotations?.idempotentHint)
 
                 val historyTool = tools.single { it.name == "sphinx_conversation_history" }
-                assertTrue(historyTool.description.orEmpty().contains("currently captured DOM snapshot"))
-                assertTrue(historyTool.description.orEmpty().contains("not a full-history search"))
-                assertTrue(historyTool.description.orEmpty().contains("searchExhaustive=false"))
+                assertTrue(historyTool.description.orEmpty().contains("bounded upward traversal"))
+                assertTrue(historyTool.description.orEmpty().contains("virtualized DOM windows"))
+                assertTrue(historyTool.description.orEmpty().contains("searchExhaustive remains false"))
                 assertTrue(historyTool.description.orEmpty().contains("additional replies that are not loaded"))
                 val prepareDescription = tools.single { it.name == "sphinx_prepare_manual_send" }.description.orEmpty()
                 assertTrue(tools.single { it.name == "prepare_manual_send" }.description.orEmpty().contains("Compatibility alias"))
