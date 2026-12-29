@@ -180,6 +180,8 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("button[data-captured-search]", search.searchTriggerSelector)
         assertEquals("data-member-id", search.userIdAttribute)
         search.validate()
+        assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
+        assertFalse(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
     }
 
     @Test
