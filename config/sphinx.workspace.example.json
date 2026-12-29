@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "workspace": {
+    "provider": "slack",
+    "name": "YOUR_WORKSPACE_NAME",
+    "id": "T0000000000",
+    "url": "https://app.slack.com/client/T0000000000",
+    "currentUserId": "U0000000000",
+    "browserProfileDirectory": "",
+    "initialConversationUrl": null,
+    "readOnlyNavigationAttestationWorkspaceId": null,
+    "leaveUnseenMessagesUnreadPreferenceConfirmed": false
+  },
+  "intake": {
+    "includeDirectMessages": true,
+    "includeGroupDirectMessages": true,
+    "includeHereMentions": true
+  },
+  "security": {
+    "outboundAllowlistRegex": [],
+    "slackNameAllowlist": []
+  }
+}
