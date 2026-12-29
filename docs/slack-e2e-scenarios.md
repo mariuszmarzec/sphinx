@@ -2,8 +2,10 @@
 
 This is the single scenario index for local Slack E2E validation. The offline implementation
 is the deterministic Playwright/fixture coverage in [mock-slack-test-matrix.md](mock-slack-test-matrix.md).
-The live implementation is the local application-API runner: it calls the same connector and
-security boundaries as MCP, but does not start MCP, the watcher, Manul or an LLM.
+The live implementation is the local application-API runner: MCP and the runner both call the
+same `SlackApplicationApi`. Its provider-neutral messaging methods delegate to the core application
+ports; Slack-specific browser capabilities (people directory, permalinks, read-state and global
+Threads) remain behind the same facade. The runner does not start MCP, the watcher, Manul or an LLM.
 
 ## Offline coverage
 
