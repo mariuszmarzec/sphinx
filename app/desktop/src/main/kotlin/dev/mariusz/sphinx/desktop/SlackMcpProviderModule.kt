@@ -5,6 +5,7 @@ import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
 import dev.mariusz.sphinx.application.EmojiReactionProposalService
 import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
 import dev.mariusz.sphinx.application.ManualSendConfirmationService
+import dev.mariusz.sphinx.application.MessagingApplicationApi
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.ConnectorError
@@ -83,6 +84,7 @@ class SlackMcpProviderModule(
     override fun registerTools(server: Server) {
         check(started) { "Slack MCP provider is not started" }
         val connector = checkNotNull(connectorProvider()) { "Slack connector is not configured" }
+        val applicationApi = MessagingApplicationApi(connector, connector.workspaceReference, connector.operatorReference)
 
         server.addTool(
             name = UNREAD_CONVERSATIONS_TOOL,
@@ -98,7 +100,7 @@ class SlackMcpProviderModule(
             description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. Message threadContext exposes COMPLETE, PARTIAL or UNKNOWN completeness and an optional opaque continuation cursor; visible Slack DOM replies remain UNKNOWN without positive terminal evidence. With unreadOnly=true, return any message whose conversation has an explicitly configured UNREAD state, even if it is not addressed to the operator. This filter is unavailable until an exact read-state attribute/value is configured. This is a bounded watcher read over messages already present in the captured DOM windows; it does not scroll back to load older history. A PARTIAL diagnostic is emitted when maxConversationsPerCycle or maxMessagesPerConversation truncates the scan. A null nextCursor means no more messages in this captured scan/cache, not that Slack's full history is exhausted. It never opens unread conversations to fetch message bodies. A refresh may navigate between conversations, but navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data; it may be stale or unavailable.",
             inputSchema = recentMessagesSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
-        ) { request -> callRecentMessages(connector, request) }
+        ) { request -> callRecentMessages(applicationApi, connector, request) }
 
         server.addTool(
             name = CONVERSATION_HISTORY_TOOL,
@@ -106,7 +108,7 @@ class SlackMcpProviderModule(
             description = "Read a page of provider-neutral messages and available thread context for one exact Slack conversation. On the live Playwright source, refresh performs a bounded upward traversal of that conversation's message scroll container and collects messages across virtualized DOM windows; it does not advance the watcher cursor or send/edit content. Traversal stops at the detected conversation start, when scrolling makes no progress, or at a hard safety limit. If the provider cannot safely identify the scroll container or reach the start, the read fails or remains partial rather than claiming exhaustive coverage. The cursor paginates the returned snapshot only. searchExhaustive remains false and a missing message is not proof of absence from Slack, because UI traversal can be limited by provider rendering and history retention. Thread context contains only replies present in the captured DOM and exposes completeness as COMPLETE, PARTIAL or UNKNOWN plus an optional opaque continuation cursor; a root message can have additional replies that are not loaded. Refresh targets the requested conversation directly and does not depend on a successful workspace-wide watcher scan; any existing cache is used only to enrich thread, attachment and mention metadata. Conversation navigation and history scrolling are fail-closed unless the conversation is positively READ or covered by the configured read-only workspace attestation together with slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Cursor pages default to refresh=false and reuse the targeted history snapshot; set refresh=true explicitly to traverse Slack again. Without a cursor, refresh defaults to true. Cached data may be stale or unavailable.",
             inputSchema = conversationHistorySchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
-        ) { request -> callConversationHistory(connector, request) }
+        ) { request -> callConversationHistory(applicationApi, connector, request) }
 
         server.addTool(
             name = MESSAGE_BY_PERMALINK_TOOL,
@@ -148,7 +150,7 @@ class SlackMcpProviderModule(
                     description = "Send the exact message immediately when the resolved user, channel or group-DM destination matches outbound.allowlistRegex or the applicable outbound.slackNameAllowlist rule. Group DMs use canonical group conversation IDs only and require the exact active route, READ/selected gate and composer bound to that conversation; a configured participant-ID profile is an optional exact-membership check when the destination supplies participants. When a supported destination does not match but the allowlist is valid and non-empty, create a short-lived proposal in the Sphinx Desktop review panel; it is not sent until the operator explicitly confirms it. Empty or invalid allowlists always block sending. Ordinary messages resolve the exact destination through Slack. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; Sphinx does not refresh or navigate and uses only the already-open global Threads view. This path requires slack.threadRepliesEnabled=true, sendMessagesEnabled=true, a unique exact root and a known latest-reply baseline. The canonical Threads-card composer is used and the detail-pane rendering must agree; success requires exact post-send verification. Ambiguous click or verification outcomes are not retried. The same workspace-scoped allowlist and durable audit gates apply.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
-                ) { request -> callSendMessage(connector, confirmationService, request) }
+                ) { request -> callSendMessage(applicationApi, connector, confirmationService, request) }
                 // Compatibility name for MCP clients that already namespace tools by server ID.
                 server.addTool(
                     name = "send_message",
@@ -156,7 +158,7 @@ class SlackMcpProviderModule(
                     description = "Compatibility alias for sphinx_send_message. Supports exact user, channel and typed group-DM destinations with the same capability gates, workspace allowlist, thread checks, audit gates and exact post-send verification.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
-                ) { request -> callSendMessage(connector, confirmationService, request) }
+                ) { request -> callSendMessage(applicationApi, connector, confirmationService, request) }
             }
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
@@ -164,7 +166,7 @@ class SlackMcpProviderModule(
                 description = "Prepare a short-lived proposal only for a recipient or conversation destination that does not match the configured outbound allowlist. Group-DM proposals retain the exact group conversation identity and do not infer a participant. The allowlist must be valid and non-empty. A destination already allowed by regex must use sphinx_send_message and is sent directly without Desktop confirmation. The proposal shows the exact recipient, message and (for a thread reply) root timestamp in the Sphinx Desktop panel; only the operator can confirm or cancel it. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; this uses the already-open global Threads view without refreshing or navigating and requires slack.threadRepliesEnabled=true plus sendMessagesEnabled=true. Empty or invalid allowlists block both direct sends and approval proposals. The same exact-root, synchronized-composer, post-send-verification and no-blind-retry rules apply.",
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
-            ) { request -> callPrepareManualSend(connector, confirmationService, request) }
+            ) { request -> callPrepareManualSend(applicationApi, connector, confirmationService, request) }
             // The server namespace already identifies Sphinx; expose concise names for clients
             // that translate MCP server/tool pairs into mcp__<server>__<tool>.
             server.addTool(
@@ -173,7 +175,7 @@ class SlackMcpProviderModule(
                 description = "Compatibility alias for sphinx_prepare_manual_send. The destination must be outside the configured allowlist; matching destinations use sphinx_send_message.",
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
-            ) { request -> callPrepareManualSend(connector, confirmationService, request) }
+            ) { request -> callPrepareManualSend(applicationApi, connector, confirmationService, request) }
         }
 
         server.addTool(
@@ -182,14 +184,14 @@ class SlackMcpProviderModule(
             description = "Resolve a workspace-scoped user, channel or group direct-message destination by exact provider ID or name to zero, one or multiple candidate destinations. Group DMs are distinct conversation destinations and are never mapped to one participant. Ambiguous matches are returned as candidates and are never selected automatically. The default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
             inputSchema = resolveDestinationSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
-        ) { request -> callResolveDestination(connector, request) }
+        ) { request -> callResolveDestination(applicationApi, connector, request) }
         server.addTool(
             name = SEARCH_USERS_TOOL,
             title = "Search Slack users",
             description = "Search Slack users by exact user ID, display name, real name or username. Sphinx first indexes identities from message authors and mention IDs, plus exact one-to-one DM peer IDs from visible sidebar rows when the corresponding captured sidebar peer selectors are configured; entries persist across restarts. When the capture-backed people-search selector profile is configured, refresh also searches Slack's visible people-search UI through Playwright and merges results into the directory. Without that selector profile, search is limited to previously observed users; the response reports liveSearchAvailable=false. Ambiguous results are returned without selecting one.",
             inputSchema = searchUsersSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
-        ) { request -> callSearchUsers(connector, request) }
+        ) { request -> callSearchUsers(applicationApi, connector, request) }
 
         server.addTool(
             name = "resolve_destination",
@@ -197,7 +199,7 @@ class SlackMcpProviderModule(
             description = "Compatibility alias for sphinx_resolve_destination. Returns exact workspace-scoped user, channel or group-DM candidates; ambiguous matches are never selected automatically.",
             inputSchema = resolveDestinationSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
-        ) { request -> callResolveDestination(connector, request) }
+        ) { request -> callResolveDestination(applicationApi, connector, request) }
 
         emojiReactionProposalServiceProvider()?.let { service ->
             if (connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
@@ -257,6 +259,7 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callRecentMessages(
+        applicationApi: MessagingApplicationApi,
         connector: SlackMessagingConnector,
         request: CallToolRequest,
     ): CallToolResult {
@@ -285,13 +288,14 @@ class SlackMcpProviderModule(
             conversationKindFilter = kind,
             refresh = args.bool("refresh") ?: true,
         )
-        return when (val result = connector.getRecentMessages(query)) {
+        return when (val result = applicationApi.getRecentMessages(query)) {
             is ConnectorResult.Success -> pageResult(result.value)
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
 
     private suspend fun callConversationHistory(
+        applicationApi: MessagingApplicationApi,
         connector: SlackMessagingConnector,
         request: CallToolRequest,
     ): CallToolResult {
@@ -321,7 +325,7 @@ class SlackMcpProviderModule(
             refresh = args.bool("refresh") ?: (args.string("cursor") == null),
             includeThreadContext = args.bool("includeThreadContext") ?: true,
         )
-        return when (val result = connector.getConversationHistory(query)) {
+        return when (val result = applicationApi.getConversationHistory(query)) {
             is ConnectorResult.Success -> conversationHistoryPageResult(result.value)
             is ConnectorResult.Failure -> connectorError(result.error)
         }
@@ -541,6 +545,7 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callPrepareManualSend(
+        applicationApi: MessagingApplicationApi,
         connector: SlackMessagingConnector,
         confirmationService: ManualSendConfirmationService,
         request: CallToolRequest,
@@ -548,7 +553,7 @@ class SlackMcpProviderModule(
         val args = request.arguments
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
-        val commandResolution = resolveManualSendCommand(connector, args)
+        val commandResolution = resolveManualSendCommand(applicationApi, connector, args)
         val command = commandResolution.command ?: return commandResolution.error ?: toolError("INVALID_SEND_TARGET")
         val decision = connector.outboundDecision(command)
         if (decision is OutboundDecision.Allowed) {
@@ -574,6 +579,7 @@ class SlackMcpProviderModule(
      * root or alter read state before the sender's own exact-root preflight.
      */
     private suspend fun resolveManualSendCommand(
+        applicationApi: MessagingApplicationApi,
         connector: SlackMessagingConnector,
         args: JsonObject?,
     ): ManualSendCommandResolution {
@@ -638,7 +644,7 @@ class SlackMcpProviderModule(
             )
         }
 
-        val resolution = resolveExactSendDestination(connector, kind, destinationId)
+        val resolution = resolveExactSendDestination(applicationApi, connector, kind, destinationId)
         val destination = resolution.destination
             ?: return ManualSendCommandResolution(error = resolution.error ?: toolError("DESTINATION_NOT_FOUND"))
         return ManualSendCommandResolution(
@@ -652,11 +658,12 @@ class SlackMcpProviderModule(
     )
 
     private suspend fun resolveExactSendDestination(
+        applicationApi: MessagingApplicationApi,
         connector: SlackMessagingConnector,
         kind: DestinationKind,
         destinationId: String,
     ): ExactDestinationResolution {
-        val resolution = connector.resolveDestination(
+        val resolution = applicationApi.resolveDestination(
             DestinationQuery(
                 workspace = connector.workspaceReference,
                 kind = kind,
@@ -690,6 +697,7 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callSendMessage(
+        applicationApi: MessagingApplicationApi,
         connector: SlackMessagingConnector,
         confirmationService: ManualSendConfirmationService,
         request: CallToolRequest,
@@ -697,10 +705,10 @@ class SlackMcpProviderModule(
         val args = request.arguments
         val workspaceError = checkWorkspace(connector, args)
         if (workspaceError != null) return workspaceError
-        val commandResolution = resolveManualSendCommand(connector, args)
+        val commandResolution = resolveManualSendCommand(applicationApi, connector, args)
         val command = commandResolution.command ?: return commandResolution.error ?: toolError("INVALID_SEND_TARGET")
         return when (val decision = connector.outboundDecision(command)) {
-            is OutboundDecision.Allowed -> when (val result = connector.sendMessage(command)) {
+            is OutboundDecision.Allowed -> when (val result = applicationApi.sendMessage(command)) {
                 is ConnectorResult.Success -> sentMessageResult(command, result.value)
                 is ConnectorResult.Failure -> connectorError(result.error)
             }
@@ -761,6 +769,7 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callSearchUsers(
+        applicationApi: MessagingApplicationApi,
         connector: SlackMessagingConnector,
         request: CallToolRequest,
     ): CallToolResult {
@@ -776,7 +785,7 @@ class SlackMcpProviderModule(
             return success(buildJsonObject { put("candidates", JsonArray(emptyList())) })
         }
         return when (
-            val result = connector.resolveDestination(
+            val result = applicationApi.resolveDestination(
                 DestinationQuery(
                     workspace = connector.workspaceReference,
                     kind = DestinationKind.USER,
@@ -818,6 +827,7 @@ class SlackMcpProviderModule(
     }
 
     private suspend fun callResolveDestination(
+        applicationApi: MessagingApplicationApi,
         connector: SlackMessagingConnector,
         request: CallToolRequest,
     ): CallToolResult {
@@ -836,7 +846,7 @@ class SlackMcpProviderModule(
             return success(buildJsonObject { put("candidates", JsonArray(emptyList())) })
         }
         return when (
-            val result = connector.resolveDestination(
+            val result = applicationApi.resolveDestination(
                 DestinationQuery(
                     workspace = connector.workspaceReference,
                     kind = kind,
