@@ -113,6 +113,7 @@ tasks.register<JavaExec>("liveSlackE2E") {
         )
         val optionalProperties = mapOf(
             "slackLiveE2EUserQuery" to "user-query",
+            "slackLiveE2EExpectedUserId" to "expect-user-id",
             "slackLiveE2EQuery" to "query",
             "slackLiveE2EDestinationKind" to "destination-kind",
             "slackLiveE2EDestinationId" to "destination-id",
