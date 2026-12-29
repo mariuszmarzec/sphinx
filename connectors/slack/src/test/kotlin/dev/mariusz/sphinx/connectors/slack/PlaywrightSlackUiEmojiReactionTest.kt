@@ -91,6 +91,95 @@ class PlaywrightSlackUiEmojiReactionTest {
     }
 
     @Test
+    fun `adds a reaction to the exact visible thread reply under its exact root`() = runBlocking {
+        val rootId = "1795560000.123456"
+        val replyId = "1795560000.234567"
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKindValue = "channel",
+            channelTitle = "sphinx-playground",
+            threadReplyMessageId = replyId,
+            pickerMessageId = replyId,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val result = session.source.modifyReactionFromActiveConversation(
+                command(
+                    conversationId = "CMOCK123",
+                    messageId = replyId,
+                    conversationKind = ConversationKind.PUBLIC_CHANNEL,
+                    requestId = "thread-reply-reaction-add",
+                    threadRootMessageId = rootId,
+                ),
+            ) { null }
+
+            val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(result)
+            assertEquals(replyId, success.value.message.id.value)
+            assertEquals(EmojiReactionAction.ADD, success.value.action)
+            assertEquals(true, success.value.changed)
+            assertEquals("added", success.value.postActionState)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `thread reply reaction fails closed when the supplied root does not own the reply`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKindValue = "channel",
+            threadReplyMessageId = "1795560000.234567",
+            pickerMessageId = "1795560000.234567",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val result = session.source.modifyReactionFromActiveConversation(
+                command(
+                    conversationId = "CMOCK123",
+                    messageId = "1795560000.234567",
+                    conversationKind = ConversationKind.PUBLIC_CHANNEL,
+                    requestId = "thread-reply-wrong-root",
+                    threadRootMessageId = "1795560000.999999",
+                ),
+            ) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.SlackReactionTargetNotConfirmed>(failure.error)
+            assertEquals("SLACK_REACTION_MESSAGE_NOT_VISIBLE", error.reason)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `thread reply reaction fails closed when the exact reply appears more than once`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKindValue = "channel",
+            threadReplyMessageId = "1795560000.234567",
+            duplicateThreadReply = true,
+            pickerMessageId = "1795560000.234567",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val result = session.source.modifyReactionFromActiveConversation(
+                command(
+                    conversationId = "CMOCK123",
+                    messageId = "1795560000.234567",
+                    conversationKind = ConversationKind.PUBLIC_CHANNEL,
+                    requestId = "thread-reply-duplicate-target",
+                    threadRootMessageId = "1795560000.123456",
+                ),
+            ) { null }
+
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            assertIs<ConnectorError.SlackReactionTargetNotConfirmed>(failure.error)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `adds the requested reaction through the picker and reports added`() = runBlocking {
         val session = session()
         try {
@@ -864,6 +953,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         action: EmojiReactionAction = EmojiReactionAction.ADD,
         requestId: String = "reaction-test-1",
         conversationKind: ConversationKind = ConversationKind.DIRECT_MESSAGE,
+        threadRootMessageId: String? = null,
     ) = EmojiReactionCommand(
         message = MessageReference(
             conversation = ScopedConversationReference(
@@ -880,12 +970,15 @@ class PlaywrightSlackUiEmojiReactionTest {
         emoji = emoji,
         action = action,
         requestId = requestId,
+        threadRootMessageId = threadRootMessageId,
     )
 
     private fun session(
         conversationId: String = "DMOCK123",
         conversationKindValue: String = "im",
         channelTitle: String = "Sphinx Tester",
+        threadReplyMessageId: String? = null,
+        duplicateThreadReply: Boolean = false,
         peerUserId: String? = null,
         peerUsername: String? = null,
         readState: String = "read",
@@ -916,6 +1009,8 @@ class PlaywrightSlackUiEmojiReactionTest {
                 conversationId = conversationId,
                 conversationKindValue = conversationKindValue,
                 channelTitle = channelTitle,
+                threadReplyMessageId = threadReplyMessageId,
+                duplicateThreadReply = duplicateThreadReply,
                 peerUserId = peerUserId,
                 peerUsername = peerUsername,
                 readState = readState,
@@ -949,6 +1044,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                     capturedReactionChipShape = capturedReactionChipShape,
                     causalPickerOwnership = causalPickerOwnership,
                     withUnreadStateValue = withUnreadStateValue,
+                    withThreadReplies = threadReplyMessageId != null,
                 ),
                 mockFixturePath = fixture,
                 emitExistingMessagesOnFirstScan = true,
@@ -981,6 +1077,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         capturedReactionChipShape: Boolean = false,
         causalPickerOwnership: Boolean = false,
         withUnreadStateValue: Boolean = true,
+        withThreadReplies: Boolean = false,
     ) = SlackDomSelectors(
         conversationItems = "[data-qa='channel-sidebar-channel']",
         conversationIdAttribute = "data-qa-channel-sidebar-channel-id",
@@ -1005,6 +1102,16 @@ class PlaywrightSlackUiEmojiReactionTest {
         conversationUnreadValue = if (withReadState && withUnreadStateValue) "unread" else null,
         mentionTargetSelector = "[data-member-id]",
         mentionTargetAttribute = "data-member-id",
+        threadRootAttribute = "data-thread-root-ts".takeIf { withThreadReplies },
+        threadContextSelector = "[data-qa='thread_context']".takeIf { withThreadReplies },
+        threadMessageContainers = "[data-qa='thread_message']".takeIf { withThreadReplies },
+        threadMessageIdAttribute = "data-thread-message-id".takeIf { withThreadReplies },
+        threadMessageSenderIdSelector = "[data-qa='thread_message_sender']".takeIf { withThreadReplies },
+        threadMessageSenderIdAttribute = "data-message-sender".takeIf { withThreadReplies },
+        threadMessageSenderNameSelector = "[data-qa='thread_message_sender']".takeIf { withThreadReplies },
+        threadMessageTimestampSelector = "time[data-thread-ts]".takeIf { withThreadReplies },
+        threadMessageTimestampAttribute = "data-thread-ts".takeIf { withThreadReplies },
+        threadMessageTextSelector = "[data-qa='thread_message_content']".takeIf { withThreadReplies },
         reactions = if (withReactions) {
             reactionSelectors(addReactionButtonSelector, capturedReactionChipShape, causalPickerOwnership)
         } else {
@@ -1054,6 +1161,8 @@ class PlaywrightSlackUiEmojiReactionTest {
         conversationId: String,
         conversationKindValue: String,
         channelTitle: String,
+        threadReplyMessageId: String?,
+        duplicateThreadReply: Boolean,
         peerUserId: String?,
         peerUsername: String?,
         readState: String,
@@ -1101,6 +1210,26 @@ class PlaywrightSlackUiEmojiReactionTest {
                 <div data-qa="message_reactions"></div>
                 <button type="button" data-qa="add_reaction" aria-label="$addReactionButtonLabel" ${if (addReactionButtonDisabled) "disabled" else ""}>$addReactionButtonLabel</button>
                 ${if (duplicateAddReactionButton) """<button type="button" data-qa="add_reaction" aria-label="$addReactionButtonLabel">Duplicate add reaction</button>""" else ""}
+                ${if (threadReplyMessageId != null) """
+                  <div data-qa="thread_context" data-thread-root-ts="1795560000.123456">
+                    <div data-qa="thread_message" data-thread-message-id="$threadReplyMessageId">
+                      <button data-qa="thread_message_sender" data-message-sender="UPEER001">Thread author</button>
+                      <div data-qa="thread_message_content">Exact thread reply</div>
+                      <time data-thread-ts="$threadReplyMessageId"></time>
+                      <div data-qa="message_reactions"></div>
+                      <button type="button" data-qa="add_reaction" aria-label="$addReactionButtonLabel">$addReactionButtonLabel</button>
+                    </div>
+                    ${if (duplicateThreadReply) """
+                      <div data-qa="thread_message" data-thread-message-id="$threadReplyMessageId">
+                        <button data-qa="thread_message_sender" data-message-sender="UPEER001">Duplicate thread author</button>
+                        <div data-qa="thread_message_content">Duplicate reply</div>
+                        <time data-thread-ts="$threadReplyMessageId"></time>
+                        <div data-qa="message_reactions"></div>
+                        <button type="button" data-qa="add_reaction" aria-label="$addReactionButtonLabel">$addReactionButtonLabel</button>
+                      </div>
+                    """ else ""}
+                  </div>
+                """ else ""}
               </div>
               $duplicateMessageHtml
             </div>
@@ -1113,10 +1242,12 @@ class PlaywrightSlackUiEmojiReactionTest {
             <script>
               (function () {
                 const reactionsState = $initialReactionsJson;
-                const container = document.querySelector('[data-qa="message_reactions"]');
+                const reactionContainers = document.querySelectorAll('[data-qa="message_reactions"]');
+                const container = reactionContainers[${if (threadReplyMessageId != null) 1 else 0}] || reactionContainers[0];
                 const picker = document.querySelector('[data-qa="emoji_picker"]');
                 let reactionUiClickCount = 0;
-                const messageContent = document.querySelector('[data-qa="message_content"]');
+                const messageContents = document.querySelectorAll('[data-qa="message_content"], [data-qa="thread_message_content"]');
+                const messageContent = messageContents[${if (threadReplyMessageId != null) 1 else 0}] || messageContents[0];
 
                 function noteReactionUiClick() {
                   reactionUiClickCount += 1;
