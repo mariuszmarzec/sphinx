@@ -41,7 +41,6 @@ class SlackDirectMessagePeerResolverTest {
     fun `rejects malformed operator identity`() {
         assertNull(resolveOneToOneDmPeerId("operator", listOf("UPEER12345")))
     }
-}
 
     @Test
     fun `matches DM sidebar display names and usernames only as candidates`() {
@@ -74,3 +73,4 @@ class SlackDirectMessagePeerResolverTest {
             ),
         )
     }
+}
