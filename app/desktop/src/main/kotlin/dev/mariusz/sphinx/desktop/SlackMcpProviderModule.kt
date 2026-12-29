@@ -886,6 +886,10 @@ class SlackMcpProviderModule(
         } ?: return toolError("MISSING_CONVERSATION_KIND")
         val messageId = message.string("id")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_MESSAGE_ID")
+        val threadRootMessageId = args.string("threadRootTimestamp")?.let { root ->
+            if (!SLACK_THREAD_TIMESTAMP.matches(root)) return toolError("INVALID_THREAD_ROOT_TIMESTAMP")
+            root
+        }
         val emoji = args.string("emoji")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_EMOJI")
         val action = args.string("action")?.let {
@@ -907,6 +911,7 @@ class SlackMcpProviderModule(
             emoji = emoji,
             action = action,
             requestId = requestId,
+            threadRootMessageId = threadRootMessageId,
         )
 
         val proposal = try {
@@ -928,6 +933,7 @@ class SlackMcpProviderModule(
                     put("conversationId", conversationId)
                     put("conversationKind", kind.name)
                     put("messageId", messageId)
+                    threadRootMessageId?.let { put("threadRootTimestamp", it) }
                     put("canonicalDestination", proposal.canonicalDestination)
                     put("emoji", emoji)
                     put("action", action.name)
@@ -952,6 +958,7 @@ class SlackMcpProviderModule(
                     put("conversationId", conversationId)
                     put("conversationKind", kind.name)
                     put("messageId", messageId)
+                    threadRootMessageId?.let { put("threadRootTimestamp", it) }
                     put("emoji", emoji)
                     put("action", action.name)
                     put("canonicalDestination", proposal.canonicalDestination)
@@ -1430,6 +1437,7 @@ class SlackMcpProviderModule(
             )
             put("emoji", stringSchema("Exact emoji name/codepoint as represented by the configured reaction picker"))
             put("action", enumSchema(dev.mariusz.sphinx.domain.EmojiReactionAction.entries.map { it.name }, "ADD or REMOVE the operator's own reaction"))
+            put("threadRootTimestamp", stringSchema("Optional exact Slack thread root timestamp when message.id identifies a reply; the reply must be visible inside this root's thread pane"))
             put("requestId", stringSchema("Caller-generated idempotency key scoped to the workspace"))
         },
         required = listOf("workspaceId", "message", "emoji", "action", "requestId"),
