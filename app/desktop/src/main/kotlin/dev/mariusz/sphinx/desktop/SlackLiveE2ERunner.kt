@@ -138,7 +138,7 @@ object SlackLiveE2ERunner {
                         val count = result.value.candidates.size
                         val expected = options.int("expect-count", 1)
                         if (count != expected) Outcome(scenario, "FAIL", "Expected $expected candidate(s), received $count.")
-                        else Outcome("PASS".take(4), "PASS", "Resolved exactly $count user candidate(s); ambiguity is preserved.")
+                        else Outcome(scenario, "PASS", "Resolved exactly $count user candidate(s); ambiguity is preserved.")
                     }
                     is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
                 }
