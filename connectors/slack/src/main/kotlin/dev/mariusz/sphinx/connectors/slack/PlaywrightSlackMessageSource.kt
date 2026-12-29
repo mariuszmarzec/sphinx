@@ -1989,6 +1989,9 @@ class PlaywrightSlackMessageSource(
      */
     private fun activeConversationIsRead(page: Page, conversationId: String): Boolean {
         val selectors = config.selectors
+        val hasSidebarPeerIdentitySelectors =
+            !selectors.directMessageSidebarPeerSelector.isNullOrBlank() &&
+                !selectors.directMessageSidebarPeerMemberIdAttribute.isNullOrBlank()
         val rows = page.locator(selectors.conversationItems)
         val matchingRows = buildList {
             for (index in 0 until rows.count()) {
@@ -2573,13 +2576,24 @@ class PlaywrightSlackMessageSource(
                 val rowKind = runCatching { parseConversationKind(kindText) }.getOrNull() ?: continue
                 val matchesDestination = when (destination) {
                     is MessagingDestination.User -> {
-                        if (rowKind != ConversationKind.DIRECT_MESSAGE) false
-                        else {
-                            val peerSelector = selectors.directMessageSidebarPeerSelector ?: return false
-                            val peerIdAttribute = selectors.directMessageSidebarPeerMemberIdAttribute ?: return false
-                            val peerNodes = row.locator(peerSelector)
-                            peerNodes.count() == 1 &&
-                                peerNodes.first().getAttribute(peerIdAttribute) == destination.userId.value
+                        if (rowKind != ConversationKind.DIRECT_MESSAGE) {
+                            false
+                        } else {
+                            val peerByStableId = if (hasSidebarPeerIdentitySelectors) {
+                                val peerNodes = row.locator(requireNotNull(selectors.directMessageSidebarPeerSelector))
+                                peerNodes.count() == 1 &&
+                                    peerNodes.first().getAttribute(
+                                        requireNotNull(selectors.directMessageSidebarPeerMemberIdAttribute),
+                                    ) == destination.userId.value
+                            } else {
+                                false
+                            }
+                            val labelCandidate = directMessageSidebarNameMatches(
+                                rowLabel = runCatching { row.innerText().trim() }.getOrDefault(""),
+                                displayName = destination.displayName,
+                                username = destination.username,
+                            )
+                            peerByStableId || labelCandidate
                         }
                     }
                     is MessagingDestination.Channel ->
@@ -2616,9 +2630,29 @@ class PlaywrightSlackMessageSource(
         if (!navigationSucceeded) return false
         val navigatedUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
         val actualId = currentConversationIdForSend(page, expectedWorkspaceId, navigatedUrl) ?: return false
+        val userPeerVerified = when (destination) {
+            is MessagingDestination.User -> {
+                val sidebarPeerId = if (hasSidebarPeerIdentitySelectors) {
+                    val peerNodes = row.locator(requireNotNull(selectors.directMessageSidebarPeerSelector))
+                    if (peerNodes.count() == 1) {
+                        peerNodes.first().getAttribute(
+                            requireNotNull(selectors.directMessageSidebarPeerMemberIdAttribute),
+                        )
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+                sidebarPeerId == destination.userId.value ||
+                    activeDirectMessagePeer(page, id)?.first == destination.userId.value
+            }
+            else -> true
+        }
         return actualId == id &&
             activeConversationKind(page, id) == kind &&
-            activeConversationIsRead(page, id)
+            activeConversationIsRead(page, id) &&
+            userPeerVerified
     }
 
     /**
