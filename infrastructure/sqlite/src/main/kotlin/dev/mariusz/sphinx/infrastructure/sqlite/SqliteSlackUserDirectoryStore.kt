@@ -140,10 +140,18 @@ class SqliteSlackUserDirectoryStore(databasePath: Path) : SlackUserDirectoryStor
                     }
                 }
             }
-            matches.sortedWith(
-                compareBy<SlackUserSearchMatch> {
-                    when (it.matchType) { "EXACT_ID" -> 0; "EXACT_NAME" -> 1; "PREFIX" -> 2; else -> 3 }
-                }.thenBy { it.user.displayName.orEmpty().lowercase() }.thenBy { it.user.userId },
+            val exactIds = matches.filter { it.matchType == "EXACT_ID" }
+            val exactNames = matches.filter { it.matchType == "EXACT_NAME" }
+            val prefixes = matches.filter { it.matchType == "PREFIX" }
+            val ranked = when {
+                exactIds.isNotEmpty() -> exactIds
+                exactNames.isNotEmpty() -> exactNames
+                prefixes.isNotEmpty() -> prefixes
+                else -> matches
+            }
+            ranked.sortedWith(
+                compareBy<SlackUserSearchMatch> { it.user.displayName.orEmpty().lowercase() }
+                    .thenBy { it.user.userId },
             ).take(limit)
         }
     }
