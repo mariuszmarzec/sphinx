@@ -157,8 +157,17 @@ object SlackLiveE2ERunner {
                     is ConnectorResult.Success -> {
                         val count = result.value.candidates.size
                         val expected = options.intOrNull("expect-count") ?: 1
-                        if (count != expected) Outcome(scenario, "FAIL", "Expected $expected candidate(s), received $count.")
-                        else Outcome(scenario, "PASS", "Resolved exactly $count user candidate(s); ambiguity is preserved.")
+                        if (count != expected) {
+                            Outcome(scenario, "FAIL", "Expected $expected candidate(s), received $count.")
+                        } else {
+                            val expectedUserId = options["expect-user-id"]
+                            val actualUser = result.value.candidates.singleOrNull() as? MessagingDestination.User
+                            if (expectedUserId != null && actualUser?.userId?.value != expectedUserId) {
+                                Outcome(scenario, "FAIL", "Expected canonical user ID $expectedUserId; received ${actualUser?.userId?.value ?: "no unique USER"}.")
+                            } else {
+                                Outcome(scenario, "PASS", "Resolved exactly $count user candidate(s); ambiguity is preserved.")
+                            }
+                        }
                     }
                     is ConnectorResult.Failure -> fromConnectorFailure(scenario, result.error)
                 }
@@ -274,7 +283,13 @@ object SlackLiveE2ERunner {
                         if (resolution.value.candidates.size != 1) {
                             throw ScenarioBlocked("User query must resolve to exactly one candidate; received ${resolution.value.candidates.size}. No message was sent.")
                         }
-                        resolution.value.candidates.single() as? MessagingDestination.User
+                        (resolution.value.candidates.single() as? MessagingDestination.User)
+                            ?.also { user ->
+                                val expectedUserId = options["expect-user-id"]
+                                if (expectedUserId != null && user.userId.value != expectedUserId) {
+                                    throw ScenarioBlocked("Resolved USER ID did not match --expect-user-id; no message was sent.")
+                                }
+                            }
                             ?: throw ScenarioBlocked("Resolved candidate is not an individual USER destination.")
                     }
                     is ConnectorResult.Failure -> throw ScenarioBlocked("Destination resolution failed: ${safeErrorCode(resolution.error)}. No message was sent.")
