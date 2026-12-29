@@ -9,6 +9,7 @@ fi
 
 case "$MODE" in
   offline)
+    python3 "$ROOT_DIR/scripts/check-slack-e2e-coverage.py"
     exec "$ROOT_DIR/gradlew" check assemble \
       --rerun-tasks \
       --no-build-cache \
