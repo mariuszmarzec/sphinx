@@ -344,7 +344,32 @@ class SlackMessagingConnector(
             return invalidQuery("PROVIDER_MISMATCH")
         }
 
-        val loaded = loadSnapshots(query.refresh, traceId)
+        val targetedHistoryReader = if (query.refresh) {
+            (source as? SlackConversationHistoryReader)
+                ?.takeIf { it.supportsTargetedConversationHistory }
+        } else {
+            null
+        }
+        // A targeted history refresh must not depend on a successful workspace-wide
+        // watcher scan. Use any cached snapshots only as metadata enrichment; if no
+        // cache exists, the exact-conversation reader can still perform the read.
+        val loaded = if (targetedHistoryReader != null) {
+            loadSnapshots(refresh = false, traceId = traceId) ?: SnapshotRead(
+                snapshots = emptyList(),
+                ambiguousSnapshotKeys = emptySet(),
+                observation = null,
+                sourceMode = source.sourceMode,
+                sourceTraceId = traceId,
+                freshness = MessageReadFreshness(
+                    sourceState = healthTracker?.snapshot()?.state?.name ?: "CONNECTED",
+                    lastSuccessfulScanAt = healthTracker?.snapshot()?.lastSuccessfulScanAt,
+                    refreshedAt = clock.instant(),
+                    stale = false,
+                ),
+            )
+        } else {
+            loadSnapshots(query.refresh, traceId)
+        }
         if (loaded == null) {
             diagnosticRead(traceId, operation, "FAILED", reasonCode = "SLACK_READ_UNAVAILABLE", durationMillis = elapsedMillis(startedAt))
             return unavailableReadResult()
@@ -390,11 +415,10 @@ class SlackMessagingConnector(
                 ),
             )
         }
-        val historyObservation = if (query.refresh) {
+        val historyObservation = if (targetedHistoryReader != null) {
             try {
-                (source as? SlackConversationHistoryReader)
-                    ?.takeIf { it.supportsTargetedConversationHistory }
-                    ?.readConversationHistoryNow(requestedConversationId, traceId)
+                targetedHistoryReader.readConversationHistoryNow(requestedConversationId, traceId)
+                    ?: throw IllegalStateException("TARGETED_HISTORY_READ_UNAVAILABLE")
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
