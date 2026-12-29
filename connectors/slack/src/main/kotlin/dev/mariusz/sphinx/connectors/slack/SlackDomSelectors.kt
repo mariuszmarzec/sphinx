@@ -52,7 +52,7 @@ data class SlackDomSelectors(
     val sendButtonExactLabels: List<String> = emptyList(),
     /** Evidence-backed emoji reaction controls for Slack UI; absent means reactions stay unavailable. */
     val reactions: SlackReactionsDomSelectors? = null,
-    /** Evidence-backed DM intro-row peer identity; absent means DM sends fail closed. */
+    /** Preferred evidence-backed DM intro-row peer identity; absent requires exact message-author peer evidence for DM reactions/sends. */
     val directMessagePeerRowSelector: String? = null,
     val directMessagePeerMemberSelector: String? = null,
     val directMessagePeerMemberIdAttribute: String? = null,
