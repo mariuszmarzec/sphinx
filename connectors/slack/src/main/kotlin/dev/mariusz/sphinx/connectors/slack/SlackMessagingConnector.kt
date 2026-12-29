@@ -1456,6 +1456,41 @@ class SlackMessagingConnector(
         }
     }
 
+    private suspend fun cacheTargetedHistory(
+        conversationId: String,
+        snapshots: List<SlackMessageSnapshot>,
+        reachedConversationStart: Boolean,
+        metadata: Map<String, String>,
+    ): List<SlackMessageSnapshot> = cacheMutex.withLock {
+        val merged = linkedMapOf<String, SlackMessageSnapshot>()
+        if (!reachedConversationStart) {
+            targetedHistoryCache[conversationId].orEmpty().forEach { snapshot ->
+                merged[snapshot.messageTs] = snapshot
+            }
+        }
+        snapshots.forEach { snapshot -> merged[snapshot.messageTs] = snapshot }
+        val ordered = merged.values.sortedBy { it.sentAt }
+        targetedHistoryCache.remove(conversationId)
+        targetedHistoryCache[conversationId] = ordered
+        targetedHistoryMetadataCache.remove(conversationId)
+        targetedHistoryMetadataCache[conversationId] = metadata
+        // Bound memory independently of the watcher's own snapshot cache.
+        while (targetedHistoryCache.size > 16) {
+            val evictedConversationId = targetedHistoryCache.keys.first()
+            targetedHistoryCache.remove(evictedConversationId)
+            targetedHistoryMetadataCache.remove(evictedConversationId)
+        }
+        ordered
+    }
+
+    private suspend fun readCachedTargetedHistory(
+        conversationId: String,
+    ): Pair<List<SlackMessageSnapshot>, Map<String, String>>? = cacheMutex.withLock {
+        val snapshots = targetedHistoryCache[conversationId] ?: return@withLock null
+        val metadata = targetedHistoryMetadataCache[conversationId].orEmpty()
+        snapshots to metadata
+    }
+
     private fun resolveUsers(snapshots: List<SlackMessageSnapshot>, term: String): List<MessagingDestination> {
         val users = buildList {
             add(operator)
