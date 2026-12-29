@@ -75,6 +75,25 @@ class SlackLiveE2EDefaultsTest {
         }
     }
 
+    @Test
+    fun `includes explicitly requested user lookup without a configured current user`() {
+        withConfig(
+            """
+            {
+              "slack": {
+                "workspaceId": "T0123456789"
+              }
+            }
+            """.trimIndent(),
+        ) { config ->
+            val defaults = SlackLiveE2EDefaults.fromConfig(config, mapOf("user-query" to "MarcuTester"))
+
+            assertEquals("resolve-user,recent,threads-view,read-state", defaults.options["scenario"])
+            assertEquals("MarcuTester", defaults.options["user-query"])
+            assertNull(defaults.options["expect-user-id"])
+        }
+    }
+
     private fun withConfig(content: String, block: (java.nio.file.Path) -> Unit) {
         val path = Files.createTempFile("sphinx-live-e2e-defaults", ".json")
         try {
