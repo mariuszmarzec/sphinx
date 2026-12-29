@@ -28,6 +28,21 @@ data class SlackSnapshotObservation(
     val globalBlockReason: String? = null,
 )
 
+/** Result of a targeted, read-only history traversal for one exact Slack conversation. */
+data class SlackConversationHistoryObservation(
+    val snapshots: List<SlackMessageSnapshot>,
+    val reachedConversationStart: Boolean,
+    val scrollIterations: Int,
+)
+
+/** Optional provider capability for traversing older virtualized messages in one conversation. */
+interface SlackConversationHistoryReader {
+    suspend fun readConversationHistoryNow(
+        conversationId: String,
+        traceId: String,
+    ): SlackConversationHistoryObservation?
+}
+
 /**
  * Reads only the already-rendered conversation/sidebar rows. Implementations must not
  * click, scroll, open unread conversations, or change provider read state.
