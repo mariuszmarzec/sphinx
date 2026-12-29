@@ -160,7 +160,7 @@ object SlackLiveE2ERunner {
                         val count = result.value.candidates.size
                         val expected = options.intOrNull("expect-count") ?: 1
                         val expectedUserId = options["expect-user-id"]
-                        val matchTypes = directoryMatches.flatMap { it.matchedFields }.map { it.name }.toSet()
+                        val matchedFields = directoryMatches.flatMap { it.matchedFields }.map { it.name }.toSet()
                         val accountFlags = directoryMatches.flatMap { match ->
                             listOfNotNull(
                                 match.user.isBot?.let { "bot=$it" },
@@ -184,6 +184,13 @@ object SlackLiveE2ERunner {
                                 var variantFailure: String? = null
                                 for (user in users) {
                                     val id = user.userId.value
+                                    val exactIdMatch = api.searchUserDirectory(id, options.int("limit", 20))
+                                        .firstOrNull { it.user.userId == id && it.matchType == "EXACT_ID" }
+                                    if (exactIdMatch == null || dev.mariusz.sphinx.connectors.slack.SlackUserMatchField.USER_ID !in exactIdMatch.matchedFields) {
+                                        variantFailure = "Exact User ID search did not return canonical USER ID $id as EXACT_ID."
+                                        break
+                                    }
+                                    variantChecks += "exactUserId=PASS"
                                     val displayName = directoryMatches.firstOrNull { it.user.userId == id }?.user?.displayName
                                     if (!displayName.isNullOrBlank()) {
                                         val swapped = displayName.swapCase()
@@ -242,7 +249,7 @@ object SlackLiveE2ERunner {
                                     else -> Outcome(
                                         scenario,
                                         "PASS",
-                                        "Verified $count canonical USER candidate(s); matchedFields=${matchTypes.sorted().joinToString().ifBlank { "none" }}; matchTypes=${matchTypes.sorted().joinToString().ifBlank { "none" }}; accountFlags=${accountFlags.joinToString().ifBlank { "not exposed" }}; variants=${variantChecks.distinct().joinToString()}; noResults=PASS; groupDMNotUser=PASS; liveSearchAvailable=${api.supportsLiveUserSearch}.",
+                                        "Verified $count canonical USER candidate(s); matchedFields=${matchedFields.sorted().joinToString().ifBlank { "none" }}; matchTypes=${matchTypes.sorted().joinToString().ifBlank { "none" }}; accountFlags=${accountFlags.joinToString().ifBlank { "not exposed" }}; variants=${variantChecks.distinct().joinToString()}; noResults=PASS; groupDMNotUser=PASS; liveSearchAvailable=${api.supportsLiveUserSearch}.",
                                     )
                                 }
                             }
