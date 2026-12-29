@@ -25,7 +25,8 @@ case "$MODE" in
   *)
     echo "Usage: $0 [offline|live] [Gradle options]" >&2
     echo "Offline: runs the complete deterministic test/check/assemble suite." >&2
-    echo "Live: pass -PslackLiveE2EConfig=..., -PslackLiveE2EWorkspaceId=..., and -PslackLiveE2EScenario=..." >&2
+    echo "Live: only -PslackLiveE2EConfig=... is required; workspace and read-only scenario defaults come from that config." >&2
+    echo "Optional overrides: -PslackLiveE2EWorkspaceId=..., -PslackLiveE2EScenario=..., -PslackLiveE2EUserQuery=..., -PslackLiveE2EExpectedUserId=..." >&2
     exit 2
     ;;
 esac
