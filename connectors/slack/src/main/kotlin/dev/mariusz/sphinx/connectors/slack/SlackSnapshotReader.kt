@@ -33,6 +33,8 @@ data class SlackConversationHistoryObservation(
     val snapshots: List<SlackMessageSnapshot>,
     val reachedConversationStart: Boolean,
     val scrollIterations: Int,
+    /** Unique messages visible before the first upward scroll was attempted. */
+    val initialVisibleMessageCount: Int = 0,
 )
 
 /** Optional provider capability for traversing older virtualized messages in one conversation. */
