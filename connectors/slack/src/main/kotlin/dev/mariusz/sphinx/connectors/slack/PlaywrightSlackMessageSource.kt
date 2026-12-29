@@ -1195,6 +1195,9 @@ class PlaywrightSlackMessageSource(
     ): ConnectorResult<SentMessage> {
         if (command.body.isBlank()) return sendFailure("EMPTY_MESSAGE")
         if (command.requestId.isBlank()) return sendFailure("INVALID_REQUEST_ID")
+        if (command.thread != null && command.mentions.isNotEmpty()) {
+            return sendFailure("THREAD_MENTIONS_UNSUPPORTED")
+        }
         if (command.thread != null) {
             if (!supportsThreadSend) return sendFailure("THREAD_SEND_NOT_SUPPORTED")
             return sendThreadReplyFromActiveThreadsView(
@@ -1263,14 +1266,15 @@ class PlaywrightSlackMessageSource(
                         return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
                     }
 
-                    try {
-                        editor.fill(command.body)
+                    val expectedBody = try {
+                        composeMessageBodyWithMentions(activePage, editor, command)
                     } catch (_: Exception) {
-                        clearExactDraft(editor, command.body)
-                        return@withContext sendFailure("SLACK_COMPOSER_FILL_FAILED")
-                    }
-                    if (readEditorValue(editor) != command.body) {
-                        clearExactDraft(editor, command.body)
+                        null
+                    } ?: return@withContext sendFailure(
+                        if (command.mentions.isEmpty()) "SLACK_COMPOSER_FILL_FAILED" else "SLACK_MENTION_TARGET_NOT_CONFIRMED",
+                    )
+                    if (readEditorValue(editor) != expectedBody) {
+                        clearExactDraft(editor, expectedBody)
                         return@withContext sendFailure("SLACK_COMPOSER_BODY_MISMATCH")
                     }
 
@@ -1279,7 +1283,7 @@ class PlaywrightSlackMessageSource(
                         editorWhoseExactDraftMayBeCleared: Locator? = null,
                     ): ConnectorResult.Failure {
                         editorWhoseExactDraftMayBeCleared?.let {
-                            clearExactDraft(it, command.body)
+                            clearExactDraft(it, expectedBody)
                         }
                         return sendFailure(code)
                     }
@@ -1301,7 +1305,7 @@ class PlaywrightSlackMessageSource(
                         ?: return@withContext abortBeforeClick("SLACK_COMPOSER_DESTINATION_MISMATCH")
                     val recheckedEditor = uniqueComposerEditor(recheckedComposer)
                         ?: return@withContext abortBeforeClick("SLACK_COMPOSER_NOT_UNIQUE")
-                    if (readEditorValue(recheckedEditor) != command.body) {
+                    if (readEditorValue(recheckedEditor) != expectedBody) {
                         return@withContext abortBeforeClick("SLACK_COMPOSER_BODY_MISMATCH")
                     }
 
@@ -1322,7 +1326,7 @@ class PlaywrightSlackMessageSource(
                     if (finalTarget != target) {
                         return@withContext abortBeforeClick("SLACK_DESTINATION_CHANGED")
                     }
-                    if (readEditorValue(recheckedEditor) != command.body) {
+                    if (readEditorValue(recheckedEditor) != expectedBody) {
                         return@withContext abortBeforeClick("SLACK_COMPOSER_BODY_MISMATCH")
                     }
                     if (!isSendButtonReady(sendButton)) {
@@ -1349,13 +1353,13 @@ class PlaywrightSlackMessageSource(
                     }
                     val postAuthorizationEditor = uniqueComposerEditor(postAuthorizationComposer)
                     if (postAuthorizationEditor == null ||
-                        readEditorValue(postAuthorizationEditor) != command.body
+                        readEditorValue(postAuthorizationEditor) != expectedBody
                     ) {
                         return@withContext sendFailure("SLACK_COMPOSER_BODY_MISMATCH")
                     }
                     val postAuthorizationButton = uniqueSendButton(postAuthorizationRoot)
                     if (postAuthorizationButton == null || !isSendButtonReady(postAuthorizationButton)) {
-                        clearExactDraft(postAuthorizationEditor, command.body)
+                        clearExactDraft(postAuthorizationEditor, expectedBody)
                         return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
                     }
 
@@ -1369,6 +1373,7 @@ class PlaywrightSlackMessageSource(
                             command = command,
                             expectedWorkspaceId = expectedWorkspaceId,
                             target = target,
+                            expectedBody = expectedBody,
                         )
                         return@withContext ConnectorResult.Failure(finalAuthorizationError)
                     }
@@ -1391,9 +1396,10 @@ class PlaywrightSlackMessageSource(
                         val matches = findNewOutgoingMessages(
                             page = activePage,
                             conversationId = target.conversationId,
-                            body = command.body,
+                            body = expectedBody,
                             previousMessageIds = beforeMessageIds,
                             currentPageUrl = if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
+                            expectedMentionUserIds = command.mentions.map { it.id.value }.toSet(),
                         )
                         if (matches.size == 1) {
                             confirmed = matches.single()
@@ -1429,7 +1435,7 @@ class PlaywrightSlackMessageSource(
                                 UserId(config.currentUserId),
                             ),
                             sentAt = message.sentAt,
-                            body = command.body,
+                            body = expectedBody,
                             permalink = message.permalink,
                         ),
                     )
@@ -3211,17 +3217,122 @@ class PlaywrightSlackMessageSource(
         command: SendMessageCommand,
         expectedWorkspaceId: String,
         target: SendTarget,
+        expectedBody: String = command.body,
     ): Boolean {
         val currentUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
         if (resolveSendTarget(page, command, expectedWorkspaceId, currentUrl) != target) return false
         val root = uniqueVisibleComposerRoot(page) ?: return false
         val composer = uniqueComposer(root, target.conversationId) ?: return false
         val editor = uniqueComposerEditor(composer) ?: return false
-        if (readEditorValue(editor) != command.body) return false
+        if (readEditorValue(editor) != expectedBody) return false
         return runCatching {
             editor.fill("")
             true
         }.getOrDefault(false)
+    }
+
+    private fun composeMessageBodyWithMentions(
+        page: Page,
+        editor: Locator,
+        command: SendMessageCommand,
+    ): String? {
+        val tokenMatches = SLACK_MENTION_TOKEN.findAll(command.body).toList()
+        if (command.mentions.isEmpty()) {
+            if (tokenMatches.isNotEmpty()) return null
+            editor.fill(command.body)
+            return command.body
+        }
+        val selectors = config.selectors.mentionSuggestions ?: return null
+        val mentionById = command.mentions.associateBy { it.id.value }
+        val tokenIds = tokenMatches.map { it.groupValues[1] }
+        if (tokenIds.size != command.mentions.size ||
+            tokenIds.distinct().size != tokenIds.size ||
+            tokenIds.toSet() != mentionById.keys ||
+            command.mentions.any { it.workspace != command.destination.workspace }
+        ) return null
+
+        editor.fill("")
+        editor.click()
+        val expectedBody = StringBuilder()
+        val selectedIds = mutableListOf<String>()
+        var cursor = 0
+        for (match in tokenMatches) {
+            val plainText = command.body.substring(cursor, match.range.first)
+            if (plainText.isNotEmpty()) {
+                page.keyboard().type(plainText)
+                expectedBody.append(plainText)
+            }
+            val userId = match.groupValues[1]
+            val user = mentionById[userId] ?: return null
+            val displayName = user.displayName?.takeIf(String::isNotBlank) ?: return null
+            page.keyboard().type("@$displayName")
+            expectedBody.append("@").append(displayName)
+
+            val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000.0).toLong()
+            var suggestion: Locator? = null
+            while (System.nanoTime() < deadline) {
+                val rows = page.locator(selectors.suggestionItemsSelector)
+                val matching = mutableListOf<Locator>()
+                for (index in 0 until rows.count()) {
+                    val row = rows.nth(index)
+                    if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                    if (row.getAttribute(selectors.suggestionUserIdAttribute) != userId) continue
+                    val labels = row.locator(selectors.suggestionDisplayNameSelector)
+                    if (labels.count() != 1 || !runCatching { labels.first().isVisible }.getOrDefault(false)) continue
+                    if (runCatching { labels.first().innerText().trim() }.getOrNull() != displayName) continue
+                    matching += row
+                }
+                if (matching.size == 1) {
+                    suggestion = matching.single()
+                    break
+                }
+                if (matching.size > 1) return null
+                page.waitForTimeout(50.0)
+            }
+            val exactSuggestion = suggestion ?: return null
+            if (!runCatching { exactSuggestion.isEnabled }.getOrDefault(false)) return null
+            exactSuggestion.click()
+            selectedIds += userId
+
+            val selected = editor.locator(selectors.selectedMentionSelector)
+            val actualSelectedIds = mutableListOf<String>()
+            for (index in 0 until selected.count()) {
+                val node = selected.nth(index)
+                if (!runCatching { node.isVisible }.getOrDefault(false)) continue
+                actualSelectedIds += node.getAttribute(selectors.selectedMentionUserIdAttribute) ?: return null
+            }
+            if (actualSelectedIds != selectedIds) return null
+            cursor = match.range.last + 1
+        }
+        val tail = command.body.substring(cursor)
+        if (tail.isNotEmpty()) {
+            page.keyboard().type(tail)
+            expectedBody.append(tail)
+        }
+        val expected = expectedBody.toString()
+        if (readEditorValue(editor) != expected) return null
+        val finalSelected = editor.locator(selectors.selectedMentionSelector)
+        val finalIds = mutableListOf<String>()
+        for (index in 0 until finalSelected.count()) {
+            val node = finalSelected.nth(index)
+            if (!runCatching { node.isVisible }.getOrDefault(false)) continue
+            finalIds += node.getAttribute(selectors.selectedMentionUserIdAttribute) ?: return null
+        }
+        if (finalIds != tokenIds) return null
+        return expected
+    }
+
+    private fun readMentionUserIds(message: Locator): Set<String>? {
+        val selector = config.selectors.mentionTargetSelector ?: return emptySet()
+        val attribute = config.selectors.mentionTargetAttribute ?: return emptySet()
+        val nodes = message.locator(selector)
+        return buildSet {
+            for (index in 0 until nodes.count()) {
+                val node = nodes.nth(index)
+                val userId = node.getAttribute(attribute) ?: continue
+                if (userId.isNotBlank()) add(userId)
+            }
+        }
     }
 
     private fun clearExactDraft(editor: Locator, expectedBody: String) {
@@ -3303,6 +3414,7 @@ class PlaywrightSlackMessageSource(
         body: String,
         previousMessageIds: Set<String>,
         currentPageUrl: String,
+        expectedMentionUserIds: Set<String> = emptySet(),
     ): List<OutgoingMessageEvidence> {
         val conversationAttribute = config.selectors.messageConversationIdAttribute ?: return emptyList()
         val messages = page.locator(config.selectors.messageContainers)
@@ -3319,6 +3431,8 @@ class PlaywrightSlackMessageSource(
                 ) continue
                 val textNodes = message.locator(config.selectors.messageText)
                 if (textNodes.count() != 1 || textNodes.first().innerText() != body) continue
+                val mentionIds = readMentionUserIds(message) ?: continue
+                if (mentionIds != expectedMentionUserIds) continue
                 val timestampNodes = message.locator(config.selectors.timestampSelector)
                 if (timestampNodes.count() != 1) continue
                 val sentAt = timestampNodes.first()
@@ -3338,6 +3452,7 @@ class PlaywrightSlackMessageSource(
                             expectedConversationId = conversationId,
                             expectedMessageTimestamp = id,
                         ),
+                        mentionedUserIds = mentionIds,
                     ),
                 )
             }
@@ -3358,6 +3473,7 @@ class PlaywrightSlackMessageSource(
         val messageId: String,
         val sentAt: Instant,
         val permalink: String?,
+        val mentionedUserIds: Set<String>,
     )
 
     private suspend fun scanAndEmit(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
