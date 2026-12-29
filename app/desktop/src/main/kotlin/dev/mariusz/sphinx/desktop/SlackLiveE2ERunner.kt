@@ -255,7 +255,7 @@ object SlackLiveE2ERunner {
                 }
                 val result = connector.navigateGlobalThreadsViewNow()
                     ?: throw ScenarioBlocked("Global Threads navigation is not supported by the configured source.")
-                if (result.status.name.contains("NAVIGATED") || result.status.name.contains("SUCCESS")) {
+                if (result.status.name in setOf("NAVIGATED", "ALREADY_OPEN")) {
                     Outcome(scenario, "PASS", "Navigation completed and provider reported ${result.status.name}.")
                 } else {
                     Outcome(scenario, "FAIL", "Navigation returned ${result.status.name}.")
