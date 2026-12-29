@@ -152,8 +152,8 @@ data class PlaywrightSlackConfig(
 /**
  * Reads Slack through the visible web application only.
  *
- * Every selector is injected from config because Slack's DOM has not yet been
- * verified against the operator's workspace. The source uses a persistent,
+ * Every selector is injected from the repository-owned implementation profile,
+ * which must be updated only with captured Slack DOM evidence. The source uses a persistent,
  * separately-owned Playwright browser profile and never reads Slack APIs.
  */
 class PlaywrightSlackMessageSource(

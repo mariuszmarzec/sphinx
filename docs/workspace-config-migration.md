@@ -59,11 +59,50 @@ Run the standalone migration tests with:
 python3 -m unittest scripts/test_migrate_sphinx_workspace_config.py
 ```
 
-## Important rollout boundary
+## Runtime ownership and final cutover
 
-This format and migrator define the workspace-only target and safely extract
-the data. The application runtime must be switched to read `workspace.json`
-and repository-owned Slack defaults as a separate cutover; do not delete the
-legacy `sphinx.json` until that runtime cutover has been verified. This tool
-does not silently rewrite the old file or claim that the runtime has already
-switched formats.
+The Desktop runtime now reads `workspace.json` for provider/workspace identity,
+intake preferences and workspace security. It loads Slack selectors, scan
+policy, timeouts and capability flags from the checked-in classpath resources:
+
+- `connectors/slack/src/main/resources/slack/slack-implementation.json`
+- `connectors/slack/src/main/resources/slack/mock-implementation.json`
+
+The user workspace file cannot override implementation keys. Legacy
+`slack`, `selectors`, `pollIntervalMillis` and user-supplied capability flags
+are ignored by the runtime. App-wide MCP, Manul and autonomous messaging
+settings remain in `sphinx.json`.
+
+On installer upgrade, if `workspace.json` does not yet exist and the app
+config still has the legacy combined schema, the installer runs the migrator
+with `--apply --prune-source`. The source is copied to a timestamped backup
+before old Slack implementation/security keys are removed from
+`sphinx.json`. App-level MCP/Manul/automation settings are preserved.
+
+Manual migration with pruning:
+
+```bash
+python3 scripts/migrate-sphinx-workspace-config.py \
+  --source ~/.config/sphinx/sphinx.json \
+  --output ~/.config/sphinx/workspace.json \
+  --apply --prune-source
+```
+
+The standard `--apply` mode still keeps the source unchanged. The installer
+only uses pruning after the workspace-only destination has been generated
+successfully.
+
+When `workspace.json` already exists from a prior non-destructive migration,
+use the guarded source-only mode:
+
+```bash
+python3 scripts/migrate-sphinx-workspace-config.py \
+  --source ~/.config/sphinx/sphinx.json \
+  --output ~/.config/sphinx/workspace.json \
+  --apply --prune-source-only
+```
+
+This mode first compares the workspace identity, intake preferences and
+security allowlists in the existing destination with the values derived from
+the source. A mismatch or missing destination blocks pruning. It then backs
+up the original app config before removing the legacy Slack/security keys.

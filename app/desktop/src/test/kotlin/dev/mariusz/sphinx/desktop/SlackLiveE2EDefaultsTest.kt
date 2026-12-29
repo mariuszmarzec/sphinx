@@ -11,8 +11,12 @@ class SlackLiveE2EDefaultsTest {
         withConfig(
             """
             {
-              "slack": {
-                "workspaceId": "T0123456789",
+              "schemaVersion": 1,
+              "workspace": {
+                "provider": "slack",
+                "name": "Sphinx Test",
+                "id": "T0123456789",
+                "url": "https://app.slack.com/client/T0123456789",
                 "currentUserId": "U0123456789"
               }
             }
@@ -32,8 +36,12 @@ class SlackLiveE2EDefaultsTest {
         withConfig(
             """
             {
-              "slack": {
-                "workspaceId": "T0123456789"
+              "schemaVersion": 1,
+              "workspace": {
+                "provider": "slack",
+                "name": "Sphinx Test",
+                "id": "T0123456789",
+                "url": "https://app.slack.com/client/T0123456789"
               }
             }
             """.trimIndent(),
@@ -52,8 +60,12 @@ class SlackLiveE2EDefaultsTest {
         withConfig(
             """
             {
-              "slack": {
-                "workspaceId": "T0123456789",
+              "schemaVersion": 1,
+              "workspace": {
+                "provider": "slack",
+                "name": "Sphinx Test",
+                "id": "T0123456789",
+                "url": "https://app.slack.com/client/T0123456789",
                 "currentUserId": "U0123456789"
               }
             }
@@ -80,8 +92,12 @@ class SlackLiveE2EDefaultsTest {
         withConfig(
             """
             {
-              "slack": {
-                "workspaceId": "T0123456789"
+              "schemaVersion": 1,
+              "workspace": {
+                "provider": "slack",
+                "name": "Sphinx Test",
+                "id": "T0123456789",
+                "url": "https://app.slack.com/client/T0123456789"
               }
             }
             """.trimIndent(),

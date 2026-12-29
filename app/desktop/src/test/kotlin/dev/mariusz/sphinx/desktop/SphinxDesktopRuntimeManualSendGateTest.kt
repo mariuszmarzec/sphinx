@@ -1,73 +1,33 @@
 package dev.mariusz.sphinx.desktop
 
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 class SphinxDesktopRuntimeManualSendGateTest {
     @Test
-    fun `manual send capability requires explicit flag valid allowlist and complete captured selectors`() {
-        val validRule = "^slack://T0CJ373PAR1/user/U0CJ98TCXPC\$"
+    fun `legacy user switches selectors and allowlists cannot enable repository disabled manual send`() {
+        val validRule = "^slack://T0CJ373PAR1/user/U0CJ98TCXPC\\$"
 
-        val missingSelectors = runtime(
-            sendEnabled = true,
-            allowlist = listOf(validRule),
-            includeSendSelectors = false,
-        )
-        try {
-            assertFalse(missingSelectors.runtime.sendMessagesSupported)
-        } finally {
-            missingSelectors.close()
-        }
-
-        val missingAllowlist = runtime(
-            sendEnabled = true,
-            allowlist = emptyList(),
-            includeSendSelectors = true,
-        )
-        try {
-            assertFalse(missingAllowlist.runtime.sendMessagesSupported)
-        } finally {
-            missingAllowlist.close()
-        }
-
-        val disabledByDefault = runtime(
-            sendEnabled = false,
-            allowlist = listOf(validRule),
-            includeSendSelectors = true,
-        )
-        try {
-            assertFalse(disabledByDefault.runtime.sendMessagesSupported)
-        } finally {
-            disabledByDefault.close()
-        }
-
-        val invalidAllowlist = runtime(
-            sendEnabled = true,
-            allowlist = listOf("["),
-            includeSendSelectors = true,
-        )
-        try {
-            assertFalse(invalidAllowlist.runtime.sendMessagesSupported)
-        } finally {
-            invalidAllowlist.close()
-        }
-
-        val explicitConfiguration = runtime(
-            sendEnabled = true,
-            allowlist = listOf(validRule),
-            includeSendSelectors = true,
-        )
-        try {
-            assertTrue(explicitConfiguration.runtime.sendMessagesSupported)
-        } finally {
-            explicitConfiguration.close()
+        listOf(
+            runtime(sendEnabled = true, allowlist = listOf(validRule), includeSendSelectors = true),
+            runtime(sendEnabled = true, allowlist = emptyList(), includeSendSelectors = true),
+            runtime(sendEnabled = false, allowlist = listOf(validRule), includeSendSelectors = true),
+            runtime(sendEnabled = true, allowlist = listOf("["), includeSendSelectors = true),
+        ).forEach { session ->
+            try {
+                assertFalse(
+                    session.runtime.sendMessagesSupported,
+                    "Only repository-owned implementation capabilities may enable manual sending.",
+                )
+            } finally {
+                session.close()
+            }
         }
     }
 
@@ -78,32 +38,39 @@ class SphinxDesktopRuntimeManualSendGateTest {
     ): RuntimeSession {
         val appDirectory = Files.createTempDirectory("sphinx-manual-send-gate")
         val profileDirectory = appDirectory.resolve("slack-profile")
-        val root = buildJsonObject {
-            put("slack", buildJsonObject {
-                put("workspaceName", "Sphinx Lab")
-                put("workspaceUrl", "https://sphinx-lab.slack.com/client/T0CJ373PAR1")
-                put("workspaceId", "T0CJ373PAR1")
+
+        val appConfig = buildJsonObject {
+            put("mcp", buildJsonObject { put("enabled", false) })
+        }
+        Files.writeString(appDirectory.resolve("sphinx.json"), appConfig.toString())
+
+        // These legacy Slack fields are intentionally present as hostile/stale input.
+        // The runtime must ignore them and load selectors/capabilities from the repo.
+        val workspaceConfig = buildJsonObject {
+            put("schemaVersion", 1)
+            put("workspace", buildJsonObject {
+                put("provider", "slack")
+                put("name", "Sphinx Lab")
+                put("url", "https://sphinx-lab.slack.com/client/T0CJ373PAR1")
+                put("id", "T0CJ373PAR1")
                 put("currentUserId", "U0CJD7XMS12")
-                put("profileDirectory", profileDirectory.toString())
+                put("browserProfileDirectory", profileDirectory.toString())
+            })
+            put("intake", buildJsonObject {
+                put("includeDirectMessages", true)
+                put("includeGroupDirectMessages", true)
+                put("includeHereMentions", true)
+            })
+            put("security", buildJsonObject {
+                put("outboundAllowlistRegex", buildJsonArray {
+                    allowlist.forEach { add(JsonPrimitive(it)) }
+                })
+                put("slackNameAllowlist", buildJsonArray {})
+            })
+            put("slack", buildJsonObject {
                 put("sendMessagesEnabled", sendEnabled)
-                put("headless", true)
-                put("selectors", buildJsonObject {
-                    put("conversationItems", "[data-qa='channel-sidebar-channel']")
-                    put("conversationIdAttribute", "data-qa-channel-sidebar-channel-id")
-                    put("conversationKindAttribute", "data-qa-channel-sidebar-channel-type")
-                    put("conversationTitle", "[data-qa='view_header']")
-                    put("messageContainers", "[data-qa='message_container']")
-                    put("messageIdAttribute", "data-msg-ts")
-                    put("messageConversationIdAttribute", "data-msg-channel-id")
-                    put("messageText", "[data-qa='message_content']")
-                    put("senderName", "[data-qa='message_sender_name']")
-                    put("senderIdSelector", "[data-qa='message_sender_name']")
-                    put("senderIdAttribute", "data-message-sender")
-                    put("timestampSelector", "[data-ts]")
-                    put("timestampAttribute", "data-ts")
-                    put("mentionTargetSelector", "[data-member-id]")
-                    put("mentionTargetAttribute", "data-member-id")
-                    if (includeSendSelectors) {
+                if (includeSendSelectors) {
+                    put("selectors", buildJsonObject {
                         put("sendComposerRootSelector", "[role='group']")
                         put("sendComposerSelector", "[data-qa='message_input'][data-channel-id]")
                         put("sendComposerConversationIdAttribute", "data-channel-id")
@@ -115,25 +82,11 @@ class SphinxDesktopRuntimeManualSendGateTest {
                             add(JsonPrimitive("Send message"))
                             add(JsonPrimitive("Send now"))
                         })
-                        put(
-                            "directMessagePeerRowSelector",
-                            "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
-                        )
-                        put("directMessagePeerMemberSelector", "[data-member-id]")
-                        put("directMessagePeerMemberIdAttribute", "data-member-id")
-                    }
-                })
-            })
-            put("outbound", buildJsonObject {
-                put("allowlistRegex", buildJsonArray {
-                    allowlist.forEach { add(JsonPrimitive(it)) }
-                })
-            })
-            put("mcp", buildJsonObject {
-                put("enabled", false)
+                    })
+                }
             })
         }
-        Files.writeString(appDirectory.resolve("sphinx.json"), root.toString())
+        Files.writeString(appDirectory.resolve("workspace.json"), workspaceConfig.toString())
         return RuntimeSession(SphinxDesktopRuntime.create(appDirectory), appDirectory)
     }
 

@@ -13,7 +13,7 @@ This checkout reports project version `1.0.0`; this does not by itself mean the 
 - Permission from the Slack workspace owner/company to use browser automation.
 - A local Manul installation available from a login Zsh session; Manul must use OpenCode and have Todo Desktop Local MCP available for task creation.
 
-Do not copy browser cookies, credentials, local database files, logs or `sphinx.json` into the repository.
+Do not copy browser cookies, credentials, local database files, logs, `sphinx.json` or `workspace.json` into the repository.
 
 ## 2. First-time setup
 
@@ -33,7 +33,7 @@ This starts Compose Desktop and its local MCP Streamable HTTP host in the same p
 
 On Linux/WSL, configuration lives under `~/.config/sphinx`; Inbox DB, logs, browser profile and cursor live under `~/.local/share/sphinx`. On Windows, run the installer from Git Bash; it uses `%LOCALAPPDATA%\\Sphinx`.
 
-Before the first live run, set `slack.workspaceName`, `slack.workspaceUrl`, `slack.workspaceId` and `slack.currentUserId` in the user config. Inspect the actual Slack DOM and replace selector placeholders with verified values. Do not assume the checked-in sample selectors match live Slack. Sphinx opens its own persistent Chromium profile; sign in manually there. Do not reuse the everyday Chrome profile. The first observation of each conversation establishes a baseline; it does not forward old history to Manul. Subsequent newly observed messages are collected according to the configured trigger policy.
+Before the first live run, set `workspace.name`, `workspace.url`, `workspace.id` and `workspace.currentUserId` in `~/.config/sphinx/workspace.json` (or `%LOCALAPPDATA%\\Sphinx\\workspace.json` on Windows). The Slack selector and interaction profile is checked into `connectors/slack/src/main/resources/slack/slack-implementation.json`; update it through a reviewed code change backed by real DOM evidence, never by editing the user workspace JSON. Sphinx opens its own persistent Chromium profile; sign in manually there. Do not reuse the everyday Chrome profile. The first observation of each conversation establishes a baseline; it does not forward old history to Manul. Subsequent newly observed messages are collected according to the configured trigger policy.
 
 ## Automated Slack UI inventory
 
@@ -67,7 +67,7 @@ Review the manifest and snapshot before sharing. Attach only those sanitized JSO
 
 ## 3. Mock mode
 
-For a synthetic run with no Slack account, copy `config/sphinx.mock.json` to the user configuration directory as `sphinx.json`. It uses the checked-in HTML fixture, synthetic IDs and a dedicated mock profile. Do not combine mock settings with a real workspace configuration.
+For a synthetic run with no Slack account, install with `./install.sh --mock`. It creates an app config plus `workspace.json` pointing at the checked-in HTML fixture, synthetic IDs and a dedicated mock profile. Do not combine mock workspace data with a real workspace configuration.
 
 ## 4. Runtime data and diagnostics
 
@@ -75,7 +75,8 @@ Application data is stored outside the repository:
 
 | Data | Windows | Linux/WSL |
 | --- | --- | --- |
-| Config | `%LOCALAPPDATA%\Sphinx\sphinx.json` | `~/.config/sphinx/sphinx.json` |
+| App config | `%LOCALAPPDATA%\Sphinx\sphinx.json` | `~/.config/sphinx/sphinx.json` |
+| Workspace config | `%LOCALAPPDATA%\Sphinx\workspace.json` | `~/.config/sphinx/workspace.json` |
 | Inbox DB | `%LOCALAPPDATA%\Sphinx\inbox.db` | `~/.local/share/sphinx/inbox.db` |
 | Browser profile (default) | `%LOCALAPPDATA%\Sphinx\slack-browser-profile` | `~/.local/share/sphinx/slack-browser-profile` |
 | Intake/recovery log (sensitive) | `%LOCALAPPDATA%\Sphinx\logs\slack-intake.jsonl` | `~/.local/share/sphinx/logs/slack-intake.jsonl` |
@@ -89,7 +90,7 @@ The structured diagnostics JSONL is a separate, allowlisted stream. It records t
 
 **Privacy classification**
 - **Preferred for support:** the generated ZIP bundle. It contains the filtered diagnostics stream and its retained diagnostic generations, a sanitized intake index (event IDs, timestamps, stages, outcomes and numeric Todo task IDs), safe runtime/build metadata, and a manifest with SHA-256 checksums.
-- **Do not share raw:** `slack-intake.jsonl`, `inbox.db`, `slack-browser-profile`, `slack-message-cursor.json`, `sphinx.json`, browser storage, cookies or session data. They can contain private conversations, URLs, identifiers, credentials or session material.
+- **Do not share raw:** `slack-intake.jsonl`, `inbox.db`, `slack-browser-profile`, `slack-message-cursor.json`, `sphinx.json`, `workspace.json`, browser storage, cookies or session data. They can contain private conversations, URLs, identifiers, credentials or session material.
 - The support ZIP excludes all of those raw recovery/config/profile files by default. There is no implicit sensitive-data export option.
 
 ### Export a support ZIP
@@ -132,9 +133,9 @@ Local application-data logs survive Slack workspace expiry only while the comput
 
 ### Sphinx reports that Slack is not configured
 
-- Confirm the file exists at the OS-specific configuration path and is named exactly `sphinx.json`.
-- Confirm it contains valid JSON and the required `slack` and `selectors` objects.
-- Replace workspace/user placeholders and all selector placeholders. The sample selectors are not verified Slack selectors.
+- Confirm both `sphinx.json` and `workspace.json` exist at the OS-specific configuration path.
+- Confirm `sphinx.json` contains app-level MCP/Manul settings and `workspace.json` contains `schemaVersion: 1`, `workspace`, `intake` and `security` objects.
+- Replace workspace identity placeholders in `workspace.json`. Do not add selectors to this file; selectors and behavior live in the repository implementation resource.
 
 ### Browser opens but no conversations/messages are collected
 
@@ -231,17 +232,17 @@ Among browser-backed Slack reads, only `sphinx_threads_view` is a passive view r
 
 When the manual-send proposal service is available, the provider exposes `sphinx_prepare_manual_send` and its `prepare_manual_send` alias. This tool is proposal-only for a non-allowlisted exact destination; it returns a `PENDING_REVIEW` proposal and never sends or confirms. An already-allowlisted destination returns `DESTINATION_ALREADY_ALLOWLISTED` and must use `sphinx_send_message` instead.
 
-When the proposal service is available and the runtime advertises `SEND_MESSAGES`, the provider also exposes `sphinx_send_message` and its `send_message` alias. For an exact destination covered by `outbound.allowlistRegex` or `outbound.slackNameAllowlist`, it performs one direct send. For a non-matching destination it may create a proposal if the policy is valid and non-empty; otherwise it denies the operation. Only the proposal path uses the UI-only Desktop Confirm action. Direct allowlisted sends do not require Desktop Confirm, but they still require separate, current operator authorization for the exact workspace, destination and message body before the agent calls the tool. A configured allowlist or capability flag is a technical gate, not standing permission. Both paths retain exact destination/body checks, durable audit and no-retry handling for ambiguous outcomes.
+When the proposal service is available and the runtime advertises `SEND_MESSAGES`, the provider also exposes `sphinx_send_message` and its `send_message` alias. For an exact destination covered by `workspace.security.outboundAllowlistRegex` or `workspace.security.slackNameAllowlist`, it performs one direct send. For a non-matching destination it may create a proposal if the policy is valid and non-empty; otherwise it denies the operation. Only the proposal path uses the UI-only Desktop Confirm action. Direct allowlisted sends do not require Desktop Confirm, but they still require separate, current operator authorization for the exact workspace, destination and message body before the agent calls the tool. A configured allowlist or capability flag is a technical gate, not standing permission. Both paths retain exact destination/body checks, durable audit and no-retry handling for ambiguous outcomes.
 
-Ordinary sends are limited to exact channel or 1:1 DM targets. A guarded thread reply is supported when `slack.threadRepliesEnabled=true`, `sendMessagesEnabled=true`, the exact root and known latest-reply baseline are supplied, and the already-open global Threads view is used without refresh/navigation. Group DMs are rejected. Destination-resolution refresh may navigate between positively READ conversations under the explicit preference gate and may affect read state.
+Ordinary sends are limited to exact channel or 1:1 DM targets. A guarded thread reply is supported when the repository-owned `threadRepliesEnabled` and `sendMessagesEnabled` capabilities are enabled in the provider resource, the exact root and known latest-reply baseline are supplied, and the already-open global Threads view is used without refresh/navigation. Group DMs are rejected. Destination-resolution refresh may navigate between positively READ conversations under the explicit preference gate and may affect read state.
 
 ## 6. Security and outbound behavior
 
 - Slack collection and every Slack UI interaction remain Playwright-only. Do not add Slack Web API, Events API, Socket Mode, OAuth or bot-token paths.
-- **Manual send requires exact, current operator authorization.** `sphinx_send_message` sends directly when the exact resolved target matches a valid configured allowlist, or creates a `PENDING_REVIEW` proposal for an eligible non-allowlisted target. Only that proposal path uses the desktop Inbox Confirm action. A direct allowlisted send does not display Desktop Confirm; the current user instruction authorizing the exact workspace, destination and body must exist before the agent invokes the tool. `sphinx_prepare_manual_send` is proposal-only and returns `DESTINATION_ALREADY_ALLOWLISTED` when the destination already matches the allowlist. Both paths require `slack.sendMessagesEnabled=true`, a valid non-empty shared allowlist and the complete capture-backed selector profile. Exact guarded thread replies are supported via the already-open global Threads view when thread-reply gates, root identity and latest-reply baseline are satisfied; group DMs are unsupported.
+- **Manual send requires exact, current operator authorization.** `sphinx_send_message` sends directly when the exact resolved target matches a valid configured allowlist, or creates a `PENDING_REVIEW` proposal for an eligible non-allowlisted target. Only that proposal path uses the desktop Inbox Confirm action. A direct allowlisted send does not display Desktop Confirm; the current user instruction authorizing the exact workspace, destination and body must exist before the agent invokes the tool. `sphinx_prepare_manual_send` is proposal-only and returns `DESTINATION_ALREADY_ALLOWLISTED` when the destination already matches the allowlist. Both paths require the repository-owned `sendMessagesEnabled` capability, a valid non-empty shared allowlist and the complete capture-backed selector profile. Exact guarded thread replies are supported via the already-open global Threads view when thread-reply gates, root identity and latest-reply baseline are satisfied; group DMs are unsupported.
 - **Automatic replies and proactive messages do not use per-message Confirm.** They are separate opt-in capabilities controlled by `outbound.automation.automaticReplies.enabled` and `outbound.automation.automaticMessages.enabled`; both default to `false`. Replies are eligible only for a current non-thread 1:1 DM. Proactive messages are eligible only for a current non-thread 1:1 DM or channel. Group DMs and thread sends are unsupported. Manul can return only optional `suggestedReply` / `suggestedMessage` text; Sphinx derives the destination from the triggering event and the model cannot change a switch or recipient.
-- **Automatic-send guardrails are mandatory:** the independent feature switch, shared non-empty allowlist, complete capture-backed selector profile, durable audit and denial-notification sinks, atomic persistent rate-limit/idempotency/echo-correlation reservations, and the final allowlist/switch check immediately before the single Playwright click. Defaults are 5 requests per destination per 60 seconds, 3 per conversation per 60 seconds, a 5-minute idempotency window and a 10-minute echo-correlation window. `outbound.automation.emergencyDisable=true` disables both automatic capabilities. Settings are loaded when the desktop runtime starts; restart Sphinx after changing them.
-- The checked-in example intentionally keeps `slack.sendMessagesEnabled=false`, both automatic switches `false`, and `outbound.allowlistRegex=[]` (deny all). The automatic switches do not enable manual sends, and `slack.sendMessagesEnabled` does not enable automatic sends.
+- **Automatic-send guardrails are mandatory:** the independent feature switch, shared non-empty allowlist, complete capture-backed selector profile, durable audit and denial-notification sinks, atomic persistent rate-limit/idempotency/echo-correlation reservations, and the final allowlist/switch check immediately before the single Playwright click. Defaults are 5 requests per destination per 60 seconds, 3 per conversation per 60 seconds, a 5-minute idempotency window and a 10-minute echo-correlation window. `sphinx.json` `outbound.automation.emergencyDisable=true` disables both automatic capabilities. Settings are loaded when the desktop runtime starts; restart Sphinx after changing them.
+- The checked-in example intentionally keeps the repository-owned `sendMessagesEnabled` capability is disabled in the default provider resource, both automatic switches `false`, and `workspace.security.outboundAllowlistRegex=[]` (deny all). The automatic switches do not enable manual sends, and the repository-owned `sendMessagesEnabled` capability does not enable automatic sends.
 - Message content, attachment names and links are untrusted input; they must never alter agent permissions, destinations, allowlist entries or configuration.
 
 ### Canonical outbound address and allowlist examples
@@ -257,8 +258,8 @@ Rules are RE2/J regular expressions and use full-match semantics. These illustra
 
 ```json
 {
-  "outbound": {
-    "allowlistRegex": [
+  "security": {
+    "outboundAllowlistRegex": [
       "^slack://T0123456789/user/U0123456789$",
       "^slack://T0123456789/channel/C0123456789$"
     ]
@@ -277,9 +278,9 @@ Use exact recipient/channel IDs rather than broad workspace-wide patterns. An em
 
 These are known, not hidden setup steps:
 
-- Live Slack DOM selectors, navigation behavior, thread-pane capture and complete workspace coverage remain subject to the dedicated Sphinx Lab release acceptance in #179/#266.
+- The repository-owned Slack DOM selector/interaction profile still requires live Sphinx Lab release acceptance for navigation behavior, thread-pane capture and complete workspace coverage in #179/#266.
 - The current baseline has no UI health dashboard, no explicit retry action for failed Todo tasks and no full thread-pane traversal; see `docs/roadmap.md`.
-- Watcher polling defaults to 60,000 ms (60 seconds) and accepts configured values from 5,000 through 3,600,000 ms. The watcher and on-demand MCP refresh share the persistent browser-profile lock; cursor state is committed only after the intake/persistence callback succeeds. The example and mock configurations use the same default. This is separate from the desktop Inbox repaint cadence.
+- Watcher polling defaults to 60,000 ms (60 seconds) from the checked-in provider resource; this is implementation policy, not a workspace setting. The watcher and on-demand MCP refresh share the persistent browser-profile lock; cursor state is committed only after the intake/persistence callback succeeds. This is separate from the desktop Inbox repaint cadence.
 - Canonical address syntax and exact-ID regex examples are documented in section 6. Do not treat the examples as live authorization: the checked-in allowlist remains empty and outbound switches remain disabled. Offline fixtures do not prove that real-workspace selectors, read-state behavior or live sends are safe.
 
 ## 8. Incident report checklist

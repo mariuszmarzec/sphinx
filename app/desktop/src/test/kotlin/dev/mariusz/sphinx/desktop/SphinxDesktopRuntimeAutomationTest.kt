@@ -253,47 +253,10 @@ class SphinxDesktopRuntimeAutomationTest {
     ): ConfigResult {
         val configFile = appDirectory.resolve("sphinx.json")
         val root = buildJsonObject {
-            put("slack", buildJsonObject {
-                put("workspaceName", "Sphinx Lab")
-                put("workspaceUrl", "https://sphinx-lab.slack.com/client/T-TEST")
-                put("currentUserId", "U-TEST")
-                put("pollIntervalMillis", 5000)
-                put("maxConversationsPerCycle", 5)
-                put("maxMessagesPerConversation", 20)
-                put("allowlistRegex", kotlinx.serialization.json.buildJsonArray {
-                    add(kotlinx.serialization.json.JsonPrimitive("slack://T-TEST/user/U-TEST\$"))
-                })
-                put("sendMessagesEnabled", false)
-                put("headless", true)
-                put("selectors", buildJsonObject {
-                    put("conversationItems", "[data-qa='channel-sidebar-channel']")
-                    put("conversationIdAttribute", "data-qa-channel-sidebar-channel-id")
-                    put("conversationKindAttribute", "data-qa-channel-sidebar-channel-type")
-                    put("conversationTitle", "[data-qa='view_header']")
-                    put("messageContainers", "[data-qa='message_container']")
-                    put("messageIdAttribute", "data-msg-ts")
-                    put("messageConversationIdAttribute", "data-msg-channel-id")
-                    put("messageText", "[data-qa='message_content']")
-                    put("senderName", "[data-qa='message_sender_name']")
-                    put("senderIdSelector", "[data-qa='message_sender_name']")
-                    put("senderIdAttribute", "data-message-sender")
-                    put("timestampSelector", "[data-ts]")
-                    put("timestampAttribute", "data-ts")
-                    put("mentionTargetSelector", "[data-member-id]")
-                    put("mentionTargetAttribute", "data-member-id")
-                })
-            })
-            put("manul", buildJsonObject {
-                put("enabled", false)
-            })
-            put("mcp", buildJsonObject {
-                put("enabled", false)
-            })
+            put("manul", buildJsonObject { put("enabled", false) })
+            put("mcp", buildJsonObject { put("enabled", false) })
             if (includeAutomation || malformedAutomation) {
                 put("outbound", buildJsonObject {
-                    put("allowlistRegex", kotlinx.serialization.json.buildJsonArray {
-                        add(kotlinx.serialization.json.JsonPrimitive("slack://T-TEST/user/U-TEST\$"))
-                    })
                     if (!malformedAutomation) {
                         put("automation", buildJsonObject {
                             put("automaticMessages", buildJsonObject {
@@ -305,37 +268,56 @@ class SphinxDesktopRuntimeAutomationTest {
                             put("emergencyDisable", emergencyDisable)
                         })
                     } else {
-                        // Malformed: "automation" as string instead of object
                         put("automation", "malformed")
                     }
                 })
             }
         }
-
         Files.writeString(configFile, root.toString())
 
-        // Create a minimal runtime to load config
+        // Workspace security is sourced separately from app-wide automation settings.
+        val workspaceConfig = buildJsonObject {
+            put("schemaVersion", 1)
+            put("workspace", buildJsonObject {
+                put("provider", "slack")
+                put("name", "Sphinx Lab")
+                put("url", "https://sphinx-lab.slack.com/client/T-TEST")
+                put("currentUserId", "U-TEST")
+            })
+            put("intake", buildJsonObject {
+                put("includeDirectMessages", true)
+                put("includeGroupDirectMessages", true)
+                put("includeHereMentions", true)
+            })
+            put("security", buildJsonObject {
+                put("outboundAllowlistRegex", kotlinx.serialization.json.buildJsonArray {
+                    add(kotlinx.serialization.json.JsonPrimitive("slack://T-TEST/user/U-TEST\\$"))
+                })
+                put("slackNameAllowlist", kotlinx.serialization.json.buildJsonArray {})
+            })
+        }
+        Files.writeString(appDirectory.resolve("workspace.json"), workspaceConfig.toString())
+
         val result = try {
-            // Read and parse config
             val parsed = Json.parseToJsonElement(Files.readString(configFile)) as kotlinx.serialization.json.JsonObject
             val automationConfig = AutomationConfig.load(parsed)
 
             if (!malformedAutomation && (automationConfig.automaticMessages.enabled || automationConfig.automaticReplies.enabled)) {
-                // Create a simple orchestrator for testing
-                val outbound = parsed.jsonObject["outbound"] as? kotlinx.serialization.json.JsonObject
-                val rules = outbound?.get("allowlistRegex")?.jsonArray?.map {
+                val parsedWorkspace = Json.parseToJsonElement(
+                    Files.readString(appDirectory.resolve("workspace.json")),
+                ).jsonObject
+                val security = parsedWorkspace["security"] as? kotlinx.serialization.json.JsonObject
+                val rules = security?.get("outboundAllowlistRegex")?.jsonArray?.map {
                     (it as kotlinx.serialization.json.JsonPrimitive).content
                 } ?: emptyList<String>()
 
-                val allowlistConfigResult = runCatching {
+                val allowlistConfig = runCatching {
                     if (rules.isEmpty()) {
                         dev.mariusz.sphinx.security.OutboundAllowlistConfig.missing()
                     } else {
                         dev.mariusz.sphinx.security.OutboundAllowlistConfig(rules)
                     }
-                }
-
-                val allowlistConfig = allowlistConfigResult.getOrNull() ?: dev.mariusz.sphinx.security.OutboundAllowlistConfig.missing()
+                }.getOrNull() ?: dev.mariusz.sphinx.security.OutboundAllowlistConfig.missing()
                 val policy = dev.mariusz.sphinx.security.OutboundAuthorizationPolicy(allowlistConfig).also {
                     it.reload(allowlistConfig)
                 }
@@ -353,10 +335,8 @@ class SphinxDesktopRuntimeAutomationTest {
                 ConfigResult(automationOrchestrator = null)
             }
         } catch (_: Exception) {
-            // Malformed config results in null orchestrator
             ConfigResult(automationOrchestrator = null)
         }
-
         return result
     }
 }

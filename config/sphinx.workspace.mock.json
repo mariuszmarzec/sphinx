@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "workspace": {
+    "provider": "mock",
+    "name": "Sphinx Mock Workspace",
+    "id": null,
+    "url": "https://mock.invalid/client/T-MOCK",
+    "currentUserId": "U-MARIUSZ",
+    "browserProfileDirectory": "",
+    "fixturePath": "./connectors/slack/src/test/resources/slack/mock-workspace.html",
+    "initialConversationUrl": null,
+    "readOnlyNavigationAttestationWorkspaceId": null,
+    "leaveUnseenMessagesUnreadPreferenceConfirmed": true
+  },
+  "intake": {
+    "includeDirectMessages": true,
+    "includeGroupDirectMessages": true,
+    "includeHereMentions": true
+  },
+  "security": {
+    "outboundAllowlistRegex": [
+      "slack://t-mock/channel/C-MOCK-.*",
+      "slack://t-mock/user/U-.*"
+    ],
+    "slackNameAllowlist": []
+  }
+}

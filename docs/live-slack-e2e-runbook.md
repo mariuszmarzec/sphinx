@@ -86,7 +86,7 @@ Do not infer READ/UNREAD from typography, boldness or generic badges. Message-le
 
 ## 3. Live manual-send test through Desktop confirmation
 
-The baseline example config defaults to `sendMessagesEnabled=false` and an empty outbound allowlist. A config flag or allowlist is a technical capability gate, **not operator authorization**. For a dedicated Sphinx Lab test config only, and only after the exact one-shot send has been separately authorized:
+The repository-owned Slack provider resource keeps `sendMessagesEnabled=false` by default, and `workspace.security.outboundAllowlistRegex` is empty by default. A provider capability or allowlist is a technical gate, **not operator authorization**. For a dedicated Sphinx Lab workspace config only, and only after the exact one-shot send has been separately authorized:
 - set the workspace ID/URL and the correct test-user ID;
 - use a dedicated Sphinx browser profile;
 - enable manual sending only for the test profile;
@@ -108,7 +108,7 @@ An ambiguous provider click/result is not retried. Inspect Slack and the durable
 
 ## 3.1 Live thread-reply acceptance (synthetic Sphinx Lab only)
 
-Thread replies use the explicit `ThreadReference` path and the dedicated `slack.threadRepliesEnabled` opt-in. The example config keeps it false. Enabling this setting alone does not grant authorization: the shared outbound allowlist, durable audit and final policy recheck still apply.
+Thread replies use the explicit `ThreadReference` path and the repository-owned `threadRepliesEnabled` capability. The provider resource keeps it false. Enabling this capability alone does not grant authorization: the workspace-scoped outbound allowlist, durable audit and final policy recheck still apply.
 
 The remaining live acceptance is described by [`scripts/slack-thread-reply-acceptance.py`](../scripts/slack-thread-reply-acceptance.py); see [the one-shot runner instructions](slack-thread-reply-acceptance.md). Its `--execute` path is a mutating operation against one fixed synthetic target, not a reusable grant. It may be invoked only after separate, current authorization for that exact reply and content. The runner verifies the exact before/after Threads entry and matching durable SQLite audit row, refuses to send again after any prior send attempt and never retries an ambiguous operation. It does not authorize other sends, reactions, destinations, or personal/production Slack operations.
 
@@ -119,7 +119,7 @@ Before enabling it for the dedicated Sphinx Lab test profile:
 4. Send one unique marker once. The sender takes a fresh Threads snapshot under the same browser-profile lock and returns success only when the exact body, operator author, newer reply timestamp and exact root are verified.
 5. If the click or verification result is ambiguous, do not retry. Inspect Slack and the durable audit first; a second attempt could duplicate a reply.
 
-The current implementation is restricted to channel threads. DM/group-DM thread replies remain unsupported pending explicit peer-identity evidence. After acceptance, disable the test-only setting again; do not enable it for a personal/production Slack workspace.
+The current implementation is restricted to channel threads. DM/group-DM thread replies remain unsupported pending explicit peer-identity evidence. After acceptance, restore the provider resource to its default-off value; do not enable it for a personal/production Slack workspace.
 
 ## 4. Live emoji reaction ADD/REMOVE test
 
