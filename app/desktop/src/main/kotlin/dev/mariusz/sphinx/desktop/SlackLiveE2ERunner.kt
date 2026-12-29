@@ -239,10 +239,11 @@ object SlackLiveE2ERunner {
             }
             "threads-view" -> {
                 val result = connector.inspectGlobalThreadsViewNow()
-                if (result.snapshot == null) {
+                val snapshot = result.snapshot
+                if (snapshot == null) {
                     Outcome(scenario, "BLOCKED", "Global Threads view is not passively readable: ${result.status.name}.")
                 } else {
-                    Outcome(scenario, "PASS", "Read ${result.snapshot.entries.size} visible Threads root(s) without navigation.")
+                    Outcome(scenario, "PASS", "Read ${snapshot.entries.size} visible Threads root(s) without navigation.")
                 }
             }
             "read-state" -> {
