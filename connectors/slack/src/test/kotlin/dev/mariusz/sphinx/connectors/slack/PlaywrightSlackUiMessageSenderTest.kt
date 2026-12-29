@@ -1071,13 +1071,18 @@ class PlaywrightSlackUiMessageSenderTest {
         val sendResultCount = if (duplicateSendResults) 2 else 1
         val peerDisplayStyle = if (peerVisible) "" else " style=\"display:none\""
         val peerIntroVisibility = if (conversationKind == "im") "" else " hidden"
+        val sidebarDmPeer = if (sidebarPeerIdentitySelectorsConfigured) {
+            """<span data-sphinx="sidebar-peer" data-member-id="$sidebarDmCandidatePeerId"></span>"""
+        } else {
+            ""
+        }
         val sidebarDmCandidate = if (sidebarDmCandidateConfigured) """
             <a data-sphinx="sidebar-dm-candidate"
                data-qa="channel-sidebar-channel"
                data-qa-channel-sidebar-channel-id="DMOCK456"
                data-qa-channel-sidebar-channel-type="im"
                data-read-state="read"
-               href="#/client/TMOCK123/DMOCK456">Sphinx Tester<span data-sphinx="sidebar-peer" data-member-id="$sidebarDmCandidatePeerId"></span></a>
+               href="#/client/TMOCK123/DMOCK456">Sphinx Tester$sidebarDmPeer</a>
         """.trimIndent() else ""
         val sidebarDmNavigation = if (sidebarDmCandidateConfigured) """
             const sidebarDmCandidate = document.querySelector('[data-sphinx="sidebar-dm-candidate"]');
