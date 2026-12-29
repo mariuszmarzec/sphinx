@@ -310,7 +310,7 @@ class SlackMcpProviderModule(
             conversation = conversation,
             page = MessagePageRequest(limit, args.string("cursor")),
             direction = direction,
-            refresh = args.bool("refresh") ?: true,
+            refresh = args.bool("refresh") ?: (args.string("cursor") == null),
             includeThreadContext = args.bool("includeThreadContext") ?: true,
         )
         return when (val result = connector.getConversationHistory(query)) {
