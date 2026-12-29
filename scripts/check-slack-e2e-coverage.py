@@ -156,7 +156,7 @@ def check_shared_application_boundary(runner: str, facade: str, mcp_adapter: str
         "outboundDecision",
         "canPrepareManualApproval",
     }
-    missing = sorted(method for method in required_facade_methods if not re.search(rf"\\b{method}\\s*\\(", facade))
+    missing = sorted(method for method in required_facade_methods if not re.search(rf"\b{method}\s*\(", facade))
     if missing:
         fail("SlackApplicationApi is missing facade operations: " + ", ".join(missing))
     print("PASS: MCP handlers and live E2E use the shared SlackApplicationApi; connector remains behind the facade.")
