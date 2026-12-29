@@ -39,7 +39,7 @@ class SlackTargetedHistoryReadTest {
 
         val firstResult = connector.getConversationHistory(query)
         val firstPage = assertIs<ConnectorResult.Success<MessagePage>>(firstResult).value
-        assertEquals("200.2", firstPage.messages.single().reference.id.value)
+        assertEquals("1798502460.000001", firstPage.messages.single().reference.id.value)
         assertEquals("REACHED_CONVERSATION_START", firstPage.metadata["historyTraversal"])
         assertEquals("3", firstPage.metadata["historyScrollIterations"])
         assertEquals("true", firstPage.metadata["olderSlackHistoryLoaded"])
@@ -52,7 +52,7 @@ class SlackTargetedHistoryReadTest {
         )
         val secondPage = assertIs<ConnectorResult.Success<MessagePage>>(secondResult).value
 
-        assertEquals(listOf("200.1"), secondPage.messages.map { it.reference.id.value })
+        assertEquals(listOf("1798502400.000001"), secondPage.messages.map { it.reference.id.value })
         assertEquals("REACHED_CONVERSATION_START", secondPage.metadata["historyTraversal"])
         assertEquals(0, source.workspaceScanCount)
         assertEquals(1, source.historyReadCount)
@@ -113,7 +113,7 @@ class SlackTargetedHistoryReadTest {
                     conversationId = conversationId,
                     conversationName = "MarcuTester",
                     conversationKind = ConversationKind.DIRECT_MESSAGE,
-                    messageTs = "200.1",
+                    messageTs = "1798502400.000001",
                     senderId = "UMARCUTESTER1",
                     senderDisplayName = "MarcuTester",
                     senderUsername = null,
@@ -137,7 +137,7 @@ class SlackTargetedHistoryReadTest {
                     conversationId = conversationId,
                     conversationName = "MarcuTester",
                     conversationKind = ConversationKind.DIRECT_MESSAGE,
-                    messageTs = "200.2",
+                    messageTs = "1798502460.000001",
                     senderId = "UMARCUTESTER1",
                     senderDisplayName = "MarcuTester",
                     senderUsername = null,
