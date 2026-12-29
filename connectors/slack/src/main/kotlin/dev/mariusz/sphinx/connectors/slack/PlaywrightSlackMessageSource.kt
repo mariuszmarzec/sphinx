@@ -163,6 +163,7 @@ class PlaywrightSlackMessageSource(
     private val onScanSucceeded: (cursorPersisted: Boolean) -> Unit = {},
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
     private val onUsersObserved: suspend (List<SlackMessageSnapshot>) -> Unit = {},
+    private val onUserDirectoryEntriesObserved: suspend (List<SlackUserDirectoryEntry>) -> Unit = {},
 ) : MessageSource, SlackSnapshotReader, SlackConversationHistoryReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, AutoCloseable {
     /**
      * Global SEND_MESSAGES capability means the exact composer/send-control profile exists.
@@ -597,6 +598,7 @@ class PlaywrightSlackMessageSource(
             reportScanSucceeded(cursorPersisted = false)
             try {
                 onUsersObserved(scan.messages)
+                onUserDirectoryEntriesObserved(readVisibleDirectMessagePeerEntries())
             } catch (indexError: CancellationException) {
                 throw indexError
             } catch (indexError: Exception) {
@@ -636,6 +638,45 @@ class PlaywrightSlackMessageSource(
             reportScanError(error)
             throw error
         }
+    }
+
+    /**
+     * Index exact one-to-one DM peers from visible sidebar rows. The member ID is read
+     * only through the explicitly captured peer selector; group-DM rows are excluded.
+     */
+    private fun readVisibleDirectMessagePeerEntries(): List<SlackUserDirectoryEntry> {
+        val selectors = config.selectors
+        val peerSelector = selectors.directMessageSidebarPeerSelector ?: return emptyList()
+        val peerIdAttribute = selectors.directMessageSidebarPeerMemberIdAttribute ?: return emptyList()
+        val workspaceId = config.workspaceId ?: extractSlackWorkspaceId(config.workspaceUrl) ?: return emptyList()
+        val activePage = page?.takeIf { runCatching { !it.isClosed }.getOrDefault(false) } ?: return emptyList()
+        val rows = activePage.locator(selectors.conversationItems)
+        val now = Instant.now()
+        return buildList {
+            for (index in 0 until rows.count()) {
+                val row = rows.nth(index)
+                if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                val kind = row.getAttribute(selectors.conversationKindAttribute)
+                    ?.let { runCatching { parseConversationKind(it) }.getOrNull() }
+                if (kind != ConversationKind.DIRECT_MESSAGE) continue
+                val members = row.locator(peerSelector)
+                if (members.count() != 1) continue
+                val userId = members.first().getAttribute(peerIdAttribute)
+                    ?.takeIf { it.startsWith("U") && it.length in 5..32 } ?: continue
+                val displayName = runCatching { row.innerText().trim() }
+                    .getOrNull()?.takeIf(String::isNotBlank)
+                add(
+                    SlackUserDirectoryEntry(
+                        workspaceId = workspaceId,
+                        userId = userId,
+                        displayName = displayName,
+                        firstSeenAt = now,
+                        lastSeenAt = now,
+                        updatedAt = now,
+                    ),
+                )
+            }
+        }.distinctBy { it.userId }
     }
 
     /**
@@ -3080,6 +3121,7 @@ class PlaywrightSlackMessageSource(
                 val scan = withContext(browserDispatcher) { scanOnce(traceId, preserveActiveConversation = true) }
                 try {
                     onUsersObserved(scan.messages)
+                    onUserDirectoryEntriesObserved(readVisibleDirectMessagePeerEntries())
                 } catch (indexError: CancellationException) {
                     throw indexError
                 } catch (indexError: Exception) {
