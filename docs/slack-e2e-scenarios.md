@@ -37,9 +37,9 @@ The runner writes JUnit XML and reports each result as PASS, FAIL or BLOCKED.
 | --- | --- | --- | --- |
 | LIVE-01 | Search users by display name, exact User ID, real name or username | `resolve-user` | `--user-query`; default expects one candidate. Use `-PslackLiveE2EExpectCount=0` for no-result checks or another count for ambiguous results. Add `-PslackLiveE2EExpectedUserId=<exact-U-id>` when the expected canonical ID is known. Re-run with case variants to check case-insensitive matching. |
 | LIVE-02 | Resolve users, channels and Group DMs without confusing their identity kinds | `resolve` | `--destination-kind`, `--query`; optional exact candidate-count assertion. |
-| LIVE-03 | Read recent messages and bounded thread context | `recent` | Uses the configured workspace/operator and a fresh Playwright read. |
-| LIVE-04 | Read a selected conversation history page | `history` | `--conversation-id`, `--conversation-kind`; pagination remains provider-cursor based. |
-| LIVE-05 | Resolve an exact workspace-scoped message permalink | `message-permalink` | `--permalink`; refresh is subject to the existing READ/navigation policy. |
+| LIVE-03 | Read recent messages and bounded thread context | `recent` | Uses the configured workspace/operator and a fresh Playwright read. Refresh may navigate among conversations under the positive READ and leave-unseen gates; Slack's preference is best-effort. |
+| LIVE-04 | Read a selected conversation history page | `history` | `--conversation-id`, `--conversation-kind`; refresh targets the selected conversation under the READ/navigation policy; pagination remains provider-cursor based. |
+| LIVE-05 | Resolve an exact workspace-scoped message permalink | `message-permalink` | `--permalink`; refresh is subject to the existing READ/navigation policy and may navigate. |
 | LIVE-06 | Resolve a root or reply permalink from the observed cache | `thread-permalink` | `--permalink`; cache-only, no navigation. |
 | LIVE-07 | Read the currently visible global Threads view | `threads-view` | Passive only; it does not navigate or open a thread. |
 | LIVE-08 | Read explicit sidebar READ/UNREAD/UNKNOWN evidence | `read-state` | Passive only; unsupported evidence is reported BLOCKED, never inferred. |
@@ -49,11 +49,13 @@ The runner writes JUnit XML and reports each result as PASS, FAIL or BLOCKED.
 | LIVE-12 | Reply to an exact channel thread root | `thread-reply` | Requires `-PslackLiveE2EAuthorizeSend=true`, conversation ID/kind, root timestamp, exact message and request ID. Existing thread-reply capability and composer gates still apply. |
 | LIVE-13 | Add or remove an emoji reaction on an exact message | `reaction` | Requires `-PslackLiveE2EAuthorizeReaction=true`, exact conversation/message, emoji, action and request ID. Positive READ, selectors, allowlist and audit remain mandatory. |
 
-The default `all` live suite always runs the read-only recent-message, passive Threads-view and
-read-state checks. It additionally runs user search, destination resolution, selected conversation
-history and permalink checks only when their required target properties are supplied. It never
-sends, reacts or navigates. Mutating scenarios are opt-in individually and are never retried after
-an ambiguous provider outcome.
+The default `all` live suite always runs recent-message, passive Threads-view and read-state checks.
+It additionally runs user search, destination resolution, selected conversation history and
+permalink checks only when their required target properties are supplied. It never sends or reacts.
+Refresh-capable reads may navigate to conversations only under the connector's positive READ and
+leave-unseen policy; Slack's own preference is best-effort, so read-state changes remain a possible
+side effect. Explicit global Threads navigation and all mutations remain opt-in individually.
+Mutating scenarios are never retried after an ambiguous provider outcome.
 
 ## Commands
 
