@@ -2302,9 +2302,15 @@ class PlaywrightSlackMessageSource(
         return when (explicitConversationReadState(row, selectors)) {
             SlackConversationReadState.READ -> true
             SlackConversationReadState.UNREAD -> false
-            SlackConversationReadState.UNKNOWN -> runCatching {
-                row.getAttribute("data-qa-channel-sidebar-channel-is-selected") == "true"
-            }.getOrDefault(false)
+            SlackConversationReadState.UNKNOWN ->
+                // The selected-row fallback is valid only when the repository profile
+                // has no read-state selector at all. If Slack exposes the attribute but
+                // its value is missing/unrecognized, that is UNKNOWN evidence and must
+                // remain fail-closed rather than being upgraded to READ by selection.
+                selectors.conversationReadStateAttribute.isNullOrBlank() &&
+                    runCatching {
+                        row.getAttribute("data-qa-channel-sidebar-channel-is-selected") == "true"
+                    }.getOrDefault(false)
         }
     }
 
