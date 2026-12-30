@@ -119,7 +119,22 @@ Before enabling it for the dedicated Sphinx Lab test profile:
 4. Send one unique marker once. The sender takes a fresh Threads snapshot under the same browser-profile lock and returns success only when the exact body, operator author, newer reply timestamp and exact root are verified.
 5. If the click or verification result is ambiguous, do not retry. Inspect Slack and the durable audit first; a second attempt could duplicate a reply.
 
-The current implementation is restricted to channel threads. DM/group-DM thread replies remain unsupported pending explicit peer-identity evidence. After acceptance, restore the provider resource to its default-off value; do not enable it for a personal/production Slack workspace.
+The thread-reply implementation supports channel, 1:1 DM and Group DM roots through the exact conversation's own thread pane; it does not depend on the global Threads feed. A 1:1 DM reply still requires exact peer identity evidence, and a Group DM reply requires the complete participant set bound to that exact group conversation. The shipped Slack implementation profile remains default-off until the live READ and selector evidence is captured and reviewed. Do not enable it for a personal/production Slack workspace.
+
+
+## 3.2 Compound send-then-thread-reply E2E scenario
+
+The \`send-and-thread-reply\` case in [the Slack E2E scenario catalog](slack-e2e-scenarios.md) verifies the complete sequence against one exact USER, CHANNEL or GROUP_DIRECT_MESSAGE destination:
+
+1. Resolve exactly one canonical destination in the configured Sphinx Lab workspace.
+2. Send the first body with its own request ID and verify that the provider returns a top-level message bound to that destination.
+3. Build the second send's \`ThreadReference\` directly from the returned root \`MessageReference\`; do not guess a timestamp or search for a lookalike message.
+4. Send the distinct reply body with a different request ID.
+5. Verify the returned reply carries the same root reference and conversation identity.
+
+The invocation requires both \`-PslackLiveE2EAuthorizeSend=true\` and \`-PslackLiveE2EAuthorizeThreadReply=true\`. These are separate one-shot approvals for the root send and the reply; the first flag does not authorize the second operation. Both exact bodies, the destination and both request IDs must be reviewed before running. The app/API connector's allowlist, identity, READ, capability and durable-audit checks remain authoritative.
+
+If the root send succeeds but the reply is blocked or cannot be verified, the runner records a partial mutation and stops. It never retries the root send or the thread reply. A failed/ambiguous result must be inspected in Slack and in the durable audit before any further operation. The default runtime profile stays fail-closed until the required capture-backed selectors and live READ evidence exist.
 
 ## 4. Live emoji reaction ADD/REMOVE test
 
