@@ -864,6 +864,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         action: EmojiReactionAction = EmojiReactionAction.ADD,
         requestId: String = "reaction-test-1",
         conversationKind: ConversationKind = ConversationKind.DIRECT_MESSAGE,
+        threadRootMessageId: String? = null,
     ) = EmojiReactionCommand(
         message = MessageReference(
             conversation = ScopedConversationReference(
@@ -876,6 +877,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 kind = conversationKind,
             ),
             id = MessageId(messageId),
+            threadRootMessageId = threadRootMessageId?.let(::MessageId),
         ),
         emoji = emoji,
         action = action,
@@ -902,6 +904,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         causalPickerOwnership: Boolean = false,
         pickerInitiallyVisible: Boolean = false,
         replacePickerAfterOpen: Boolean = false,
+        threadReplyMessageId: String? = null,
         capturedReactionChipShape: Boolean = false,
         capturedUnknownPressedValue: Boolean = false,
         readOnlyNavigationAttestation: Boolean = false,
@@ -930,6 +933,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 causalPickerOwnership = causalPickerOwnership,
                 pickerInitiallyVisible = pickerInitiallyVisible,
                 replacePickerAfterOpen = replacePickerAfterOpen,
+                threadReplyMessageId = threadReplyMessageId,
                 capturedReactionChipShape = capturedReactionChipShape,
                 capturedUnknownPressedValue = capturedUnknownPressedValue,
             ),
@@ -1068,6 +1072,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         causalPickerOwnership: Boolean,
         pickerInitiallyVisible: Boolean,
         replacePickerAfterOpen: Boolean,
+        threadReplyMessageId: String?,
         capturedReactionChipShape: Boolean,
         capturedUnknownPressedValue: Boolean,
     ): String = """
@@ -1101,7 +1106,33 @@ class PlaywrightSlackUiEmojiReactionTest {
                 <div data-qa="message_reactions"></div>
                 <button type="button" data-qa="add_reaction" aria-label="$addReactionButtonLabel" ${if (addReactionButtonDisabled) "disabled" else ""}>$addReactionButtonLabel</button>
                 ${if (duplicateAddReactionButton) """<button type="button" data-qa="add_reaction" aria-label="$addReactionButtonLabel">Duplicate add reaction</button>""" else ""}
+                <button type="button" aria-label="Reply in thread">Reply in thread</button>
               </div>
+              ${threadReplyMessageId?.let { replyId -> """
+              <aside aria-label="Thread in Sphinx Tester" data-qa="thread-pane" hidden>
+                <div data-qa="message_container" data-msg-ts="1795560000.123456" data-msg-channel-id="$conversationId">
+                  <button data-qa="message_sender_name" data-message-sender="UPEER123">Sphinx Tester</button>
+                  <div data-qa="message_content">Thread root message</div>
+                  <time data-ts="1795560000.123456"></time>
+                  <a data-ts="1795560000.123456" href="/archives/$conversationId/p1795560000123456">root permalink</a>
+                  <div data-qa="message_reactions"></div>
+                </div>
+                <div data-qa="message_container" data-msg-ts="$replyId" data-msg-channel-id="$conversationId">
+                  <button data-qa="message_sender_name" data-message-sender="UMARIUSZ">Mariusz</button>
+                  <div data-qa="message_content">Latest operator thread reply</div>
+                  <time data-ts="$replyId"></time>
+                  <a data-ts="$replyId" href="/archives/$conversationId/p${replyId.replace(".", "")}">reply permalink</a>
+                  <div data-qa="message_reactions"></div>
+                  <button type="button" data-qa="add_reaction" aria-label="$addReactionButtonLabel">$addReactionButtonLabel</button>
+                </div>
+                <div data-qa="reply_container">
+                  <div data-qa="message_input" data-channel-id="$conversationId" data-thread-ts="1795560000.123456">
+                    <textarea></textarea>
+                  </div>
+                  <button type="button" data-qa="texty_send_button">Send</button>
+                </div>
+              </aside>
+              """} ?: ""}'}
               $duplicateMessageHtml
             </div>
             <div data-qa="emoji_picker"
@@ -1113,23 +1144,36 @@ class PlaywrightSlackUiEmojiReactionTest {
             <script>
               (function () {
                 const reactionsState = $initialReactionsJson;
-                const container = document.querySelector('[data-qa="message_reactions"]');
                 const picker = document.querySelector('[data-qa="emoji_picker"]');
                 let reactionUiClickCount = 0;
-                const messageContent = document.querySelector('[data-qa="message_content"]');
+
+                function targetMessage() {
+                  const targetId = picker.getAttribute('data-message-id');
+                  const matches = [...document.querySelectorAll('[data-qa="message_container"]')].filter(message =>
+                    message.getAttribute('data-msg-ts') === targetId
+                  );
+                  return matches.length === 1 ? matches[0] : null;
+                }
+
+                function targetReactionContainer() {
+                  const message = targetMessage();
+                  if (!message) return null;
+                  const containers = message.querySelectorAll('[data-qa="message_reactions"]');
+                  return containers.length === 1 ? containers[0] : null;
+                }
 
                 function noteReactionUiClick() {
                   reactionUiClickCount += 1;
+                  const message = targetMessage();
+                  const messageContent = message?.querySelector('[data-qa="message_content"]');
                   if (messageContent) {
                     messageContent.textContent = 'Fixture message awaiting an exact reaction [reaction-ui-clicks:' + reactionUiClickCount + ']';
                   }
                 }
 
-                if (messageContent) {
-                  messageContent.textContent = 'Fixture message awaiting an exact reaction [reaction-ui-clicks:0]';
-                }
-
                 function renderChips() {
+                  const container = targetReactionContainer();
+                  if (!container) return;
                   container.innerHTML = '';
                   reactionsState.forEach(function (reaction) {
                     const chip = document.createElement('button');
@@ -1169,6 +1213,11 @@ class PlaywrightSlackUiEmojiReactionTest {
 
                 document.querySelectorAll('[data-qa="add_reaction"]').forEach(function (button) {
                   button.addEventListener('click', function () {
+                    const message = button.closest('[data-qa="message_container"]');
+                    if (message) {
+                      picker.setAttribute('data-message-id', message.getAttribute('data-msg-ts'));
+                      picker.setAttribute('data-conversation-id', message.getAttribute('data-msg-channel-id'));
+                    }
                     noteReactionUiClick();
                     picker.hidden = false;
                     if (${replacePickerAfterOpen}) {
@@ -1220,6 +1269,14 @@ class PlaywrightSlackUiEmojiReactionTest {
                     renderChips();
                   });
                 });
+
+                const threadOpenButton = document.querySelector('[aria-label="Reply in thread"]');
+                const threadPane = document.querySelector('[data-qa="thread-pane"]');
+                if (threadOpenButton && threadPane) {
+                  threadOpenButton.addEventListener('click', function () {
+                    threadPane.hidden = false;
+                  });
+                }
 
                 const closeButton = document.querySelector('[data-qa="emoji_picker_close"]');
                 if (closeButton) {
