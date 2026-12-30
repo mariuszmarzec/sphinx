@@ -89,7 +89,7 @@ class SlackMcpProviderModuleTest {
             listOf(
                 SlackUserDirectoryEntry(
                     workspaceId = "T-TEST",
-                    userId = "U-ALEX-1",
+                    userId = "U1234567",
                     displayName = "Alex",
                     realName = "Alex One",
                     username = "alex.one",
@@ -117,17 +117,17 @@ class SlackMcpProviderModuleTest {
                 listOf(
                     message(
                         id = "200.1",
-                        sender = "U-ALEX-1",
+                        sender = "U1234567",
                         senderName = "Alex",
                         kind = ConversationKind.DIRECT_MESSAGE,
-                        conversation = "D-ALEX-1",
+                        conversation = "D1234567",
                     ),
                     message(
                         id = "200.2",
                         sender = "U-ALEX-2",
                         senderName = "Alex",
                         kind = ConversationKind.GROUP_DIRECT_MESSAGE,
-                        conversation = "G-ALEX-2",
+                        conversation = "G1234567",
                     ),
                     message(
                         id = "1794935736.924989",
@@ -530,12 +530,12 @@ class SlackMcpProviderModuleTest {
                 assertEquals("aLeX", displayJson.getValue("query").jsonPrimitive.content)
                 assertEquals("T-TEST", displayJson.getValue("workspaceId").jsonPrimitive.content)
                 val displayCandidates = displayJson.getValue("candidates").jsonArray.map { it.jsonObject }
-                assertEquals(setOf("U-ALEX-1", "U-ALEX-2"), displayCandidates.map {
+                assertEquals(setOf("U1234567", "U-ALEX-2"), displayCandidates.map {
                     it.getValue("id").jsonPrimitive.content
                 }.toSet(), "Ambiguous display names must return every candidate.")
                 assertTrue(displayCandidates.all { it.getValue("kind").jsonPrimitive.content == "USER" })
                 val displayMatches = displayJson.getValue("matches").jsonArray.map { it.jsonObject }
-                assertEquals(setOf("U-ALEX-1", "U-ALEX-2"), displayMatches.map {
+                assertEquals(setOf("U1234567", "U-ALEX-2"), displayMatches.map {
                     it.getValue("userId").jsonPrimitive.content
                 }.toSet())
                 assertTrue(displayMatches.all {
@@ -546,13 +546,13 @@ class SlackMcpProviderModuleTest {
 
                 val byExactUserId = client.callTool(
                     name = "sphinx_search_users",
-                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "U-ALEX-1"),
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "U1234567"),
                 )
                 val exactJson = Json.parseToJsonElement(
                     assertIs<TextContent>(byExactUserId.content.single()).text,
                 ).jsonObject
                 val exactMatch = exactJson.getValue("matches").jsonArray.single().jsonObject
-                assertEquals("U-ALEX-1", exactMatch.getValue("userId").jsonPrimitive.content)
+                assertEquals("U1234567", exactMatch.getValue("userId").jsonPrimitive.content)
                 assertEquals("EXACT_ID", exactMatch.getValue("matchType").jsonPrimitive.content)
                 assertTrue(exactMatch.getValue("matchedFields").jsonArray.any {
                     it.jsonPrimitive.content == "USER_ID"
@@ -569,7 +569,7 @@ class SlackMcpProviderModuleTest {
                     assertIs<TextContent>(byRealName.content.single()).text,
                 ).jsonObject
                 assertEquals(
-                    "U-ALEX-1",
+                    "U1234567",
                     realNameJson.getValue("candidates").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content,
                 )
                 assertTrue(realNameJson.getValue("matches").jsonArray.single().jsonObject
@@ -637,7 +637,7 @@ class SlackMcpProviderModuleTest {
 
                 val groupDmAsUser = client.callTool(
                     name = "sphinx_search_users",
-                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "G-ALEX-2", "refresh" to false),
+                    arguments = mapOf("workspaceId" to "T-TEST", "query" to "G1234567", "refresh" to false),
                 )
                 val groupDmAsUserJson = Json.parseToJsonElement(
                     assertIs<TextContent>(groupDmAsUser.content.single()).text,
@@ -652,7 +652,7 @@ class SlackMcpProviderModuleTest {
                             arguments = mapOf(
                                 "workspaceId" to "T-TEST",
                                 "destinationKind" to "USER",
-                                "destinationId" to "U-ALEX-1",
+                                "destinationId" to "U1234567",
                                 "body" to " ",
                                 "requestId" to "invalid-proposal",
                             ),
@@ -709,7 +709,7 @@ class SlackMcpProviderModuleTest {
                     name = "sphinx_conversation_history",
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
-                        "conversationId" to "D-ALEX-1",
+                        "conversationId" to "D1234567",
                         "conversationKind" to "DIRECT_MESSAGE",
                         "limit" to 10,
                     ),
@@ -854,7 +854,7 @@ class SlackMcpProviderModuleTest {
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
                         "destinationKind" to "USER",
-                        "destinationId" to "U-ALEX-1",
+                        "destinationId" to "U1234567",
                         "body" to "Exact message body — do not rewrite.",
                         "requestId" to "manual-send-request-1",
                     ),
@@ -865,7 +865,7 @@ class SlackMcpProviderModuleTest {
                 ).jsonObject
                 assertEquals("PENDING_REVIEW", prepareJson.getValue("status").jsonPrimitive.content)
                 assertEquals(
-                    "slack://T-TEST/user/U-ALEX-1",
+                    "slack://T-TEST/user/U1234567",
                     prepareJson.getValue("canonicalDestination").jsonPrimitive.content,
                 )
                 assertEquals(
@@ -880,7 +880,7 @@ class SlackMcpProviderModuleTest {
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
                         "destinationKind" to "USER",
-                        "destinationId" to "U-ALEX-1",
+                        "destinationId" to "U1234567",
                         "body" to "Exact message body — do not rewrite.",
                         "requestId" to "manual-send-request-1",
                     ),
@@ -1217,10 +1217,10 @@ class SlackMcpProviderModuleTest {
             snapshots = listOf(
                 message(
                     id = "300.1",
-                    sender = "U-ALEX-1",
+                    sender = "U1234567",
                     senderName = "Alex One",
                     kind = ConversationKind.DIRECT_MESSAGE,
-                    conversation = "D-ALEX-1",
+                    conversation = "D1234567",
                 ),
                 message(
                     id = "300.2",
@@ -1235,7 +1235,7 @@ class SlackMcpProviderModuleTest {
         )
         val auditRecords = mutableListOf<OutboundAuditRecord>()
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/user/U-ALEX-1$")),
+            OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/user/U1234567$")),
         )
         val connector = SlackMessagingConnector(
             source = source,
@@ -1278,7 +1278,7 @@ class SlackMcpProviderModuleTest {
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
                         "destinationKind" to "USER",
-                        "destinationId" to "U-ALEX-1",
+                        "destinationId" to "U1234567",
                         "body" to "Allowed without review",
                         "requestId" to "allowlisted-direct-send",
                     ),
@@ -1299,7 +1299,7 @@ class SlackMcpProviderModuleTest {
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
                         "destinationKind" to "USER",
-                        "destinationId" to "U-ALEX-1",
+                        "destinationId" to "U1234567",
                         "body" to "Allowed without review",
                         "requestId" to "allowlisted-direct-send",
                     ),
@@ -1463,8 +1463,8 @@ class SlackMcpProviderModuleTest {
                 OutboundAllowlistConfig(
                     rules = listOf(
                         "^slack://T-TEST/channel/C1234567$",
-                        "^slack://T-TEST/user/U-ALEX-1$",
-                        "^slack://T-TEST/group/G-ALEX-2$",
+                        "^slack://T-TEST/user/U1234567$",
+                        "^slack://T-TEST/group/G1234567$",
                     ),
                 ),
             ),
@@ -1550,21 +1550,21 @@ class SlackMcpProviderModuleTest {
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
                         "destinationKind" to "USER",
-                        "destinationId" to "U-ALEX-1",
+                        "destinationId" to "U1234567",
                         "body" to "Reply in the exact 1:1 DM thread",
                         "requestId" to "thread-reply-dm-request-1",
                         "threadRootTimestamp" to "1794935682.674949",
-                        "threadConversationId" to "D-ALEX-1",
+                        "threadConversationId" to "D1234567",
                         "threadConversationKind" to "DIRECT_MESSAGE",
                     ),
                 )
                 assertFalse(dmReply.isError == true)
                 val dmCommand = reader.sentCommands.last()
                 assertEquals(
-                    "U-ALEX-1",
+                    "U1234567",
                     (dmCommand.destination as dev.mariusz.sphinx.domain.MessagingDestination.User).userId.value,
                 )
-                assertEquals("D-ALEX-1", dmCommand.thread?.rootMessage?.conversation?.id?.value)
+                assertEquals("D1234567", dmCommand.thread?.rootMessage?.conversation?.id?.value)
                 assertEquals(ConversationKind.DIRECT_MESSAGE, dmCommand.thread?.rootMessage?.conversation?.kind)
 
                 val groupReply = client.callTool(
@@ -1572,22 +1572,22 @@ class SlackMcpProviderModuleTest {
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
                         "destinationKind" to "GROUP_DIRECT_MESSAGE",
-                        "destinationId" to "G-ALEX-2",
+                        "destinationId" to "G1234567",
                         "body" to "Reply in the exact group DM thread",
                         "requestId" to "thread-reply-group-request-1",
                         "threadRootTimestamp" to "1794935682.674949",
-                        "threadConversationId" to "G-ALEX-2",
+                        "threadConversationId" to "G1234567",
                         "threadConversationKind" to "GROUP_DIRECT_MESSAGE",
                     ),
                 )
                 assertFalse(groupReply.isError == true)
                 val groupCommand = reader.sentCommands.last()
                 assertEquals(
-                    "G-ALEX-2",
+                    "G1234567",
                     (groupCommand.destination as dev.mariusz.sphinx.domain.MessagingDestination.GroupDirectMessage)
                         .conversationId.value,
                 )
-                assertEquals("G-ALEX-2", groupCommand.thread?.rootMessage?.conversation?.id?.value)
+                assertEquals("G1234567", groupCommand.thread?.rootMessage?.conversation?.id?.value)
                 assertEquals(
                     ConversationKind.GROUP_DIRECT_MESSAGE,
                     groupCommand.thread?.rootMessage?.conversation?.kind,
