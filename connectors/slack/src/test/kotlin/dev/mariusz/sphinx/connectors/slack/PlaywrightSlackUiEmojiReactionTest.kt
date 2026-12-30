@@ -1162,7 +1162,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                   <button type="button" data-qa="texty_send_button">Send</button>
                 </div>
               </aside>
-              """} ?: ""}'}
+              """} ?: ""}}
               $duplicateMessageHtml
             </div>
             <div data-qa="emoji_picker"
@@ -1180,7 +1180,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 function targetMessage() {
                   const targetId = picker.getAttribute('data-message-id');
                   const matches = [...document.querySelectorAll('[data-qa="message_container"]')].filter(message =>
-                    message.getAttribute('data-msg-ts') === targetId
+                    !targetId || message.getAttribute('data-msg-ts') === targetId
                   );
                   return matches.length === 1 ? matches[0] : null;
                 }
