@@ -1270,7 +1270,7 @@ class PlaywrightSlackMessageSource(
                         } catch (_: Exception) {
                             return@withContext sendFailure("SLACK_COMPOSER_CLEAR_FAILED")
                         }
-                        if (readEditorValue(editor) != "") {
+                        if (readEditorValue(editor)?.isBlank() != true) {
                             return@withContext sendFailure("SLACK_COMPOSER_CLEAR_NOT_CONFIRMED")
                         }
                     }
