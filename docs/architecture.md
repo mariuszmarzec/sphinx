@@ -70,7 +70,9 @@ Compose Desktop provides the Inbox, provider health, operator-facing proposals a
 
 Outbound operations are separate from intake and from Manul draft generation:
 
-- Manual sending requires a prepared proposal and an explicit Desktop Confirm. It is restricted to the already-open exact 1:1 DM or channel and is disabled by default.
+- Manual top-level sending requires a prepared proposal and an explicit Desktop Confirm. It binds to the exact active channel or 1:1 DM; Group-DM top-level sending remains unavailable unless the complete captured participant profile is present.
+- Thread replies use the exact root message in the already-active, positively READ conversation. Sphinx opens that message's per-conversation thread pane and binds the reply composer to both the canonical conversation ID and root timestamp; it does not depend on global Threads navigation. The same provider-neutral `ThreadReference` path supports public/private channels and 1:1 DMs. Group DMs additionally require exact complete participant-set evidence and are never mapped to one participant USER ID.
+- All thread replies clear and verify the exact target editor before filling the requested body, synchronize/verify the reply composer, and revalidate workspace, conversation kind/ID, root, peer/member evidence, READ state, Send readiness, allowlist and durable audit before one provider click. A click/post-send ambiguity is never retried.
 - Automatic replies and proactive messages are separately controlled, independently default-off capabilities. The application fixes the destination; the agent returns text only.
 - Both outbound paths require the shared non-empty allowlist, durable audit/denial handling and capture-backed selectors. Automatic replies/proactive messages additionally require persistent rate-limit, idempotency and echo-loop guardrails.
 - The checked-in example configuration keeps all outbound switches disabled and the allowlist empty. No live send is part of release acceptance.
