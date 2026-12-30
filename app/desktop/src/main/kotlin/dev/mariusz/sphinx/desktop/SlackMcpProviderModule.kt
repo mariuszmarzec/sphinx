@@ -576,6 +576,7 @@ class SlackMcpProviderModule(
         if (!connector.canPrepareManualApproval(command)) {
             return toolError("OUTBOUND_DENIED", (decision as OutboundDecision.Denied).reason.code)
         }
+        if (confirmationService == null) return toolError("MANUAL_SEND_CONFIRMATION_UNAVAILABLE")
         return prepareManualSendProposal(confirmationService, command)
     }
 
