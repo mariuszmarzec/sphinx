@@ -277,7 +277,9 @@ class SlackMcpProviderModuleTest {
                 assertTrue(tools.single { it.name == "send_message" }.description.orEmpty().contains("Compatibility alias"))
                 assertTrue(prepareDescription.contains("threadRootTimestamp"))
                 assertTrue(prepareDescription.contains("threadConversationKind"))
-                assertTrue(prepareDescription.contains("already-open global Threads view"))
+                assertTrue(prepareDescription.contains("threadConversationId"))
+                assertTrue(prepareDescription.contains("1:1 DM"))
+                assertTrue(prepareDescription.contains("GROUP_DIRECT_MESSAGE"))
                 val recentTool = tools.single { it.name == "sphinx_recent_messages" }
                 assertTrue(recentTool.description.orEmpty().contains("bounded watcher read"))
                 val permalinkTool = tools.single { it.name == "sphinx_message_by_permalink" }
@@ -1484,7 +1486,7 @@ class SlackMcpProviderModuleTest {
                 assertEquals(
                     setOf(
                         "providerId", "workspaceId", "destinationKind", "destinationId",
-                        "body", "requestId", "threadRootTimestamp", "threadConversationKind",
+                        "body", "requestId", "threadRootTimestamp", "threadConversationKind", "threadConversationId",
                     ),
                     tool.inputSchema.properties?.keys.orEmpty(),
                 )
@@ -1518,6 +1520,7 @@ class SlackMcpProviderModuleTest {
                         "body" to "Exact thread reply",
                         "requestId" to "thread-reply-request-1",
                         "threadRootTimestamp" to "1794935682.674949",
+                        "threadConversationId" to "C1234567",
                         "threadConversationKind" to "PUBLIC_CHANNEL",
                     ),
                 )
@@ -1535,6 +1538,58 @@ class SlackMcpProviderModuleTest {
                 assertTrue(auditRecords.all { it.threadRootMessageId == "1794935682.674949" })
                 assertEquals(OutboundOutcome.ALLOWED, auditRecords.first().outcome)
                 assertEquals(OutboundOutcome.SENT, auditRecords.last().outcome)
+
+                val dmReply = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "USER",
+                        "destinationId" to "U-ALEX-1",
+                        "body" to "Reply in the exact 1:1 DM thread",
+                        "requestId" to "thread-reply-dm-request-1",
+                        "threadRootTimestamp" to "1794935682.674949",
+                        "threadConversationId" to "D-ALEX-1",
+                        "threadConversationKind" to "DIRECT_MESSAGE",
+                    ),
+                )
+                assertFalse(dmReply.isError == true)
+                val dmCommand = reader.sentCommands.last()
+                assertEquals(
+                    "U-ALEX-1",
+                    (dmCommand.destination as dev.mariusz.sphinx.domain.MessagingDestination.User).userId.value,
+                )
+                assertEquals("D-ALEX-1", dmCommand.thread?.rootMessage?.conversation?.id?.value)
+                assertEquals(ConversationKind.DIRECT_MESSAGE, dmCommand.thread?.rootMessage?.conversation?.kind)
+
+                val groupReply = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "GROUP_DIRECT_MESSAGE",
+                        "destinationId" to "G-ALEX-2",
+                        "body" to "Reply in the exact group DM thread",
+                        "requestId" to "thread-reply-group-request-1",
+                        "threadRootTimestamp" to "1794935682.674949",
+                        "threadConversationId" to "G-ALEX-2",
+                        "threadConversationKind" to "GROUP_DIRECT_MESSAGE",
+                    ),
+                )
+                assertFalse(groupReply.isError == true)
+                val groupCommand = reader.sentCommands.last()
+                assertEquals(
+                    "G-ALEX-2",
+                    (groupCommand.destination as dev.mariusz.sphinx.domain.MessagingDestination.GroupDirectMessage)
+                        .conversationId.value,
+                )
+                assertEquals("G-ALEX-2", groupCommand.thread?.rootMessage?.conversation?.id?.value)
+                assertEquals(
+                    ConversationKind.GROUP_DIRECT_MESSAGE,
+                    groupCommand.thread?.rootMessage?.conversation?.kind,
+                )
+                assertEquals(3, reader.sentCommands.size)
+                assertEquals(0, reader.snapshotReadCount, "Thread sends must not refresh/navigate Slack destinations.")
+                assertEquals(6, auditRecords.size)
+                assertTrue(auditRecords.all { it.threadRootMessageId == "1794935682.674949" })
             } finally {
                 client.close()
             }
