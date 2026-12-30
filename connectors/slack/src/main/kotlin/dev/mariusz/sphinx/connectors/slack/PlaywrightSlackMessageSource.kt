@@ -294,7 +294,7 @@ class PlaywrightSlackMessageSource(
     /**
      * Runs a scan immediately, without waiting for the next scheduled tick.
      * Concurrent watcher/manual calls for this profile are serialized through
-     * the same lock and share the durable cursor.
+     * the same FIFO queue and share the durable cursor.
      */
     suspend fun refreshNow(onMessage: suspend (SlackMessageSnapshot) -> Unit) {
         try {
@@ -311,7 +311,7 @@ class PlaywrightSlackMessageSource(
      * Runs an on-demand read without passing messages into the intake pipeline.
      *
      * This path deliberately does not modify the durable watcher cursor and does not call
-     * SlackIntakeService/Manul. The same profile mutex prevents concurrent Playwright navigation.
+     * SlackIntakeService/Manul. The same profile operation queue prevents concurrent Playwright navigation.
      */
     override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> =
         readSnapshotsNow(UUID.randomUUID().toString())
@@ -1445,7 +1445,7 @@ class PlaywrightSlackMessageSource(
                             permalink = message.permalink,
                         ),
                     )
-                    // Persist inbound/outbound correlation while the browser-profile lock is
+                    // Persist inbound/outbound correlation while the profile operation queue is
                     // still held. The watcher cannot consume this echo before the row exists.
                     onMessageConfirmed(sentMessage)
                     ConnectorResult.Success(sentMessage)
@@ -1464,7 +1464,7 @@ class PlaywrightSlackMessageSource(
     /**
      * Sends only through the composer resolved from the explicit ThreadReference in the
      * currently visible global Threads view. This path is independently opt-in and performs
-     * a baseline + post-send verification while retaining the browser-profile lock.
+     * a baseline + post-send verification while retaining the profile operation queue.
      *
      * The canonical center-card Send control is clicked; Slack's right-hand mirrored composer
      * is observed for synchronized draft/disabled state but is never clicked. An ambiguous click
