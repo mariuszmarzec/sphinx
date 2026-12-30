@@ -90,7 +90,21 @@ class SlackThreadReplyRenderingsAgreementTest {
     }
 
     @Test
-    fun `does not accept an enabled Send control with an empty composer`() {
+    fun `ignores Send readiness while validating an empty composer before fill`() {
+        val result = SlackThreadReplyRenderingsAgreementValidator.evaluate(
+            states = listOf(
+                state(draft = "\\n", ariaDisabled = "false", nativeDisabled = false, playwrightEnabled = true, sendReady = true),
+                state(draft = "", ariaDisabled = "false", nativeDisabled = false, playwrightEnabled = true, sendReady = true),
+            ),
+            expectedBody = "",
+            expectSendEnabled = null,
+        )
+
+        assertEquals(SlackThreadReplyRenderingsAgreementStatus.AGREED, result)
+    }
+
+    @Test
+    fun `does not accept an enabled Send control with an empty composer when disabled state is required`() {
         val result = SlackThreadReplyRenderingsAgreementValidator.evaluate(
             states = listOf(state(sendReady = true, ariaDisabled = "false", nativeDisabled = false, playwrightEnabled = true)),
             expectedBody = "",
