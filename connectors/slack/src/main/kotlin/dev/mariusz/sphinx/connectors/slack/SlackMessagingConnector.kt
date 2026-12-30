@@ -1766,7 +1766,7 @@ class SlackMessagingConnector(
             ?: snapshot.messageTs.takeIf { snapshot.threadMessages.isNotEmpty() || snapshot.threadContextText != null }
         val threadInspectionUnavailable = snapshot.threadRootTs != null &&
             snapshot.threadMessages.isEmpty() && snapshot.threadContextText.isNullOrBlank()
-        val threadContext = if (!threadInspectionUnavailable) {
+        val threadContext = if (rootId != null && !threadInspectionUnavailable) {
             ThreadContext(
                 // Current DOM scans expose rendered replies but provide no positive terminal
                 // evidence for virtualized or paginated thread content.
