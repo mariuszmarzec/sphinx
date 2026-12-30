@@ -105,18 +105,10 @@ class SlackMessagingConnector(
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
     private val userDirectoryStore: SlackUserDirectoryStore? = null,
 ) : CapabilityAwareMessagingConnector(
-    descriptor = createDescriptor(
-        workspaceName,
-        workspaceUrl,
-        threadContextSupported,
-        globalThreadsViewSupported = source is SlackThreadsViewReader,
-        globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
-        sendMessagesSupported = sendMessagesEnabled &&
-            (source as? SlackUiMessageSender)?.let { it.supportsManualSend || it.supportsThreadSend } == true,
-        conversationReadStateSupported = source.supportsConversationReadState &&
-            source is SlackConversationReadStateReader,
-        emojiReactionsSupported = (source as? SlackUiEmojiReactionSource)?.supportsEmojiReactions == true,
-    ),
+    // Capability advertisement is intentionally optimistic: every known capability is
+    // exposed to MCP so agents attempt it. Unsupported paths return explicit runtime errors;
+    // they are never silently hidden or downgraded to a different operation.
+    descriptor = createDescriptor(workspaceName, workspaceUrl),
     outboundPolicy = outboundPolicy,
     outboundAuditRecorder = outboundAuditRecorder,
     outboundDenialNotifier = outboundDenialNotifier,
@@ -1982,27 +1974,12 @@ class SlackMessagingConnector(
         fun createDescriptor(
             workspaceName: String,
             workspaceUrl: String,
-            threadContextSupported: Boolean,
-            globalThreadsViewSupported: Boolean,
-            globalThreadsNavigationSupported: Boolean,
-            sendMessagesSupported: Boolean,
-            conversationReadStateSupported: Boolean,
-            emojiReactionsSupported: Boolean,
         ): ConnectorDescriptor {
             val provider = ProviderReference(ProviderId("slack"), "Slack")
-            val capabilities = buildSet {
-                add(ConnectorCapability.READ_RECENT_MESSAGES)
-                add(ConnectorCapability.READ_CONVERSATION_HISTORY)
-                add(ConnectorCapability.RESOLVE_USERS)
-                add(ConnectorCapability.RESOLVE_CHANNELS)
-                add(ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES)
-                if (threadContextSupported) add(ConnectorCapability.READ_THREADS)
-                if (globalThreadsViewSupported) add(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)
-                if (globalThreadsNavigationSupported) add(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)
-                if (sendMessagesSupported) add(ConnectorCapability.SEND_MESSAGES)
-                if (conversationReadStateSupported) add(ConnectorCapability.READ_UNREAD_STATE)
-                if (emojiReactionsSupported) add(ConnectorCapability.MODIFY_EMOJI_REACTIONS)
-            }
+            // Deliberately advertise the entire domain capability catalogue. Some providers or
+            // workspaces may not implement every operation yet; those operations must fail
+            // explicitly at invocation time instead of being omitted from tools/list.
+            val capabilities = ConnectorCapability.entries.toSet()
             return ConnectorDescriptor(provider, ConnectorCapabilities(capabilities))
         }
 
