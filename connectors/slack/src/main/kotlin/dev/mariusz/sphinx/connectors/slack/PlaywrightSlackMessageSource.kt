@@ -1497,8 +1497,9 @@ class PlaywrightSlackMessageSource(
                     val expectedWorkspaceId = config.workspaceId
                         ?: extractSlackWorkspaceId(config.workspaceUrl)
                         ?: return@withContext sendFailure("SLACK_WORKSPACE_NOT_CONFIRMED")
-                    if (command.destination is MessagingDestination.GroupDirectMessage &&
-                        (!supportsGroupDirectMessageSend || command.destination.participants == null)
+                    val destination = command.destination
+                    if (destination is MessagingDestination.GroupDirectMessage &&
+                        (!supportsGroupDirectMessageSend || destination.participants == null)
                     ) return@withContext sendFailure("GROUP_DM_SEND_NOT_SUPPORTED")
 
                     val initialPageUrl = if (config.mockFixturePath != null) {
