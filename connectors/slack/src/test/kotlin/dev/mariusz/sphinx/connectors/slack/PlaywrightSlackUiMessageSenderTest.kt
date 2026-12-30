@@ -1280,14 +1280,18 @@ class PlaywrightSlackUiMessageSenderTest {
                     });
                   }
                   $sidebarDmNavigation
+                  let sendSequence = 0;
                   document.querySelectorAll('button[aria-label="Send"]').forEach(button => {
                     button.addEventListener('click', () => {
                       const body = document.querySelector('[role="textbox"]').innerText;
                       const resultCount = $sendResultCount;
+                      const messageTimestamp = "1795560000." + String(123456 + sendSequence).padStart(6, "0");
+                      const permalinkTimestamp = messageTimestamp.replace(".", "");
+                      sendSequence += 1;
                       for (let index = 0; index < resultCount; index += 1) {
                         const message = document.createElement('div');
                         message.setAttribute('data-qa', 'message_container');
-                        message.setAttribute('data-msg-ts', '1795560000.123456');
+                        message.setAttribute('data-msg-ts', messageTimestamp);
                         const conversationId = document.querySelector('[data-qa="message_input"]').getAttribute("data-channel-id");
                         message.setAttribute("data-msg-channel-id", conversationId);
 
@@ -1299,9 +1303,9 @@ class PlaywrightSlackUiMessageSenderTest {
                         text.setAttribute('data-qa', 'message_content');
                         text.textContent = body;
                         const time = document.createElement('time');
-                        time.setAttribute('data-ts', '1795560000.123456');
+                        time.setAttribute('data-ts', messageTimestamp);
                         const permalink = document.createElement('a');
-                        permalink.setAttribute("href", "/archives/" + conversationId + "/p1795560000123456");
+                        permalink.setAttribute("href", "/archives/" + conversationId + "/p" + permalinkTimestamp);
                         message.append(author, text, time, permalink);
                         document.querySelector('[data-qa="messages"]').append(message);
                       }
