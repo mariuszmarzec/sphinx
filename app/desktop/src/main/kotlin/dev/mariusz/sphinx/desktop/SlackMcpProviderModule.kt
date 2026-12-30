@@ -165,7 +165,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = "send_message",
                     title = "Send a Slack message",
-                    description = "Compatibility alias for sphinx_send_message. Supports exact user, channel and typed group-DM destinations with the same capability gates, workspace allowlist, thread checks, audit gates and exact post-send verification.",
+                    description = "Compatibility alias for sphinx_send_message. Supports exact channel, 1:1 DM and Group DM thread replies using threadRootTimestamp, threadConversationId and threadConversationKind together; a DM destination uses the peer USER ID separately from its D... thread conversation ID. Missing/invalid thread metadata is rejected and never sent as a top-level message. All identity, READ, allowlist, audit and exact post-send checks are shared.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
@@ -176,7 +176,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = "sphinx.send_message",
                     title = "Send a Slack message",
-                    description = "Compatibility alias for clients that call the Sphinx server tool as sphinx.send_message. Uses the exact same capability, workspace allowlist, identity, audit and post-send verification gates as sphinx_send_message.",
+                    description = "Compatibility alias for clients that call the Sphinx server tool as sphinx.send_message. Uses the exact same channel, 1:1 DM and Group DM thread contract as sphinx_send_message: threadRootTimestamp, threadConversationId and threadConversationKind must be supplied together. Missing/invalid thread metadata is rejected, never downgraded to a normal message.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
@@ -193,7 +193,7 @@ class SlackMcpProviderModule(
             server.addTool(
                 name = "prepare_manual_send",
                 title = "Prepare a Slack message for operator review",
-                description = "Compatibility alias for sphinx_prepare_manual_send. The destination must be outside the configured allowlist; matching destinations use sphinx_send_message.",
+                description = "Compatibility alias for sphinx_prepare_manual_send. Proposals support exact channel, 1:1 DM and Group DM threads with threadRootTimestamp, threadConversationId and threadConversationKind supplied together. The destination must be outside the configured allowlist; matching destinations use sphinx_send_message. A failed thread proposal is not converted into a top-level send.",
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(applicationApi, confirmationService, request) }
