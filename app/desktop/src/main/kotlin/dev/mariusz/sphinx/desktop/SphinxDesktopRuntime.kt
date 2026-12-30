@@ -173,6 +173,15 @@ class SphinxDesktopRuntime private constructor(
         internal fun create(appDirectory: Path): SphinxDesktopRuntime =
             create(appDirectory, appDirectory.resolve("sphinx.json"), appDirectory.resolve("workspace.json"))
 
+        /** Creates an isolated runtime with an explicitly selected Slack backend. */
+        internal fun create(appDirectory: Path, backendMode: SlackBackendMode): SphinxDesktopRuntime =
+            create(
+                appDirectory = appDirectory,
+                configFile = appDirectory.resolve("sphinx.json"),
+                workspaceConfigFile = appDirectory.resolve("workspace.json"),
+                backendMode = backendMode,
+            )
+
         /**
          * Builds the same Slack connector/application API for a local E2E process without
          * starting MCP, the background watcher, or constructing/invoking the Manul intake adapter.
