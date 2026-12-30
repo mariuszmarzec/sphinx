@@ -84,17 +84,22 @@ import java.util.UUID
  * every operation. Missing UI selectors or provider implementations are reported at invocation
  * time. Provider mutations still require exact target evidence, READ proof, allowlist authorization,
  * durable audit and post-action verification; advertising a capability does not bypass those gates.
- * The internal automatic-send path remains a separate, default-off automation feature.
+ * Automatic messaging and replies are also force-enabled; the emergency-disable kill switch,
+ * outbound allowlist, rate limits and durable audit gates remain authoritative.
  */
 class SlackMessagingConnector(
     private val source: SlackSnapshotReader,
     workspaceName: String,
     workspaceUrl: String,
     private val currentUserId: String,
-    private val includeDirectMessages: Boolean = true,
-    private val includeGroupDirectMessages: Boolean = true,
-    private val includeHereMentions: Boolean = true,
-    private val threadContextSupported: Boolean = false,
+    @Suppress("UNUSED_PARAMETER")
+    includeDirectMessages: Boolean = true,
+    @Suppress("UNUSED_PARAMETER")
+    includeGroupDirectMessages: Boolean = true,
+    @Suppress("UNUSED_PARAMETER")
+    includeHereMentions: Boolean = true,
+    @Suppress("UNUSED_PARAMETER")
+    threadContextSupported: Boolean = true,
     private val healthTracker: ConnectorHealthTracker? = null,
     private val maxFreshnessAgeMillis: Long = 120_000,
     private val clock: Clock = Clock.systemUTC(),
@@ -237,9 +242,9 @@ class SlackMessagingConnector(
     private val intakePolicy = SlackIntakePolicy(
         SlackIntakeSettings(
             currentUserId = currentUserId,
-            includeDirectMessages = includeDirectMessages,
-            includeGroupDirectMessages = includeGroupDirectMessages,
-            includeHereMentions = includeHereMentions,
+            includeDirectMessages = true,
+            includeGroupDirectMessages = true,
+            includeHereMentions = true,
         ),
     )
     private val cacheMutex = Mutex()
@@ -333,10 +338,6 @@ class SlackMessagingConnector(
         if (query.conversation.workspace != workspace) {
             diagnosticRead(traceId, operation, "DENIED", reasonCode = "WORKSPACE_MISMATCH")
             return invalidQuery("WORKSPACE_MISMATCH")
-        }
-        if (query.includeThreadContext && !threadContextSupported) {
-            diagnosticRead(traceId, operation, "UNSUPPORTED", reasonCode = "THREAD_CONTEXT_UNSUPPORTED")
-            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_THREADS))
         }
         if (query.conversation.workspace.provider.id != provider.id) {
             diagnosticRead(traceId, operation, "DENIED", reasonCode = "PROVIDER_MISMATCH")
@@ -632,10 +633,6 @@ class SlackMessagingConnector(
             configuredWorkspaceUrl = configuredWorkspaceUrl,
             rawUrl = permalink,
         ) ?: return invalidQuery("INVALID_OR_UNSUPPORTED_PERMALINK")
-
-        if (!threadContextSupported) {
-            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_THREADS))
-        }
 
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
