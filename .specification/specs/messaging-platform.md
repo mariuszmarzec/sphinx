@@ -47,8 +47,10 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 - Validate Host/Origin and document/test the local authentication/origin-protection model.
 - Never expose browser cookies, profile data, credentials or raw session state.
 - On-demand MCP requests operate independently of the polling tick.
+- A `ThreadReference` reply MUST open the exact root message's per-conversation thread pane from the already active, positively READ conversation. It MUST work for public/private channels and 1:1 DMs; Group DMs are supported only with complete, exact participant-set evidence. Thread sending MUST NOT depend on or navigate to the global Threads view. Revalidate the exact root timestamp, conversation ID/kind, DM peer or complete Group-DM participant set, workspace, READ state, composer binding, exact body and Send readiness before the single click.
 - Every browser-affecting MCP task for the same normalized Slack profile MUST enter one shared fair FIFO operation queue, including calls from separate MCP sessions/agents and the watcher. A later agent task waits for the current browser operation to finish; it MUST NOT interleave navigation, composer edits or send clicks with another task.
 - A manual send MUST first resolve and verify the exact destination and its unique composer, then clear any existing unsent composer text and confirm the field is empty before inserting the exact requested body. A non-empty draft is not a rejection condition. For thread replies, clear the canonical editor and confirm that all mirrored composer renderings synchronize to empty before filling the requested reply. If clearing cannot be verified, do not click Send.
+- A `ThreadReference` reply MUST open the exact root message's per-conversation thread pane from the already active, positively READ conversation. It MUST work for public/private channels and 1:1 DMs; Group DMs are supported only with complete, exact participant-set evidence. Thread sending MUST NOT depend on or navigate to the global Threads view. Revalidate the exact root timestamp, conversation ID/kind, DM peer or complete Group-DM participant set, workspace, READ state, composer binding, exact body and Send readiness before the single click.
 
 **Verification:** MCP contract and security tests, including attempted non-loopback binding.
 
@@ -78,10 +80,12 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 - Distinguish unavailable thread context from an empty thread. A non-null context reports an explicit completeness state: `COMPLETE`, `PARTIAL`, or `UNKNOWN`, plus an optional opaque continuation cursor.
 - An empty replies list means no replies were observed; it proves the thread has no replies only when completeness is `COMPLETE`.
 - Visible DOM replies without positive terminal/pagination evidence are `UNKNOWN`, never `COMPLETE`.
+- Thread roots and replies use the same provider-neutral `ThreadReference` across channels, 1:1 DMs and Group DMs. Group-DM identity remains the canonical group conversation plus a complete exact participant set; it MUST NOT be converted to the root author's USER ID.
 - `sphinx_thread_by_permalink` accepts a strict workspace-scoped root/reply permalink and returns the exact captured root, requested message identity, cache freshness and observed thread context. It is cache-only: no navigation, Playwright refresh, scrolling, read/unread changes or provider side effects.
 - A reply permalink is resolved only when its exact `thread_ts` root and requested reply identity are present in the same conversation. Missing, mismatched, conflicting or ambiguous snapshots fail closed.
 - The tool returns only already observed replies. Current Slack DOM snapshots remain `UNKNOWN`; cache-only resolution does not establish that all replies were enumerated.
 - Represent edits/deletions when the provider exposes them.
+- Thread root resolution, reply context and verified reply sending are conversation-kind-neutral: channels, 1:1 DMs and Group DMs use the same provider-neutral `ThreadReference` bound to the exact conversation and root message. Group-DM identity remains the canonical group conversation plus a complete exact participant set; it MUST NOT be converted to the root author's USER ID.
 - Unsupported history/thread capabilities return typed errors.
 
 **Verification:** tests for empty/large history, paging, threads, mutations and unsupported capabilities.
@@ -124,7 +128,7 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 **Acceptance criteria**
 - Prepare accepts user/channel/group-DM destination, body and optional thread reference.
 - Self-DM is valid: a USER destination that equals the configured current user is not rejected solely due to that equality.
-- Group-DM sending is capability-gated until live structural evidence proves exact route/sidebar identity, complete stable participant set, composer-bound conversation ID and uniquely owned Send control. Missing/partial evidence returns typed unsupported/failed-closed status.
+- Group-DM sending, including thread replies, is capability-gated until the repository-owned implementation profile has complete captured selectors for exact route/sidebar identity, complete stable participant set, conversation-bound composer and uniquely owned Send control. The provider rechecks the exact participant set against the approved destination before the click. Missing/partial evidence returns typed unsupported/failed-closed status; a Group DM MUST NOT be mapped to a USER destination.
 - Preparation validates destination/limits/capabilities and evaluates allowlist; returns a pending-send reference.
 - Sphinx UI shows exact provider, workspace, destination, thread and body.
 - Only a confirmation action originating in Sphinx UI can authorize a send; an LLM/tool call alone cannot manufacture approval.
@@ -305,7 +309,8 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 **Requirement:** Support operator-requested messages to a user or channel via MCP. Sending MUST use prepare then confirm; preparing has no provider side effect.
 
 **Acceptance criteria**
-- Prepare accepts user/channel destination, body and optional thread reference.
+- Prepare accepts user/channel/group-DM destination, body and optional thread reference. A non-null thread reference may target a root in any supported conversation kind and MUST match the prepared destination's exact workspace, conversation ID and kind.
+- Thread replies MUST open the exact root message's per-conversation thread pane; they do not depend on global Threads navigation. Support is conversation-kind-neutral, with exact DM peer verification and complete Group-DM participant evidence where applicable.
 - Preparation validates destination/limits/capabilities and evaluates allowlist; returns a pending-send reference.
 - Sphinx UI shows exact provider, workspace, destination, thread and body.
 - Only a confirmation action originating in Sphinx UI can authorize a send; an LLM/tool call alone cannot manufacture approval.
@@ -449,7 +454,7 @@ outbound:
 - `automaticReplies.enabled` and `automaticMessages.enabled` remain independent and default-off.
 - An enabled reply suggestion may be prepared for an inbound channel, 1:1 DM, group DM or thread event. A channel reply is always bound to the exact inbound message's thread root (the inbound message itself when it is a top-level channel message).
 - An enabled proactive-message suggestion retains its separate, narrower scope: only top-level 1:1 DM, public-channel or private-channel events are eligible. Group-DM and thread events are ineligible regardless of what the model returns; the application must enforce this gate before invoking the sender. Proactive messages never become thread replies.
-- Group-DM messages MUST NOT be converted to `MessagingDestination.User(senderId)`. Until a canonical group destination, member-set verification and group composer are implemented, group-DM output is recorded as `UnsupportedCapability(SEND_MESSAGES)` without invoking the provider sender.
+- Group-DM messages MUST NOT be converted to `MessagingDestination.User(senderId)`. Group-DM thread replies may use the canonical `MessagingDestination.GroupDirectMessage` only when the exact conversation ID, route/composer binding and complete stable participant set are verified. If that structural evidence is unavailable, the result remains `UnsupportedCapability(SEND_MESSAGES)` without invoking the provider sender.
 - Thread contexts are sent only through the dedicated verified thread-send capability. If unavailable, return a typed unsupported result and retain the reply suggestion in the durable Inbox `suggested_reply` field as `DRAFTED`, alongside the existing task. Never fall back to a top-level composer.
 - Preserve the draft only for known no-send outcomes: unsupported capability, outbound-policy denial, automation guardrail denial that explicitly proves no send reservation was consumed (automation disabled, rate limit, emergency disable or corrupt guardrail state), explicit message-length validation failure, or a channel/DM/thread composer preflight failure before the provider Send click. An idempotency violation MUST NOT be turned into a retryable draft because an earlier attempt may already have sent the message. Generic provider failures, ambiguous post-click results and post-send verification failures MUST NOT be turned into retryable drafts because the original message may already have been sent.
 - Draft persistence is conditional and atomic where supported: only an Inbox item still in `NEW` or `NEEDS_REPLY` may transition to `DRAFTED`. Do not overwrite an existing operator-authored draft or a newer `REPLIED`, `IGNORED`, `FYI` or `WAITING_FOR_REPLY` decision.

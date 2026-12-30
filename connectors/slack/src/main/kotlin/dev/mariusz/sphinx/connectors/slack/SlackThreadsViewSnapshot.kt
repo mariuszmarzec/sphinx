@@ -29,6 +29,8 @@ data class SlackThreadListEntrySnapshot(
     val latestReply: SlackThreadMessageSnapshot? = null,
     val replyCount: Int? = null,
     val unreadState: SlackUnreadState = SlackUnreadState.UNKNOWN,
+    /** IDs of every reply observed in a direct conversation thread-pane snapshot. */
+    val observedReplyMessageIds: Set<String> = emptySet(),
 ) {
     init {
         require(conversationId.isNotBlank()) { "Thread conversation ID must not be blank" }

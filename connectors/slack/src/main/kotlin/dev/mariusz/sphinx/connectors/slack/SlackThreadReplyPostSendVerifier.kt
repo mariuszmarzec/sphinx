@@ -86,13 +86,18 @@ internal object SlackThreadReplyPostSendVerifier {
             },
         )
 
-        val baselineLatestReply = baselineRoot.latestReply
-            ?: return result(SlackThreadReplyPostSendVerificationStatus.BASELINE_LATEST_REPLY_UNAVAILABLE)
-        val baselineLatestReplyId = baselineLatestReply.messageId
-            ?.takeIf(slackTimestamp::matches)
-            ?: return result(SlackThreadReplyPostSendVerificationStatus.BASELINE_LATEST_REPLY_UNAVAILABLE)
-        val baselineLatestReplyTimestamp = baselineLatestReplyId.toBigDecimalOrNull()
-            ?: return result(SlackThreadReplyPostSendVerificationStatus.BASELINE_LATEST_REPLY_UNAVAILABLE)
+        // A brand-new thread legitimately has no latest reply yet. In that case the
+        // root timestamp is the lower bound for any reply. Existing threads use their
+        // latest observed reply timestamp as the stronger floor.
+        val baselineLatestReplyId = baselineRoot.latestReply?.messageId
+        val baselineLatestReplyTimestamp = if (baselineLatestReplyId == null) {
+            rootMessageTs.toBigDecimalOrNull()
+                ?: return result(SlackThreadReplyPostSendVerificationStatus.BASELINE_LATEST_REPLY_UNAVAILABLE)
+        } else {
+            baselineLatestReplyId.takeIf(slackTimestamp::matches)
+                ?.toBigDecimalOrNull()
+                ?: return result(SlackThreadReplyPostSendVerificationStatus.BASELINE_LATEST_REPLY_UNAVAILABLE)
+        }
 
         if (!after.capturedAt.isAfter(baseline.capturedAt)) {
             return result(SlackThreadReplyPostSendVerificationStatus.AFTER_SNAPSHOT_NOT_FRESH)
@@ -123,7 +128,9 @@ internal object SlackThreadReplyPostSendVerifier {
         // The global Threads DOM reader groups each reply under its validated root.
         // Requiring a strictly newer latest reply prevents a pre-existing duplicate
         // body from being accepted as evidence of this operation.
-        if (replyTimestamp <= baselineLatestReplyTimestamp) {
+        if (replyTimestamp <= baselineLatestReplyTimestamp ||
+            replyId in baselineRoot.observedReplyMessageIds
+        ) {
             return result(SlackThreadReplyPostSendVerificationStatus.AFTER_REPLY_NOT_NEW)
         }
         if (reply.senderId != operatorUserId) {
