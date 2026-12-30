@@ -773,7 +773,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun `sends ptaki lubia ziarna under MarcuTesters exact koty lubią mleko DM root`() = runBlocking {
+    fun `sends thread reply in MarcuTester DM under exact existing root`() = runBlocking {
         val session = threadSession(
             conversationId = "D0CJD7Y6YKW",
             conversationKind = ConversationKind.DIRECT_MESSAGE,
