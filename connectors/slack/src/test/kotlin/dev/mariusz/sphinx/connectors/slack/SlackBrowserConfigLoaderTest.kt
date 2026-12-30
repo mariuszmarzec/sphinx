@@ -395,7 +395,7 @@ class SlackBrowserConfigLoaderTest {
               "slack": {
                 "pollIntervalMillis": 1,
                 "sendMessagesEnabled": false,
-                "threadRepliesEnabled": false,
+                "threadRepliesEnabled": true,
                 "selectors": { "conversationItems": "BROKEN_SELECTOR" }
               }
             }
@@ -407,7 +407,7 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("[data-qa='channel-sidebar-channel']", loaded.browser.selectors.conversationItems)
         assertEquals(60_000L, loaded.browser.pollIntervalMillis)
         assertTrue(loaded.sendMessagesEnabled, "Workspace JSON must not disable repository-owned send capability defaults")
-        assertTrue(loaded.browser.threadRepliesEnabled, "Workspace JSON must not disable repository-owned thread capability defaults")
+        assertFalse(loaded.browser.threadRepliesEnabled, "Workspace JSON must not enable thread replies when the repository-owned implementation profile disables them")
     }
 
     @Test

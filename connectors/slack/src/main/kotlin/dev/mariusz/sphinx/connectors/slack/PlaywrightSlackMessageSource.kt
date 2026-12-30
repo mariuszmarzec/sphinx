@@ -193,9 +193,23 @@ class PlaywrightSlackMessageSource(
     override val supportsGroupDirectMessageSend: Boolean
         get() = supportsManualSend
 
+    /**
+     * Advertise thread replies only when the repository profile has an enabled
+     * thread-reply switch, positive READ evidence and the conversation/thread
+     * selectors needed to bind a reply to one exact root.
+     *
+     * Ordinary-message composer selectors and per-kind recipient evidence are not
+     * global prerequisites: thread replies use a separate composer, while exact
+     * 1:1 DM peer and Group DM participant identity are revalidated for each target
+     * immediately before the operation.
+     */
     override val supportsThreadSend: Boolean
         get() = config.threadRepliesEnabled &&
-            config.selectors.threads?.let { runCatching { it.validate() }.isSuccess } == true
+            supportsConversationReadState &&
+            config.selectors.threads?.let { runCatching { it.validate() }.isSuccess } == true &&
+            config.selectors.conversationItems.isNotBlank() &&
+            config.selectors.conversationIdAttribute.isNotBlank() &&
+            config.selectors.conversationKindAttribute.isNotBlank()
 
     override val supportsConversationReadState: Boolean
         get() = !config.selectors.conversationReadStateAttribute.isNullOrBlank() &&

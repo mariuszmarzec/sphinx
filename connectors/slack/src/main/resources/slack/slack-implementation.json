@@ -7,7 +7,7 @@
     "headless": false,
     "macOsBackgroundLaunch": false,
     "sendMessagesEnabled": true,
-    "threadRepliesEnabled": true,
+    "threadRepliesEnabled": false,
     "selectors": {
       "conversationItems": "[data-qa='channel-sidebar-channel']",
       "conversationIdAttribute": "data-qa-channel-sidebar-channel-id",
