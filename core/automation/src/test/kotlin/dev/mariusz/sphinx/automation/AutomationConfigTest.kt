@@ -215,8 +215,8 @@ class AutomationConfigTest {
 
         val config = AutomationConfig.load(root)
 
-        assertEquals(false, config.automaticMessages.enabled)
-        assertEquals(false, config.automaticReplies.enabled)
+        assertTrue(config.automaticMessages.enabled)
+        assertTrue(config.automaticReplies.enabled)
     }
 
     @Test
