@@ -6,8 +6,8 @@
     "navigationTimeoutMillis": 12000,
     "headless": false,
     "macOsBackgroundLaunch": false,
-    "sendMessagesEnabled": false,
-    "threadRepliesEnabled": false,
+    "sendMessagesEnabled": true,
+    "threadRepliesEnabled": true,
     "selectors": {
       "conversationItems": "[data-qa='channel-sidebar-channel']",
       "conversationIdAttribute": "data-qa-channel-sidebar-channel-id",
