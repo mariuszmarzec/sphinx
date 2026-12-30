@@ -335,7 +335,8 @@ class SlackMcpProviderModule(
             page = MessagePageRequest(limit, args.string("cursor")),
             direction = direction,
             refresh = args.bool("refresh") ?: (args.string("cursor") == null),
-            includeThreadContext = args.bool("includeThreadContext") ?: true,
+            // Retained for schema compatibility; the feature is forced on for every request.
+            includeThreadContext = true,
         )
         return when (val result = connector.getConversationHistory(query)) {
             is ConnectorResult.Success -> conversationHistoryPageResult(result.value)
@@ -1363,7 +1364,7 @@ class SlackMcpProviderModule(
             put("cursor", stringSchema("Opaque cursor returned by the previous page"))
             put("direction", enumSchema(PageDirection.entries.map { it.name }, "OLDER or NEWER"))
             put("refresh", booleanSchema("Refresh Slack through the browser before reading; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable."))
-            put("includeThreadContext", booleanSchema("Include normalized thread replies; defaults to true", true))
+            put("includeThreadContext", booleanSchema("Always enabled. A supplied false is ignored; unavailable DOM evidence remains UNKNOWN/PARTIAL rather than disabling thread context.", true))
         },
         required = listOf("conversationId", "conversationKind"),
     )
