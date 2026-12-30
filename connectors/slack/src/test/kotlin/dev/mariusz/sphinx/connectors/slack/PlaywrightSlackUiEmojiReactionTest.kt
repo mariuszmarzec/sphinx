@@ -119,6 +119,36 @@ class PlaywrightSlackUiEmojiReactionTest {
 
 
     @Test
+    fun `adds reaction to the exact thread reply after opening its root thread pane`() = runBlocking {
+        val rootMessageId = "1795560000.123456"
+        val latestReplyId = "1795560001.654321"
+        val session = session(
+            peerUserId = "UPEER123",
+            peerUsername = "buildbot-release",
+            pickerMessageId = latestReplyId,
+            threadReplyMessageId = latestReplyId,
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            val result = session.source.modifyReactionFromActiveConversation(
+                command(
+                    messageId = latestReplyId,
+                    threadRootMessageId = rootMessageId,
+                ),
+            ) { null }
+
+            val success = assertIs<ConnectorResult.Success<EmojiReactionResult>>(result)
+            assertTrue(success.value.changed)
+            assertEquals(latestReplyId, success.value.message.id.value)
+            assertEquals(rootMessageId, success.value.message.threadRootMessageId?.value)
+            assertEquals("added", success.value.postActionState)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `causal singleton picker ownership supports Slack dialog without owner attributes`() = runBlocking {
         val session = session(
             causalPickerOwnership = true,
@@ -1213,11 +1243,6 @@ class PlaywrightSlackUiEmojiReactionTest {
 
                 document.querySelectorAll('[data-qa="add_reaction"]').forEach(function (button) {
                   button.addEventListener('click', function () {
-                    const message = button.closest('[data-qa="message_container"]');
-                    if (message) {
-                      picker.setAttribute('data-message-id', message.getAttribute('data-msg-ts'));
-                      picker.setAttribute('data-conversation-id', message.getAttribute('data-msg-channel-id'));
-                    }
                     noteReactionUiClick();
                     picker.hidden = false;
                     if (${replacePickerAfterOpen}) {
