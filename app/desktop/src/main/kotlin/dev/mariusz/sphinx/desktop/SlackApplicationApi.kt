@@ -158,7 +158,7 @@ class SlackApiAuthenticationRequired(
     private fun <T> authenticationRequired(): ConnectorResult<T> =
         ConnectorResult.Failure(
             ConnectorError.AuthenticationRequired(
-                "Slack API authentication is not configured. Run 'sphinx api login' after OAuth support is installed.",
+                "Slack API OAuth is not implemented in this build. No Slack request was made.",
             ),
         )
 
