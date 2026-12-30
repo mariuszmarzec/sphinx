@@ -153,7 +153,6 @@ class SlackMcpProviderModule(
         ) { request -> callNavigateGlobalThreadsView(applicationApi, request) }
 
         val confirmationService = manualSendConfirmationServiceProvider()
-            ?: ManualSendConfirmationService(sender = connector)
                 server.addTool(
                     name = SEND_MESSAGE_TOOL,
                     title = "Send a Slack message or request one-time Desktop approval",
@@ -559,7 +558,7 @@ class SlackMcpProviderModule(
 
     private suspend fun callPrepareManualSend(
         connector: SlackApplicationApi,
-        confirmationService: ManualSendConfirmationService,
+        confirmationService: ManualSendConfirmationService?,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -739,7 +738,7 @@ class SlackMcpProviderModule(
 
     private suspend fun callSendMessage(
         connector: SlackApplicationApi,
-        confirmationService: ManualSendConfirmationService,
+        confirmationService: ManualSendConfirmationService?,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -754,7 +753,11 @@ class SlackMcpProviderModule(
             }
             is OutboundDecision.Denied -> {
                 if (decision.reason == DenialReason.NO_MATCH && connector.canPrepareManualApproval(command)) {
-                    prepareManualSendProposal(confirmationService, command)
+                    if (confirmationService == null) {
+                        toolError("MANUAL_SEND_CONFIRMATION_UNAVAILABLE")
+                    } else {
+                        prepareManualSendProposal(confirmationService, command)
+                    }
                 } else {
                     toolError("OUTBOUND_DENIED", decision.reason.code)
                 }
