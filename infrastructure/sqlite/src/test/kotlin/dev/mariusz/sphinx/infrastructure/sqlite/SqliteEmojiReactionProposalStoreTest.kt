@@ -54,6 +54,37 @@ class SqliteEmojiReactionProposalStoreTest {
     }
 
     @Test
+    fun `thread root identity persists across store restart and cannot replay for a different thread`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-reaction-thread-store-restart")
+        val database = directory.resolve("reactions.db")
+        val command = command(threadRootMessageId = "1794935682.674949")
+        val first = SqliteEmojiReactionProposalStore(database, clock)
+        first.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
+        first.close()
+
+        val reopened = SqliteEmojiReactionProposalStore(database, clock)
+        try {
+            val read = reopened.find("T-TEST", command.requestId)
+            assertNotNull(read)
+            assertEquals("1794935682.674949", read.message.threadRootMessageId?.value)
+            assertTrue(read.toCommand().hasSameReactionPayload(command))
+
+            val differentThread = command(threadRootMessageId = "1794935682.674950")
+            assertFailsWith<IllegalStateException> {
+                runBlocking {
+                    reopened.prepare(
+                        differentThread,
+                        "slack://T-TEST/channel/C-TEST",
+                        now.plusSeconds(300),
+                    )
+                }
+            }
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
     fun `same request replays while a different exact message conflicts`() = runBlocking {
         val store = store()
         val command = command()
@@ -261,6 +292,7 @@ class SqliteEmojiReactionProposalStoreTest {
         messageId: String = "1794935736.924989",
         emoji: String = "thumbsup",
         action: EmojiReactionAction = EmojiReactionAction.ADD,
+        threadRootMessageId: String? = null,
     ): EmojiReactionCommand {
         val workspace = WorkspaceReference(
             provider = ProviderReference(ProviderId("slack"), "Slack"),
@@ -272,7 +304,11 @@ class SqliteEmojiReactionProposalStoreTest {
             kind = ConversationKind.PUBLIC_CHANNEL,
         )
         return EmojiReactionCommand(
-            message = MessageReference(conversation, MessageId(messageId)),
+            message = MessageReference(
+                conversation = conversation,
+                id = MessageId(messageId),
+                threadRootMessageId = threadRootMessageId?.let(::MessageId),
+            ),
             emoji = emoji,
             action = action,
             requestId = "same-request-id",
