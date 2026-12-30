@@ -47,21 +47,19 @@ class SlackMessagingConnectorSendTest {
     )
 
     @Test
-    fun `send capability stays disabled by default even when source implements the UI sender`() = runBlocking {
+    fun `send capability defaults on when source implements the UI sender but empty allowlist still denies`() = runBlocking {
         val source = FakeSendSource { command ->
             ConnectorResult.Success(sentMessage(command.body))
         }
         val connector = connector(source)
 
-        assertFalse(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
+        assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
         val result = connector.sendMessage(command())
 
         val failure = assertIs<ConnectorResult.Failure>(result)
-        assertEquals(
-            ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES),
-            failure.error,
-        )
-        assertEquals(0, source.sendCalls)
+        val denied = assertIs<ConnectorError.OutboundDenied>(failure.error)
+        assertEquals("NO_RULES_CONFIGURED", denied.reason)
+        assertEquals(0, source.sendCalls, "Capability availability must not bypass the empty default-deny allowlist")
     }
 
     @Test
@@ -429,7 +427,7 @@ class SlackMessagingConnectorSendTest {
 
     private fun connector(
         source: SlackSnapshotReader,
-        sendMessagesEnabled: Boolean = false,
+        sendMessagesEnabled: Boolean = true,
         policy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
         audit: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
         notifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
