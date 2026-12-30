@@ -541,6 +541,9 @@ object SlackLiveE2ERunner {
                 if (rootRequestId == replyRequestId) {
                     throw ScenarioBlocked("The root send and thread reply must use different request IDs; no message was sent.")
                 }
+                if (!api.supportsThreadSend()) {
+                    throw ScenarioBlocked("Thread replies are not available in the active runtime profile; no root message was sent.")
+                }
 
                 val resolution = api.resolveDestination(
                     DestinationQuery(workspace, kind, destinationId, limit = 100, refresh = true),
@@ -562,6 +565,9 @@ object SlackLiveE2ERunner {
                     is ConnectorResult.Failure -> throw ScenarioBlocked(
                         "Destination resolution failed: " + safeErrorCode(resolution.error) + ". No message was sent.",
                     )
+                }
+                if (destination is MessagingDestination.GroupDirectMessage && destination.participants == null) {
+                    throw ScenarioBlocked("The exact Group DM participant set is unavailable; no root message was sent.")
                 }
 
                 when (val rootResult = api.sendMessage(
