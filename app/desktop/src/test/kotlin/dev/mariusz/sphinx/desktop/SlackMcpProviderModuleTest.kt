@@ -1369,6 +1369,8 @@ class SlackMcpProviderModuleTest {
             workspaceName = "Sphinx Test",
             workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
             currentUserId = "U-OPERATOR",
+            outboundAuditRecorder = OutboundAuditRecorder { },
+            outboundDenialNotifier = OutboundDenialNotifier { },
         )
         val module = SlackMcpProviderModule(connectorProvider = { connector })
         val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
