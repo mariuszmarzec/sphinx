@@ -51,7 +51,9 @@ class SqliteEmojiReactionProposalStore(
             statement.execute("PRAGMA journal_mode=WAL")
             statement.execute("PRAGMA busy_timeout=5000")
             statement.execute(CREATE_TABLE_SQL)
-            ensureThreadRootMessageColumn()
+        }
+        ensureThreadRootMessageColumn()
+        connection.createStatement().use { statement ->
             statement.execute(CREATE_INDEX_SQL)
         }
         restrictFilePermissions(absolutePath)
