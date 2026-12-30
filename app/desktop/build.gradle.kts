@@ -132,6 +132,8 @@ tasks.register<JavaExec>("liveSlackE2E") {
             "slackLiveE2EAction" to "action",
             "slackLiveE2EMessage" to "message",
             "slackLiveE2ERequestId" to "request-id",
+            "slackLiveE2EThreadReplyMessage" to "thread-reply-message",
+            "slackLiveE2EThreadRequestId" to "thread-request-id",
             "slackLiveE2EThreadRoot" to "thread-root",
             "slackLiveE2ELimit" to "limit",
             "slackLiveE2EExpectCount" to "expect-count",
@@ -145,6 +147,7 @@ tasks.register<JavaExec>("liveSlackE2E") {
         }
         val authorizationProperties = mapOf(
             "slackLiveE2EAuthorizeSend" to "authorize-send",
+            "slackLiveE2EAuthorizeThreadReply" to "authorize-thread-reply",
             "slackLiveE2EAuthorizeReaction" to "authorize-reaction",
             "slackLiveE2EAuthorizeNavigation" to "authorize-navigation",
         )
