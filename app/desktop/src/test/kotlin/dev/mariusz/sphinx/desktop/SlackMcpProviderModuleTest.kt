@@ -369,7 +369,7 @@ class SlackMcpProviderModuleTest {
                     "sphinx_prepare_manual_send",
                     setOf(
                         "providerId", "workspaceId", "destinationKind", "destinationId", "body", "requestId",
-                        "threadRootTimestamp", "threadConversationKind",
+                        "threadRootTimestamp", "threadConversationKind", "threadConversationId",
                     ),
                     setOf("destinationKind", "destinationId", "body", "requestId"),
                 )
