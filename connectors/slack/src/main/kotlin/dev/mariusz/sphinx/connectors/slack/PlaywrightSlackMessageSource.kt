@@ -1251,14 +1251,12 @@ class PlaywrightSlackMessageSource(
                     val initialEditorValue = readEditorValue(editor)
                         ?: return@withContext sendFailure("SLACK_COMPOSER_VALUE_UNAVAILABLE")
 
-                    // Check the send control before touching the editor. A disabled
-                    // toolbar (including aria-disabled on any ancestor) means this
-                    // composer is not currently sendable.
-                    val initialSendButton = uniqueSendButton(composerRoot)
+                    // Confirm that the exact composer owns one unambiguous Send control,
+                    // but do not require it to be enabled before composing. Slack correctly
+                    // disables Send while the editor is empty; readiness is checked only after
+                    // the approved body has been filled and immediately before the click.
+                    uniqueSendButton(composerRoot)
                         ?: return@withContext sendFailure("SLACK_SEND_CONTROL_NOT_UNIQUE")
-                    if (!isSendButtonReady(initialSendButton)) {
-                        return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
-                    }
 
                     // A stale unsent draft is not a send precondition. We have already
                     // proved the exact destination and that this unique composer belongs
