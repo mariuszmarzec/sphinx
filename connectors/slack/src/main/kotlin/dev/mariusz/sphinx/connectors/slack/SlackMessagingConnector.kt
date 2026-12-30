@@ -532,7 +532,7 @@ class SlackMessagingConnector(
         }
         val history = historySnapshots.asSequence()
             .filter { it.conversationId == requestedConversationId }
-            .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name, query.includeThreadContext) }
+            .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name) }
             .distinctBy { it.reference }
             .toList()
         val result = page(
@@ -540,7 +540,7 @@ class SlackMessagingConnector(
             limit = query.page.limit,
             cursor = query.page.cursor,
             direction = query.direction,
-            scope = "${if (historyObservation != null || cachedTargetedHistory != null) "targeted-history" else "history"}|${query.conversation.id.value}|threads=${query.includeThreadContext}",
+            scope = "${if (historyObservation != null || cachedTargetedHistory != null) "targeted-history" else "history"}|${query.conversation.id.value}|threads=true",
             freshness = if (historyObservation != null) {
                 loaded.freshness.copy(refreshedAt = clock.instant(), stale = false)
             } else {
@@ -606,7 +606,6 @@ class SlackMessagingConnector(
         val message = toNormalizedMessage(
             snapshot = snapshot,
             relevance = intakePolicy.classifyForPersonalRead(snapshot)?.name,
-            includeThreadContext = true,
         )
         diagnosticRead(
             traceId = traceId,
@@ -730,7 +729,6 @@ class SlackMessagingConnector(
                 parsed.isReply.not()
             }),
             relevance = intakePolicy.classifyForPersonalRead(resolvedRoot)?.name,
-            includeThreadContext = true,
         )
         // A permalink positively identifies the root, but an empty rendered reply set is not
         // proof that the thread is empty. Preserve an explicit UNKNOWN context in that case.
@@ -1735,7 +1733,6 @@ class SlackMessagingConnector(
     private fun toNormalizedMessage(
         snapshot: SlackMessageSnapshot,
         relevance: String?,
-        includeThreadContext: Boolean = true,
     ): NormalizedMessage {
         val conversation = ScopedConversationReference(
             workspace = workspace,
@@ -1769,7 +1766,7 @@ class SlackMessagingConnector(
             ?: snapshot.messageTs.takeIf { snapshot.threadMessages.isNotEmpty() || snapshot.threadContextText != null }
         val threadInspectionUnavailable = snapshot.threadRootTs != null &&
             snapshot.threadMessages.isEmpty() && snapshot.threadContextText.isNullOrBlank()
-        val threadContext = if (includeThreadContext && !threadInspectionUnavailable) {
+        val threadContext = if (!threadInspectionUnavailable) {
             ThreadContext(
                 // Current DOM scans expose rendered replies but provide no positive terminal
                 // evidence for virtualized or paginated thread content.
