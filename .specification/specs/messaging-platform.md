@@ -231,6 +231,10 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 
 **Acceptance criteria**
 - Capabilities cover recent reads, history, threads, attachments, unread, edits/deletes, user/channel lookup and sends.
+- All implemented connector capabilities with complete repository-owned implementation profiles MUST be enabled by default. For Slack, the supported manual-send and thread-reply capability flags default to `true`; a complete captured composer/thread selector profile remains required.
+- Capability advertisement MUST reflect implementation support, not destination authorization. An empty or invalid outbound allowlist MUST continue to deny every outbound operation, but MUST NOT hide an otherwise supported `SEND_MESSAGES` capability/tool. Authorization, exact target verification, durable audit and post-send verification remain mandatory at execution time.
+- Missing or partial selector evidence keeps the affected capability unavailable with a typed unsupported result; defaults MUST NOT fabricate structural support or READ evidence.
+- Connector capability defaults are separate from autonomous messaging preferences. Automatic messages/replies remain independently disabled by default under REQ-AUTO-001.
 - Unsupported capabilities return typed errors, never fabricated empty data.
 - MCP depends on connector ports, not Slack implementations.
 - Slack is the only production connector in this milestone; Teams implementation is out of scope.
