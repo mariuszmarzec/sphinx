@@ -17,10 +17,10 @@
   "outbound": {
     "automation": {
       "automaticMessages": {
-        "enabled": false
+        "enabled": true
       },
       "automaticReplies": {
-        "enabled": false
+        "enabled": true
       },
       "rateLimitPerDestination": {
         "maxRequests": 5,

@@ -48,6 +48,23 @@ import kotlin.test.assertTrue
 
 class SlackMessagingConnectorTest {
     @Test
+    fun `all known connector capabilities are advertised regardless of source implementation`() {
+        val connector = SlackMessagingConnector(
+            source = FakeReader(emptyList()),
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = false,
+            sendMessagesEnabled = false,
+        )
+
+        assertEquals(
+            dev.mariusz.sphinx.domain.ConnectorCapability.entries.toSet(),
+            connector.descriptor.capabilities.supported,
+        )
+    }
+
+    @Test
     fun `recipient resolver uses persisted directory entries beyond current message snapshots`() = runBlocking {
         val now = Instant.parse("2026-12-29T10:00:00Z")
         val store = object : SlackUserDirectoryStore {
@@ -326,7 +343,7 @@ class SlackMessagingConnectorTest {
         )
 
         assertIs<ConnectorResult.Success<SentMessage>>(result)
-        assertFalse(connector.descriptor.capabilities.supports(dev.mariusz.sphinx.domain.ConnectorCapability.SEND_MESSAGES))
+        assertTrue(connector.descriptor.capabilities.supports(dev.mariusz.sphinx.domain.ConnectorCapability.SEND_MESSAGES))
         assertEquals(1, source.sendCount)
         assertEquals(listOf(Triple("reservation-1", "outbound-1", "U-OPERATOR")), recorded)
         assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT), audit.map { it.outcome })
@@ -710,19 +727,21 @@ class SlackMessagingConnectorTest {
     fun `thread context distinguishes no observed replies from unavailable context without claiming completeness`() = runBlocking {
         val plainSource = FakeReader(listOf(message(id = "300", conversation = "C-PLAIN")))
         val unavailable = connector(plainSource, threadContextSupported = false)
-        val unsupported = unavailable.getConversationHistory(
-            ConversationHistoryQuery(
-                dev.mariusz.sphinx.domain.ScopedConversationReference(
-                    unavailable.workspaceReference,
-                    ConversationId("C-PLAIN"),
-                    ConversationKind.PUBLIC_CHANNEL,
+        val withThreadContextRequested = assertSuccess(
+            unavailable.getConversationHistory(
+                ConversationHistoryQuery(
+                    dev.mariusz.sphinx.domain.ScopedConversationReference(
+                        unavailable.workspaceReference,
+                        ConversationId("C-PLAIN"),
+                        ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                    includeThreadContext = true,
                 ),
             ),
         )
-        val unsupportedError = assertIs<ConnectorResult.Failure>(unsupported)
-        assertEquals(
-            ConnectorError.UnsupportedCapability(dev.mariusz.sphinx.domain.ConnectorCapability.READ_THREADS),
-            unsupportedError.error,
+        assertNull(
+            withThreadContextRequested.messages.single().threadContext,
+            "The connector attempts thread context even when the legacy constructor flag is false; absent context remains absent.",
         )
         val historyOnly = assertSuccess(
             unavailable.getConversationHistory(
@@ -737,6 +756,43 @@ class SlackMessagingConnectorTest {
             ),
         )
         assertNull(historyOnly.messages.single().threadContext)
+
+        val observedReply = SlackThreadMessageSnapshot(
+            messageId = "300.1",
+            senderId = "U-REPLY",
+            senderName = "Reply",
+            sentAt = "2026-11-19T10:01:00Z",
+            text = "captured thread reply",
+            permalink = "https://app.slack.com/client/T-TEST/C-PLAIN/p300.1",
+        )
+        val renderedThreadConnector = connector(
+            FakeReader(
+                listOf(
+                    message(id = "300", conversation = "C-PLAIN").copy(
+                        threadRootTs = "300",
+                        threadMessages = listOf(observedReply),
+                    ),
+                ),
+            ),
+            threadContextSupported = false,
+        )
+        val renderedThread = assertSuccess(
+            renderedThreadConnector.getConversationHistory(
+                ConversationHistoryQuery(
+                    dev.mariusz.sphinx.domain.ScopedConversationReference(
+                        renderedThreadConnector.workspaceReference,
+                        ConversationId("C-PLAIN"),
+                        ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                    includeThreadContext = false,
+                ),
+            ),
+        )
+        assertEquals(
+            "captured thread reply",
+            renderedThread.messages.single().threadContext?.replies?.single()?.body,
+            "An explicit false request must not disable the always-on thread context capability",
+        )
 
         val configuredButNotRendered = connector(
             FakeReader(
@@ -775,10 +831,9 @@ class SlackMessagingConnectorTest {
                 ),
             ),
         )
-        assertEquals(emptyList(), inspectedPage.messages.single().threadContext?.replies)
-        assertEquals(
-            ThreadContextCompleteness.UNKNOWN,
-            inspectedPage.messages.single().threadContext?.completeness,
+        assertNull(
+            inspectedPage.messages.single().threadContext,
+            "A message without an identified thread root must not be assigned a synthetic empty thread context",
         )
     }
 
@@ -1068,7 +1123,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `thread permalink is unsupported when connector thread context capability is disabled`() = runBlocking {
+    fun `thread permalink remains discoverable when the legacy thread context flag is false`() = runBlocking {
         val source = FakeReader(emptyList())
         val connector = SlackMessagingConnector(
             source = source,
@@ -1083,10 +1138,10 @@ class SlackMessagingConnectorTest {
         )
 
         val failure = assertIs<ConnectorResult.Failure>(result)
-        assertEquals(
+        assertEquals("THREAD_SNAPSHOT_CACHE_UNAVAILABLE", (failure.error as ConnectorError.Failed).code)
+        assertTrue(connector.descriptor.capabilities.supports(
             dev.mariusz.sphinx.domain.ConnectorCapability.READ_THREADS,
-            (failure.error as ConnectorError.UnsupportedCapability).capability,
-        )
+        ))
         assertEquals(0, source.readCount)
     }
 
@@ -1522,7 +1577,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `history cursor is scoped to conversation and thread context`() = runBlocking {
+    fun `history cursor is conversation scoped while thread context is always enabled`() = runBlocking {
         val source = FakeReader(
             listOf(
                 message(id = "scope-1", conversation = "C-SCOPE-A"),
@@ -1561,7 +1616,7 @@ class SlackMessagingConnectorTest {
             assertIs<ConnectorError.Failed>(otherConversation.error).code,
         )
 
-        val otherThreadMode = assertIs<ConnectorResult.Failure>(
+        val sameConversationWithThreadContext = assertSuccess(
             connector.getConversationHistory(
                 ConversationHistoryQuery(
                     conversation = conversationA,
@@ -1571,8 +1626,9 @@ class SlackMessagingConnectorTest {
             ),
         )
         assertEquals(
-            "CURSOR_SCOPE_MISMATCH",
-            assertIs<ConnectorError.Failed>(otherThreadMode.error).code,
+            listOf("scope-1"),
+            sameConversationWithThreadContext.messages.map { it.reference.id.value },
+            "An explicit true or false cannot create a separate cursor mode; thread context is always enabled",
         )
     }
 

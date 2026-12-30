@@ -236,6 +236,8 @@ class SlackMcpProviderModuleTest {
                         "sphinx_navigate_threads_view",
                         "sphinx_prepare_manual_send",
                         "sphinx_send_message",
+                        "sphinx_modify_emoji_reaction",
+                        "modify_emoji_reaction",
                         "resolve_destination",
                         "prepare_manual_send",
                         "send_message",
@@ -390,6 +392,9 @@ class SlackMcpProviderModuleTest {
                     permalinkSchema.properties?.get("permalink")?.jsonObject?.get("format")?.jsonPrimitive?.content,
                 )
                 val historySchema = tools.single { it.name == "sphinx_conversation_history" }.inputSchema
+                val includeThreadContextSchema = historySchema.properties?.get("includeThreadContext")?.jsonObject
+                assertEquals(true, includeThreadContextSchema?.get("default")?.jsonPrimitive?.content?.toBoolean())
+                assertTrue(includeThreadContextSchema?.get("description")?.jsonPrimitive?.content.orEmpty().contains("Always enabled"))
                 assertEquals(
                     setOf("OLDER", "NEWER"),
                     historySchema.properties?.get("direction")?.jsonObject
@@ -685,6 +690,7 @@ class SlackMcpProviderModuleTest {
                         "conversationId" to "C1234567",
                         "conversationKind" to "PUBLIC_CHANNEL",
                         "limit" to 10,
+                        "includeThreadContext" to false,
                     ),
                 )
                 assertFalse(history.isError == true)
@@ -1369,6 +1375,8 @@ class SlackMcpProviderModuleTest {
             workspaceName = "Sphinx Test",
             workspaceUrl = "https://sphinx-lab.slack.com/client/T-TEST",
             currentUserId = "U-OPERATOR",
+            outboundAuditRecorder = OutboundAuditRecorder { },
+            outboundDenialNotifier = OutboundDenialNotifier { },
         )
         val module = SlackMcpProviderModule(connectorProvider = { connector })
         val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
@@ -1389,6 +1397,8 @@ class SlackMcpProviderModuleTest {
                 val tools = client.listTools().tools
                 assertTrue(tools.any { it.name == "sphinx_unread_conversations" })
                 assertTrue(tools.any { it.name == "sphinx_message_by_permalink" })
+                assertTrue(tools.any { it.name == "sphinx_send_message" })
+                assertTrue(tools.any { it.name == "sphinx_modify_emoji_reaction" })
 
                 val unreadConversations = client.callTool(
                     name = "sphinx_unread_conversations",

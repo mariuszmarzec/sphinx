@@ -99,7 +99,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = UNREAD_CONVERSATIONS_TOOL,
             title = "List Slack conversations with explicit unread state",
-            description = "Passively inspect the already-visible Slack sidebar and return conversations whose explicitly configured read-state attribute is UNREAD. Also report how many conversations remain UNKNOWN. This never opens a channel or DM, clicks, scrolls, marks read, navigates, or advances the watcher cursor. It is unavailable unless an explicit read-state selector and exact values are configured; generic badges, typography and color are never used.",
+            description = "Passively inspect the already-visible Slack sidebar and return conversations whose explicitly configured read-state attribute is UNREAD. Also report how many conversations remain UNKNOWN. This never opens a channel or DM, clicks, scrolls, marks read, navigates, or advances the watcher cursor. It is always exposed and attempts a read-state scan. When explicit read-state selectors and exact values are absent or ambiguous, affected conversations are returned as UNKNOWN; generic badges, typography and color are never used.",
             inputSchema = globalThreadsViewSchema(),
             toolAnnotations = READ_ONLY_ANNOTATIONS,
         ) { request -> callUnreadConversations(applicationApi, request) }
@@ -107,7 +107,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = RECENT_MESSAGES_TOOL,
             title = "Recent and explicitly unread Slack messages",
-            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. Message threadContext exposes COMPLETE, PARTIAL or UNKNOWN completeness and an optional opaque continuation cursor; visible Slack DOM replies remain UNKNOWN without positive terminal evidence. With unreadOnly=true, return any message whose conversation has an explicitly configured UNREAD state, even if it is not addressed to the operator. This filter is unavailable until an exact read-state attribute/value is configured. This is a bounded watcher read over messages already present in the captured DOM windows; it does not scroll back to load older history. A PARTIAL diagnostic is emitted when maxConversationsPerCycle or maxMessagesPerConversation truncates the scan. A null nextCursor means no more messages in this captured scan/cache, not that Slack's full history is exhausted. It never opens unread conversations to fetch message bodies. A refresh may navigate between conversations, but navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data; it may be stale or unavailable.",
+            description = "Read recent incoming DMs, group DMs, direct mentions and qualifying @here candidates for the configured operator. Message threadContext exposes COMPLETE, PARTIAL or UNKNOWN completeness and an optional opaque continuation cursor; visible Slack DOM replies remain UNKNOWN without positive terminal evidence. With unreadOnly=true, return any message whose conversation has an explicitly configured UNREAD state, even if it is not addressed to the operator. When exact read-state evidence is not configured or is ambiguous, conversations remain UNKNOWN and the filter never fabricates UNREAD state. This is a bounded watcher read over messages already present in the captured DOM windows; it does not scroll back to load older history. A PARTIAL diagnostic is emitted when maxConversationsPerCycle or maxMessagesPerConversation truncates the scan. A null nextCursor means no more messages in this captured scan/cache, not that Slack's full history is exhausted. It never opens unread conversations to fetch message bodies. A refresh may navigate between conversations, but navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data; it may be stale or unavailable.",
             inputSchema = recentMessagesSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callRecentMessages(applicationApi, request) }
@@ -115,7 +115,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = CONVERSATION_HISTORY_TOOL,
             title = "Conversation history",
-            description = "Read a page of provider-neutral messages and available thread context for one exact Slack conversation. On the live Playwright source, refresh performs a bounded upward traversal of that conversation's message scroll container and collects messages across virtualized DOM windows; it does not advance the watcher cursor or send/edit content. Traversal stops at the detected conversation start, when scrolling makes no progress, or at a hard safety limit. If the provider cannot safely identify the scroll container or reach the start, the read fails or remains partial rather than claiming exhaustive coverage. The cursor paginates the returned snapshot only. searchExhaustive remains false and a missing message is not proof of absence from Slack, because UI traversal can be limited by provider rendering and history retention. Thread context contains only replies present in the captured DOM and exposes completeness as COMPLETE, PARTIAL or UNKNOWN plus an optional opaque continuation cursor; a root message can have additional replies that are not loaded. Refresh targets the requested conversation directly and does not depend on a successful workspace-wide watcher scan; any existing cache is used only to enrich thread, attachment and mention metadata. Conversation navigation and history scrolling are fail-closed unless the conversation is positively READ or covered by the configured read-only workspace attestation together with slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Cursor pages default to refresh=false and reuse the targeted history snapshot; set refresh=true explicitly to traverse Slack again. Without a cursor, refresh defaults to true. The targeted cursor cache is process-local and bounded; after a restart or eviction, Sphinx returns HISTORY_CURSOR_CACHE_EXPIRED and the first page must be read again. Cached data may be stale or unavailable.",
+            description = "Read a page of provider-neutral messages and available thread context for one exact Slack conversation. On the live Playwright source, refresh performs a bounded upward traversal of that conversation's message scroll container and collects messages across virtualized DOM windows; it does not advance the watcher cursor or send/edit content. Traversal stops at the detected conversation start, when scrolling makes no progress, or at a hard safety limit. If the provider cannot safely identify the scroll container or reach the start, the read fails or remains partial rather than claiming exhaustive coverage. The cursor paginates the returned snapshot only. searchExhaustive remains false and a missing message is not proof of absence from Slack, because UI traversal can be limited by provider rendering and history retention. READ_THREADS is always advertised. Keep includeThreadContext=true (the default); if reply selectors or DOM evidence are missing, Sphinx returns PARTIAL/UNKNOWN context instead of disabling thread reads or falling back to a top-level DM history request. Thread context contains only replies present in the captured DOM and exposes completeness as COMPLETE, PARTIAL or UNKNOWN plus an optional opaque continuation cursor; a root message can have additional replies that are not loaded. Refresh targets the requested conversation directly and does not depend on a successful workspace-wide watcher scan; any existing cache is used only to enrich thread, attachment and mention metadata. Conversation navigation and history scrolling are fail-closed unless the conversation is positively READ or covered by the configured read-only workspace attestation together with slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Cursor pages default to refresh=false and reuse the targeted history snapshot; set refresh=true explicitly to traverse Slack again. Without a cursor, refresh defaults to true. The targeted cursor cache is process-local and bounded; after a restart or eviction, Sphinx returns HISTORY_CURSOR_CACHE_EXPIRED and the first page must be read again. Cached data may be stale or unavailable.",
             inputSchema = conversationHistorySchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callConversationHistory(applicationApi, request) }
@@ -152,8 +152,7 @@ class SlackMcpProviderModule(
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callNavigateGlobalThreadsView(applicationApi, request) }
 
-        manualSendConfirmationServiceProvider()?.let { confirmationService ->
-            if (applicationApi.supports(ConnectorCapability.SEND_MESSAGES)) {
+        val confirmationService = manualSendConfirmationServiceProvider()
                 server.addTool(
                     name = SEND_MESSAGE_TOOL,
                     title = "Send a Slack message or request one-time Desktop approval",
@@ -180,7 +179,6 @@ class SlackMcpProviderModule(
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
-            }
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
                 title = "Prepare a Slack message for operator review",
@@ -197,7 +195,6 @@ class SlackMcpProviderModule(
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(applicationApi, confirmationService, request) }
-        }
 
         server.addTool(
             name = RESOLVE_DESTINATION_TOOL,
@@ -222,12 +219,10 @@ class SlackMcpProviderModule(
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(applicationApi, request) }
 
-        reactionProposalService?.let { _ ->
-            if (applicationApi.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
-                server.addTool(
-                    name = MODIFY_EMOJI_REACTION_TOOL,
+        server.addTool(
+            name = MODIFY_EMOJI_REACTION_TOOL,
                     title = "Modify a Slack emoji reaction",
-                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID. Sphinx first uses the exact DM introduction-row peer selectors when configured; otherwise it may resolve the sole non-operator U… sender from message containers explicitly bound to that exact D… conversation. If zero or multiple peer IDs are evidenced, fail closed. Never add a /dm/{conversationId} allowlist rule. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is registered only when all reaction DOM selectors and the positive read-state gate are configured.",
+                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID. Sphinx first uses the exact DM introduction-row peer selectors when configured; otherwise it may resolve the sole non-operator U… sender from message containers explicitly bound to that exact D… conversation. If zero or multiple peer IDs are evidenced, fail closed. Never add a /dm/{conversationId} allowlist rule. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is always exposed so agents can attempt the capability; missing selectors or positive READ evidence produce an explicit runtime failure before any click.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callModifyEmojiReaction(applicationApi, request) }
@@ -238,8 +233,6 @@ class SlackMcpProviderModule(
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callModifyEmojiReaction(applicationApi, request) }
-            }
-        }
     }
 
     private suspend fun callUnreadConversations(
@@ -342,7 +335,8 @@ class SlackMcpProviderModule(
             page = MessagePageRequest(limit, args.string("cursor")),
             direction = direction,
             refresh = args.bool("refresh") ?: (args.string("cursor") == null),
-            includeThreadContext = args.bool("includeThreadContext") ?: true,
+            // Retained for schema compatibility; the feature is forced on for every request.
+            includeThreadContext = true,
         )
         return when (val result = connector.getConversationHistory(query)) {
             is ConnectorResult.Success -> conversationHistoryPageResult(result.value)
@@ -565,7 +559,7 @@ class SlackMcpProviderModule(
 
     private suspend fun callPrepareManualSend(
         connector: SlackApplicationApi,
-        confirmationService: ManualSendConfirmationService,
+        confirmationService: ManualSendConfirmationService?,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -583,6 +577,7 @@ class SlackMcpProviderModule(
         if (!connector.canPrepareManualApproval(command)) {
             return toolError("OUTBOUND_DENIED", (decision as OutboundDecision.Denied).reason.code)
         }
+        if (confirmationService == null) return toolError("MANUAL_SEND_CONFIRMATION_UNAVAILABLE")
         return prepareManualSendProposal(confirmationService, command)
     }
 
@@ -745,7 +740,7 @@ class SlackMcpProviderModule(
 
     private suspend fun callSendMessage(
         connector: SlackApplicationApi,
-        confirmationService: ManualSendConfirmationService,
+        confirmationService: ManualSendConfirmationService?,
         request: CallToolRequest,
     ): CallToolResult {
         val args = request.arguments
@@ -760,7 +755,11 @@ class SlackMcpProviderModule(
             }
             is OutboundDecision.Denied -> {
                 if (decision.reason == DenialReason.NO_MATCH && connector.canPrepareManualApproval(command)) {
-                    prepareManualSendProposal(confirmationService, command)
+                    if (confirmationService == null) {
+                        toolError("MANUAL_SEND_CONFIRMATION_UNAVAILABLE")
+                    } else {
+                        prepareManualSendProposal(confirmationService, command)
+                    }
                 } else {
                     toolError("OUTBOUND_DENIED", decision.reason.code)
                 }
@@ -1365,7 +1364,7 @@ class SlackMcpProviderModule(
             put("cursor", stringSchema("Opaque cursor returned by the previous page"))
             put("direction", enumSchema(PageDirection.entries.map { it.name }, "OLDER or NEWER"))
             put("refresh", booleanSchema("Refresh Slack through the browser before reading; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable."))
-            put("includeThreadContext", booleanSchema("Include normalized thread replies; defaults to true", true))
+            put("includeThreadContext", booleanSchema("Always enabled. A supplied false is ignored; unavailable DOM evidence remains UNKNOWN/PARTIAL rather than disabling thread context.", true))
         },
         required = listOf("conversationId", "conversationKind"),
     )

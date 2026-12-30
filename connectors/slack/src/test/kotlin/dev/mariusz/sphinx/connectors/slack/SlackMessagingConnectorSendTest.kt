@@ -67,13 +67,43 @@ class SlackMessagingConnectorSendTest {
     }
 
     @Test
-    fun `send capability stays disabled when the UI source lacks a complete captured selector profile`() = runBlocking {
+    fun `send capability stays advertised but missing audit sinks block the provider call`() = runBlocking {
+        val source = FakeSendSource { cmd ->
+            ConnectorResult.Success(sentMessage(cmd.body))
+        }
+        val connector = connector(
+            source = source,
+            policy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(listOf("""^slack://T-TEST/user/U-TESTER$""")),
+            ),
+            audit = OutboundAuditRecorder.NoOp,
+            notifier = OutboundDenialNotifier.NoOp,
+        )
+
+        assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
+        val failure = assertIs<ConnectorResult.Failure>(connector.sendMessage(command()))
+        val error = assertIs<ConnectorError.Failed>(failure.error)
+
+        assertEquals("OUTBOUND_AUDIT_UNAVAILABLE", error.code)
+        assertEquals(0, source.sendCalls, "Missing audit infrastructure must block before the provider call")
+    }
+
+    @Test
+    fun `send capability stays advertised while an unsupported UI source rejects invocation`() = runBlocking {
         val source = FakeSendSource(supportsManualSend = false) { cmd ->
             ConnectorResult.Success(sentMessage(cmd.body))
         }
-        val connector = connector(source, sendMessagesEnabled = true)
+        val connector = connector(
+            source = source,
+            sendMessagesEnabled = true,
+            policy = OutboundAuthorizationPolicy(
+                OutboundAllowlistConfig(listOf("""^slack://T-TEST/user/U-TESTER$""")),
+            ),
+            audit = OutboundAuditRecorder { },
+            notifier = OutboundDenialNotifier { },
+        )
 
-        assertFalse(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
+        assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
         val result = connector.sendMessage(command())
 
         val failure = assertIs<ConnectorResult.Failure>(result)
@@ -433,8 +463,8 @@ class SlackMessagingConnectorSendTest {
         source: SlackSnapshotReader,
         sendMessagesEnabled: Boolean = true,
         policy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
-        audit: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
-        notifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
+        audit: OutboundAuditRecorder = OutboundAuditRecorder { },
+        notifier: OutboundDenialNotifier = OutboundDenialNotifier { },
     ) = SlackMessagingConnector(
         source = source,
         workspaceName = "Sphinx Test",

@@ -41,14 +41,38 @@ class SlackMessagingConnectorReactionTest {
     )
 
     @Test
-    fun `reaction capability stays unavailable when the UI source does not support reactions`() = runBlocking {
+    fun `reaction capability stays advertised while an unsupported UI source rejects invocation`() = runBlocking {
         val source = FakeReactionSource(supportsEmojiReactions = false)
-        val connector = connector(source)
+        val connector = connector(
+            source = source,
+            policy = allowChannelPolicy(),
+            audit = OutboundAuditRecorder { },
+            notifier = OutboundDenialNotifier { },
+        )
 
-        assertFalse(connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
+        assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
         val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(command()))
         assertIs<ConnectorError.UnsupportedCapability>(failure.error)
         assertEquals(0, source.uiCalls)
+        assertEquals(0, source.providerCalls)
+    }
+
+    @Test
+    fun `reaction capability stays advertised but missing audit sinks block the provider call`() = runBlocking {
+        val source = FakeReactionSource()
+        val connector = connector(
+            source = source,
+            policy = allowChannelPolicy(),
+            audit = OutboundAuditRecorder.NoOp,
+            notifier = OutboundDenialNotifier.NoOp,
+        )
+
+        assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
+        val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(command()))
+        val error = assertIs<ConnectorError.Failed>(failure.error)
+
+        assertEquals("OUTBOUND_AUDIT_UNAVAILABLE", error.code)
+        assertEquals(0, source.uiCalls, "Missing audit infrastructure must block before the provider call")
         assertEquals(0, source.providerCalls)
     }
 
@@ -366,8 +390,8 @@ class SlackMessagingConnectorReactionTest {
     private fun connector(
         source: SlackSnapshotReader,
         policy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
-        audit: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
-        notifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
+        audit: OutboundAuditRecorder = OutboundAuditRecorder { },
+        notifier: OutboundDenialNotifier = OutboundDenialNotifier { },
     ) = SlackMessagingConnector(
         source = source,
         workspaceName = "Sphinx Test",

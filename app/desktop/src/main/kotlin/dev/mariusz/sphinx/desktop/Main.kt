@@ -801,7 +801,7 @@ private fun LocalMcpHostStatusLine(
     onCopy: (String) -> Unit,
 ) {
     val status = when {
-        host == null -> "Local MCP disabled (set mcp.enabled=true to enable)."
+        host == null -> "Local MCP is unavailable in this runtime."
         diagnostics == null -> "Local MCP: starting."
         else -> buildString {
             append("Local MCP: ${diagnostics.state.name}")

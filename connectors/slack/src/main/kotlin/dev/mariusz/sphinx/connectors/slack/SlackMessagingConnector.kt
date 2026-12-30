@@ -80,24 +80,31 @@ import java.util.UUID
  *
  * Reads are passive and never call SlackIntakeService or create Manul/Todo tasks. Every refresh
  * uses the same profile lock as the background watcher but does not advance the watcher's cursor.
- * Manual MCP SEND remains unadvertised unless the desktop config explicitly enables its Confirm
- * flow with complete captured selectors, a valid non-empty allowlist and durable audit/denial sinks.
- * The internal automatic-send path is separate, requires its own default-off automation switch and
- * still uses the same selectors, allowlist, durable audit, and already-open exact conversation.
- * Unread state is not advertised until the real Slack DOM exposes a validated read-state signal.
+ * DM, Group DM and @here intake filters are always enabled at the connector boundary.
+ * Every domain capability is advertised optimistically so MCP agents can discover and attempt
+ * every operation. Missing UI selectors or provider implementations are reported at invocation
+ * time. Provider mutations still require exact target evidence, READ proof, allowlist authorization,
+ * durable audit and post-action verification; advertising a capability does not bypass those gates.
+ * Automatic messaging and replies are also force-enabled; the emergency-disable kill switch,
+ * outbound allowlist, rate limits and durable audit gates remain authoritative.
  */
 class SlackMessagingConnector(
     private val source: SlackSnapshotReader,
     workspaceName: String,
     workspaceUrl: String,
     private val currentUserId: String,
-    private val includeDirectMessages: Boolean = true,
-    private val includeGroupDirectMessages: Boolean = true,
-    private val includeHereMentions: Boolean = true,
-    private val threadContextSupported: Boolean = false,
+    @Suppress("UNUSED_PARAMETER")
+    includeDirectMessages: Boolean = true,
+    @Suppress("UNUSED_PARAMETER")
+    includeGroupDirectMessages: Boolean = true,
+    @Suppress("UNUSED_PARAMETER")
+    includeHereMentions: Boolean = true,
+    @Suppress("UNUSED_PARAMETER")
+    threadContextSupported: Boolean = true,
     private val healthTracker: ConnectorHealthTracker? = null,
     private val maxFreshnessAgeMillis: Long = 120_000,
     private val clock: Clock = Clock.systemUTC(),
+    @Suppress("UNUSED_PARAMETER")
     sendMessagesEnabled: Boolean = true,
     private val outboundPolicy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
     private val outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
@@ -105,18 +112,10 @@ class SlackMessagingConnector(
     private val diagnostics: SlackDiagnosticLogger = NoOpSlackDiagnosticLogger,
     private val userDirectoryStore: SlackUserDirectoryStore? = null,
 ) : CapabilityAwareMessagingConnector(
-    descriptor = createDescriptor(
-        workspaceName,
-        workspaceUrl,
-        threadContextSupported,
-        globalThreadsViewSupported = source is SlackThreadsViewReader,
-        globalThreadsNavigationSupported = source is SlackThreadsNavigationReader,
-        sendMessagesSupported = sendMessagesEnabled &&
-            (source as? SlackUiMessageSender)?.let { it.supportsManualSend || it.supportsThreadSend } == true,
-        conversationReadStateSupported = source.supportsConversationReadState &&
-            source is SlackConversationReadStateReader,
-        emojiReactionsSupported = (source as? SlackUiEmojiReactionSource)?.supportsEmojiReactions == true,
-    ),
+    // Capability advertisement is intentionally optimistic: every known capability is
+    // exposed to MCP so agents attempt it. Unsupported paths return explicit runtime errors;
+    // they are never silently hidden or downgraded to a different operation.
+    descriptor = createDescriptor(),
     outboundPolicy = outboundPolicy,
     outboundAuditRecorder = outboundAuditRecorder,
     outboundDenialNotifier = outboundDenialNotifier,
@@ -244,9 +243,9 @@ class SlackMessagingConnector(
     private val intakePolicy = SlackIntakePolicy(
         SlackIntakeSettings(
             currentUserId = currentUserId,
-            includeDirectMessages = includeDirectMessages,
-            includeGroupDirectMessages = includeGroupDirectMessages,
-            includeHereMentions = includeHereMentions,
+            includeDirectMessages = true,
+            includeGroupDirectMessages = true,
+            includeHereMentions = true,
         ),
     )
     private val cacheMutex = Mutex()
@@ -340,10 +339,6 @@ class SlackMessagingConnector(
         if (query.conversation.workspace != workspace) {
             diagnosticRead(traceId, operation, "DENIED", reasonCode = "WORKSPACE_MISMATCH")
             return invalidQuery("WORKSPACE_MISMATCH")
-        }
-        if (query.includeThreadContext && !threadContextSupported) {
-            diagnosticRead(traceId, operation, "UNSUPPORTED", reasonCode = "THREAD_CONTEXT_UNSUPPORTED")
-            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_THREADS))
         }
         if (query.conversation.workspace.provider.id != provider.id) {
             diagnosticRead(traceId, operation, "DENIED", reasonCode = "PROVIDER_MISMATCH")
@@ -537,7 +532,7 @@ class SlackMessagingConnector(
         }
         val history = historySnapshots.asSequence()
             .filter { it.conversationId == requestedConversationId }
-            .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name, query.includeThreadContext) }
+            .map { toNormalizedMessage(it, intakePolicy.classifyForPersonalRead(it)?.name) }
             .distinctBy { it.reference }
             .toList()
         val result = page(
@@ -545,7 +540,7 @@ class SlackMessagingConnector(
             limit = query.page.limit,
             cursor = query.page.cursor,
             direction = query.direction,
-            scope = "${if (historyObservation != null || cachedTargetedHistory != null) "targeted-history" else "history"}|${query.conversation.id.value}|threads=${query.includeThreadContext}",
+            scope = "${if (historyObservation != null || cachedTargetedHistory != null) "targeted-history" else "history"}|${query.conversation.id.value}|threads=true",
             freshness = if (historyObservation != null) {
                 loaded.freshness.copy(refreshedAt = clock.instant(), stale = false)
             } else {
@@ -611,7 +606,6 @@ class SlackMessagingConnector(
         val message = toNormalizedMessage(
             snapshot = snapshot,
             relevance = intakePolicy.classifyForPersonalRead(snapshot)?.name,
-            includeThreadContext = true,
         )
         diagnosticRead(
             traceId = traceId,
@@ -639,10 +633,6 @@ class SlackMessagingConnector(
             configuredWorkspaceUrl = configuredWorkspaceUrl,
             rawUrl = permalink,
         ) ?: return invalidQuery("INVALID_OR_UNSUPPORTED_PERMALINK")
-
-        if (!threadContextSupported) {
-            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_THREADS))
-        }
 
         val traceId = UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
@@ -739,7 +729,6 @@ class SlackMessagingConnector(
                 parsed.isReply.not()
             }),
             relevance = intakePolicy.classifyForPersonalRead(resolvedRoot)?.name,
-            includeThreadContext = true,
         )
         // A permalink positively identifies the root, but an empty rendered reply set is not
         // proof that the thread is empty. Preserve an explicit UNKNOWN context in that case.
@@ -1744,7 +1733,6 @@ class SlackMessagingConnector(
     private fun toNormalizedMessage(
         snapshot: SlackMessageSnapshot,
         relevance: String?,
-        includeThreadContext: Boolean = threadContextSupported,
     ): NormalizedMessage {
         val conversation = ScopedConversationReference(
             workspace = workspace,
@@ -1778,7 +1766,7 @@ class SlackMessagingConnector(
             ?: snapshot.messageTs.takeIf { snapshot.threadMessages.isNotEmpty() || snapshot.threadContextText != null }
         val threadInspectionUnavailable = snapshot.threadRootTs != null &&
             snapshot.threadMessages.isEmpty() && snapshot.threadContextText.isNullOrBlank()
-        val threadContext = if (threadContextSupported && includeThreadContext && !threadInspectionUnavailable) {
+        val threadContext = if (rootId != null && !threadInspectionUnavailable) {
             ThreadContext(
                 // Current DOM scans expose rendered replies but provide no positive terminal
                 // evidence for virtualized or paginated thread content.
@@ -1979,30 +1967,12 @@ class SlackMessagingConnector(
             .thenBy { it.reference.id.value }
             .thenBy { it.reference.conversation.id.value }
 
-        fun createDescriptor(
-            workspaceName: String,
-            workspaceUrl: String,
-            threadContextSupported: Boolean,
-            globalThreadsViewSupported: Boolean,
-            globalThreadsNavigationSupported: Boolean,
-            sendMessagesSupported: Boolean,
-            conversationReadStateSupported: Boolean,
-            emojiReactionsSupported: Boolean,
-        ): ConnectorDescriptor {
+        fun createDescriptor(): ConnectorDescriptor {
             val provider = ProviderReference(ProviderId("slack"), "Slack")
-            val capabilities = buildSet {
-                add(ConnectorCapability.READ_RECENT_MESSAGES)
-                add(ConnectorCapability.READ_CONVERSATION_HISTORY)
-                add(ConnectorCapability.RESOLVE_USERS)
-                add(ConnectorCapability.RESOLVE_CHANNELS)
-                add(ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES)
-                if (threadContextSupported) add(ConnectorCapability.READ_THREADS)
-                if (globalThreadsViewSupported) add(ConnectorCapability.READ_GLOBAL_THREADS_VIEW)
-                if (globalThreadsNavigationSupported) add(ConnectorCapability.NAVIGATE_GLOBAL_THREADS_VIEW)
-                if (sendMessagesSupported) add(ConnectorCapability.SEND_MESSAGES)
-                if (conversationReadStateSupported) add(ConnectorCapability.READ_UNREAD_STATE)
-                if (emojiReactionsSupported) add(ConnectorCapability.MODIFY_EMOJI_REACTIONS)
-            }
+            // Deliberately advertise the entire domain capability catalogue. Some providers or
+            // workspaces may not implement every operation yet; those operations must fail
+            // explicitly at invocation time instead of being omitted from tools/list.
+            val capabilities = ConnectorCapability.entries.toSet()
             return ConnectorDescriptor(provider, ConnectorCapabilities(capabilities))
         }
 

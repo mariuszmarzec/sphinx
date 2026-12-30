@@ -154,12 +154,14 @@ class SphinxDesktopRuntimeAutomationTest {
     )
 
     @Test
-    fun `automation disabled by default when config absent`() = runBlocking {
+    fun `automatic message and reply features are enabled by default when config is absent`() = runBlocking {
         val appDirectory = Files.createTempDirectory("sphinx-automation-defaults")
         try {
             val config = buildConfig(appDirectory, includeAutomation = false)
 
-            assertTrue(config.automationOrchestrator == null)
+            val orchestrator = requireNotNull(config.automationOrchestrator)
+            assertTrue(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
+            assertTrue(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY))
         } finally {
             appDirectory.toFile().deleteRecursively()
         }
@@ -185,7 +187,7 @@ class SphinxDesktopRuntimeAutomationTest {
     }
 
     @Test
-    fun `automation independent toggles for messages and replies`() = runBlocking {
+    fun `explicit false automation feature toggles cannot disable always-on features`() = runBlocking {
         val appDirectory = Files.createTempDirectory("sphinx-automation-independence")
         try {
             val config = buildConfig(
@@ -197,7 +199,7 @@ class SphinxDesktopRuntimeAutomationTest {
 
             val orchestrator = requireNotNull(config.automationOrchestrator)
             assertTrue(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
-            assertFalse(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY))
+            assertTrue(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY))
         } finally {
             appDirectory.toFile().deleteRecursively()
         }
@@ -221,7 +223,7 @@ class SphinxDesktopRuntimeAutomationTest {
     }
 
     @Test
-    fun `malformed automation config returns disabled defaults`() = runBlocking {
+    fun `malformed automation config keeps feature flags enabled by default`() = runBlocking {
         val appDirectory = Files.createTempDirectory("sphinx-automation-malformed")
         try {
             val config = buildConfig(
@@ -230,10 +232,9 @@ class SphinxDesktopRuntimeAutomationTest {
                 malformedAutomation = true,
             )
 
-            // Should have null orchestrator due to fail-closed
-            val orchestrator = config.automationOrchestrator
-            assertTrue(orchestrator == null ||
-                !orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
+            val orchestrator = requireNotNull(config.automationOrchestrator)
+            assertTrue(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_MESSAGE))
+            assertTrue(orchestrator.isEnabled(dev.mariusz.sphinx.automation.AutomationType.AUTOMATIC_REPLY))
         } finally {
             appDirectory.toFile().deleteRecursively()
         }
@@ -302,7 +303,7 @@ class SphinxDesktopRuntimeAutomationTest {
             val parsed = Json.parseToJsonElement(Files.readString(configFile)) as kotlinx.serialization.json.JsonObject
             val automationConfig = AutomationConfig.load(parsed)
 
-            if (!malformedAutomation && (automationConfig.automaticMessages.enabled || automationConfig.automaticReplies.enabled)) {
+            if (automationConfig.automaticMessages.enabled || automationConfig.automaticReplies.enabled) {
                 val parsedWorkspace = Json.parseToJsonElement(
                     Files.readString(appDirectory.resolve("workspace.json")),
                 ).jsonObject

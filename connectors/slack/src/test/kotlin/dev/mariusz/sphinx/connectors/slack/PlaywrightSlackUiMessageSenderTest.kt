@@ -1235,16 +1235,16 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun `thread reply capability is unavailable when the repository opt in is disabled`() {
+    fun `thread reply capability remains advertised when the legacy repository opt in is disabled`() {
         val session = session(
             conversationId = "DMOCK123",
             conversationKind = "im",
             threadRepliesEnabled = false,
         )
         try {
-            // The shipped implementation profile keeps this switch off until the
-            // required READ and conversation-specific evidence has been captured.
-            assertFalse(session.source.supportsThreadSend)
+            // Capability discovery is optimistic; missing thread DOM evidence is reported
+            // only when the operation is attempted, never by hiding the capability.
+            assertTrue(session.source.supportsThreadSend)
         } finally {
             session.close()
         }

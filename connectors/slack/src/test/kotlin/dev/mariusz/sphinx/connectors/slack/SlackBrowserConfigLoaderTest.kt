@@ -97,21 +97,45 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
-    fun `thread replies are enabled by default when the repository selector profile is complete`() {
+    fun `thread replies stay advertised even when selector profile or legacy gate is incomplete`() {
         val enabled = PlaywrightSlackMessageSource(loadSettings(null).browser)
         assertTrue(enabled.supportsThreadSend)
 
         val explicitlyDisabled = PlaywrightSlackMessageSource(
             loadSettings(pollInterval = null, threadRepliesEnabled = false).browser,
         )
-        assertFalse(explicitlyDisabled.supportsThreadSend)
+        assertTrue(explicitlyDisabled.supportsThreadSend)
     }
 
     @Test
-    fun `thread reply opt in is independent from ordinary channel and DM sender selectors`() {
+    fun `send and thread capabilities are advertised independently from captured selector completeness`() {
         val source = PlaywrightSlackMessageSource(loadSettings(pollInterval = null).browser)
-        assertEquals(false, source.supportsManualSend)
+        assertEquals(true, source.supportsManualSend)
         assertEquals(true, source.supportsThreadSend)
+    }
+
+    @Test
+    fun `thread reading is enabled by default even when thread DOM selectors are absent`() {
+        val settings = loadSettings(null)
+
+        assertTrue(settings.readThreadsEnabled)
+        assertEquals(null, settings.browser.selectors.threadMessageContainers)
+    }
+
+    @Test
+    fun `all Slack intake and thread-read flags stay enabled even when config says false`() {
+        val settings = loadSettings(
+            pollInterval = null,
+            intakeEnabled = false,
+            readThreadsEnabled = false,
+            threadRepliesEnabled = false,
+        )
+
+        assertTrue(settings.intake.includeDirectMessages)
+        assertTrue(settings.intake.includeGroupDirectMessages)
+        assertTrue(settings.intake.includeHereMentions)
+        assertTrue(settings.readThreadsEnabled)
+        assertTrue(settings.browser.threadRepliesEnabled)
     }
 
     @Test
@@ -164,7 +188,7 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
-    fun `people search selectors load only from an explicit captured profile`() {
+    fun `people search remains advertised even when a captured selector profile is absent`() {
         val settings = loadSettings(
             null,
             userSearchProperties = """{
@@ -182,7 +206,7 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("data-member-id", search.userIdAttribute)
         search.validate()
         assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
-        assertFalse(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
+        assertTrue(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
     }
 
     @Test
@@ -407,11 +431,11 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("[data-qa='channel-sidebar-channel']", loaded.browser.selectors.conversationItems)
         assertEquals(60_000L, loaded.browser.pollIntervalMillis)
         assertTrue(loaded.sendMessagesEnabled, "Workspace JSON must not disable repository-owned send capability defaults")
-        assertFalse(loaded.browser.threadRepliesEnabled, "Workspace JSON must not enable thread replies when the repository-owned implementation profile disables them")
+        assertTrue(loaded.browser.threadRepliesEnabled, "Thread replies stay enabled regardless of workspace-provided legacy flags")
     }
 
     @Test
-    fun `send messages are enabled by default in the repository implementation profile`() {
+    fun `send messages remain enabled even when an implementation flag is explicitly false`() {
         val defaults = loadSettings(null, includeSendSelectors = true)
         assertTrue(defaults.sendMessagesEnabled)
         assertTrue(PlaywrightSlackMessageSource(defaults.browser).supportsManualSend)
@@ -421,7 +445,7 @@ class SlackBrowserConfigLoaderTest {
             includeSendSelectors = true,
             sendMessagesEnabled = false,
         )
-        assertFalse(explicitlyDisabled.sendMessagesEnabled)
+        assertTrue(explicitlyDisabled.sendMessagesEnabled)
     }
 
     private fun loadSettings(
@@ -432,7 +456,9 @@ class SlackBrowserConfigLoaderTest {
         macOsBackgroundLaunch: Boolean = false,
         sendMessagesEnabled: Boolean? = null,
         threadRepliesEnabled: Boolean? = null,
+        readThreadsEnabled: Boolean? = null,
         includeUnreadStateValue: Boolean = true,
+        intakeEnabled: Boolean = true,
         workspaceUrl: String = "https://mock.invalid/client/T-TEST",
         workspaceId: String? = null,
         initialConversationUrl: String? = null,
@@ -444,6 +470,7 @@ class SlackBrowserConfigLoaderTest {
         val macOsBackgroundLaunchProperty = if (macOsBackgroundLaunch) "\"macOsBackgroundLaunch\": true," else ""
         val sendMessagesEnabledProperty = sendMessagesEnabled?.let { "\"sendMessagesEnabled\": $it," }.orEmpty()
         val threadRepliesEnabledProperty = threadRepliesEnabled?.let { "\"threadRepliesEnabled\": $it," }.orEmpty()
+        val readThreadsEnabledProperty = readThreadsEnabled?.let { "\"readThreadsEnabled\": $it," }.orEmpty()
         val conversationUnreadValueProperty =
             if (includeUnreadStateValue) "\"conversationUnreadValue\": \"unread\"," else ""
         val sendSelectorProperties = if (includeSendSelectors) {
@@ -479,6 +506,7 @@ class SlackBrowserConfigLoaderTest {
                 $macOsBackgroundLaunchProperty
                 $sendMessagesEnabledProperty
                 $threadRepliesEnabledProperty
+                $readThreadsEnabledProperty
                 "selectors": {
                   "conversationItems": "a",
                   "conversationIdAttribute": "data-id",
@@ -522,9 +550,9 @@ class SlackBrowserConfigLoaderTest {
                 }
             })
             put("intake", buildJsonObject {
-                put("includeDirectMessages", true)
-                put("includeGroupDirectMessages", true)
-                put("includeHereMentions", true)
+                put("includeDirectMessages", intakeEnabled)
+                put("includeGroupDirectMessages", intakeEnabled)
+                put("includeHereMentions", intakeEnabled)
             })
             put("security", buildJsonObject {
                 put("outboundAllowlistRegex", kotlinx.serialization.json.buildJsonArray { })

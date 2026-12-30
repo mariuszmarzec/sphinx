@@ -41,6 +41,7 @@ import kotlin.test.ExperimentalKotlinTestApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -241,13 +242,31 @@ class OutboundAuthorizationEnforcementTest {
 
 
     @Test
-    fun sendCapableConnectorCannotUseImplicitNoOpAuditOrNotificationSinks() {
-        assertFailsWith<IllegalArgumentException> {
-            SendCapableConnector(outboundAuditRecorder = OutboundAuditRecorder.NoOp)
+    fun sendCapabilityRemainsAdvertisedButMissingAuditSinksBlockInvocation() = runBlocking {
+        val policy = OutboundAuthorizationPolicy(
+            OutboundAllowlistConfig(listOf("fake-provider://tenant-1/user/.*")),
+        )
+        suspend fun assertBlocked(
+            audit: OutboundAuditRecorder,
+            notifier: OutboundDenialNotifier,
+        ) {
+            var providerInvocations = 0
+            val connector = SendCapableConnector(
+                outboundPolicy = policy,
+                outboundAuditRecorder = audit,
+                outboundDenialNotifier = notifier,
+                onProviderSend = { providerInvocations++ },
+            )
+
+            assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
+            val failure = assertIs<ConnectorResult.Failure>(connector.sendMessage(sendCommand()))
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("OUTBOUND_AUDIT_UNAVAILABLE", error.code)
+            assertEquals(0, providerInvocations)
         }
-        assertFailsWith<IllegalArgumentException> {
-            SendCapableConnector(outboundDenialNotifier = OutboundDenialNotifier.NoOp)
-        }
+
+        assertBlocked(OutboundAuditRecorder.NoOp, OutboundDenialNotifier { })
+        assertBlocked(OutboundAuditRecorder { }, OutboundDenialNotifier.NoOp)
     }
 
     private fun sendCommand(): SendMessageCommand = SendMessageCommand(

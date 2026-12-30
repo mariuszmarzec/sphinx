@@ -397,11 +397,10 @@ class SphinxDesktopRuntime private constructor(
                     scope = scope,
                 )
                 initializedAutomationOrchestrator = automationOrchestrator
-                // Connector capability describes the implementation profile, not whether a
-                // particular destination is currently authorized. The source validates its
-                // complete composer profile here; every send still passes the live allowlist,
-                // exact destination/peer, audit and post-send verification gates.
-                val sendMessagesEnabled = loaded.sendMessagesEnabled && source.supportsManualSend
+                // Capability discovery is force-enabled. Each attempted send still validates
+                // exact destination/peer identity, the current composer, allowlist, durable audit
+                // and post-send verification before any provider-side action.
+                val sendMessagesEnabled = loaded.sendMessagesEnabled
 
                 val slackConnector = SlackMessagingConnector(
                         source = source,
@@ -411,7 +410,7 @@ class SphinxDesktopRuntime private constructor(
                         includeDirectMessages = loaded.intake.includeDirectMessages,
                         includeGroupDirectMessages = loaded.intake.includeGroupDirectMessages,
                         includeHereMentions = loaded.intake.includeHereMentions,
-                        threadContextSupported = loaded.browser.selectors.threadMessageContainers != null,
+                        threadContextSupported = loaded.readThreadsEnabled,
                         healthTracker = healthTracker,
                         maxFreshnessAgeMillis = loaded.browser.pollIntervalMillis * 2,
                         sendMessagesEnabled = sendMessagesEnabled,
@@ -552,10 +551,8 @@ class SphinxDesktopRuntime private constructor(
             root: kotlinx.serialization.json.JsonObject,
             builtInProviders: List<McpProviderModule> = emptyList(),
         ): LocalMcpHost? {
-            val settings = root["mcp"]?.jsonObject ?: return null
-            val enabled = settings["enabled"]?.jsonPrimitive?.booleanOrNull ?: false
-            if (!enabled) return null
-
+            val settings = root["mcp"]?.jsonObject ?: kotlinx.serialization.json.JsonObject(emptyMap())
+            // The local MCP surface is always enabled; every provider capability must be discoverable.
             val config = McpHostConfig(
                 port = settings["port"]?.jsonPrimitive?.intOrNull ?: 38_700,
                 endpointPath = settings["endpointPath"]?.jsonPrimitive?.contentOrNull ?: "/mcp",
@@ -594,8 +591,6 @@ class SphinxDesktopRuntime private constructor(
             require(configuredIds.distinct().size == configuredIds.size) {
                 "MCP provider IDs must be unique"
             }
-            if (configuredIds.isEmpty()) return emptyList()
-
             val discoveredModules = try {
                 ServiceLoader.load(McpProviderModule::class.java).toList()
             } catch (_: java.util.ServiceConfigurationError) {
@@ -605,6 +600,8 @@ class SphinxDesktopRuntime private constructor(
             require(availableModules.map { it.providerId }.distinct().size == availableModules.size) {
                 "Installed MCP provider module IDs must be unique"
             }
+            // An omitted provider list means expose every installed provider, not none.
+            if (configuredIds.isEmpty()) return availableModules
             val discovered = availableModules.associateBy { it.providerId }
             return configuredIds.map { providerId ->
                 discovered[providerId] ?: UnavailableMcpProviderModule(providerId)

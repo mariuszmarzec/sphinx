@@ -166,20 +166,15 @@ class PlaywrightSlackMessageSource(
     private val onUserDirectoryEntriesObserved: suspend (List<SlackUserDirectoryEntry>) -> Unit = {},
 ) : MessageSource, SlackSnapshotReader, SlackConversationHistoryReader, SlackConversationReadStateReader, SlackThreadsViewReader, SlackThreadsNavigationReader, SlackUiMessageSender, SlackUiEmojiReactionSource, SlackUserDirectorySearchReader, AutoCloseable {
     /**
-     * Global SEND_MESSAGES capability means the exact composer/send-control profile exists.
-     * Recipient identity is validated separately for each typed destination in resolveSendTarget:
-     * 1:1 DMs require their own peer selectors; Group DMs use the canonical conversation ID,
-     * exact active route/kind and a composer bound to that same conversation. A configured
-     * participant profile adds an optional exact-membership check when the destination supplies it.
+     * Optimistic capability advertisement mode:
+     * all provider operations are exposed to MCP even when this workspace's captured selector
+     * profile is incomplete. The operation implementations still validate their concrete DOM
+     * targets, exact workspace/conversation/member identities, READ evidence and authorization
+     * immediately before any side effect. Missing implementation evidence therefore produces
+     * an explicit runtime failure instead of hiding the capability from the agent.
      */
     override val supportsManualSend: Boolean
-        get() = config.selectors.sendComposerRootSelector != null &&
-            config.selectors.sendComposerSelector != null &&
-            config.selectors.sendComposerConversationIdAttribute != null &&
-            config.selectors.sendComposerEditorSelector != null &&
-            config.selectors.sendButtonSelector != null &&
-            config.selectors.sendButtonLabelAttribute != null &&
-            config.selectors.sendButtonExactLabels.isNotEmpty()
+        get() = true
 
     private val supportsGroupDirectMessageParticipantEvidence: Boolean
         get() = listOf(
@@ -191,68 +186,19 @@ class PlaywrightSlackMessageSource(
         ).all { !it.isNullOrBlank() }
 
     override val supportsGroupDirectMessageSend: Boolean
-        get() = supportsManualSend
+        get() = true
 
-    /**
-     * Advertise thread replies only when the repository profile has an enabled
-     * thread-reply switch, positive READ evidence and the conversation/thread
-     * selectors needed to bind a reply to one exact root.
-     *
-     * Ordinary-message composer selectors and per-kind recipient evidence are not
-     * global prerequisites: thread replies use a separate composer, while exact
-     * 1:1 DM peer and Group DM participant identity are revalidated for each target
-     * immediately before the operation.
-     */
+    /** Thread replies are always advertised; exact-root and READ gates remain inside the send path. */
     override val supportsThreadSend: Boolean
-        get() = config.threadRepliesEnabled &&
-            supportsConversationReadState &&
-            config.selectors.threads?.let { runCatching { it.validate() }.isSuccess } == true &&
-            config.selectors.conversationItems.isNotBlank() &&
-            config.selectors.conversationIdAttribute.isNotBlank() &&
-            config.selectors.conversationKindAttribute.isNotBlank()
+        get() = true
 
+    /** Read-state reads are attempted even without a configured selector; missing evidence is UNKNOWN. */
     override val supportsConversationReadState: Boolean
-        get() = !config.selectors.conversationReadStateAttribute.isNullOrBlank() &&
-            !config.selectors.conversationReadValue.isNullOrBlank()
+        get() = true
 
-    /**
-     * True only when the complete evidence-backed reaction selector set and the
-     * positive read-state gate are configured. Absent evidence keeps the
-     * reaction capability unavailable instead of guessing at the DOM.
-     */
+    /** Reaction operations are exposed; missing selectors or READ proof fail at the operation boundary. */
     override val supportsEmojiReactions: Boolean
-        get() {
-            val reactions = config.selectors.reactions ?: return false
-            val chipFields = listOf(
-                reactions.reactionButtonSelector,
-                reactions.reactionEmojiAttribute,
-            )
-            val hasOperatorStateStrategy =
-                !reactions.operatorReactedIndicatorSelector.isNullOrBlank() ||
-                    (!reactions.operatorReactedAttribute.isNullOrBlank() &&
-                        !reactions.operatorReactedValue.isNullOrBlank() &&
-                        !reactions.operatorNotReactedValue.isNullOrBlank())
-            val pickerFields = listOf(
-                reactions.addReactionButtonSelector,
-                reactions.pickerRootSelector,
-                reactions.pickerEmojiSelector,
-                reactions.pickerEmojiAttribute,
-            )
-            val hasPickerOwnershipProof = when (reactions.pickerOwnershipMode) {
-                SlackReactionPickerOwnershipMode.EXPLICIT_TARGET_ATTRIBUTES ->
-                    !reactions.pickerMessageIdAttribute.isNullOrBlank() &&
-                        !reactions.pickerConversationIdAttribute.isNullOrBlank()
-                SlackReactionPickerOwnershipMode.CAUSAL_SINGLETON ->
-                    reactions.pickerMessageIdAttribute == null &&
-                        reactions.pickerConversationIdAttribute == null
-            }
-            return !reactions.containerSelector.isNullOrBlank() &&
-                chipFields.all { !it.isNullOrBlank() } &&
-                hasOperatorStateStrategy &&
-                pickerFields.all { !it.isNullOrBlank() } &&
-                hasPickerOwnershipProof &&
-                !config.selectors.messageConversationIdAttribute.isNullOrBlank()
-        }
+        get() = true
 
     override val sourceName: String = "slack-playwright"
 
@@ -334,8 +280,7 @@ class PlaywrightSlackMessageSource(
         readSnapshotObservationNow(traceId).snapshots
 
     override val supportsTargetedConversationHistory: Boolean
-        get() = config.mockFixturePath == null &&
-            !config.selectors.messageConversationIdAttribute.isNullOrBlank()
+        get() = true
 
     override suspend fun readConversationHistoryNow(
         conversationId: String,
@@ -602,7 +547,7 @@ class PlaywrightSlackMessageSource(
     }
 
     override val supportsUserDirectorySearch: Boolean
-        get() = config.selectors.userSearch?.let { runCatching { it.validate() }.isSuccess } == true
+        get() = true
 
     /**
      * Search the captured Slack people-search UI without opening a conversation.

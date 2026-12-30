@@ -22,6 +22,8 @@ import dev.mariusz.sphinx.domain.MessagePageRequest
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -120,6 +122,8 @@ class SlackObservationIntakeIsolationTest {
             maxFreshnessAgeMillis = 1_000,
             clock = connectorClock,
             diagnostics = diagnosticLogger,
+            outboundAuditRecorder = OutboundAuditRecorder { },
+            outboundDenialNotifier = OutboundDenialNotifier { },
         )
 
         val inbox = SqliteInboxRepository(temporaryDirectory.resolve("inbox.db"))
@@ -180,19 +184,19 @@ class SlackObservationIntakeIsolationTest {
                     ConversationHistoryQuery(
                         conversation = channel,
                         page = MessagePageRequest(limit = 100),
-                        refresh = true,
+                        refresh = false,
                         includeThreadContext = false,
                     ),
                 ),
             ).value
-            assertTrue(historyPage.messages.isNotEmpty(), "Refreshed conversation history returns fixture messages")
+            assertTrue(historyPage.messages.isNotEmpty(), "Cached conversation history returns fixture messages")
             val firstRefreshTimestamp = requireNotNull(historyPage.freshness?.refreshedAt)
 
-            // Both refresh=true calls went through SlackMessagingConnector and the real
-            // Playwright source. They must remain on the observation-only side of the
-            // explicit watcher/intake boundary.
-            assertEquals(2, scanStarts)
-            assertEquals(listOf(false, false), cursorPersistedResults)
+            // The recent-message refresh uses Playwright once; conversation history reads
+            // the populated watcher snapshot because the mock profile has no targeted-history
+            // scroll selectors. Both paths remain on the observation-only side of intake.
+            assertEquals(1, scanStarts)
+            assertEquals(listOf(false), cursorPersistedResults)
             assertEquals(cursorBaseline, Files.readString(cursorFile), "Observation must not read-modify-write the watcher cursor")
             assertTrue(inbox.getInboxItems().isEmpty(), "Observation must not persist Inbox rows")
             assertEquals(0, processorCalls.get(), "Observation must not dispatch Manul/Todo work")
@@ -221,13 +225,17 @@ class SlackObservationIntakeIsolationTest {
                 .map { it.traceId }
                 .toSet()
             val connectorRefreshTraceIds = diagnosticEvents
-                .filter { it.component == "SLACK_CONNECTOR" && it.outcome == "SUCCEEDED" }
+                .filter {
+                    it.component == "SLACK_CONNECTOR" &&
+                        it.outcome == "SUCCEEDED" &&
+                        it.reasonCode == "REFRESHED"
+                }
                 .map { it.traceId }
                 .toSet()
-            assertEquals(2, observationTraceIds.size)
+            assertEquals(1, observationTraceIds.size)
             assertEquals(observationTraceIds, connectorRefreshTraceIds)
             assertEquals(
-                setOf("REFRESHED"),
+                setOf("REFRESHED", "CACHE_HIT"),
                 diagnosticEvents.filter { it.component == "SLACK_CONNECTOR" }.mapNotNull { it.reasonCode }.toSet(),
             )
             assertTrue(
@@ -277,14 +285,14 @@ class SlackObservationIntakeIsolationTest {
             assertTrue(cachedHistory.freshness?.stale == true)
             assertEquals(firstRefreshTimestamp, cachedRecent.freshness?.refreshedAt)
             assertEquals(firstRefreshTimestamp, cachedHistory.freshness?.refreshedAt)
-            assertEquals(2, scanStarts, "refresh=false must not invoke Playwright again")
-            assertEquals(listOf(false, false), cursorPersistedResults)
+            assertEquals(1, scanStarts, "refresh=false must not invoke Playwright again")
+            assertEquals(listOf(false), cursorPersistedResults)
             assertEquals(cursorBaseline, Files.readString(cursorFile))
             val cachedOperationTraceIds = diagnosticEvents
                 .filter { it.component == "SLACK_CONNECTOR" && it.outcome == "SUCCEEDED" }
                 .map { it.traceId }
                 .toSet() - observationTraceIds
-            assertEquals(2, cachedOperationTraceIds.size, "Cached reads receive their own operation trace without rescanning")
+            assertEquals(3, cachedOperationTraceIds.size, "Cached reads receive their own operation trace without rescanning")
             assertTrue(
                 diagnosticEvents.filter { it.component == "SLACK_CONNECTOR" && it.traceId in cachedOperationTraceIds }
                     .all { it.reasonCode == "CACHE_HIT" },
