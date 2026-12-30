@@ -26,6 +26,7 @@ import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.ThreadReference
+import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.security.OutboundDecision
 import dev.mariusz.sphinx.security.DenialReason
 import dev.mariusz.sphinx.mcp.McpProviderDiagnostics
@@ -156,7 +157,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = SEND_MESSAGE_TOOL,
                     title = "Send a Slack message or request one-time Desktop approval",
-                    description = "Send the exact message immediately when the resolved user, channel or group-DM destination matches outbound.allowlistRegex or the applicable outbound.slackNameAllowlist rule. Group DMs use canonical group conversation IDs only and require the exact active route, READ/selected gate and composer bound to that conversation; a configured participant-ID profile is an optional exact-membership check when the destination supplies participants. When a supported destination does not match but the allowlist is valid and non-empty, create a short-lived proposal in the Sphinx Desktop review panel; it is not sent until the operator explicitly confirms it. Empty or invalid allowlists always block sending. 1:1 DM sends are verified against the exact peer USER ID; a configured sidebar peer-ID selector is preferred, and if absent the sidebar name is only a candidate that must be confirmed against the active DM's introduction row or, when that evidence is unavailable, unique non-operator message-author ID. Ambiguous peer identity fails closed. Ordinary messages resolve the exact destination through Slack. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; Sphinx does not refresh or navigate and uses only the already-open global Threads view. This path requires slack.threadRepliesEnabled=true, sendMessagesEnabled=true, a unique exact root and a known latest-reply baseline. The canonical Threads-card composer is used and the detail-pane rendering must agree; success requires exact post-send verification. Ambiguous click or verification outcomes are not retried. The same workspace-scoped allowlist and durable audit gates apply.",
+                    description = "Send the exact message immediately when the resolved user, channel or group-DM destination matches outbound.allowlistRegex or the applicable outbound.slackNameAllowlist rule. Group DMs use canonical group conversation IDs only and require the exact active route, READ/selected gate and composer bound to that conversation; a configured participant-ID profile is an optional exact-membership check when the destination supplies participants. When a supported destination does not match but the allowlist is valid and non-empty, create a short-lived proposal in the Sphinx Desktop review panel; it is not sent until the operator explicitly confirms it. Empty or invalid allowlists always block sending. 1:1 DM sends are verified against the exact peer USER ID; a configured sidebar peer-ID selector is preferred, and if absent the sidebar name is only a candidate that must be confirmed against the active DM's introduction row or, when that evidence is unavailable, unique non-operator message-author ID. Ambiguous peer identity fails closed. Ordinary messages resolve the exact destination through Slack. For a thread reply, pass threadRootTimestamp, threadConversationId and threadConversationKind together. This supports CHANNEL (destinationId and threadConversationId are the same C... ID), USER (destinationId is the exact peer U... ID and threadConversationId is the exact D... conversation ID), and GROUP_DIRECT_MESSAGE (both IDs are the same exact G... conversation ID). Sphinx never falls back to a top-level message when thread metadata is missing or invalid. The Playwright sender verifies the exact active conversation, peer/member identity, positive READ state, root message and thread composer before one Send click; it also verifies the exact reply afterward. It does not silently replace a failed thread send with a normal DM. Ambiguous click or verification outcomes are not retried. The same workspace-scoped allowlist and durable audit gates apply.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
@@ -164,7 +165,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = "send_message",
                     title = "Send a Slack message",
-                    description = "Compatibility alias for sphinx_send_message. Supports exact user, channel and typed group-DM destinations with the same capability gates, workspace allowlist, thread checks, audit gates and exact post-send verification.",
+                    description = "Compatibility alias for sphinx_send_message. Supports exact channel, 1:1 DM and Group DM thread replies using threadRootTimestamp, threadConversationId and threadConversationKind together; a DM destination uses the peer USER ID separately from its D... thread conversation ID. Missing/invalid thread metadata is rejected and never sent as a top-level message. All identity, READ, allowlist, audit and exact post-send checks are shared.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
@@ -175,7 +176,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = "sphinx.send_message",
                     title = "Send a Slack message",
-                    description = "Compatibility alias for clients that call the Sphinx server tool as sphinx.send_message. Uses the exact same capability, workspace allowlist, identity, audit and post-send verification gates as sphinx_send_message.",
+                    description = "Compatibility alias for clients that call the Sphinx server tool as sphinx.send_message. Uses the exact same channel, 1:1 DM and Group DM thread contract as sphinx_send_message: threadRootTimestamp, threadConversationId and threadConversationKind must be supplied together. Missing/invalid thread metadata is rejected, never downgraded to a normal message.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
@@ -183,7 +184,7 @@ class SlackMcpProviderModule(
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
                 title = "Prepare a Slack message for operator review",
-                description = "Prepare a short-lived proposal only for a recipient or conversation destination that does not match the configured outbound allowlist. Group-DM proposals retain the exact group conversation identity and do not infer a participant. The allowlist must be valid and non-empty. A destination already allowed by regex must use sphinx_send_message and is sent directly without Desktop confirmation. The proposal shows the exact recipient, message and (for a thread reply) root timestamp in the Sphinx Desktop panel; only the operator can confirm or cancel it. For a thread reply, pass threadRootTimestamp and threadConversationKind with destinationKind=CHANNEL; this uses the already-open global Threads view without refreshing or navigating and requires slack.threadRepliesEnabled=true plus sendMessagesEnabled=true. Empty or invalid allowlists block both direct sends and approval proposals. The same exact-root, synchronized-composer, post-send-verification and no-blind-retry rules apply.",
+                description = "Prepare a short-lived proposal only for a recipient or conversation destination that does not match the configured outbound allowlist. Group-DM proposals retain the exact group conversation identity and do not infer a participant. The allowlist must be valid and non-empty. A destination already allowed by regex must use sphinx_send_message and is sent directly without Desktop confirmation. The proposal shows the exact recipient, message and (for a thread reply) root timestamp in the Sphinx Desktop panel; only the operator can confirm or cancel it. For a thread reply, pass threadRootTimestamp, threadConversationId and threadConversationKind together. CHANNEL, 1:1 DM USER (peer U... destination plus exact D... conversation ID) and GROUP_DIRECT_MESSAGE are supported. Missing or invalid thread metadata is rejected; it is never converted to a top-level message. The Playwright sender verifies the exact active conversation, peer/member identity, positive READ state and root before sending. Empty or invalid allowlists block both direct sends and approval proposals. The same exact-root, synchronized-composer, post-send-verification and no-blind-retry rules apply.",
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(applicationApi, confirmationService, request) }
@@ -192,7 +193,7 @@ class SlackMcpProviderModule(
             server.addTool(
                 name = "prepare_manual_send",
                 title = "Prepare a Slack message for operator review",
-                description = "Compatibility alias for sphinx_prepare_manual_send. The destination must be outside the configured allowlist; matching destinations use sphinx_send_message.",
+                description = "Compatibility alias for sphinx_prepare_manual_send. Proposals support exact channel, 1:1 DM and Group DM threads with threadRootTimestamp, threadConversationId and threadConversationKind supplied together. The destination must be outside the configured allowlist; matching destinations use sphinx_send_message. A failed thread proposal is not converted into a top-level send.",
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(applicationApi, confirmationService, request) }
@@ -591,9 +592,10 @@ class SlackMcpProviderModule(
     )
 
     /**
-     * Thread targets are explicit and use the currently open global Threads view. They must not
-     * trigger destination refresh/navigation, since that could move Slack away from the verified
-     * root or alter read state before the sender's own exact-root preflight.
+     * Thread targets carry the exact root conversation identity independently from the destination.
+     * This matters for 1:1 DMs: destinationId is the peer USER ID, while threadConversationId is the
+     * Slack D... conversation ID. Resolution never refreshes or navigates; the Playwright sender
+     * verifies the active conversation, peer/member identity, READ state and exact root itself.
      */
     private suspend fun resolveManualSendCommand(
         connector: SlackApplicationApi,
@@ -610,41 +612,71 @@ class SlackMcpProviderModule(
             ?: return ManualSendCommandResolution(error = toolError("MISSING_REQUEST_ID"))
 
         val threadSpecified = args?.containsKey("threadRootTimestamp") == true ||
-            args?.containsKey("threadConversationKind") == true
+            args?.containsKey("threadConversationKind") == true ||
+            args?.containsKey("threadConversationId") == true
         if (threadSpecified) {
             val threadRootTimestamp = args.string("threadRootTimestamp")?.takeIf(String::isNotBlank)
             val threadConversationKindValue = args.string("threadConversationKind")?.takeIf(String::isNotBlank)
-            if (kind != DestinationKind.CHANNEL ||
-                threadRootTimestamp == null ||
-                threadConversationKindValue == null
+            val threadConversationId = args.string("threadConversationId")?.takeIf(String::isNotBlank)
+            if (threadRootTimestamp == null ||
+                threadConversationKindValue == null ||
+                threadConversationId == null
             ) {
                 return ManualSendCommandResolution(error = toolError(
                     "INVALID_THREAD_TARGET",
-                    "Thread replies require CHANNEL, threadRootTimestamp and threadConversationKind together.",
+                    "Thread replies require threadRootTimestamp, threadConversationKind and threadConversationId together.",
                 ))
             }
-            if (!SLACK_CHANNEL_ID.matches(destinationId) || !SLACK_THREAD_TIMESTAMP.matches(threadRootTimestamp)) {
+            if (!SLACK_THREAD_TIMESTAMP.matches(threadRootTimestamp)) {
                 return ManualSendCommandResolution(error = toolError("INVALID_THREAD_TARGET"))
             }
             val conversationKind = enumValueOrNull<ConversationKind>(threadConversationKindValue)
-                ?.takeIf { it == ConversationKind.PUBLIC_CHANNEL || it == ConversationKind.PRIVATE_CHANNEL }
-                ?: return ManualSendCommandResolution(error = toolError(
-                    "INVALID_THREAD_CONVERSATION_KIND",
-                    "threadConversationKind must be PUBLIC_CHANNEL or PRIVATE_CHANNEL.",
+                ?: return ManualSendCommandResolution(error = toolError("INVALID_THREAD_CONVERSATION_KIND"))
+            val validTarget = when (kind) {
+                DestinationKind.USER ->
+                    destinationId.matches(SLACK_USER_ID) &&
+                        threadConversationId.matches(SLACK_DM_CONVERSATION_ID) &&
+                        conversationKind == ConversationKind.DIRECT_MESSAGE
+                DestinationKind.CHANNEL ->
+                    destinationId.matches(SLACK_CHANNEL_ID) &&
+                        threadConversationId == destinationId &&
+                        conversationKind in setOf(ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL)
+                DestinationKind.GROUP_DIRECT_MESSAGE ->
+                    destinationId.matches(SLACK_GROUP_DM_ID) &&
+                        threadConversationId == destinationId &&
+                        conversationKind == ConversationKind.GROUP_DIRECT_MESSAGE
+            }
+            if (!validTarget) {
+                return ManualSendCommandResolution(error = toolError(
+                    "INVALID_THREAD_TARGET",
+                    "The destination kind/ID must match the exact thread conversation: USER uses a peer U... ID with a D... conversation; CHANNEL uses the same C... ID; GROUP_DIRECT_MESSAGE uses the same G... ID.",
                 ))
+            }
 
             val workspace = connector.workspace
             val conversation = ScopedConversationReference(
                 workspace = workspace,
-                id = ConversationId(destinationId),
+                id = ConversationId(threadConversationId),
                 kind = conversationKind,
                 displayName = destinationId,
             )
-            val destination = MessagingDestination.Channel(
-                workspace = workspace,
-                conversationId = ConversationId(destinationId),
-                displayName = destinationId,
-            )
+            val destination = when (kind) {
+                DestinationKind.USER -> MessagingDestination.User(
+                    workspace = workspace,
+                    userId = UserId(destinationId),
+                    displayName = destinationId,
+                )
+                DestinationKind.CHANNEL -> MessagingDestination.Channel(
+                    workspace = workspace,
+                    conversationId = ConversationId(destinationId),
+                    displayName = destinationId,
+                )
+                DestinationKind.GROUP_DIRECT_MESSAGE -> MessagingDestination.GroupDirectMessage(
+                    workspace = workspace,
+                    conversationId = ConversationId(destinationId),
+                    displayName = destinationId,
+                )
+            }
             return ManualSendCommandResolution(
                 command = SendMessageCommand(
                     destination = destination,
@@ -1372,8 +1404,9 @@ class SlackMcpProviderModule(
             put("destinationId", stringSchema("Exact Slack user ID, channel ID or group-DM conversation ID; display-name resolution is not accepted for sending"))
             put("body", stringSchema("Exact message text to be reviewed by the operator"))
             put("requestId", stringSchema("Caller-generated idempotency key; a key cannot be reused for different content or after cancellation/confirmation"))
-            put("threadRootTimestamp", stringSchema("Optional exact Slack root-message timestamp for a thread reply; requires threadConversationKind and CHANNEL destinationKind"))
-            put("threadConversationKind", enumSchema(listOf(ConversationKind.PUBLIC_CHANNEL.name, ConversationKind.PRIVATE_CHANNEL.name), "Optional exact kind of the channel containing the thread root; required together with threadRootTimestamp"))
+            put("threadRootTimestamp", stringSchema("Exact Slack root-message timestamp for a thread reply; required together with threadConversationId and threadConversationKind"))
+            put("threadConversationId", stringSchema("Exact Slack conversation ID containing the root: D... for a 1:1 DM, C... for a channel, G... for a Group DM. For USER destinations this differs from destinationId, which is the peer U... ID."))
+            put("threadConversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Exact kind of the conversation containing the thread root: DIRECT_MESSAGE, GROUP_DIRECT_MESSAGE, PUBLIC_CHANNEL or PRIVATE_CHANNEL; required together with threadRootTimestamp and threadConversationId"))
         },
         required = listOf("destinationKind", "destinationId", "body", "requestId"),
     )
@@ -1508,7 +1541,10 @@ class SlackMcpProviderModule(
         const val THREAD_BY_PERMALINK_TOOL = "sphinx_thread_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
         const val SEARCH_USERS_TOOL = "sphinx_search_users"
+        val SLACK_USER_ID = Regex("^U[A-Z0-9]{4,30}$")
+        val SLACK_DM_CONVERSATION_ID = Regex("^D[A-Z0-9]{4,30}$")
         val SLACK_CHANNEL_ID = Regex("^C[A-Z0-9]{4,30}$")
+        val SLACK_GROUP_DM_ID = Regex("^G[A-Z0-9]{4,30}$")
         val SLACK_THREAD_TIMESTAMP = Regex("^\\d{10}\\.\\d{6}$")
 
         const val GLOBAL_THREADS_VIEW_TOOL = "sphinx_threads_view"

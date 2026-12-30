@@ -113,13 +113,30 @@ Thread replies use the explicit `ThreadReference` path and the repository-owned 
 The remaining live acceptance is described by [`scripts/slack-thread-reply-acceptance.py`](../scripts/slack-thread-reply-acceptance.py); see [the one-shot runner instructions](slack-thread-reply-acceptance.md). Its `--execute` path is a mutating operation against one fixed synthetic target, not a reusable grant. It may be invoked only after separate, current authorization for that exact reply and content. The runner verifies the exact before/after Threads entry and matching durable SQLite audit row, refuses to send again after any prior send attempt and never retries an ambiguous operation. It does not authorize other sends, reactions, destinations, or personal/production Slack operations.
 
 Before enabling it for the dedicated Sphinx Lab test profile:
-1. Use only a synthetic test channel/thread and obtain explicit operator authorization for one exact test reply.
-2. Keep the active UI on the global Threads view. The root must be present exactly once and the baseline must expose a known latest-reply timestamp; otherwise sending fails closed.
-3. Confirm the capture-backed reply composer is present for the exact channel/root. Slack renders two composer copies (Threads card and detail pane); both must agree on the exact draft and Send state. Sphinx clicks only the Send control inside the canonical Threads card.
-4. Send one unique marker once. The sender takes a fresh Threads snapshot under the same browser-profile lock and returns success only when the exact body, operator author, newer reply timestamp and exact root are verified.
+1. Use only an exact synthetic CHANNEL, USER/1:1 DM or GROUP_DIRECT_MESSAGE thread and obtain explicit operator authorization for one exact reply.
+2. Supply the root's exact conversation ID and kind independently from the destination. For a 1:1 DM, destinationKind=USER and destinationId=U... identify the peer, while threadConversationId=D... and threadConversationKind=DIRECT_MESSAGE identify the DM conversation. For a channel or Group DM, the destination ID must equal the root conversation ID (C... or G...).
+3. Sphinx opens or verifies the exact destination conversation through the guarded navigation path, confirms positive READ state and peer identity (or the complete Group DM participant set), and opens the thread pane from the exact root message. The global Threads feed is not required.
+4. The thread composer must be unique and bound to that exact conversation/root. The sender verifies the draft and Send control, performs one authorized click, and confirms the new reply under the same root.
 5. If the click or verification result is ambiguous, do not retry. Inspect Slack and the durable audit first; a second attempt could duplicate a reply.
 
-The current implementation is restricted to channel threads. DM/group-DM thread replies remain unsupported pending explicit peer-identity evidence. After acceptance, restore the provider resource to its default-off value; do not enable it for a personal/production Slack workspace.
+The MCP send tool requires all three thread fields together: threadRootTimestamp, threadConversationId and threadConversationKind. Missing or inconsistent thread metadata is rejected; it is never converted into a top-level DM. A 1:1 DM reply requires exact peer identity evidence, and a Group DM reply requires the live complete participant set from that exact group header. The shipped Slack implementation profile remains default-off until the live READ and selector evidence is captured and reviewed. Do not enable it for a personal/production Slack workspace.
+
+For a standalone 1:1 DM thread-reply run, pass -PslackLiveE2EDestinationKind=USER, -PslackLiveE2EDestinationId=<exact-peer-U-id>, -PslackLiveE2EThreadConversationId=<exact-D-id>, -PslackLiveE2EThreadConversationKind=DIRECT_MESSAGE, -PslackLiveE2EThreadRoot=<exact-root-ts>, plus the exact message, request ID and one-shot authorization. CHANNEL and GROUP_DIRECT_MESSAGE use matching destination/thread conversation IDs and their corresponding PUBLIC_CHANNEL/PRIVATE_CHANNEL or GROUP_DIRECT_MESSAGE kind.
+
+
+## 3.2 Compound send-then-thread-reply E2E scenario
+
+The `send-and-thread-reply` case in [the Slack E2E scenario catalog](slack-e2e-scenarios.md) verifies the complete sequence against one exact USER, CHANNEL or GROUP_DIRECT_MESSAGE destination:
+
+1. Resolve exactly one canonical destination in the configured Sphinx Lab workspace.
+2. Send the first body with its own request ID and verify that the provider returns a top-level message bound to that destination.
+3. Build the second send's `ThreadReference` directly from the returned root `MessageReference`; do not guess a timestamp or search for a lookalike message.
+4. Send the distinct reply body with a different request ID.
+5. Verify the returned reply carries the same root reference and conversation identity.
+
+The invocation requires both `-PslackLiveE2EAuthorizeSend=true` and `-PslackLiveE2EAuthorizeThreadReply=true`. These are separate one-shot approvals for the root send and the reply; the first flag does not authorize the second operation. Both exact bodies, the destination and both request IDs must be reviewed before running. The app/API connector's allowlist, identity, READ, capability and durable-audit checks remain authoritative.
+
+If the root send succeeds but the reply is blocked or cannot be verified, the runner records a partial mutation and stops. It never retries the root send or the thread reply. A failed/ambiguous result must be inspected in Slack and in the durable audit before any further operation. The default runtime profile stays fail-closed until the required capture-backed selectors and live READ evidence exist.
 
 ## 4. Live emoji reaction ADD/REMOVE test
 

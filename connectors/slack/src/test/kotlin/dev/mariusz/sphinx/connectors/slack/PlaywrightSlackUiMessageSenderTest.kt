@@ -773,15 +773,20 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun `sends a thread reply in an exact one to one DM`() = runBlocking {
+    fun `sends thread reply in MarcuTester DM under exact existing root`() = runBlocking {
         val session = threadSession(
             conversationId = "D0CJD7Y6YKW",
             conversationKind = ConversationKind.DIRECT_MESSAGE,
             peerId = "U0CJD7XMS12",
         )
         try {
-            session.source.readSnapshotsNow()
-            val body = "Reply inside the exact DM thread"
+            val before = session.source.readSnapshotsNow()
+            assertTrue(before.any {
+                it.conversationId == "D0CJD7Y6YKW" &&
+                    it.messageTs == "1794935682.674949" &&
+                    it.text == "koty lubią mleko"
+            }, "The reply must target MarcuTester's exact existing root message.")
+            val body = "ptaki lubia ziarna"
             val result = session.source.sendFromActiveConversation(
                 command = threadDmCommand(body, "thread-reply-dm"),
                 authorizeImmediatelyBeforeClick = { null },
@@ -816,6 +821,44 @@ class PlaywrightSlackUiMessageSenderTest {
             val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
                 result,
                 "Group DM thread send failed: $result",
+            )
+            assertEquals(body, sent.value.message.body)
+            assertEquals("G0CK3QVB8AC", sent.value.message.reference.conversation.id.value)
+            assertEquals("1794935682.674949", sent.value.message.thread?.rootMessage?.id?.value)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `sends a group DM thread reply when the active header proves members absent from history`() = runBlocking {
+        val session = threadSession(
+            conversationId = "G0CK3QVB8AC",
+            conversationKind = ConversationKind.GROUP_DIRECT_MESSAGE,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Reply with members verified from the live Group DM header"
+            val unresolvedDestination = MessagingDestination.GroupDirectMessage(
+                workspace = threadWorkspace,
+                conversationId = ConversationId("G0CK3QVB8AC"),
+                displayName = "Sphinx test group",
+                participants = null,
+            )
+            val command = threadCommand(
+                destination = unresolvedDestination,
+                conversationId = "G0CK3QVB8AC",
+                kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+                body = body,
+                requestId = "thread-reply-group-dm-header-members",
+            )
+            val result = session.source.sendFromActiveConversation(
+                command = command,
+                authorizeImmediatelyBeforeClick = { null },
+            )
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "Group DM thread send should use the exact participant set proven by the active header: $result",
             )
             assertEquals(body, sent.value.message.body)
             assertEquals("G0CK3QVB8AC", sent.value.message.reference.conversation.id.value)

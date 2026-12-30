@@ -1514,8 +1514,7 @@ class PlaywrightSlackMessageSource(
                     val destination = command.destination
                     if (destination is MessagingDestination.GroupDirectMessage &&
                         (!supportsGroupDirectMessageSend ||
-                            !supportsGroupDirectMessageParticipantEvidence ||
-                            destination.participants == null)
+                            !supportsGroupDirectMessageParticipantEvidence)
                     ) return@withContext sendFailure("GROUP_DM_THREAD_REPLY_NOT_SUPPORTED")
                     // Match ordinary sends: open only the unique exact destination row
                     // (or resolve the exact 1:1 DM) through the existing READ-gated path.
@@ -1810,8 +1809,7 @@ class PlaywrightSlackMessageSource(
 
         if (destination is MessagingDestination.GroupDirectMessage &&
             (!supportsGroupDirectMessageSend ||
-                !supportsGroupDirectMessageParticipantEvidence ||
-                destination.participants == null)
+                !supportsGroupDirectMessageParticipantEvidence)
         ) return null
 
         // Reuse ordinary-send identity verification for all conversation kinds: USER peer

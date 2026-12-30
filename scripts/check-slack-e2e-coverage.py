@@ -14,6 +14,7 @@ RUNBOOK = ROOT / "docs/live-slack-e2e-runbook.md"
 ISSUE_392_COVERAGE = ROOT / "docs/slack-e2e-issue-392-coverage.md"
 RUNNER = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackLiveE2ERunner.kt"
 SLACK_API = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackApplicationApi.kt"
+SLACK_SENDER = ROOT / "connectors/slack/src/main/kotlin/dev/mariusz/sphinx/connectors/slack/PlaywrightSlackMessageSource.kt"
 MCP_ADAPTER = ROOT / "app/desktop/src/main/kotlin/dev/mariusz/sphinx/desktop/SlackMcpProviderModule.kt"
 TEST_ROOTS = [ROOT / "core", ROOT / "connectors", ROOT / "app", ROOT / "infrastructure"]
 TICK = chr(96)
@@ -76,7 +77,7 @@ def check_offline_matrix(markdown: str) -> int:
     return checked
 
 
-def check_live_catalog(catalog: str, runbook: str, runner: str) -> int:
+def check_live_catalog(catalog: str, runbook: str, runner: str, sender: str) -> int:
     live_rows = [line for line in catalog.splitlines() if line.startswith("| LIVE-")]
     if not live_rows:
         fail("Live scenario catalog contains no LIVE-* rows.")
@@ -103,6 +104,41 @@ def check_live_catalog(catalog: str, runbook: str, runner: str) -> int:
         if scenario not in supported:
             fail(f"{scenario_id} maps to '{scenario}', which is not supported by SlackLiveE2ERunner.")
         checked += 1
+
+    sequence_start = runner.find('"send-and-thread-reply" -> {')
+    if sequence_start < 0:
+        fail("The send-and-thread-reply scenario is missing from SlackLiveE2ERunner.")
+    sequence_end = runner.find('"thread-reply" -> {', sequence_start)
+    if sequence_end < 0:
+        fail("Could not isolate the send-and-thread-reply scenario implementation.")
+    sequence = runner[sequence_start:sequence_end]
+    if sequence.count("api.sendMessage(") != 2:
+        fail("send-and-thread-reply must contain exactly two one-shot application sends.")
+    for required in (
+        'options.boolean("authorize-thread-reply")',
+        "api.supportsThreadSend()",
+        "buildSlackLiveE2EThreadReplyCommand(",
+        "sentReply.thread?.rootMessage == rootReference",
+    ):
+        if required not in sequence:
+            fail(f"send-and-thread-reply is missing required safety/verification logic: {required}")
+
+    # The resolver's historical snapshot is not trusted to supply a Group DM member list.
+    # The live sender must require the captured participant selectors and read the complete
+    # participant set from the exact active conversation before it can send a thread reply.
+    thread_sender_start = sender.find("private suspend fun sendThreadReplyFromActiveConversation(")
+    thread_sender_end = sender.find("\n    private fun resolveThreadSendTarget(", thread_sender_start)
+    if thread_sender_start < 0 or thread_sender_end < 0:
+        fail("Could not isolate the live Playwright thread-reply sender for its Group DM safety check.")
+    thread_sender = sender[thread_sender_start:thread_sender_end]
+    for required in (
+        "supportsGroupDirectMessageParticipantEvidence",
+        "destination is MessagingDestination.GroupDirectMessage",
+    ):
+        if required not in thread_sender:
+            fail(f"Live thread sender is missing Group DM safety evidence: {required}")
+    if "readGroupDirectMessageParticipantIds(page, conversationId) ?: return null" not in sender:
+        fail("Live sender no longer fails closed when exact Group DM participant IDs are unavailable.")
 
     required_mcp_tools = {
         "sphinx_search_users": "resolve-user",
@@ -213,6 +249,7 @@ def check_shared_application_boundary(runner: str, facade: str, mcp_adapter: str
         "searchUserDirectory",
         "outboundDecision",
         "canPrepareManualApproval",
+        "supportsThreadSend",
     }
     missing = sorted(method for method in required_facade_methods if not re.search(rf"\b{method}\s*\(", facade))
     if missing:
@@ -221,7 +258,7 @@ def check_shared_application_boundary(runner: str, facade: str, mcp_adapter: str
 
 
 def main() -> None:
-    for path in (MATRIX, CATALOG, RUNBOOK, ISSUE_392_COVERAGE, RUNNER, SLACK_API, MCP_ADAPTER):
+    for path in (MATRIX, CATALOG, RUNBOOK, ISSUE_392_COVERAGE, RUNNER, SLACK_API, SLACK_SENDER, MCP_ADAPTER):
         if not path.is_file():
             fail(f"Required E2E coverage file is missing: {path.relative_to(ROOT)}")
 
@@ -230,8 +267,9 @@ def main() -> None:
     runbook = RUNBOOK.read_text(encoding="utf-8")
     runner = RUNNER.read_text(encoding="utf-8")
     facade = SLACK_API.read_text(encoding="utf-8")
+    sender = SLACK_SENDER.read_text(encoding="utf-8")
     mcp_adapter = MCP_ADAPTER.read_text(encoding="utf-8")
-    live_count = check_live_catalog(catalog, runbook, runner)
+    live_count = check_live_catalog(catalog, runbook, runner, sender)
     issue_count = check_issue_392_scenario_ids(ISSUE_392_COVERAGE.read_text(encoding="utf-8"))
     check_shared_application_boundary(runner, facade, mcp_adapter)
     print(

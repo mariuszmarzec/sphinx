@@ -45,6 +45,8 @@ class SlackApplicationApi internal constructor(
     val supportsLiveUserSearch: Boolean
         get() = connector.supportsLiveUserSearch
 
+    fun supportsThreadSend(): Boolean = connector.supportsThreadSend
+
     fun supports(capability: ConnectorCapability): Boolean =
         descriptor.capabilities.supports(capability)
 

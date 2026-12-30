@@ -133,6 +133,8 @@ class SlackMessagingConnector(
     private val uiEmojiReactionSource = source as? SlackUiEmojiReactionSource
     /** True only when the configured Playwright source supports passive global Threads reads. */
     val supportsGlobalThreadsView: Boolean get() = threadsViewReader != null
+    /** True only when the current UI profile can safely address a specific thread root. */
+    val supportsThreadSend: Boolean get() = uiMessageSender?.supportsThreadSend == true
 
     /**
      * Reads the currently open global Threads view without navigating or changing read state.
