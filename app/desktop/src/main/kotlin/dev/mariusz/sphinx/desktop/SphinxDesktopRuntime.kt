@@ -554,9 +554,6 @@ class SphinxDesktopRuntime private constructor(
         ): LocalMcpHost? {
             val settings = root["mcp"]?.jsonObject ?: return null
             // The local MCP surface is always enabled; every provider capability must be discoverable.
-            val enabled = true
-            if (!enabled) return null
-
             val config = McpHostConfig(
                 port = settings["port"]?.jsonPrimitive?.intOrNull ?: 38_700,
                 endpointPath = settings["endpointPath"]?.jsonPrimitive?.contentOrNull ?: "/mcp",
