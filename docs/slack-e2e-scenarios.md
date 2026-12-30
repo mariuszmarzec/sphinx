@@ -116,7 +116,7 @@ bash scripts/test-slack-e2e.sh live \
   -PslackLiveE2EAuthorizeSend=true \
   -PslackLiveE2EAuthorizeThreadReply=true \
   -PslackLiveE2EDestinationKind=CHANNEL \
-  -PslackLiveE2EDestinationId=<exact-synthetic-channel-id> \
+  -PslackLiveE2EDestinationId="<exact-synthetic-channel-id>" \
   -PslackLiveE2EMessage="SPHINX-LIVE-E2E-ROOT-<unique-run-marker>" \
   -PslackLiveE2ERequestId="<unique-root-request-id>" \
   -PslackLiveE2EThreadReplyMessage="SPHINX-LIVE-E2E-THREAD-REPLY-<unique-run-marker>" \
