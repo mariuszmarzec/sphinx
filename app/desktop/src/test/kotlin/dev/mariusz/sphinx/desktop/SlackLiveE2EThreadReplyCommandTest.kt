@@ -34,11 +34,13 @@ class SlackLiveE2EThreadReplyCommandTest {
                 sentRoot("C01234567", ConversationKind.PUBLIC_CHANNEL),
             MessagingDestination.User(workspace, UserId("U01234568"), "Test user") to
                 sentRoot("D01234567", ConversationKind.DIRECT_MESSAGE),
+            // Destination resolution may not expose participants from history.
+            // The live Playwright sender must prove the complete set from the exact group header.
             MessagingDestination.GroupDirectMessage(
                 workspace,
                 ConversationId("G01234567"),
                 "Test group",
-                participants = listOf(operator, UserReference(workspace, UserId("U01234569"), "Peer")),
+                participants = null,
             ) to sentRoot("G01234567", ConversationKind.GROUP_DIRECT_MESSAGE),
         )
 
