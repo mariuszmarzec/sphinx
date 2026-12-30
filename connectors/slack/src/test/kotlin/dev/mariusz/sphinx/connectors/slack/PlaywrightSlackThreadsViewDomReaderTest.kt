@@ -1253,6 +1253,8 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             workspaceName = "Sphinx Mock",
             workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
             currentUserId = "U1234567",
+            // This fixture covers read-only Threads behavior; sending is not under test.
+            sendMessagesEnabled = false,
             diagnostics = SlackDiagnosticLogger { diagnosticEvents += it },
         )
         var intakeCallbacks = 0
@@ -1327,6 +1329,8 @@ class PlaywrightSlackThreadsViewDomReaderTest {
             workspaceName = "Sphinx Mock",
             workspaceUrl = "https://sphinx-lab.slack.com/client/T1234567",
             currentUserId = "U1234567",
+            // This fixture covers failed read-only Threads operations; sending is not under test.
+            sendMessagesEnabled = false,
             diagnostics = SlackDiagnosticLogger { events += it },
         )
 
