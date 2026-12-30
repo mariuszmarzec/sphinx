@@ -1251,12 +1251,17 @@ class PlaywrightSlackMessageSource(
                     val initialEditorValue = readEditorValue(editor)
                         ?: return@withContext sendFailure("SLACK_COMPOSER_VALUE_UNAVAILABLE")
 
-                    // Check the send control before touching the editor. A disabled
-                    // toolbar (including aria-disabled on any ancestor) means this
-                    // composer is not currently sendable.
+                    // Confirm that the exact composer owns one unambiguous Send control,
+                    // but do not require it to be enabled before composing. Slack correctly
+                    // disables Send while the editor is empty; readiness is checked only after
+                    // the approved body has been filled and immediately before the click.
                     val initialSendButton = uniqueSendButton(composerRoot)
                         ?: return@withContext sendFailure("SLACK_SEND_CONTROL_NOT_UNIQUE")
-                    if (!isSendButtonReady(initialSendButton)) {
+                    // Unlike the button itself, an aria-disabled ancestor disables the
+                    // entire composer. Detect that before fill(), which Playwright correctly
+                    // refuses inside an aria-disabled subtree. The button's own disabled
+                    // state is expected while the editor is empty and is checked after fill.
+                    if (hasDisabledAriaAncestor(initialSendButton)) {
                         return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
                     }
 
@@ -3280,25 +3285,28 @@ class PlaywrightSlackMessageSource(
         return matches.singleOrNull()
     }
 
-    private fun isSendButtonReady(button: Locator): Boolean = runCatching {
-        val noDisabledAriaAncestor = button.evaluate(
+    private fun hasDisabledAriaAncestor(button: Locator): Boolean = runCatching {
+        button.evaluate(
             """
                 element => {
-                  let current = element;
+                  let current = element.parentElement;
                   while (current) {
                     if ((current.getAttribute('aria-disabled') || '').toLowerCase() === 'true') {
-                      return false;
+                      return true;
                     }
                     current = current.parentElement;
                   }
-                  return true;
+                  return false;
                 }
             """.trimIndent(),
         ) as? Boolean == true
+    }.getOrDefault(true)
+
+    private fun isSendButtonReady(button: Locator): Boolean = runCatching {
         button.isVisible &&
             button.isEnabled &&
             button.getAttribute("aria-disabled")?.equals("false", ignoreCase = true) == true &&
-            noDisabledAriaAncestor
+            !hasDisabledAriaAncestor(button)
     }.getOrDefault(false)
 
     private fun visibleMessageIds(page: Page, conversationId: String): Set<String>? {
