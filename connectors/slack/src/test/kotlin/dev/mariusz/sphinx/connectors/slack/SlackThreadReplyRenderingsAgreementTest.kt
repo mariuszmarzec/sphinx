@@ -17,6 +17,17 @@ class SlackThreadReplyRenderingsAgreementTest {
     }
 
     @Test
+    fun `normalizes whitespace-only contenteditable mirrors as empty`() {
+        val result = SlackThreadReplyRenderingsAgreementValidator.evaluate(
+            states = listOf(state(draft = "\n"), state(draft = "\r\n\t")),
+            expectedBody = "",
+            expectSendEnabled = false,
+        )
+
+        assertEquals(SlackThreadReplyRenderingsAgreementStatus.AGREED, result)
+    }
+
+    @Test
     fun `distinguishes a non-empty initial composer`() {
         val result = SlackThreadReplyRenderingsAgreementValidator.evaluate(
             states = listOf(state(draft = "leftover draft"), state(draft = "leftover draft")),
@@ -79,7 +90,21 @@ class SlackThreadReplyRenderingsAgreementTest {
     }
 
     @Test
-    fun `does not accept an enabled Send control with an empty composer`() {
+    fun `ignores Send readiness while validating an empty composer before fill`() {
+        val result = SlackThreadReplyRenderingsAgreementValidator.evaluate(
+            states = listOf(
+                state(draft = "\n", ariaDisabled = "false", nativeDisabled = false, playwrightEnabled = true, sendReady = true),
+                state(draft = "", ariaDisabled = "false", nativeDisabled = false, playwrightEnabled = true, sendReady = true),
+            ),
+            expectedBody = "",
+            expectSendEnabled = null,
+        )
+
+        assertEquals(SlackThreadReplyRenderingsAgreementStatus.AGREED, result)
+    }
+
+    @Test
+    fun `does not accept an enabled Send control with an empty composer when disabled state is required`() {
         val result = SlackThreadReplyRenderingsAgreementValidator.evaluate(
             states = listOf(state(sendReady = true, ariaDisabled = "false", nativeDisabled = false, playwrightEnabled = true)),
             expectedBody = "",

@@ -33,18 +33,25 @@ internal object SlackThreadReplyRenderingsAgreementValidator {
     fun evaluate(
         states: List<SlackThreadReplyRenderingState>,
         expectedBody: String,
-        expectSendEnabled: Boolean,
+        expectSendEnabled: Boolean?,
     ): SlackThreadReplyRenderingsAgreementStatus {
         if (states.isEmpty()) return SlackThreadReplyRenderingsAgreementStatus.RENDERING_SET_INVALID
         if (states.any { it.draft == null }) {
             return SlackThreadReplyRenderingsAgreementStatus.EDITOR_VALUE_UNAVAILABLE
         }
 
+        // Chromium may expose an empty contenteditable as whitespace/newline in innerText.
+        // Normalize only the empty-state comparison; non-empty message bodies remain byte-exact.
         val drafts = states.map { requireNotNull(it.draft) }
-        if (drafts.distinct().size > 1) {
+        val comparableDrafts = if (expectedBody.isEmpty()) {
+            drafts.map { if (it.isBlank()) "" else it }
+        } else {
+            drafts
+        }
+        if (comparableDrafts.distinct().size > 1) {
             return SlackThreadReplyRenderingsAgreementStatus.MIRRORED_DRAFT_MISMATCH
         }
-        if (drafts.any { it != expectedBody }) {
+        if (comparableDrafts.any { it != expectedBody }) {
             return if (expectedBody.isEmpty()) {
                 SlackThreadReplyRenderingsAgreementStatus.COMPOSER_NOT_EMPTY
             } else {
@@ -52,26 +59,31 @@ internal object SlackThreadReplyRenderingsAgreementValidator {
             }
         }
 
-        val rawSendStates = states.map {
-            listOf(
-                it.ariaDisabled ?: "<null>",
-                it.nativeDisabled.toString(),
-                it.playwrightEnabled.toString(),
-            )
-        }
-        if (rawSendStates.distinct().size > 1) {
-            return SlackThreadReplyRenderingsAgreementStatus.MIRRORED_SEND_CONTROL_STATE_MISMATCH
-        }
-        if (states.map { it.sendReady }.distinct().size > 1) {
-            return SlackThreadReplyRenderingsAgreementStatus.MIRRORED_SEND_READINESS_MISMATCH
-        }
+        // During the clear phase only mirrored text values are authoritative. Some Slack
+        // composer variants keep Send enabled while empty; no click is possible in this phase.
+        // After the exact body is filled, callers pass true and all button state checks apply.
+        if (expectSendEnabled != null) {
+            val rawSendStates = states.map {
+                listOf(
+                    it.ariaDisabled ?: "<null>",
+                    it.nativeDisabled.toString(),
+                    it.playwrightEnabled.toString(),
+                )
+            }
+            if (rawSendStates.distinct().size > 1) {
+                return SlackThreadReplyRenderingsAgreementStatus.MIRRORED_SEND_CONTROL_STATE_MISMATCH
+            }
+            if (states.map { it.sendReady }.distinct().size > 1) {
+                return SlackThreadReplyRenderingsAgreementStatus.MIRRORED_SEND_READINESS_MISMATCH
+            }
 
-        val sendReady = states.all { it.sendReady }
-        if (expectSendEnabled && !sendReady) {
-            return SlackThreadReplyRenderingsAgreementStatus.SEND_CONTROL_DISABLED_AFTER_DRAFT
-        }
-        if (!expectSendEnabled && sendReady) {
-            return SlackThreadReplyRenderingsAgreementStatus.SEND_CONTROL_READY_WHILE_COMPOSER_EMPTY
+            val sendReady = states.all { it.sendReady }
+            if (expectSendEnabled && !sendReady) {
+                return SlackThreadReplyRenderingsAgreementStatus.SEND_CONTROL_DISABLED_AFTER_DRAFT
+            }
+            if (!expectSendEnabled && sendReady) {
+                return SlackThreadReplyRenderingsAgreementStatus.SEND_CONTROL_READY_WHILE_COMPOSER_EMPTY
+            }
         }
         return SlackThreadReplyRenderingsAgreementStatus.AGREED
     }

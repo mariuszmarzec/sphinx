@@ -47,6 +47,8 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 - Validate Host/Origin and document/test the local authentication/origin-protection model.
 - Never expose browser cookies, profile data, credentials or raw session state.
 - On-demand MCP requests operate independently of the polling tick.
+- Every browser-affecting MCP task for the same normalized Slack profile MUST enter one shared fair FIFO operation queue, including calls from separate MCP sessions/agents and the watcher. A later agent task waits for the current browser operation to finish; it MUST NOT interleave navigation, composer edits or send clicks with another task.
+- A manual send MUST first resolve and verify the exact destination and its unique composer, then clear any existing unsent composer text and confirm the field is empty before inserting the exact requested body. A non-empty draft is not a rejection condition. For thread replies, clear the canonical editor and confirm that all mirrored composer renderings synchronize to empty before filling the requested reply. If clearing cannot be verified, do not click Send.
 
 **Verification:** MCP contract and security tests, including attempted non-loopback binding.
 
