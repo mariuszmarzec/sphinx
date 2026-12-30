@@ -15,7 +15,7 @@ data class LoadedSlackSettings(
     val browser: PlaywrightSlackConfig,
     val intake: SlackIntakeSettings,
     /** Repository-owned feature gate; deliberately not user-configurable. */
-    val sendMessagesEnabled: Boolean = false,
+    val sendMessagesEnabled: Boolean = true,
 )
 
 object SlackBrowserConfigLoader {
@@ -210,7 +210,7 @@ object SlackBrowserConfigLoader {
                 readOnlyNavigationAttestationWorkspaceId =
                     optionalString(workspace, "readOnlyNavigationAttestationWorkspaceId"),
                 initialConversationUrl = optionalString(workspace, "initialConversationUrl"),
-                threadRepliesEnabled = optionalBoolean(implementation, "threadRepliesEnabled", false),
+                threadRepliesEnabled = optionalBoolean(implementation, "threadRepliesEnabled", true),
             ),
             intake = SlackIntakeSettings(
                 currentUserId = currentUserId,
@@ -218,7 +218,7 @@ object SlackBrowserConfigLoader {
                 includeGroupDirectMessages = optionalBoolean(intakeJson, "includeGroupDirectMessages", true),
                 includeHereMentions = optionalBoolean(intakeJson, "includeHereMentions", true),
             ),
-            sendMessagesEnabled = optionalBoolean(implementation, "sendMessagesEnabled", false),
+            sendMessagesEnabled = optionalBoolean(implementation, "sendMessagesEnabled", true),
         )
     }
 

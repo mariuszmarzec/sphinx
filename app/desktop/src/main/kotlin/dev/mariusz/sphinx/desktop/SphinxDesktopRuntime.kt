@@ -35,7 +35,6 @@ import dev.mariusz.sphinx.security.SlackNameDestinationKind
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
-import dev.mariusz.sphinx.security.ReloadResult
 import dev.mariusz.sphinx.mcp.LocalMcpHost
 import dev.mariusz.sphinx.mcp.McpHostConfig
 import dev.mariusz.sphinx.mcp.ProviderNeutralMcpServerFactory
@@ -383,12 +382,9 @@ class SphinxDesktopRuntime private constructor(
                     },
                 )
                 initializedSlackSource = source
-                val allowlistConfigResult = runCatching { loadOutboundAllowlist(workspaceRoot) }
-                val allowlistConfig = allowlistConfigResult.getOrElse { OutboundAllowlistConfig.missing() }
+                val allowlistConfig = runCatching { loadOutboundAllowlist(workspaceRoot) }
+                    .getOrElse { OutboundAllowlistConfig.missing() }
                 val outboundPolicy = OutboundAuthorizationPolicy(allowlistConfig)
-                val allowlistValid = allowlistConfigResult.isSuccess &&
-                    (allowlistConfig.rules.isNotEmpty() || allowlistConfig.slackNameRules.isNotEmpty()) &&
-                    outboundPolicy.reload(allowlistConfig) is ReloadResult.Applied
 
                 // Load automation config and create orchestrator
                 val automationConfig = AutomationConfig.load(root)
@@ -401,19 +397,11 @@ class SphinxDesktopRuntime private constructor(
                     scope = scope,
                 )
                 initializedAutomationOrchestrator = automationOrchestrator
-                val sendMessagesRequested = loaded.sendMessagesEnabled
-                val sendSelectors = loaded.browser.selectors
-                val sendSelectorsConfigured = sendSelectors.sendComposerRootSelector != null &&
-                    sendSelectors.sendComposerSelector != null &&
-                    sendSelectors.sendComposerConversationIdAttribute != null &&
-                    sendSelectors.sendComposerEditorSelector != null &&
-                    sendSelectors.sendButtonSelector != null &&
-                    sendSelectors.sendButtonLabelAttribute != null &&
-                    sendSelectors.sendButtonExactLabels.isNotEmpty() &&
-                    sendSelectors.directMessagePeerRowSelector != null &&
-                    sendSelectors.directMessagePeerMemberSelector != null &&
-                    sendSelectors.directMessagePeerMemberIdAttribute != null
-                val sendMessagesEnabled = sendMessagesRequested && allowlistValid && sendSelectorsConfigured
+                // Connector capability describes the implementation profile, not whether a
+                // particular destination is currently authorized. The source validates its
+                // complete composer profile here; every send still passes the live allowlist,
+                // exact destination/peer, audit and post-send verification gates.
+                val sendMessagesEnabled = loaded.sendMessagesEnabled && source.supportsManualSend
 
                 val slackConnector = SlackMessagingConnector(
                         source = source,
@@ -491,8 +479,11 @@ class SphinxDesktopRuntime private constructor(
                         append("Slack Playwright watcher configured.")
                         if (mcpHost != null) append(" Local MCP host is enabled and will bind to 127.0.0.1 when started.")
                         if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
-                        if (sendMessagesEnabled) append(" Manual Slack sending is enabled behind the outbound allowlist and explicit desktop confirmation.")
-                        else append(" Manual Slack sending remains disabled in the repository-owned implementation profile; a reviewed provider-resource change, a valid non-empty workspace.security outbound allowlist, and the complete captured composer/peer selector profile are required.")
+                        if (sendMessagesEnabled) {
+                            append(" Manual Slack sending capability is enabled; direct sends still require an exact outbound allowlist match, verified destination/composer identity, durable audit and post-send verification.")
+                        } else {
+                            append(" Manual Slack sending capability is unavailable because the repository-owned profile disables it or lacks a complete captured composer selector set.")
+                        }
                     },
                     automationOrchestrator = automationOrchestrator,
                     userDirectoryStore = userDirectoryStore,

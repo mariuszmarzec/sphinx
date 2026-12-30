@@ -113,6 +113,9 @@ class SlackObservationIntakeIsolationTest {
             workspaceName = "Sphinx Mock",
             workspaceUrl = "https://mock.invalid/client/TMOCK123456",
             currentUserId = "U-MARIUSZ",
+            // This test covers read/intake isolation only; keep outbound sending explicitly off
+            // so the connector does not require the separate outbound audit sinks.
+            sendMessagesEnabled = false,
             threadContextSupported = false,
             maxFreshnessAgeMillis = 1_000,
             clock = connectorClock,

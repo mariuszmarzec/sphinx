@@ -98,7 +98,7 @@ class SlackMessagingConnector(
     private val healthTracker: ConnectorHealthTracker? = null,
     private val maxFreshnessAgeMillis: Long = 120_000,
     private val clock: Clock = Clock.systemUTC(),
-    sendMessagesEnabled: Boolean = false,
+    sendMessagesEnabled: Boolean = true,
     private val outboundPolicy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
     private val outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
     private val outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,

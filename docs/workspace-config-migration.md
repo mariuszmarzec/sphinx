@@ -70,8 +70,19 @@ policy, timeouts and capability flags from the checked-in classpath resources:
 
 The user workspace file cannot override implementation keys. Legacy
 `slack`, `selectors`, `pollIntervalMillis` and user-supplied capability flags
-are ignored by the runtime. App-wide MCP, Manul and autonomous messaging
-settings remain in `sphinx.json`.
+are ignored by the runtime.
+
+The repository-owned Slack profile enables every implemented outbound connector
+capability whose captured selector profile is complete by default:
+`sendMessagesEnabled=true` and `threadRepliesEnabled=true`. These flags make
+the MCP tools available; they do not authorize a destination. The workspace
+allowlist remains the authorization boundary and is still deny-all when missing,
+empty or invalid. Each send/reply is checked against the exact canonical
+destination and audited before/after the UI operation. Missing selector evidence
+continues to disable the affected capability rather than guessing. Autonomous
+messages and automatic replies remain separately disabled by default.
+
+App-wide MCP, Manul and autonomous messaging settings remain in `sphinx.json`.
 
 On installer upgrade, if `workspace.json` does not yet exist and the app
 config still has the legacy combined schema, the installer runs the migrator

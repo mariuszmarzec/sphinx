@@ -7,23 +7,27 @@ import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
-import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class SphinxDesktopRuntimeManualSendGateTest {
     @Test
-    fun `manual send capability requires explicit flag valid allowlist and complete captured selectors`() {
+    fun `send capability defaults on independently of outbound allowlist authorization`() {
         val validRule = "^slack://T0CJ373PAR1/user/U0CJ98TCXPC\\$"
 
+        // The workspace file deliberately contains stale attempts to turn the feature off
+        // and to replace repository-owned selectors. Neither may override the implementation
+        // profile. Empty or malformed allowlists still deny every attempted outbound operation;
+        // they do not make a supported connector capability disappear from MCP.
         listOf(
-            runtime(sendEnabled = true, allowlist = listOf(validRule), includeSendSelectors = true),
-            runtime(sendEnabled = true, allowlist = emptyList(), includeSendSelectors = true),
-            runtime(sendEnabled = false, allowlist = listOf(validRule), includeSendSelectors = true),
-            runtime(sendEnabled = true, allowlist = listOf("["), includeSendSelectors = true),
-        ).forEach { session ->
+            listOf(validRule),
+            emptyList(),
+            listOf("["),
+        ).forEach { allowlist ->
+            val session = runtime(allowlist)
             try {
-                assertFalse(
+                assertTrue(
                     session.runtime.sendMessagesSupported,
-                    "Only repository-owned implementation capabilities may enable manual sending.",
+                    "SEND_MESSAGES must be advertised from the repository-owned implementation profile; allowlist policy is enforced per operation.",
                 )
             } finally {
                 session.close()
@@ -31,12 +35,8 @@ class SphinxDesktopRuntimeManualSendGateTest {
         }
     }
 
-    private fun runtime(
-        sendEnabled: Boolean,
-        allowlist: List<String>,
-        includeSendSelectors: Boolean,
-    ): RuntimeSession {
-        val appDirectory = Files.createTempDirectory("sphinx-manual-send-gate")
+    private fun runtime(allowlist: List<String>): RuntimeSession {
+        val appDirectory = Files.createTempDirectory("sphinx-manual-send-default")
         val profileDirectory = appDirectory.resolve("slack-profile")
 
         val appConfig = buildJsonObject {
@@ -44,8 +44,8 @@ class SphinxDesktopRuntimeManualSendGateTest {
         }
         Files.writeString(appDirectory.resolve("sphinx.json"), appConfig.toString())
 
-        // These legacy Slack fields are intentionally present as hostile/stale input.
-        // The runtime must ignore them and load selectors/capabilities from the repo.
+        // These legacy Slack fields are intentionally hostile/stale input. Runtime must
+        // ignore them and load capability flags and selectors from the versioned repo profile.
         val workspaceConfig = buildJsonObject {
             put("schemaVersion", 1)
             put("workspace", buildJsonObject {
@@ -68,22 +68,11 @@ class SphinxDesktopRuntimeManualSendGateTest {
                 put("slackNameAllowlist", buildJsonArray {})
             })
             put("slack", buildJsonObject {
-                put("sendMessagesEnabled", sendEnabled)
-                if (includeSendSelectors) {
-                    put("selectors", buildJsonObject {
-                        put("sendComposerRootSelector", "[role='group']")
-                        put("sendComposerSelector", "[data-qa='message_input'][data-channel-id]")
-                        put("sendComposerConversationIdAttribute", "data-channel-id")
-                        put("sendComposerEditorSelector", "[role='textbox'][contenteditable='true']")
-                        put("sendButtonSelector", "button[aria-label]")
-                        put("sendButtonLabelAttribute", "aria-label")
-                        put("sendButtonExactLabels", buildJsonArray {
-                            add(JsonPrimitive("Send"))
-                            add(JsonPrimitive("Send message"))
-                            add(JsonPrimitive("Send now"))
-                        })
-                    })
-                }
+                put("sendMessagesEnabled", false)
+                put("threadRepliesEnabled", false)
+                put("selectors", buildJsonObject {
+                    put("sendComposerRootSelector", "BROKEN_WORKSPACE_OVERRIDE")
+                })
             })
         }
         Files.writeString(appDirectory.resolve("workspace.json"), workspaceConfig.toString())
