@@ -93,7 +93,7 @@ class SlackThreadReplyRenderingsAgreementTest {
     fun `ignores Send readiness while validating an empty composer before fill`() {
         val result = SlackThreadReplyRenderingsAgreementValidator.evaluate(
             states = listOf(
-                state(draft = "\\n", ariaDisabled = "false", nativeDisabled = false, playwrightEnabled = true, sendReady = true),
+                state(draft = "\n", ariaDisabled = "false", nativeDisabled = false, playwrightEnabled = true, sendReady = true),
                 state(draft = "", ariaDisabled = "false", nativeDisabled = false, playwrightEnabled = true, sendReady = true),
             ),
             expectedBody = "",
