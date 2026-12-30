@@ -40,11 +40,18 @@ internal object SlackThreadReplyRenderingsAgreementValidator {
             return SlackThreadReplyRenderingsAgreementStatus.EDITOR_VALUE_UNAVAILABLE
         }
 
+        // Chromium may expose an empty contenteditable as whitespace/newline in innerText.
+        // Normalize only the empty-state comparison; non-empty message bodies remain byte-exact.
         val drafts = states.map { requireNotNull(it.draft) }
-        if (drafts.distinct().size > 1) {
+        val comparableDrafts = if (expectedBody.isEmpty()) {
+            drafts.map { if (it.isBlank()) "" else it }
+        } else {
+            drafts
+        }
+        if (comparableDrafts.distinct().size > 1) {
             return SlackThreadReplyRenderingsAgreementStatus.MIRRORED_DRAFT_MISMATCH
         }
-        if (drafts.any { it != expectedBody }) {
+        if (comparableDrafts.any { it != expectedBody }) {
             return if (expectedBody.isEmpty()) {
                 SlackThreadReplyRenderingsAgreementStatus.COMPOSER_NOT_EMPTY
             } else {
