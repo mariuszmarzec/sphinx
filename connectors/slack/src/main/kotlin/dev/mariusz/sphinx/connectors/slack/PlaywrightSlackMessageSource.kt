@@ -193,9 +193,23 @@ class PlaywrightSlackMessageSource(
     override val supportsGroupDirectMessageSend: Boolean
         get() = supportsManualSend
 
+    /**
+     * Advertise thread replies only when the repository profile has an enabled
+     * thread-reply switch, positive READ evidence and the conversation/thread
+     * selectors needed to bind a reply to one exact root.
+     *
+     * Ordinary-message composer selectors and per-kind recipient evidence are not
+     * global prerequisites: thread replies use a separate composer, while exact
+     * 1:1 DM peer and Group DM participant identity are revalidated for each target
+     * immediately before the operation.
+     */
     override val supportsThreadSend: Boolean
         get() = config.threadRepliesEnabled &&
-            config.selectors.threads?.let { runCatching { it.validate() }.isSuccess } == true
+            supportsConversationReadState &&
+            config.selectors.threads?.let { runCatching { it.validate() }.isSuccess } == true &&
+            config.selectors.conversationItems.isNotBlank() &&
+            config.selectors.conversationIdAttribute.isNotBlank() &&
+            config.selectors.conversationKindAttribute.isNotBlank()
 
     override val supportsConversationReadState: Boolean
         get() = !config.selectors.conversationReadStateAttribute.isNullOrBlank() &&
@@ -1499,8 +1513,7 @@ class PlaywrightSlackMessageSource(
                         ?: return@withContext sendFailure("SLACK_WORKSPACE_NOT_CONFIRMED")
                     val destination = command.destination
                     if (destination is MessagingDestination.GroupDirectMessage &&
-                        (!supportsGroupDirectMessageSend ||
-                            !supportsGroupDirectMessageParticipantEvidence ||
+                        (                            !supportsGroupDirectMessageParticipantEvidence ||
                             destination.participants == null)
                     ) return@withContext sendFailure("GROUP_DM_THREAD_REPLY_NOT_SUPPORTED")
                     // Match ordinary sends: open only the unique exact destination row
@@ -1795,8 +1808,7 @@ class PlaywrightSlackMessageSource(
         ) return null
 
         if (destination is MessagingDestination.GroupDirectMessage &&
-            (!supportsGroupDirectMessageSend ||
-                !supportsGroupDirectMessageParticipantEvidence ||
+            (                !supportsGroupDirectMessageParticipantEvidence ||
                 destination.participants == null)
         ) return null
 
