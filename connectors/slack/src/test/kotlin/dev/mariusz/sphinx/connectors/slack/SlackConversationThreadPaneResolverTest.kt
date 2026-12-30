@@ -80,7 +80,7 @@ class SlackConversationThreadPaneResolverTest {
             try {
                 val page = browser.newPage()
                 val root = rootMessage("D0CJD7Y6YKW", "im").replace(
-                    """<button type="button" aria-label="Reply in thread">Reply in thread</button>""",
+                    Regex("""<button type="button" aria-label="Reply in thread"[^>]*>Reply in thread</button>"""),
                     "",
                 )
                 page.setContent(workspaceHtml("D0CJD7Y6YKW", "im", root))
@@ -166,7 +166,8 @@ class SlackConversationThreadPaneResolverTest {
           <div data-qa="message_content">Root message</div>
           <time data-ts="$rootTimestamp"></time>
           <a data-ts="$rootTimestamp" href="/archives/$conversationId/p1794935682674949">Timestamp</a>
-          <button type="button" aria-label="Reply in thread">Reply in thread</button>
+          <button type="button" aria-label="Reply in thread"
+                  onclick="document.querySelector('aside[aria-label^=\\\"Thread in\\\"]').removeAttribute('hidden')">Reply in thread</button>
         </div>
     """.trimIndent()
 
@@ -194,11 +195,6 @@ class SlackConversationThreadPaneResolverTest {
               </div>
             </aside>
             <script>
-              document.querySelectorAll('button[aria-label="Reply in thread"]').forEach(button => {
-                button.addEventListener('click', () => {
-                  document.querySelector('[aria-label^="Thread in"]').removeAttribute('hidden');
-                });
-              });
               document.querySelectorAll('[role="list"], [role="listitem"], [data-qa="reply_container"],
                 [data-qa="message_input"], [data-qa="message_container"], [data-qa="message_content"],
                 [data-qa="message_sender_name"], button').forEach(element => {
