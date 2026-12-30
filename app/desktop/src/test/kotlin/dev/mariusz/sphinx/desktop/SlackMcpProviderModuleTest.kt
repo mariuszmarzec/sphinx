@@ -146,8 +146,8 @@ class SlackMcpProviderModuleTest {
                             ),
                             dev.mariusz.sphinx.connectors.slack.SlackThreadMessageSnapshot(
                                 messageId = "1794935737.000002",
-                                senderId = "U-REPLY-2",
-                                senderName = "Second Reply",
+                                senderId = "U-OPERATOR",
+                                senderName = "Operator",
                                 sentAt = "2026-11-19T10:03:00Z",
                                 text = "Second reply available from permalink lookup",
                                 permalink = "https://sphinx-lab.slack.com/archives/C1234567/p1794935737000002",
@@ -524,6 +524,30 @@ class SlackMcpProviderModuleTest {
                 )
 
                 // Exercise the real public MCP tool, not only tools/list or the internal resolver.
+                // History explicitly labels operator-authored root messages and thread replies,
+                // so the caller can select the newest own reply without guessing from display names.
+                val historyResult = client.callTool(
+                    name = "sphinx_conversation_history",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "conversationId" to "C1234567",
+                        "conversationKind" to "PUBLIC_CHANNEL",
+                        "refresh" to false,
+                    ),
+                )
+                assertFalse(historyResult.isError == true)
+                val historyMessage = Json.parseToJsonElement(
+                    assertIs<TextContent>(historyResult.content.single()).text,
+                ).jsonObject.getValue("messages").jsonArray
+                    .single { it.jsonObject.getValue("messageId").jsonPrimitive.content == "1794935736.924989" }
+                    .jsonObject
+                assertEquals(false, historyMessage.getValue("operatorAuthored").jsonPrimitive.content.toBoolean())
+                val ownReply = historyMessage.getValue("threadContext").jsonObject
+                    .getValue("replies").jsonArray
+                    .single { it.jsonObject.getValue("messageId").jsonPrimitive.content == "1794935737.000002" }
+                    .jsonObject
+                assertEquals(true, ownReply.getValue("operatorAuthored").jsonPrimitive.content.toBoolean())
+
                 val byDisplayName = client.callTool(
                     name = "sphinx_search_users",
                     arguments = mapOf("workspaceId" to "T-TEST", "query" to "aLeX", "limit" to 10),
