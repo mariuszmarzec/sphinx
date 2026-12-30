@@ -67,13 +67,13 @@ class SlackMessagingConnectorSendTest {
     }
 
     @Test
-    fun `send capability stays disabled when the UI source lacks a complete captured selector profile`() = runBlocking {
+    fun `send capability stays advertised while an unsupported UI source rejects invocation`() = runBlocking {
         val source = FakeSendSource(supportsManualSend = false) { cmd ->
             ConnectorResult.Success(sentMessage(cmd.body))
         }
         val connector = connector(source, sendMessagesEnabled = true)
 
-        assertFalse(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
+        assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
         val result = connector.sendMessage(command())
 
         val failure = assertIs<ConnectorResult.Failure>(result)
