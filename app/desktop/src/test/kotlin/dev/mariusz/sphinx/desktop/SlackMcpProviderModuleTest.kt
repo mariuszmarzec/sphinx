@@ -536,13 +536,13 @@ class SlackMcpProviderModuleTest {
                     ),
                 )
                 assertFalse(historyResult.isError == true)
-                val historyMessage = Json.parseToJsonElement(
+                val operatorAuthorshipMessage = Json.parseToJsonElement(
                     assertIs<TextContent>(historyResult.content.single()).text,
                 ).jsonObject.getValue("messages").jsonArray
                     .single { it.jsonObject.getValue("messageId").jsonPrimitive.content == "1794935736.924989" }
                     .jsonObject
-                assertEquals(false, historyMessage.getValue("operatorAuthored").jsonPrimitive.content.toBoolean())
-                val ownReply = historyMessage.getValue("threadContext").jsonObject
+                assertEquals(false, operatorAuthorshipMessage.getValue("operatorAuthored").jsonPrimitive.content.toBoolean())
+                val ownReply = operatorAuthorshipMessage.getValue("threadContext").jsonObject
                     .getValue("replies").jsonArray
                     .single { it.jsonObject.getValue("messageId").jsonPrimitive.content == "1794935737.000002" }
                     .jsonObject
