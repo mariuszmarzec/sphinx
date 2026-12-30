@@ -831,10 +831,9 @@ class SlackMessagingConnectorTest {
                 ),
             ),
         )
-        assertEquals(emptyList(), inspectedPage.messages.single().threadContext?.replies)
-        assertEquals(
-            ThreadContextCompleteness.UNKNOWN,
-            inspectedPage.messages.single().threadContext?.completeness,
+        assertNull(
+            inspectedPage.messages.single().threadContext,
+            "A message without an identified thread root must not be assigned a synthetic empty thread context",
         )
     }
 
@@ -1627,7 +1626,7 @@ class SlackMessagingConnectorTest {
             ),
         )
         assertEquals(
-            listOf("scope-2"),
+            listOf("scope-1"),
             sameConversationWithThreadContext.messages.map { it.reference.id.value },
             "An explicit true or false cannot create a separate cursor mode; thread context is always enabled",
         )
