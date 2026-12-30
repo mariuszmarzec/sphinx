@@ -101,8 +101,8 @@ data class PlaywrightSlackConfig(
     val readOnlyNavigationAttestationWorkspaceId: String? = null,
     /** Optional channel route to return to after Slack's sign-in redirect. */
     val initialConversationUrl: String? = null,
-    /** Explicit opt-in; remains false until synthetic-workspace live acceptance is complete. */
-    val threadRepliesEnabled: Boolean = false,
+    /** Repository-owned capability default; target, composer, allowlist and audit gates remain mandatory. */
+    val threadRepliesEnabled: Boolean = true,
 ) {
     init {
         require(workspaceName.isNotBlank())
