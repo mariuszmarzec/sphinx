@@ -270,11 +270,12 @@ class PlaywrightSlackMessageSource(
     private val watcherPageMarker = "sphinx-slack-watcher:${config.workspaceId ?: URI(config.workspaceUrl).path.orEmpty()}"
 
     /**
-     * A lock is shared by every source instance targeting the same persistent
-     * browser profile. It covers navigation, message intake and cursor writes,
-     * not only the Playwright calls themselves.
+     * Fair FIFO operation queue shared by every source instance targeting the same persistent
+     * browser profile. MCP sessions created for different agents reuse this queue, so browser
+     * navigation, scans, searches, sends, thread replies and reactions wait their turn rather
+     * than interleaving UI operations or racing over the active composer.
      */
-    private val profileScanMutex = sharedScanMutex(config.profileDirectory)
+    private val profileOperationQueue = sharedProfileOperationQueue(config.profileDirectory)
     private val watcherStartedAt = Instant.now()
 
     fun observeSnapshots(): Flow<SlackMessageSnapshot> = flow {
@@ -330,7 +331,7 @@ class PlaywrightSlackMessageSource(
         require(traceId.isNotBlank()) { "traceId must not be blank" }
         if (config.mockFixturePath != null) return null
 
-        return profileScanMutex.withLock {
+        return profileOperationQueue.withLock {
             withContext(browserDispatcher) {
                 val activePage = ensureBrowser(traceId)
                 val workspaceId = config.workspaceId ?: extractSlackWorkspaceId(config.workspaceUrl)
@@ -600,7 +601,7 @@ class PlaywrightSlackMessageSource(
         val searchSelectors = config.selectors.userSearch
             ?: throw IllegalStateException("SLACK_USER_SEARCH_SELECTORS_NOT_CONFIGURED")
         searchSelectors.validate()
-        return profileScanMutex.withLock {
+        return profileOperationQueue.withLock {
             withContext(browserDispatcher) {
                 val activePage = ensureBrowser(traceId)
                 val workspaceId = config.workspaceId ?: extractSlackWorkspaceId(config.workspaceUrl)
@@ -670,13 +671,13 @@ class PlaywrightSlackMessageSource(
         reportScanStarted()
         emitDiagnostic(traceId, "OBSERVATION_SCAN_STARTED", "STARTED")
         return try {
-            val scan = profileScanMutex.withLock {
+            val scan = profileOperationQueue.withLock {
                 withContext(browserDispatcher) { scanOnce(traceId) }
             }
             reportScanSucceeded(cursorPersisted = false)
             try {
                 onUsersObserved(scan.messages)
-                onUserDirectoryEntriesObserved(profileScanMutex.withLock { withContext(browserDispatcher) { readVisibleDirectMessagePeerEntries() } })
+                onUserDirectoryEntriesObserved(profileOperationQueue.withLock { withContext(browserDispatcher) { readVisibleDirectMessagePeerEntries() } })
             } catch (indexError: CancellationException) {
                 throw indexError
             } catch (indexError: Exception) {
@@ -766,7 +767,7 @@ class PlaywrightSlackMessageSource(
      */
     override suspend fun readConversationReadStatesNow(): List<SlackConversationReadStateSnapshot> {
         if (!supportsConversationReadState) return emptyList()
-        return profileScanMutex.withLock {
+        return profileOperationQueue.withLock {
             withContext(browserDispatcher) {
                 val activePage = page?.takeIf {
                     runCatching { !it.isClosed }.getOrDefault(false)
@@ -856,7 +857,7 @@ class PlaywrightSlackMessageSource(
     }
 
     private suspend fun inspectThreadsViewNowInternal(): SlackThreadsViewReadResult =
-        profileScanMutex.withLock {
+        profileOperationQueue.withLock {
             withContext(browserDispatcher) {
                 // A passive read never creates a browser session or navigates.
                 val activePage = page?.takeIf {
@@ -944,7 +945,7 @@ class PlaywrightSlackMessageSource(
     }
 
     private suspend fun navigateToThreadsViewNowInternal(): SlackThreadsNavigationResult =
-        profileScanMutex.withLock {
+        profileOperationQueue.withLock {
             withContext(browserDispatcher) {
                 val activePage = page?.takeIf {
                     runCatching { !it.isClosed }.getOrDefault(false)
@@ -1205,7 +1206,7 @@ class PlaywrightSlackMessageSource(
         }
 
         return try {
-            profileScanMutex.withLock {
+            profileOperationQueue.withLock {
                 withContext(browserDispatcher) {
                     val activePage = page?.takeIf {
                         runCatching { !it.isClosed }.getOrDefault(false)
@@ -1249,18 +1250,29 @@ class PlaywrightSlackMessageSource(
                         ?: return@withContext sendFailure("SLACK_MESSAGE_IDENTITY_UNAVAILABLE")
                     val initialEditorValue = readEditorValue(editor)
                         ?: return@withContext sendFailure("SLACK_COMPOSER_VALUE_UNAVAILABLE")
-                    if (initialEditorValue.isNotEmpty()) {
-                        return@withContext sendFailure("SLACK_COMPOSER_NOT_EMPTY")
-                    }
 
                     // Check the send control before touching the editor. A disabled
                     // toolbar (including aria-disabled on any ancestor) means this
-                    // composer is not currently sendable; do not create a draft and
-                    // then misreport an editor-fill failure.
+                    // composer is not currently sendable.
                     val initialSendButton = uniqueSendButton(composerRoot)
                         ?: return@withContext sendFailure("SLACK_SEND_CONTROL_NOT_UNIQUE")
                     if (!isSendButtonReady(initialSendButton)) {
                         return@withContext sendFailure("SLACK_SEND_CONTROL_DISABLED")
+                    }
+
+                    // A stale unsent draft is not a send precondition. We have already
+                    // proved the exact destination and that this unique composer belongs
+                    // to it, so clear the text field and verify the clear before inserting
+                    // the caller-approved body. Never clear a composer before target proof.
+                    if (initialEditorValue.isNotEmpty()) {
+                        try {
+                            editor.fill("")
+                        } catch (_: Exception) {
+                            return@withContext sendFailure("SLACK_COMPOSER_CLEAR_FAILED")
+                        }
+                        if (readEditorValue(editor) != "") {
+                            return@withContext sendFailure("SLACK_COMPOSER_CLEAR_NOT_CONFIRMED")
+                        }
                     }
 
                     try {
@@ -1465,7 +1477,7 @@ class PlaywrightSlackMessageSource(
     ): ConnectorResult<SentMessage> {
         val thread = command.thread ?: return sendFailure("THREAD_REPLY_REFERENCE_MISSING")
         return try {
-            profileScanMutex.withLock {
+            profileOperationQueue.withLock {
                 withContext(browserDispatcher) {
                     val activePage = page?.takeIf {
                         runCatching { !it.isClosed }.getOrDefault(false)
@@ -1539,19 +1551,42 @@ class PlaywrightSlackMessageSource(
                     if (resolution.sendButton == null || resolution.renderings.any { it.sendButton == null }) {
                         return@withContext sendFailure("THREAD_SEND_CONTROL_NOT_CONFIRMED")
                     }
-                    val initialComposerAgreement = inspectThreadReplyRenderings(
-                        resolution,
-                        expectedBody = "",
-                        expectSendEnabled = false,
-                    )
-                    if (initialComposerAgreement != SlackThreadReplyRenderingsAgreementStatus.AGREED) {
-                        return@withContext sendFailure(initialComposerAgreement.failureCode())
-                    }
-
                     val targetEditor = resolution.editor
                         ?: return@withContext sendFailure("THREAD_REPLY_EDITOR_NOT_CONFIRMED")
                     try {
-                        targetEditor.fill(command.body)
+                        // The composer may contain an old unsent draft. Clear only after
+                        // the exact thread root and its canonical composer renderings have
+                        // been resolved; Slack mirrors this editor in the Threads card and
+                        // detail pane, so the clear must propagate to every rendering.
+                        targetEditor.fill("")
+                    } catch (_: Exception) {
+                        return@withContext sendFailure("THREAD_COMPOSER_CLEAR_FAILED")
+                    }
+
+                    val clearDeadline = System.nanoTime() +
+                        (config.navigationTimeoutMillis * 1_000_000.0).toLong()
+                    var composerCleared = false
+                    while (System.nanoTime() < clearDeadline) {
+                        resolution = resolveComposer()
+                        if (resolution.status == SlackThreadReplyComposerResolutionStatus.RESOLVED &&
+                            threadReplyRenderingsAgree(
+                                resolution,
+                                expectedBody = "",
+                                expectSendEnabled = false,
+                            )
+                        ) {
+                            composerCleared = true
+                            break
+                        }
+                        activePage.waitForTimeout(50.0)
+                    }
+                    if (!composerCleared) {
+                        return@withContext sendFailure("THREAD_COMPOSER_CLEAR_NOT_CONFIRMED")
+                    }
+                    val clearedEditor = resolution.editor
+                        ?: return@withContext sendFailure("THREAD_REPLY_EDITOR_NOT_CONFIRMED")
+                    try {
+                        clearedEditor.fill(command.body)
                     } catch (_: Exception) {
                         clearThreadReplyDraftIfStillTarget(activePage, command, expectedWorkspaceId, target, command.body)
                         return@withContext sendFailure("THREAD_COMPOSER_FILL_FAILED")
@@ -1844,7 +1879,7 @@ class PlaywrightSlackMessageSource(
     ): MessagingDestination? {
         if (!supportsEmojiReactions) return null
         return try {
-            profileScanMutex.withLock {
+            profileOperationQueue.withLock {
                 withContext(browserDispatcher) {
                     val activePage = page?.takeIf {
                         runCatching { !it.isClosed }.getOrDefault(false)
@@ -1900,7 +1935,7 @@ class PlaywrightSlackMessageSource(
         if (!supportsEmojiReactions) return reactionFailure("SLACK_EMOJI_REACTIONS_NOT_CONFIGURED")
 
         return try {
-            profileScanMutex.withLock {
+            profileOperationQueue.withLock {
                 withContext(browserDispatcher) {
                     val activePage = page?.takeIf {
                         runCatching { !it.isClosed }.getOrDefault(false)
@@ -3353,7 +3388,7 @@ class PlaywrightSlackMessageSource(
         reportScanStarted()
         emitDiagnostic(traceId, "WATCHER_SCAN_STARTED", "STARTED")
         try {
-            profileScanMutex.withLock {
+            profileOperationQueue.withLock {
                 // Reload while holding the profile lock so another source instance
                 // cannot make this instance work from a stale in-memory cursor.
                 val cursor = withContext(browserDispatcher) { loadCursor() }
@@ -4620,7 +4655,7 @@ class PlaywrightSlackMessageSource(
      * This is also the supported recovery action after an expired browser session.
      */
     suspend fun resetBrowserSession() {
-        profileScanMutex.withLock {
+        profileOperationQueue.withLock {
             withContext(browserDispatcher) {
                 if (browserCdpSession != null) {
                     // In CDP mode Playwright is attached to Chromium's default persistent
@@ -4636,7 +4671,7 @@ class PlaywrightSlackMessageSource(
 
     /** Page-count seam used by offline regression tests for watcher-owned popup cleanup. */
     internal suspend fun currentBrowserPageCountForTesting(): Int =
-        profileScanMutex.withLock {
+        profileOperationQueue.withLock {
             withContext(browserDispatcher) {
                 context?.pages()?.size ?: 0
             }
@@ -4646,7 +4681,7 @@ class PlaywrightSlackMessageSource(
     internal suspend fun setMockActiveConversationForTesting(conversationId: String) {
         require(config.mockFixturePath != null) { "Mock-only test helper" }
         require(isValidConversationId(conversationId)) { "Invalid mock conversation ID" }
-        profileScanMutex.withLock {
+        profileOperationQueue.withLock {
             withContext(browserDispatcher) {
                 val activePage = page?.takeIf { !it.isClosed } ?: error("Mock browser page is not open")
                 val rows = activePage.locator(
@@ -4667,7 +4702,7 @@ class PlaywrightSlackMessageSource(
 
     /** Test seam for reading the active mock route after a serialized operation. */
     internal suspend fun currentPageUrlForTesting(): String? =
-        profileScanMutex.withLock {
+        profileOperationQueue.withLock {
             withContext(browserDispatcher) {
                 page?.takeIf { !it.isClosed }?.url()
             }
@@ -5152,7 +5187,7 @@ class PlaywrightSlackMessageSource(
 
     override fun close() {
         runBlocking {
-            profileScanMutex.withLock {
+            profileOperationQueue.withLock {
                 withContext(browserDispatcher) {
                     closeBrowserSession()
                 }
@@ -5168,14 +5203,14 @@ class PlaywrightSlackMessageSource(
         val SLACK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9]{4,30}$")
         val MOCK_CONVERSATION_ID = Regex("^[CDG][A-Z0-9-]{4,30}$")
         val SLACK_MESSAGE_ID = Regex("^\\d{10}\\.\\d{6}$")
-        val PROFILE_SCAN_LOCKS = ConcurrentHashMap<Path, Mutex>()
+        val PROFILE_OPERATION_QUEUES = ConcurrentHashMap<Path, Mutex>()
 
         const val REACTION_SETTLE_TIMEOUT_MILLIS = 3_000L
         const val REACTION_SETTLE_POLL_MILLIS = 100L
         const val POST_STATE_ADDED = "added"
         const val POST_STATE_REMOVED = "removed"
 
-        fun sharedScanMutex(profileDirectory: Path): Mutex =
-            PROFILE_SCAN_LOCKS.computeIfAbsent(profileDirectory.toAbsolutePath().normalize()) { Mutex() }
+        fun sharedProfileOperationQueue(profileDirectory: Path): Mutex =
+            PROFILE_OPERATION_QUEUES.computeIfAbsent(profileDirectory.toAbsolutePath().normalize()) { Mutex() }
     }
 }
