@@ -27,16 +27,28 @@ class SlackThreadReplyPostSendVerifierTest {
     }
 
     @Test
-    fun `rejects a baseline without a known latest reply timestamp floor`() {
+    fun `verifies the first reply in a thread with no existing replies`() {
         val baseline = snapshot(baselineTime, latestReply = null)
         val result = verify(
             baseline = baseline,
             after = snapshot(afterTime, reply(newReplyId, operatorUserId, exactBody)),
         )
 
-        assertEquals(SlackThreadReplyPostSendVerificationStatus.BASELINE_LATEST_REPLY_UNAVAILABLE, result.status)
+        assertEquals(SlackThreadReplyPostSendVerificationStatus.VERIFIED, result.status)
+        assertTrue(result.isVerified)
+        assertEquals(newReplyId, result.verifiedReplyMessageId)
+    }
+
+    @Test
+    fun `rejects a reply timestamp that is not newer than the root of an empty thread`() {
+        val baseline = snapshot(baselineTime, latestReply = null)
+        val result = verify(
+            baseline = baseline,
+            after = snapshot(afterTime, reply(rootMessageTs, operatorUserId, exactBody)),
+        )
+
+        assertEquals(SlackThreadReplyPostSendVerificationStatus.AFTER_REPLY_NOT_NEW, result.status)
         assertFalse(result.isVerified)
-        assertEquals(null, result.verifiedReplyMessageId)
     }
 
     @Test
