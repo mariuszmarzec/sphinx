@@ -401,7 +401,7 @@ class SphinxDesktopRuntime private constructor(
                 // particular destination is currently authorized. The source validates its
                 // complete composer profile here; every send still passes the live allowlist,
                 // exact destination/peer, audit and post-send verification gates.
-                val sendMessagesEnabled = loaded.sendMessagesEnabled && source.supportsManualSend
+                val sendMessagesEnabled = loaded.sendMessagesEnabled
 
                 val slackConnector = SlackMessagingConnector(
                         source = source,
