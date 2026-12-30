@@ -219,6 +219,7 @@ object SlackBrowserConfigLoader {
                 includeHereMentions = optionalBoolean(intakeJson, "includeHereMentions", true),
             ),
             sendMessagesEnabled = optionalBoolean(implementation, "sendMessagesEnabled", true),
+            readThreadsEnabled = optionalBoolean(implementation, "readThreadsEnabled", true),
         )
     }
 
