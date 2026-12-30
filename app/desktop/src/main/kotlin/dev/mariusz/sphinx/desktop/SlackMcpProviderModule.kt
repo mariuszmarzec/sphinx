@@ -1172,7 +1172,7 @@ class SlackMcpProviderModule(
 
     private fun pageResult(page: MessagePage, operatorUserId: String): CallToolResult = success(
         buildJsonObject {
-            put("messages", JsonArray(page.messages.map(::messageJson)))
+            put("messages", JsonArray(page.messages.map { messageJson(it, operatorUserId) }))
             put("nextCursor", page.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
             page.freshness?.let { freshness ->
                 put(
