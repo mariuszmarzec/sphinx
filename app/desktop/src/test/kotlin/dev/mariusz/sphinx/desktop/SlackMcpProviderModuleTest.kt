@@ -236,6 +236,8 @@ class SlackMcpProviderModuleTest {
                         "sphinx_navigate_threads_view",
                         "sphinx_prepare_manual_send",
                         "sphinx_send_message",
+                        "sphinx_modify_emoji_reaction",
+                        "modify_emoji_reaction",
                         "resolve_destination",
                         "prepare_manual_send",
                         "send_message",
