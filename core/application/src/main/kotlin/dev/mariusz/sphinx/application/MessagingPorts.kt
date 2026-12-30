@@ -87,24 +87,9 @@ abstract class CapabilityAwareMessagingConnector(
     private val outboundDenialNotifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
     private val operationType: OutboundOperationType = OutboundOperationType.MANUAL,
 ) : MessagingConnector {
-    init {
-        if (descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES)) {
-            require(outboundAuditRecorder !== OutboundAuditRecorder.NoOp) {
-                "SEND_MESSAGES connectors must inject an explicit outbound audit recorder"
-            }
-            require(outboundDenialNotifier !== OutboundDenialNotifier.NoOp) {
-                "SEND_MESSAGES connectors must inject an explicit outbound denial notifier"
-            }
-        }
-        if (descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
-            require(outboundAuditRecorder !== OutboundAuditRecorder.NoOp) {
-                "MODIFY_EMOJI_REACTIONS connectors must inject an explicit outbound audit recorder"
-            }
-            require(outboundDenialNotifier !== OutboundDenialNotifier.NoOp) {
-                "MODIFY_EMOJI_REACTIONS connectors must inject an explicit outbound denial notifier"
-            }
-        }
-    }
+    // Capability declaration is intentionally independent from runtime infrastructure.
+    // Missing audit/denial sinks block mutations at invocation time, but never hide tools
+    // or prevent read-only connector construction.
 
     final override suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
         execute(ConnectorCapability.READ_RECENT_MESSAGES) { readRecentMessages(query) }
@@ -123,6 +108,7 @@ abstract class CapabilityAwareMessagingConnector(
 
     final override suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage> =
         execute(ConnectorCapability.SEND_MESSAGES) {
+            outboundInfrastructureFailure()?.let { return@execute it }
             sendWithOutboundAuthorization(
                 command = command,
                 policy = outboundPolicy,
@@ -137,6 +123,7 @@ abstract class CapabilityAwareMessagingConnector(
 
     final override suspend fun modifyReaction(command: EmojiReactionCommand): ConnectorResult<EmojiReactionResult> =
         execute(ConnectorCapability.MODIFY_EMOJI_REACTIONS) {
+            outboundInfrastructureFailure()?.let { return@execute it }
             // A Slack 1:1 DM must resolve its peer USER identity so its canonical
             // allowlist decision matches a normal message send (U… rather than D…).
             // Channel identity is resolved only when a configured name rule may apply;
@@ -162,6 +149,21 @@ abstract class CapabilityAwareMessagingConnector(
                 providerModify = { providerModifyReaction(command, authorizationDestination) },
             )
         }
+
+    private fun outboundInfrastructureFailure(): ConnectorResult.Failure? {
+        val missing = buildList {
+            if (outboundAuditRecorder === OutboundAuditRecorder.NoOp) add("audit recorder")
+            if (outboundDenialNotifier === OutboundDenialNotifier.NoOp) add("denial notifier")
+        }
+        if (missing.isEmpty()) return null
+        return ConnectorResult.Failure(
+            ConnectorError.Failed(
+                code = "OUTBOUND_AUDIT_UNAVAILABLE",
+                detail = "Outbound operations require explicit durable audit and denial sinks; missing: ${missing.joinToString()}.",
+                retryable = false,
+            ),
+        )
+    }
 
     protected open suspend fun readRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
         unsupported(ConnectorCapability.READ_RECENT_MESSAGES)
