@@ -53,6 +53,25 @@ class SlackMessagingConnectorReactionTest {
     }
 
     @Test
+    fun `reaction capability stays advertised but missing audit sinks block the provider call`() = runBlocking {
+        val source = FakeReactionSource()
+        val connector = connector(
+            source = source,
+            policy = allowChannelPolicy(),
+            audit = OutboundAuditRecorder.NoOp,
+            notifier = OutboundDenialNotifier.NoOp,
+        )
+
+        assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
+        val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(command()))
+        val error = assertIs<ConnectorError.Failed>(failure.error)
+
+        assertEquals("OUTBOUND_AUDIT_UNAVAILABLE", error.code)
+        assertEquals(0, source.uiCalls, "Missing audit infrastructure must block before the provider call")
+        assertEquals(0, source.providerCalls)
+    }
+
+    @Test
     fun `empty outbound allowlist denies before entering the reaction UI source and records notification`() = runBlocking {
         val records = mutableListOf<OutboundAuditRecord>()
         val notifications = mutableListOf<OutboundAuditRecord>()
@@ -366,8 +385,8 @@ class SlackMessagingConnectorReactionTest {
     private fun connector(
         source: SlackSnapshotReader,
         policy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
-        audit: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
-        notifier: OutboundDenialNotifier = OutboundDenialNotifier.NoOp,
+        audit: OutboundAuditRecorder = OutboundAuditRecorder { },
+        notifier: OutboundDenialNotifier = OutboundDenialNotifier { },
     ) = SlackMessagingConnector(
         source = source,
         workspaceName = "Sphinx Test",
