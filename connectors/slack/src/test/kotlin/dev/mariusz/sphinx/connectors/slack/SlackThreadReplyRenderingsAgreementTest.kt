@@ -19,7 +19,7 @@ class SlackThreadReplyRenderingsAgreementTest {
     @Test
     fun `normalizes whitespace-only contenteditable mirrors as empty`() {
         val result = SlackThreadReplyRenderingsAgreementValidator.evaluate(
-            states = listOf(state(draft = "\\n"), state(draft = "\\r\\n\\t")),
+            states = listOf(state(draft = "\n"), state(draft = "\r\n\t")),
             expectedBody = "",
             expectSendEnabled = false,
         )
