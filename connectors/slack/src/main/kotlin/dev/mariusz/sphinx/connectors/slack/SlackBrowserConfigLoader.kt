@@ -45,7 +45,6 @@ object SlackBrowserConfigLoader {
             ?: throw IllegalArgumentException("Workspace config must declare integer schemaVersion.")
         require(schemaVersion == 1) { "Unsupported workspace config schemaVersion: $schemaVersion" }
         val workspace = root.requiredObject("workspace")
-        val intakeJson = root["intake"]?.jsonObject ?: JsonObject(emptyMap())
         val provider = workspace.requiredString("provider")
         val implementation = (implementationOverride ?: loadImplementation(provider)).requiredObject("slack")
         val selectorsJson = implementation.requiredObject("selectors")
