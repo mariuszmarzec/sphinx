@@ -17,6 +17,7 @@ import dev.mariusz.sphinx.domain.PageDirection
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.ThreadReference
 import dev.mariusz.sphinx.domain.WorkspaceId
 import kotlinx.coroutines.runBlocking
@@ -54,6 +55,7 @@ object SlackLiveE2ERunner {
         "navigate-threads",
         "send-user",
         "send",
+        "send-and-thread-reply",
         "thread-reply",
         "reaction",
     )
@@ -521,6 +523,112 @@ object SlackLiveE2ERunner {
                 val requestId = options.required("request-id")
                 sendResult(scenario, api.sendMessage(SendMessageCommand(destination, body, requestId = requestId)))
             }
+            "send-and-thread-reply" -> {
+                // Both writes have independent, explicit one-shot authorizations.
+                // Obtain both approvals before resolving or mutating the destination.
+                requireSendAuthorization(options)
+                if (!options.boolean("authorize-thread-reply")) {
+                    throw ScenarioBlocked(
+                        "Pass --authorize-thread-reply true with the exact reply body and request ID to authorize the second, thread-reply write.",
+                    )
+                }
+                val kind = options.enum<DestinationKind>("destination-kind")
+                val destinationId = options.required("destination-id")
+                val rootBody = options.required("message")
+                val replyBody = options.required("thread-reply-message")
+                val rootRequestId = options.required("request-id")
+                val replyRequestId = options.required("thread-request-id")
+                if (rootRequestId == replyRequestId) {
+                    throw ScenarioBlocked("The root send and thread reply must use different request IDs; no message was sent.")
+                }
+
+                val resolution = api.resolveDestination(
+                    DestinationQuery(workspace, kind, destinationId, limit = 100, refresh = true),
+                )
+                val destination = when (resolution) {
+                    is ConnectorResult.Success -> resolution.value.candidates.singleOrNull()?.takeIf { candidate ->
+                        when {
+                            kind == DestinationKind.USER && candidate is MessagingDestination.User ->
+                                candidate.userId.value == destinationId
+                            kind == DestinationKind.CHANNEL && candidate is MessagingDestination.Channel ->
+                                candidate.conversationId.value == destinationId
+                            kind == DestinationKind.GROUP_DIRECT_MESSAGE && candidate is MessagingDestination.GroupDirectMessage ->
+                                candidate.conversationId.value == destinationId
+                            else -> false
+                        }
+                    } ?: throw ScenarioBlocked(
+                        "Destination did not resolve to exactly one canonical " + kind.name + " match; no message was sent.",
+                    )
+                    is ConnectorResult.Failure -> throw ScenarioBlocked(
+                        "Destination resolution failed: " + safeErrorCode(resolution.error) + ". No message was sent.",
+                    )
+                }
+
+                when (val rootResult = api.sendMessage(
+                    SendMessageCommand(destination = destination, body = rootBody, requestId = rootRequestId),
+                )) {
+                    is ConnectorResult.Failure -> fromConnectorFailure(scenario, rootResult.error)
+                    is ConnectorResult.Success -> {
+                        val sentRoot = rootResult.value
+                        val rootReference = sentRoot.message.reference
+                        val replyCommand = runCatching {
+                            buildSlackLiveE2EThreadReplyCommand(
+                                destination = destination,
+                                sentRoot = sentRoot,
+                                body = replyBody,
+                                requestId = replyRequestId,
+                            )
+                        }.getOrNull()
+
+                        if (sentRoot.message.body != rootBody || replyCommand == null) {
+                            Outcome(
+                                scenario,
+                                "FAIL",
+                                "Root message " + rootReference.id.value + " was sent, but its returned identity/body could not be safely bound to the approved destination. No thread reply was attempted; do not retry the root send.",
+                            )
+                        } else {
+                            when (val replyResult = api.sendMessage(replyCommand)) {
+                                is ConnectorResult.Failure -> {
+                                    val failure = fromConnectorFailure(scenario, replyResult.error)
+                                    Outcome(
+                                        scenario,
+                                        failure.status,
+                                        "Root message " + rootReference.id.value + " is already confirmed; its thread reply was not confirmed (" + failure.detail + "). No retry was attempted.",
+                                    )
+                                }
+                                is ConnectorResult.Success -> {
+                                    val sentReply = replyResult.value.message
+                                    val exactRoot = sentReply.thread?.rootMessage == rootReference
+                                    val exactConversation =
+                                        sentReply.reference.conversation.workspace.provider.id ==
+                                            rootReference.conversation.workspace.provider.id &&
+                                            sentReply.reference.conversation.workspace.id ==
+                                            rootReference.conversation.workspace.id &&
+                                            sentReply.reference.conversation.id == rootReference.conversation.id &&
+                                            sentReply.reference.conversation.kind == rootReference.conversation.kind
+                                    val verified = sentReply.body == replyBody &&
+                                        sentReply.reference.id.value.isNotBlank() &&
+                                        sentReply.reference.id != rootReference.id &&
+                                        exactConversation && exactRoot
+                                    if (verified) {
+                                        Outcome(
+                                            scenario,
+                                            "PASS",
+                                            "Root message " + rootReference.id.value + " was sent once and reply " + sentReply.reference.id.value + " was confirmed under that exact root. Distinct request IDs were used; no retries.",
+                                        )
+                                    } else {
+                                        Outcome(
+                                            scenario,
+                                            "FAIL",
+                                            "The thread-reply send returned a message, but its exact body/root/conversation could not be verified against root " + rootReference.id.value + ". No retry was attempted.",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             "thread-reply" -> {
                 requireSendAuthorization(options)
                 val channelId = options.required("conversation-id")
@@ -723,4 +831,46 @@ object SlackLiveE2ERunner {
             paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
         }
     }
+}
+
+/**
+ * Builds the second half of a send-then-reply E2E scenario from the provider-confirmed
+ * result of its first send. Never guesses a root timestamp or substitutes a conversation.
+ */
+internal fun buildSlackLiveE2EThreadReplyCommand(
+    destination: MessagingDestination,
+    sentRoot: SentMessage,
+    body: String,
+    requestId: String,
+): SendMessageCommand {
+    require(body.isNotBlank()) { "Thread-reply body must not be blank" }
+    require(requestId.isNotBlank()) { "Thread-reply request ID must not be blank" }
+
+    val root = sentRoot.message
+    val rootReference = root.reference
+    val conversation = rootReference.conversation
+    require(root.thread == null) { "The first send must return a top-level message, not an existing thread reply" }
+    require(
+        conversation.workspace.provider.id == destination.workspace.provider.id &&
+            conversation.workspace.id == destination.workspace.id,
+    ) { "The returned root belongs to a different provider workspace" }
+
+    val destinationMatches = when (destination) {
+        is MessagingDestination.User ->
+            conversation.kind == ConversationKind.DIRECT_MESSAGE
+        is MessagingDestination.Channel ->
+            conversation.id == destination.conversationId &&
+                conversation.kind in setOf(ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL)
+        is MessagingDestination.GroupDirectMessage ->
+            conversation.id == destination.conversationId &&
+                conversation.kind == ConversationKind.GROUP_DIRECT_MESSAGE
+    }
+    require(destinationMatches) { "The returned root does not belong to the exact approved destination" }
+
+    return SendMessageCommand(
+        destination = destination,
+        body = body,
+        thread = ThreadReference(rootReference),
+        requestId = requestId,
+    )
 }
