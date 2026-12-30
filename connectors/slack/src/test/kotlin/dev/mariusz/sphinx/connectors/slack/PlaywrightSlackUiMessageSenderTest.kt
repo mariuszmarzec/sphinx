@@ -1185,10 +1185,41 @@ class PlaywrightSlackUiMessageSenderTest {
                 leaveUnseenMessagesUnreadPreferenceConfirmed = true,
                 headless = true,
                 navigationTimeoutMillis = 2_000.0,
-                threadRepliesEnabled = true,
+                threadRepliesEnabled = threadRepliesEnabled,
             ),
         )
         return Session(source, directory)
+    }
+
+    @Test
+    fun `thread reply capability is unavailable when the repository opt in is disabled`() {
+        val session = session(
+            conversationId = "DMOCK123",
+            conversationKind = "im",
+            threadRepliesEnabled = false,
+        )
+        try {
+            // The shipped implementation profile keeps this switch off until the
+            // required READ and conversation-specific evidence has been captured.
+            assertFalse(session.source.supportsThreadSend)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `thread reply capability is available when complete captured evidence exists`() {
+        val session = session(
+            conversationId = "DMOCK123",
+            conversationKind = "im",
+            directMessagePeerSelectorsConfigured = true,
+            groupDmSelectorsConfigured = true,
+        )
+        try {
+            assertTrue(session.source.supportsThreadSend)
+        } finally {
+            session.close()
+        }
     }
 
     private fun session(
@@ -1201,6 +1232,7 @@ class PlaywrightSlackUiMessageSenderTest {
         initialDraft: String = "",
         duplicateComposer: Boolean = false,
         duplicateSendResults: Boolean = false,
+        threadRepliesEnabled: Boolean = true,
         directMessagePeerSelectorsConfigured: Boolean = true,
         groupDmSelectorsConfigured: Boolean = true,
         groupDmParticipantsConversationId: String = conversationId,
