@@ -1800,7 +1800,11 @@ class SlackMessagingConnector(
             null
         }
         return NormalizedMessage(
-            reference = MessageReference(conversation, MessageId(snapshot.messageTs)),
+            reference = MessageReference(
+                conversation = conversation,
+                id = MessageId(snapshot.messageTs),
+                threadRootMessageId = snapshot.threadRootTs?.let(::MessageId),
+            ),
             author = author,
             sentAt = snapshot.sentAt,
             body = snapshot.text,
