@@ -41,11 +41,11 @@ class SlackMessagingConnectorReactionTest {
     )
 
     @Test
-    fun `reaction capability stays unavailable when the UI source does not support reactions`() = runBlocking {
+    fun `reaction capability stays advertised while an unsupported UI source rejects invocation`() = runBlocking {
         val source = FakeReactionSource(supportsEmojiReactions = false)
         val connector = connector(source)
 
-        assertFalse(connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
+        assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
         val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(command()))
         assertIs<ConnectorError.UnsupportedCapability>(failure.error)
         assertEquals(0, source.uiCalls)
