@@ -81,6 +81,8 @@ data class ScopedConversationReference(
 data class MessageReference(
     val conversation: ScopedConversationReference,
     val id: MessageId,
+    /** Exact thread root timestamp when this reference identifies a reply; null for top-level messages. */
+    val threadRootMessageId: MessageId? = null,
 )
 
 data class ThreadReference(

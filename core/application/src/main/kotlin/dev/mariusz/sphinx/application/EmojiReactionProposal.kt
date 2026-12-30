@@ -36,6 +36,7 @@ fun EmojiReactionCommand.hasSameReactionPayload(other: EmojiReactionCommand): Bo
         leftConversation.id.value == rightConversation.id.value &&
         leftConversation.kind == rightConversation.kind &&
         message.id.value == other.message.id.value &&
+        message.threadRootMessageId?.value == other.message.threadRootMessageId?.value &&
         emoji == other.emoji &&
         action == other.action
 }
