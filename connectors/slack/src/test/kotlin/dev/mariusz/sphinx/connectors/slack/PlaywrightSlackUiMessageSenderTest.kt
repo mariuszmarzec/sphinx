@@ -169,18 +169,18 @@ class PlaywrightSlackUiMessageSenderTest {
         }
     }
     @Test
-    fun `sends a thread reply through the canonical Threads card and verifies it under the exact root`() = runBlocking {
+    fun `sends a thread reply from the root message without the global Threads view`() = runBlocking {
         val session = threadSession()
         try {
-            // Boot the dedicated fixture-backed browser, then prove the baseline root is readable.
-            session.source.readSnapshotsNow()
+            // Boot the dedicated fixture-backed browser and prove the exact root is visible
+            // in the ordinary conversation; this fixture intentionally has no global Threads view.
+            val before = session.source.readSnapshotsNow()
             val rootTimestamp = "1794935682.674949"
-            val baseline = session.source.readThreadsViewNow()
-            assertEquals(
-                rootTimestamp,
-                baseline?.entries?.single { it.conversationId == "C0CK3QVB8AC" && it.rootMessageTs == rootTimestamp }
-                    ?.rootMessageTs,
-            )
+            assertTrue(before.any {
+                it.conversationId == "C0CK3QVB8AC" &&
+                    it.messageTs == rootTimestamp &&
+                    it.text == "koty lubią mleko"
+            })
 
             val body = "Verified thread reply — exact text & punctuation."
             val command = threadCommand(body, "thread-reply-playwright-1")
@@ -206,13 +206,14 @@ class PlaywrightSlackUiMessageSenderTest {
             assertEquals(1, authorizationChecks)
             assertEquals(1, confirmedCallbacks)
 
-            val after = session.source.readThreadsViewNow()
-            val afterRoot = after?.entries?.single {
-                it.conversationId == "C0CK3QVB8AC" && it.rootMessageTs == rootTimestamp
-            }
-            assertEquals("1794935800.123456", afterRoot?.latestReply?.messageId)
-            assertEquals("UMARIUSZ", afterRoot?.latestReply?.senderId)
-            assertEquals(body, afterRoot?.latestReply?.text)
+            assertEquals(rootTimestamp, sent.value.message.thread?.rootMessage?.id?.value)
+            val after = session.source.readSnapshotsNow()
+            assertTrue(after.any {
+                it.conversationId == "C0CK3QVB8AC" &&
+                    it.messageTs == "1794935800.123456" &&
+                    it.senderId == "UMARIUSZ" &&
+                    it.text == body
+            }, "The reply must be visible in the exact conversation after the per-message thread send.")
         } finally {
             session.close()
         }
