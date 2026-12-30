@@ -2,7 +2,7 @@
 
 ## Product boundary
 
-Sphinx is a local-first Slack communication triage assistant. Slack is accessed only through the visible web application using a dedicated persistent Playwright Chromium profile. The project does not use Slack Web API, Events API, Socket Mode, OAuth apps or bot tokens.
+Sphinx is a local-first Slack communication triage assistant. One stable Slack MCP facade dispatches through a backend interface selected once at process startup. The standard Sphinx launch uses the existing Playwright/UI backend with its dedicated persistent Chromium profile. The explicit `sphinx api` launch uses an independent Kotlin Slack Web API backend with its own OAuth credentials. Both expose the same MCP Slack tools and JSON contracts; the MCP client does not select or identify the implementation. There is no implicit fallback between backends, and API mode never launches or reuses the Playwright browser session.
 
 ## Release baseline
 
@@ -53,14 +53,21 @@ The first observation of a conversation establishes a baseline. Subsequent messa
 
 ## On-demand MCP flow
 
-The Desktop runtime hosts a loopback-only Streamable HTTP MCP server. The Slack provider exposes six tools:
+The Sphinx runtime hosts one loopback-only Streamable HTTP MCP server and one Slack MCP facade. The facade is backed by the startup-selected Slack application interface:
+
+- Standard Sphinx startup injects the existing Playwright/UI implementation.
+- `sphinx api` injects the independent Kotlin Slack Web API implementation.
+- Both modes register the same MCP Slack tool names and schemas. Backend-specific missing capabilities, authentication and scopes are reported as typed operation errors, not by changing the tool catalogue.
+- Backend selection is fixed for the process lifetime. No request silently falls through from API to Playwright or vice versa. Both modes may run as separate processes at the same time.
+
+The watcher/intake pipeline remains part of the Playwright runtime. API mode does not create a browser source, launch Chromium, or reuse browser cookies/profile state. The API implementation has an independent OAuth/credential lifecycle.
 
 - `sphinx_recent_messages`, `sphinx_conversation_history`, and `sphinx_resolve_destination` perform refresh-capable browser reads by default; `refresh=false` uses cached data.
 - `sphinx_threads_view` is a passive reader for the already-open global Threads view.
 - `sphinx_navigate_threads_view` is a separate explicit navigation action with a read-state side-effect warning and a default-deny preference gate.
 - `sphinx_prepare_manual_send` creates a pending proposal only; the Sphinx Desktop UI owns the one-shot Confirm/Cancel decision.
 
-Browser operations share the Playwright profile lock. On-demand MCP reads do not call the intake service, advance the watcher cursor or create Todo tasks; this boundary is covered by offline regression tests. Refresh-capable reads may navigate only under the configured, positive READ-state policy. Slack's leave-unseen preference is best-effort, not a guarantee. The polling watcher uses a dedicated tab in that same authenticated persistent context, marked with `window.name`; it must never adopt or navigate an operator-owned Slack tab. The watcher may navigate its own tab while scanning, leaving the operator's selected conversation and view untouched.
+In Playwright mode, browser operations share the Playwright profile lock. On-demand MCP reads do not call the intake service, advance the watcher cursor or create Todo tasks; this boundary is covered by offline regression tests. The Kotlin API backend does not participate in this browser lock. Refresh-capable reads may navigate only under the configured, positive READ-state policy. Slack's leave-unseen preference is best-effort, not a guarantee. The polling watcher uses a dedicated tab in that same authenticated persistent context, marked with `window.name`; it must never adopt or navigate an operator-owned Slack tab. The watcher may navigate its own tab while scanning, leaving the operator's selected conversation and view untouched.
 
 The generic `sphinx_providers_health` tool exposes safe provider status without credential or message contents. The MCP host binds to loopback; MCP clients connect directly without application-level credentials.
 
