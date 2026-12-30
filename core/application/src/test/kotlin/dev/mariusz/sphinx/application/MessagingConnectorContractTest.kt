@@ -35,6 +35,8 @@ import kotlin.test.assertFailsWith
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class MessagingConnectorContractTest {
     @Test
@@ -155,26 +157,54 @@ class MessagingConnectorContractTest {
     }
 
     @Test
-    fun reactionCapableConnectorCannotUseImplicitNoOpAuditOrDenialSinks() {
+    fun reactionCapabilityRemainsAdvertisedButMissingAuditSinksBlockInvocation() = runBlocking {
         val descriptor = ConnectorDescriptor(
-            provider = ProviderReference(ProviderId("fake-provider"), "Fake provider"),
+            provider = ProviderReference(ProviderId("slack"), "Slack"),
             capabilities = ConnectorCapabilities(setOf(ConnectorCapability.MODIFY_EMOJI_REACTIONS)),
         )
+        val conversation = ScopedConversationReference(
+            workspace = WorkspaceReference(descriptor.provider, WorkspaceId("T-TEST")),
+            id = ConversationId("C-TEST"),
+            kind = ConversationKind.PUBLIC_CHANNEL,
+        )
+        val command = EmojiReactionCommand(
+            message = MessageReference(conversation, MessageId("1794935736.924989")),
+            emoji = "thumbsup",
+            action = EmojiReactionAction.ADD,
+            requestId = "reaction-missing-audit",
+        )
+        suspend fun assertBlocked(
+            audit: OutboundAuditRecorder,
+            notifier: OutboundDenialNotifier,
+        ) {
+            var providerInvocations = 0
+            val connector = object : CapabilityAwareMessagingConnector(
+                descriptor = descriptor,
+                outboundPolicy = OutboundAuthorizationPolicy(
+                    OutboundAllowlistConfig(listOf("slack://T-TEST/channel/C-TEST")),
+                ),
+                outboundAuditRecorder = audit,
+                outboundDenialNotifier = notifier,
+            ) {
+                override suspend fun providerModifyReaction(
+                    command: EmojiReactionCommand,
+                ): ConnectorResult<EmojiReactionResult> {
+                    providerInvocations++
+                    return ConnectorResult.Success(
+                        EmojiReactionResult(command.message, command.emoji, command.action, true, "added"),
+                    )
+                }
+            }
 
-        assertFailsWith<IllegalArgumentException> {
-            object : CapabilityAwareMessagingConnector(
-                descriptor = descriptor,
-                outboundAuditRecorder = OutboundAuditRecorder.NoOp,
-                outboundDenialNotifier = OutboundDenialNotifier { },
-            ) {}
+            assertTrue(connector.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
+            val failure = assertIs<ConnectorResult.Failure>(connector.modifyReaction(command))
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("OUTBOUND_AUDIT_UNAVAILABLE", error.code)
+            assertEquals(0, providerInvocations)
         }
-        assertFailsWith<IllegalArgumentException> {
-            object : CapabilityAwareMessagingConnector(
-                descriptor = descriptor,
-                outboundAuditRecorder = OutboundAuditRecorder { },
-                outboundDenialNotifier = OutboundDenialNotifier.NoOp,
-            ) {}
-        }
+
+        assertBlocked(OutboundAuditRecorder.NoOp, OutboundDenialNotifier { })
+        assertBlocked(OutboundAuditRecorder { }, OutboundDenialNotifier.NoOp)
     }
 
     private class FakeSendCapableConnector(
