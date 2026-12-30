@@ -48,6 +48,23 @@ import kotlin.test.assertTrue
 
 class SlackMessagingConnectorTest {
     @Test
+    fun `all known connector capabilities are advertised regardless of source implementation`() {
+        val connector = SlackMessagingConnector(
+            source = FakeReader(emptyList()),
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "U-OPERATOR",
+            threadContextSupported = false,
+            sendMessagesEnabled = false,
+        )
+
+        assertEquals(
+            dev.mariusz.sphinx.domain.ConnectorCapability.entries.toSet(),
+            connector.descriptor.capabilities.supported,
+        )
+    }
+
+    @Test
     fun `recipient resolver uses persisted directory entries beyond current message snapshots`() = runBlocking {
         val now = Instant.parse("2026-12-29T10:00:00Z")
         val store = object : SlackUserDirectoryStore {
@@ -326,7 +343,7 @@ class SlackMessagingConnectorTest {
         )
 
         assertIs<ConnectorResult.Success<SentMessage>>(result)
-        assertFalse(connector.descriptor.capabilities.supports(dev.mariusz.sphinx.domain.ConnectorCapability.SEND_MESSAGES))
+        assertTrue(connector.descriptor.capabilities.supports(dev.mariusz.sphinx.domain.ConnectorCapability.SEND_MESSAGES))
         assertEquals(1, source.sendCount)
         assertEquals(listOf(Triple("reservation-1", "outbound-1", "U-OPERATOR")), recorded)
         assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT), audit.map { it.outcome })
