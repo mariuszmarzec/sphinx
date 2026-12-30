@@ -167,7 +167,7 @@ class SlackConversationThreadPaneResolverTest {
           <time data-ts="$rootTimestamp"></time>
           <a data-ts="$rootTimestamp" href="/archives/$conversationId/p1794935682674949">Timestamp</a>
           <button type="button" aria-label="Reply in thread"
-                  onclick="document.querySelector('aside[aria-label^=\\\"Thread in\\\"]').removeAttribute('hidden')">Reply in thread</button>
+                  onclick="document.querySelector('aside').removeAttribute('hidden')">Reply in thread</button>
         </div>
     """.trimIndent()
 
