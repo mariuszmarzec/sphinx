@@ -80,11 +80,11 @@ import java.util.UUID
  *
  * Reads are passive and never call SlackIntakeService or create Manul/Todo tasks. Every refresh
  * uses the same profile lock as the background watcher but does not advance the watcher's cursor.
- * Manual MCP SEND remains unadvertised unless the desktop config explicitly enables its Confirm
- * flow with complete captured selectors, a valid non-empty allowlist and durable audit/denial sinks.
- * The internal automatic-send path is separate, requires its own default-off automation switch and
- * still uses the same selectors, allowlist, durable audit, and already-open exact conversation.
- * Unread state is not advertised until the real Slack DOM exposes a validated read-state signal.
+ * Every domain capability is advertised optimistically so MCP agents can discover and attempt
+ * every operation. Missing UI selectors or provider implementations are reported at invocation
+ * time. Provider mutations still require exact target evidence, READ proof, allowlist authorization,
+ * durable audit and post-action verification; advertising a capability does not bypass those gates.
+ * The internal automatic-send path remains a separate, default-off automation feature.
  */
 class SlackMessagingConnector(
     private val source: SlackSnapshotReader,
@@ -98,6 +98,7 @@ class SlackMessagingConnector(
     private val healthTracker: ConnectorHealthTracker? = null,
     private val maxFreshnessAgeMillis: Long = 120_000,
     private val clock: Clock = Clock.systemUTC(),
+    @Suppress("UNUSED_PARAMETER")
     sendMessagesEnabled: Boolean = true,
     private val outboundPolicy: OutboundAuthorizationPolicy = OutboundAuthorizationPolicy(),
     private val outboundAuditRecorder: OutboundAuditRecorder = OutboundAuditRecorder.NoOp,
@@ -108,7 +109,7 @@ class SlackMessagingConnector(
     // Capability advertisement is intentionally optimistic: every known capability is
     // exposed to MCP so agents attempt it. Unsupported paths return explicit runtime errors;
     // they are never silently hidden or downgraded to a different operation.
-    descriptor = createDescriptor(workspaceName, workspaceUrl),
+    descriptor = createDescriptor(),
     outboundPolicy = outboundPolicy,
     outboundAuditRecorder = outboundAuditRecorder,
     outboundDenialNotifier = outboundDenialNotifier,
@@ -1971,10 +1972,7 @@ class SlackMessagingConnector(
             .thenBy { it.reference.id.value }
             .thenBy { it.reference.conversation.id.value }
 
-        fun createDescriptor(
-            workspaceName: String,
-            workspaceUrl: String,
-        ): ConnectorDescriptor {
+        fun createDescriptor(): ConnectorDescriptor {
             val provider = ProviderReference(ProviderId("slack"), "Slack")
             // Deliberately advertise the entire domain capability catalogue. Some providers or
             // workspaces may not implement every operation yet; those operations must fail
