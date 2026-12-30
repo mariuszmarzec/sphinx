@@ -886,6 +886,12 @@ class PlaywrightSlackUiMessageSenderTest {
         }
     }
 
+    private fun command() = SendMessageCommand(
+        destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+        body = "Approved test message",
+        requestId = "manual-send-test",
+    )
+
     private val threadWorkspace = WorkspaceReference(
         provider = ProviderReference(ProviderId("slack"), "Slack"),
         id = WorkspaceId("T0CJ373PAR1"),
