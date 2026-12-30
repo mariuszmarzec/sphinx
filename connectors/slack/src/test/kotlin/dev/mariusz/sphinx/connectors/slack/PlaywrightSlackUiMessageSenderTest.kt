@@ -638,7 +638,10 @@ class PlaywrightSlackUiMessageSenderTest {
 
             val result = session.source.sendFromActiveConversation(command()) { null }
 
-            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "Pre-existing composer draft should have been cleared before send: $result",
+            )
             assertEquals(command().body, sent.value.message.body)
             val snapshots = session.source.readSnapshotsNow()
             assertEquals(1, snapshots.count { it.conversationId == "DMOCK123" && it.text == command().body })
@@ -666,8 +669,14 @@ class PlaywrightSlackUiMessageSenderTest {
 
             val firstResult = firstRequest.await()
             val secondResult = secondRequest.await()
-            assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(firstResult)
-            assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(secondResult)
+            assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                firstResult,
+                "First queued send failed: $firstResult",
+            )
+            assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                secondResult,
+                "Second queued send failed: $secondResult",
+            )
 
             val sentBodies = session.source.readSnapshotsNow()
                 .filter { it.conversationId == "DMOCK123" }
@@ -724,7 +733,10 @@ class PlaywrightSlackUiMessageSenderTest {
                 authorizeImmediatelyBeforeClick = { null },
             )
 
-            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "Pre-existing thread composer draft should have been cleared before reply: $result",
+            )
             assertEquals(body, sent.value.message.body)
             assertEquals("C0CK3QVB8AC", sent.value.message.reference.conversation.id.value)
         } finally {
