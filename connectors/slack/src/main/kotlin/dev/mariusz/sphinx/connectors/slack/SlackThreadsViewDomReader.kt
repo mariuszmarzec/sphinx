@@ -38,6 +38,10 @@ data class SlackThreadsDomSelectors(
     val replyComposerFallbackEditorSelector: String = "[role='textbox']",
     /** Exact Send control observed inside each reply_container in the 2026-12-19 live capture. */
     val replyComposerSendButtonSelector: String = "button[data-qa='texty_send_button']",
+    /** Exact message action exposed by Slack to open the thread from that message. */
+    val conversationReplyInThreadButtonSelector: String = "button[aria-label='Reply in thread']",
+    /** Accessible container for the per-conversation thread side pane. */
+    val conversationThreadPaneSelector: String = "[aria-label^='Thread in']",
     /** Editor inside the exact reply composer; retained for legacy callers. */
     val replyComposerEditorSelector: String = "[role='textbox']",
     val mentionTargetSelector: String = "[data-member-id]",
@@ -54,7 +58,8 @@ data class SlackThreadsDomSelectors(
             timestampAttribute, messagePermalinkSelector, replyComposerSelector,
             replyComposerChannelIdAttribute, replyComposerRootTimestampAttribute,
             replyComposerEditableSelector, replyComposerFallbackEditorSelector,
-            replyComposerSendButtonSelector, replyComposerEditorSelector,
+            replyComposerSendButtonSelector, conversationReplyInThreadButtonSelector,
+            conversationThreadPaneSelector, replyComposerEditorSelector,
             mentionTargetSelector, mentionTargetAttribute,
         )
         require(values.all(String::isNotBlank)) { "Global Slack Threads selectors must not be blank" }
