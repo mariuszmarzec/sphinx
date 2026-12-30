@@ -22,6 +22,40 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `production Slack implementation ships captured DM peer identity selectors`() {
+        val directory = Files.createTempDirectory("sphinx-repository-slack-profile")
+        val workspaceFile = directory.resolve("workspace.json")
+        Files.writeString(
+            workspaceFile,
+            """
+            {
+              "schemaVersion": 1,
+              "workspace": {
+                "provider": "slack",
+                "name": "Sphinx Test",
+                "id": "T0123456789",
+                "url": "https://app.slack.com/client/T0123456789",
+                "currentUserId": "U0123456789"
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val selectors = SlackBrowserConfigLoader.load(
+            workspaceFile,
+            directory.resolve("profile"),
+        ).browser.selectors
+
+        assertEquals(
+            "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
+            selectors.directMessagePeerRowSelector,
+        )
+        assertEquals("[data-member-id]", selectors.directMessagePeerMemberSelector)
+        assertEquals("data-member-id", selectors.directMessagePeerMemberIdAttribute)
+        selectors.validate()
+    }
+
+    @Test
     fun `missing poll interval defaults to sixty seconds`() {
         assertEquals(60_000L, loadSettings(null).browser.pollIntervalMillis)
     }
