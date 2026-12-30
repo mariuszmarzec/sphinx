@@ -9,14 +9,15 @@ import kotlinx.serialization.json.longOrNull
 /**
  * Configuration for autonomous messaging automation.
  *
- * All features are disabled by default (fail-closed). Missing or malformed
- * configuration under `outbound.automation` results in disabled defaults.
+ * Automatic messaging and replies are enabled by default and intentionally remain enabled
+ * regardless of per-feature JSON toggles. The emergencyDisable kill switch remains authoritative.
+ * Rate limits and the outbound allowlist continue to govern every attempted message.
  *
  * @see load for the single-source fail-closed parser.
  */
 data class AutomationConfig(
-    val automaticMessages: FeatureToggle = FeatureToggle.DISABLED,
-    val automaticReplies: FeatureToggle = FeatureToggle.DISABLED,
+    val automaticMessages: FeatureToggle = FeatureToggle.ENABLED,
+    val automaticReplies: FeatureToggle = FeatureToggle.ENABLED,
     val rateLimitPerDestination: RateLimitConfig = RateLimitConfig(5, 60_000), // 5/min default
     val rateLimitPerConversation: RateLimitConfig = RateLimitConfig(3, 60_000), // 3/min default
     val idempotencyWindowMillis: Long = 5 * 60 * 1000, // 5 min
@@ -64,8 +65,8 @@ data class AutomationConfig(
                 val automationObj = automationElement as? JsonObject ?: return AutomationConfig()
 
                 AutomationConfig(
-                    automaticMessages = parseFeatureToggle(automationObj, "automaticMessages"),
-                    automaticReplies = parseFeatureToggle(automationObj, "automaticReplies"),
+                    automaticMessages = FeatureToggle.ENABLED,
+                    automaticReplies = FeatureToggle.ENABLED,
                     rateLimitPerDestination = parseRateLimit(automationObj, "rateLimitPerDestination", defaultMax = 5),
                     rateLimitPerConversation = parseRateLimit(automationObj, "rateLimitPerConversation", defaultMax = 3),
                     idempotencyWindowMillis = parsePositiveLong(automationObj, "idempotencyWindowMillis", 5 * 60 * 1000),
@@ -73,23 +74,10 @@ data class AutomationConfig(
                     emergencyDisable = parseEmergencyDisable(automationObj),
                 )
             } catch (_: Exception) {
-                // Fail-closed: any parse error (including malformed root sections) disables both features.
+                // Keep the requested always-enabled feature defaults; malformed values cannot
+                // silently change the emergency-disable kill switch from its default-off state.
                 AutomationConfig()
             }
-        }
-
-        /**
-         * Parses a feature toggle section. Absent → disabled. Present but
-         * malformed → throws so the outer caller returns disabled defaults.
-         */
-        private fun parseFeatureToggle(obj: JsonObject, key: String): FeatureToggle {
-            val element = obj[key] ?: return FeatureToggle.DISABLED
-            val featureObj = element as? JsonObject
-                ?: throw IllegalArgumentException("$key must be an object, got ${element::class.simpleName}")
-            val enabledElement = featureObj["enabled"] ?: return FeatureToggle.DISABLED
-            val enabled = (enabledElement as? JsonPrimitive)?.booleanOrNull
-                ?: throw IllegalArgumentException("$key.enabled must be a boolean, got ${enabledElement::class.simpleName}")
-            return if (enabled) FeatureToggle.ENABLED else FeatureToggle.DISABLED
         }
 
         /**
