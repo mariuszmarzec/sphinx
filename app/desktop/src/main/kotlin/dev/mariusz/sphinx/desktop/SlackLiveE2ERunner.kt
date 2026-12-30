@@ -650,12 +650,11 @@ object SlackLiveE2ERunner {
                 val destinationId = options["destination-id"] ?: legacyConversationId
                     ?: throw ScenarioBlocked("Missing --destination-id (or legacy --conversation-id).")
                 val conversationId = options["thread-conversation-id"] ?: legacyConversationId ?: destinationId
-                val conversationKind = options["thread-conversation-kind"]
-                    ?.let { raw ->
-                        enumValues<ConversationKind>().firstOrNull { it.name.equals(raw, ignoreCase = true) }
-                    } ?: options["conversation-kind"]?.let { raw ->
-                        enumValues<ConversationKind>().firstOrNull { it.name.equals(raw, ignoreCase = true) }
-                    } ?: throw ScenarioBlocked("Missing --thread-conversation-kind (or legacy --conversation-kind).")
+                val conversationKind = if (options["thread-conversation-kind"] != null) {
+                    options.enum<ConversationKind>("thread-conversation-kind")
+                } else {
+                    options.enum<ConversationKind>("conversation-kind")
+                }
                 val rootTimestamp = options.required("thread-root")
                 val validTarget = when (kind) {
                     DestinationKind.USER ->
