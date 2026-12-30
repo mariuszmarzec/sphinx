@@ -1004,7 +1004,7 @@ class PlaywrightSlackUiMessageSenderTest {
     private fun session(
         conversationId: String = "DMOCK123",
         conversationKind: String = "im",
-        ariaDisabled: String? = "false",
+        ariaDisabled: String? = "dynamic",
         parentAriaDisabled: String? = null,
         peerId: String = "UTESTER01",
         peerVisible: Boolean = true,
@@ -1154,7 +1154,15 @@ class PlaywrightSlackUiMessageSenderTest {
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
-        val ariaDisabledAttribute = ariaDisabled?.let { " aria-disabled=\"$it\"" }.orEmpty()
+        // The normal fixture models Slack: Send starts disabled for an empty editor
+        // and becomes enabled only after text is entered. Explicit values keep the
+        // permanently enabled/disabled/missing-ARIA control cases available to tests.
+        val autoEnableSendControl = ariaDisabled == "dynamic"
+        val ariaDisabledAttribute = when (ariaDisabled) {
+            "dynamic" -> " aria-disabled=\"true\""
+            null -> ""
+            else -> " aria-disabled=\"$ariaDisabled\""
+        }
         val parentAriaDisabledAttribute = parentAriaDisabled?.let { " aria-disabled=\"$it\"" }.orEmpty()
         val composer = """
             <div role="group" aria-label="Slack composer"$parentAriaDisabledAttribute>
@@ -1203,6 +1211,18 @@ class PlaywrightSlackUiMessageSenderTest {
               <span data-sphinx="people-search-name">Sphinx Tester</span>
               <button type="button" data-sphinx="open-dm">Message</button>
             </div>
+        """.trimIndent() else ""
+        val sendControlBehavior = if (autoEnableSendControl) """
+            document.querySelectorAll('button[aria-label="Send"]').forEach(button => {
+              const root = button.closest('[role="group"]');
+              const editor = root?.querySelector('[role="textbox"]');
+              const syncSendReadiness = () => {
+                const hasBody = (editor?.innerText ?? '').trim().length > 0;
+                button.setAttribute('aria-disabled', hasBody ? 'false' : 'true');
+              };
+              editor?.addEventListener('input', syncSendReadiness);
+              syncSendReadiness();
+            });
         """.trimIndent() else ""
         val dmPeerAuthorEvidence = if (dmPeerAuthorEvidenceConfigured) """
             <div data-qa="message_container"
@@ -1280,6 +1300,7 @@ class PlaywrightSlackUiMessageSenderTest {
                     });
                   }
                   $sidebarDmNavigation
+                  $sendControlBehavior
                   let sendSequence = 0;
                   document.querySelectorAll('button[aria-label="Send"]').forEach(button => {
                     button.addEventListener('click', () => {
