@@ -14,8 +14,10 @@ import java.nio.file.Path
 data class LoadedSlackSettings(
     val browser: PlaywrightSlackConfig,
     val intake: SlackIntakeSettings,
-    /** Repository-owned feature gate; deliberately not user-configurable. */
+    /** Always-on repository capability; retained as a runtime compatibility signal. */
     val sendMessagesEnabled: Boolean = true,
+    /** Always-on repository capability; thread reads are attempted even without captured selectors. */
+    val readThreadsEnabled: Boolean = true,
 )
 
 object SlackBrowserConfigLoader {
