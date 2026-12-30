@@ -780,7 +780,12 @@ class PlaywrightSlackUiMessageSenderTest {
             peerId = "U0CJD7XMS12",
         )
         try {
-            session.source.readSnapshotsNow()
+            val before = session.source.readSnapshotsNow()
+            assertTrue(before.any {
+                it.conversationId == "D0CJD7Y6YKW" &&
+                    it.messageTs == "1794935682.674949" &&
+                    it.text == "koty lubią mleko"
+            }, "The reply must target MarcuTester's exact existing root message.")
             val body = "Reply inside the exact DM thread"
             val result = session.source.sendFromActiveConversation(
                 command = threadDmCommand(body, "thread-reply-dm"),
