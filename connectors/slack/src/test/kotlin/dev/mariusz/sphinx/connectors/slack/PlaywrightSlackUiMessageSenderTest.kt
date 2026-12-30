@@ -1185,7 +1185,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 leaveUnseenMessagesUnreadPreferenceConfirmed = true,
                 headless = true,
                 navigationTimeoutMillis = 2_000.0,
-                threadRepliesEnabled = threadRepliesEnabled,
+                threadRepliesEnabled = true,
             ),
         )
         return Session(source, directory)
@@ -1338,6 +1338,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 emitExistingMessagesOnFirstScan = true,
                 headless = true,
                 navigationTimeoutMillis = 2_000.0,
+                threadRepliesEnabled = threadRepliesEnabled,
             ),
         )
         return Session(source, directory)
