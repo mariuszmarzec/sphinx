@@ -773,7 +773,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun `sends a thread reply in an exact one to one DM`() = runBlocking {
+    fun `sends ptaki lubia ziarna under MarcuTesters exact koty lubią mleko DM root`() = runBlocking {
         val session = threadSession(
             conversationId = "D0CJD7Y6YKW",
             conversationKind = ConversationKind.DIRECT_MESSAGE,
@@ -786,7 +786,7 @@ class PlaywrightSlackUiMessageSenderTest {
                     it.messageTs == "1794935682.674949" &&
                     it.text == "koty lubią mleko"
             }, "The reply must target MarcuTester's exact existing root message.")
-            val body = "Reply inside the exact DM thread"
+            val body = "ptaki lubia ziarna"
             val result = session.source.sendFromActiveConversation(
                 command = threadDmCommand(body, "thread-reply-dm"),
                 authorizeImmediatelyBeforeClick = { null },
