@@ -14,11 +14,16 @@ import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.mcp.ProviderNeutralMcpServerFactory
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import java.nio.file.Files
 
 class SlackBackendSelectionTest {
     @Test
@@ -26,6 +31,60 @@ class SlackBackendSelectionTest {
         assertEquals(SlackBackendMode.PLAYWRIGHT, SlackBackendMode.fromArguments(emptyArray()))
         assertEquals(SlackBackendMode.PLAYWRIGHT, SlackBackendMode.fromArguments(arrayOf("run")))
         assertEquals(SlackBackendMode.API, SlackBackendMode.fromArguments(arrayOf("api")))
+    }
+
+    @Test
+    fun `API runtime starts the shared MCP host without creating a Playwright profile`() = runBlocking {
+        val appDirectory = Files.createTempDirectory("sphinx-api-backend-runtime")
+        val browserProfile = appDirectory.resolve("must-not-be-created")
+        Files.writeString(
+            appDirectory.resolve("sphinx.json"),
+            """{"mcp":{"port":0,"providers":["slack"]}}""",
+        )
+        Files.writeString(
+            appDirectory.resolve("workspace.json"),
+            """
+            {
+              "schemaVersion": 1,
+              "workspace": {
+                "provider": "slack",
+                "name": "Sphinx API Mock",
+                "id": "T-TEST",
+                "url": "https://app.slack.com/client/T-TEST",
+                "currentUserId": "U-OPERATOR",
+                "browserProfileDirectory": "$browserProfile"
+              },
+              "intake": {
+                "includeDirectMessages": true,
+                "includeGroupDirectMessages": true,
+                "includeHereMentions": true
+              },
+              "security": {
+                "outboundAllowlistRegex": [],
+                "slackNameAllowlist": []
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val runtime = SphinxDesktopRuntime.create(appDirectory, SlackBackendMode.API)
+        try {
+            assertIs<SlackApiAuthenticationRequired>(runtime.applicationApi)
+            assertFalse(Files.exists(browserProfile), "API mode must not create a browser profile")
+
+            runtime.start()
+            withTimeout(10_000) {
+                while (runtime.mcpHost?.diagnostics()?.state?.name != "RUNNING") {
+                    delay(20)
+                }
+            }
+
+            val provider = assertNotNull(runtime.mcpHost).diagnostics().providers.single()
+            assertEquals("READY", provider.state.name)
+            assertFalse(Files.exists(browserProfile), "Starting API mode must not launch Playwright")
+        } finally {
+            runtime.close()
+        }
     }
 
     @Test
