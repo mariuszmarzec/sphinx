@@ -1391,6 +1391,8 @@ class SlackMcpProviderModuleTest {
                 val tools = client.listTools().tools
                 assertTrue(tools.any { it.name == "sphinx_unread_conversations" })
                 assertTrue(tools.any { it.name == "sphinx_message_by_permalink" })
+                assertTrue(tools.any { it.name == "sphinx_send_message" })
+                assertTrue(tools.any { it.name == "sphinx_modify_emoji_reaction" })
 
                 val unreadConversations = client.callTool(
                     name = "sphinx_unread_conversations",
