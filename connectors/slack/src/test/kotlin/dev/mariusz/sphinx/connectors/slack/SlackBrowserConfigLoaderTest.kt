@@ -97,21 +97,29 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
-    fun `thread replies are enabled by default when the repository selector profile is complete`() {
+    fun `thread replies stay advertised even when selector profile or legacy gate is incomplete`() {
         val enabled = PlaywrightSlackMessageSource(loadSettings(null).browser)
         assertTrue(enabled.supportsThreadSend)
 
         val explicitlyDisabled = PlaywrightSlackMessageSource(
             loadSettings(pollInterval = null, threadRepliesEnabled = false).browser,
         )
-        assertFalse(explicitlyDisabled.supportsThreadSend)
+        assertTrue(explicitlyDisabled.supportsThreadSend)
     }
 
     @Test
-    fun `thread reply opt in is independent from ordinary channel and DM sender selectors`() {
+    fun `send and thread capabilities are advertised independently from captured selector completeness`() {
         val source = PlaywrightSlackMessageSource(loadSettings(pollInterval = null).browser)
-        assertEquals(false, source.supportsManualSend)
+        assertEquals(true, source.supportsManualSend)
         assertEquals(true, source.supportsThreadSend)
+    }
+
+    @Test
+    fun `thread reading is enabled by default even when thread DOM selectors are absent`() {
+        val settings = loadSettings(null)
+
+        assertTrue(settings.readThreadsEnabled)
+        assertEquals(null, settings.browser.selectors.threadMessageContainers)
     }
 
     @Test
@@ -164,7 +172,7 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
-    fun `people search selectors load only from an explicit captured profile`() {
+    fun `people search remains advertised even when a captured selector profile is absent`() {
         val settings = loadSettings(
             null,
             userSearchProperties = """{
@@ -182,7 +190,7 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("data-member-id", search.userIdAttribute)
         search.validate()
         assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
-        assertFalse(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
+        assertTrue(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
     }
 
     @Test
