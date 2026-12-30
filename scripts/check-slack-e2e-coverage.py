@@ -104,6 +104,23 @@ def check_live_catalog(catalog: str, runbook: str, runner: str) -> int:
             fail(f"{scenario_id} maps to '{scenario}', which is not supported by SlackLiveE2ERunner.")
         checked += 1
 
+    sequence_start = runner.find('"send-and-thread-reply" -> {')
+    if sequence_start < 0:
+        fail("The send-and-thread-reply scenario is missing from SlackLiveE2ERunner.")
+    sequence_end = runner.find('"thread-reply" -> {', sequence_start)
+    if sequence_end < 0:
+        fail("Could not isolate the send-and-thread-reply scenario implementation.")
+    sequence = runner[sequence_start:sequence_end]
+    if sequence.count("api.sendMessage(") != 2:
+        fail("send-and-thread-reply must contain exactly two one-shot application sends.")
+    for required in (
+        'options.boolean("authorize-thread-reply")',
+        "buildSlackLiveE2EThreadReplyCommand(",
+        "sentReply.thread?.rootMessage == rootReference",
+    ):
+        if required not in sequence:
+            fail(f"send-and-thread-reply is missing required safety/verification logic: {required}")
+
     required_mcp_tools = {
         "sphinx_search_users": "resolve-user",
         "sphinx_resolve_destination": "resolve",
