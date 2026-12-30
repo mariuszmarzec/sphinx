@@ -168,6 +168,17 @@ class SlackMcpProviderModule(
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
+                // Some MCP clients/models emit the server.tool spelling instead of the
+                // flattened server_tool name. Expose that exact spelling as a compatibility
+                // alias so dispatch reaches the same guarded handler rather than failing before
+                // the MCP server receives the call.
+                server.addTool(
+                    name = "sphinx.send_message",
+                    title = "Send a Slack message",
+                    description = "Compatibility alias for clients that call the Sphinx server tool as sphinx.send_message. Uses the exact same capability, workspace allowlist, identity, audit and post-send verification gates as sphinx_send_message.",
+                    inputSchema = prepareManualSendSchema(),
+                    toolAnnotations = LIVE_SCAN_ANNOTATIONS,
+                ) { request -> callSendMessage(applicationApi, confirmationService, request) }
             }
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
