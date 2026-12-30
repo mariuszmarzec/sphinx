@@ -1049,6 +1049,11 @@ class SlackMcpProviderModuleTest {
                 // The MCP SDK may omit descriptions from listTools metadata. Verify the
                 // actual allowlisted operation below instead of coupling behavior to prose.
                 assertFalse(tools.any { it.name == "sphinx_confirm_emoji_reaction" })
+                val reactionMessageSchema = reactionTool.inputSchema.properties?.get("message")?.jsonObject
+                assertTrue(
+                    reactionMessageSchema?.get("properties")?.jsonObject?.containsKey("threadRootMessageId") == true,
+                    "Reaction MCP schema must expose exact thread-root identity for reply targets",
+                )
 
                 val arguments = mapOf(
                     "workspaceId" to "T-TEST",
@@ -1062,6 +1067,7 @@ class SlackMcpProviderModuleTest {
                             "kind" to "PUBLIC_CHANNEL",
                         ),
                         "id" to "1794935736.924989",
+                        "threadRootMessageId" to "1794935682.674949",
                     ),
                     "emoji" to "thumbsup",
                     "action" to "ADD",
@@ -1105,6 +1111,7 @@ class SlackMcpProviderModuleTest {
                 assertEquals("T-TEST", executedJson.getValue("workspaceId").jsonPrimitive.content)
                 assertEquals("C-TEST", executedJson.getValue("conversationId").jsonPrimitive.content)
                 assertEquals("1794935736.924989", executedJson.getValue("messageId").jsonPrimitive.content)
+                assertEquals("1794935682.674949", executedJson.getValue("threadRootMessageId").jsonPrimitive.content)
                 assertEquals(false, executedJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
                 assertEquals(true, executedJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
                 assertEquals(true, executedJson.getValue("changed").jsonPrimitive.content.toBoolean())
@@ -1131,7 +1138,8 @@ class SlackMcpProviderModuleTest {
                                 "id" to "C-TEST",
                                 "kind" to "PUBLIC_CHANNEL",
                             ),
-                            "id" to "1794935736.924990",
+                            "id" to "1794935736.924989",
+                            "threadRootMessageId" to "1794935682.674950",
                         )
                     ),
                 )
@@ -1162,6 +1170,7 @@ class SlackMcpProviderModuleTest {
                 assertEquals("added", resultObject.getValue("postActionState").jsonPrimitive.content)
                 val resultMessage = resultObject.getValue("message").jsonObject
                 assertEquals("1794935736.924989", resultMessage.getValue("id").jsonPrimitive.content)
+                assertEquals("1794935682.674949", resultMessage.getValue("threadRootMessageId").jsonPrimitive.content)
                 val resultConversation = resultMessage.getValue("conversation").jsonObject
                 assertEquals("C-TEST", resultConversation.getValue("id").jsonPrimitive.content)
                 assertEquals("PUBLIC_CHANNEL", resultConversation.getValue("kind").jsonPrimitive.content)
