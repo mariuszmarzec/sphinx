@@ -397,10 +397,9 @@ class SphinxDesktopRuntime private constructor(
                     scope = scope,
                 )
                 initializedAutomationOrchestrator = automationOrchestrator
-                // Connector capability describes the implementation profile, not whether a
-                // particular destination is currently authorized. The source validates its
-                // complete composer profile here; every send still passes the live allowlist,
-                // exact destination/peer, audit and post-send verification gates.
+                // Capability discovery is force-enabled. Each attempted send still validates
+                // exact destination/peer identity, the current composer, allowlist, durable audit
+                // and post-send verification before any provider-side action.
                 val sendMessagesEnabled = loaded.sendMessagesEnabled
 
                 val slackConnector = SlackMessagingConnector(
@@ -552,7 +551,7 @@ class SphinxDesktopRuntime private constructor(
             root: kotlinx.serialization.json.JsonObject,
             builtInProviders: List<McpProviderModule> = emptyList(),
         ): LocalMcpHost? {
-            val settings = root["mcp"]?.jsonObject ?: return null
+            val settings = root["mcp"]?.jsonObject ?: kotlinx.serialization.json.JsonObject(emptyMap())
             // The local MCP surface is always enabled; every provider capability must be discoverable.
             val config = McpHostConfig(
                 port = settings["port"]?.jsonPrimitive?.intOrNull ?: 38_700,
