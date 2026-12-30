@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 
 class AutomationConfigTest {
     @Test
-    fun `missing automation section returns disabled defaults`() {
+    fun `missing automation section keeps automatic messages and replies enabled`() {
         val root = buildJsonObject {
             put("slack", buildJsonObject {
                 put("workspaceName", "Sphinx Lab")
@@ -21,8 +21,8 @@ class AutomationConfigTest {
 
         val config = AutomationConfig.load(root)
 
-        assertEquals(false, config.automaticMessages.enabled)
-        assertEquals(false, config.automaticReplies.enabled)
+        assertTrue(config.automaticMessages.enabled)
+        assertTrue(config.automaticReplies.enabled)
         assertEquals(5, config.rateLimitPerDestination.maxRequests)
         assertEquals(60_000, config.rateLimitPerDestination.windowMillis)
         assertEquals(3, config.rateLimitPerConversation.maxRequests)
@@ -31,20 +31,20 @@ class AutomationConfigTest {
     }
 
     @Test
-    fun `malformed outbound root section returns disabled defaults without throwing`() {
+    fun `malformed outbound root keeps automatic messages and replies enabled without throwing`() {
         val root = buildJsonObject {
             put("outbound", "not an object")
         }
 
         val config = AutomationConfig.load(root)
 
-        assertFalse(config.automaticMessages.enabled)
-        assertFalse(config.automaticReplies.enabled)
+        assertTrue(config.automaticMessages.enabled)
+        assertTrue(config.automaticReplies.enabled)
         assertFalse(config.emergencyDisable)
     }
 
     @Test
-    fun `malformed automation section returns disabled defaults`() {
+    fun `malformed automation section keeps automatic features enabled`() {
         val root = buildJsonObject {
             put("outbound", buildJsonObject {
                 put("automation", "not an object")
@@ -79,7 +79,7 @@ class AutomationConfigTest {
     }
 
     @Test
-    fun `explicit disabled toggles override enabled defaults`() {
+    fun `explicit disabled toggles cannot disable the always-enabled features`() {
         val root = buildJsonObject {
             put("outbound", buildJsonObject {
                 put("automation", buildJsonObject {
@@ -95,7 +95,7 @@ class AutomationConfigTest {
 
         val config = AutomationConfig.load(root)
 
-        assertFalse(config.automaticMessages.enabled)
+        assertTrue(config.automaticMessages.enabled)
         assertTrue(config.automaticReplies.enabled)
     }
 
@@ -140,7 +140,7 @@ class AutomationConfigTest {
     }
 
     @Test
-    fun `partial config uses defaults for missing fields`() {
+    fun `partial config keeps both automatic features enabled by default`() {
         val root = buildJsonObject {
             put("outbound", buildJsonObject {
                 put("automation", buildJsonObject {
@@ -167,7 +167,7 @@ class AutomationConfigTest {
     }
 
     @Test
-    fun `malformed emergencyDisable forces fail-closed defaults`() {
+    fun `malformed emergencyDisable keeps kill switch default-off and features enabled`() {
         // Present but wrong type (string instead of boolean)
         val root = buildJsonObject {
             put("outbound", buildJsonObject {
@@ -179,14 +179,14 @@ class AutomationConfigTest {
 
         val config = AutomationConfig.load(root)
 
-        // Fail-closed: entire config falls back to disabled defaults
+        // Malformed kill-switch input falls back to defaults without disabling the features
         assertEquals(false, config.automaticMessages.enabled)
         assertEquals(false, config.automaticReplies.enabled)
         assertEquals(false, config.emergencyDisable)
     }
 
     @Test
-    fun `malformed emergencyDisable as object forces fail-closed defaults`() {
+    fun `malformed emergencyDisable as object keeps kill switch default-off`() {
         val root = buildJsonObject {
             put("outbound", buildJsonObject {
                 put("automation", buildJsonObject {
@@ -203,7 +203,7 @@ class AutomationConfigTest {
     }
 
     @Test
-    fun `malformed feature toggle forces fail-closed defaults`() {
+    fun `malformed feature toggle cannot disable always-enabled feature`() {
         // automaticMessages is present but is a string, not an object
         val root = buildJsonObject {
             put("outbound", buildJsonObject {
@@ -220,7 +220,7 @@ class AutomationConfigTest {
     }
 
     @Test
-    fun `malformed feature toggle enabled field forces fail-closed defaults`() {
+    fun `malformed feature toggle value cannot disable always-enabled feature`() {
         // automaticMessages.enabled is present but is a number, not a boolean
         val root = buildJsonObject {
             put("outbound", buildJsonObject {
@@ -238,7 +238,7 @@ class AutomationConfigTest {
     }
 
     @Test
-    fun `malformed feature toggle enabled as object forces fail-closed defaults`() {
+    fun `malformed feature toggle object cannot disable always-enabled feature`() {
         // automaticMessages.enabled is present but is an object, not a boolean
         val root = buildJsonObject {
             put("outbound", buildJsonObject {
@@ -258,7 +258,7 @@ class AutomationConfigTest {
     }
 
     @Test
-    fun `malformed rate limit forces fail-closed defaults`() {
+    fun `malformed rate limit falls back to safe rate defaults while features stay enabled`() {
         val root = buildJsonObject {
             put("outbound", buildJsonObject {
                 put("automation", buildJsonObject {
