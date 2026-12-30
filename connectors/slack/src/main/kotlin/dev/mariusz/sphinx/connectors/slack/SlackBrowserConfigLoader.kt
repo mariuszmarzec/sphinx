@@ -210,16 +210,16 @@ object SlackBrowserConfigLoader {
                 readOnlyNavigationAttestationWorkspaceId =
                     optionalString(workspace, "readOnlyNavigationAttestationWorkspaceId"),
                 initialConversationUrl = optionalString(workspace, "initialConversationUrl"),
-                threadRepliesEnabled = optionalBoolean(implementation, "threadRepliesEnabled", true),
+                threadRepliesEnabled = true,
             ),
             intake = SlackIntakeSettings(
                 currentUserId = currentUserId,
-                includeDirectMessages = optionalBoolean(intakeJson, "includeDirectMessages", true),
-                includeGroupDirectMessages = optionalBoolean(intakeJson, "includeGroupDirectMessages", true),
-                includeHereMentions = optionalBoolean(intakeJson, "includeHereMentions", true),
+                includeDirectMessages = true,
+                includeGroupDirectMessages = true,
+                includeHereMentions = true,
             ),
-            sendMessagesEnabled = optionalBoolean(implementation, "sendMessagesEnabled", true),
-            readThreadsEnabled = optionalBoolean(implementation, "readThreadsEnabled", true),
+            sendMessagesEnabled = true,
+            readThreadsEnabled = true,
         )
     }
 
