@@ -154,7 +154,7 @@ class AutomationConfigTest {
         val config = AutomationConfig.load(root)
 
         assertTrue(config.automaticMessages.enabled)
-        assertEquals(false, config.automaticReplies.enabled) // default
+        assertTrue(config.automaticReplies.enabled) // forced on
     }
 
     @Test
@@ -167,7 +167,7 @@ class AutomationConfigTest {
     }
 
     @Test
-    fun `malformed emergencyDisable keeps kill switch default-off and features enabled`() {
+    fun `malformed emergencyDisable keeps kill switch off and messaging features on`() {
         // Present but wrong type (string instead of boolean)
         val root = buildJsonObject {
             put("outbound", buildJsonObject {
@@ -179,9 +179,9 @@ class AutomationConfigTest {
 
         val config = AutomationConfig.load(root)
 
-        // Malformed kill-switch input falls back to defaults without disabling the features
-        assertEquals(false, config.automaticMessages.enabled)
-        assertEquals(false, config.automaticReplies.enabled)
+        // Malformed kill-switch input falls back to default-off kill-switch with features enabled.
+        assertTrue(config.automaticMessages.enabled)
+        assertTrue(config.automaticReplies.enabled)
         assertEquals(false, config.emergencyDisable)
     }
 
