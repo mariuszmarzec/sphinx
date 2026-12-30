@@ -16,6 +16,8 @@ import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.UserReference
 import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
@@ -629,16 +631,49 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun `does not overwrite a pre existing composer draft`() = runBlocking {
+    fun `clears a pre existing composer draft and sends only the approved body`() = runBlocking {
         val session = session(initialDraft = "operator's existing draft")
         try {
             session.source.readSnapshotsNow()
 
             val result = session.source.sendFromActiveConversation(command()) { null }
 
-            val failure = assertIs<ConnectorResult.Failure>(result)
-            val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("SLACK_COMPOSER_NOT_EMPTY", error.code)
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(command().body, sent.value.message.body)
+            val snapshots = session.source.readSnapshotsNow()
+            assertEquals(1, snapshots.count { it.conversationId == "DMOCK123" && it.text == command().body })
+            assertFalse(snapshots.any { it.text == "operator's existing draft" })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `queues simultaneous sends from separate agents through the shared profile operation queue`() = runBlocking {
+        val session = session()
+        try {
+            session.source.readSnapshotsNow()
+            val first = command().copy(body = "First queued agent message", requestId = "queued-agent-first")
+            val second = command().copy(body = "Second queued agent message", requestId = "queued-agent-second")
+
+            // Undispatched starts establish FIFO arrival order before either request suspends.
+            val firstRequest = async(start = CoroutineStart.UNDISPATCHED) {
+                session.source.sendFromActiveConversation(first) { null }
+            }
+            val secondRequest = async(start = CoroutineStart.UNDISPATCHED) {
+                session.source.sendFromActiveConversation(second) { null }
+            }
+
+            val firstResult = firstRequest.await()
+            val secondResult = secondRequest.await()
+            assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(firstResult)
+            assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(secondResult)
+
+            val sentBodies = session.source.readSnapshotsNow()
+                .filter { it.conversationId == "DMOCK123" }
+                .map { it.text }
+                .filter { it == first.body || it == second.body }
+            assertEquals(listOf(first.body, second.body), sentBodies)
         } finally {
             session.close()
         }
@@ -672,6 +707,26 @@ class PlaywrightSlackUiMessageSenderTest {
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
             assertEquals("SLACK_COMPOSER_NOT_UNIQUE", error.code)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `clears a pre existing thread reply draft before sending the approved reply`() = runBlocking {
+        val session = threadSession(initialDraft = "operator's unsent thread draft")
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Approved thread reply after clearing a stale draft"
+
+            val result = session.source.sendFromActiveConversation(
+                command = threadCommand(body, "thread-reply-with-existing-draft"),
+                authorizeImmediatelyBeforeClick = { null },
+            )
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(result)
+            assertEquals(body, sent.value.message.body)
+            assertEquals("C0CK3QVB8AC", sent.value.message.reference.conversation.id.value)
         } finally {
             session.close()
         }
@@ -753,7 +808,7 @@ class PlaywrightSlackUiMessageSenderTest {
         )
     }
 
-    private fun threadSession(): Session {
+    private fun threadSession(initialDraft: String = ""): Session {
         val directory = Files.createTempDirectory("sphinx-slack-thread-send-test")
         val fixture = directory.resolve("threads.html")
         var html = Files.readString(
@@ -785,7 +840,7 @@ class PlaywrightSlackUiMessageSenderTest {
         // Add the exact observed control to each reply_container and make the editable surface explicit.
         html = html.replace(
             """<div role="textbox" data-team-id="T0CJ373PAR1"></div>""",
-            """<div role="textbox" contenteditable="true" data-team-id="T0CJ373PAR1"></div>""",
+            """<div role="textbox" contenteditable="true" data-team-id="T0CJ373PAR1">$initialDraft</div>""",
         )
         val composerEnd = """      </div>
     </div>
@@ -805,7 +860,7 @@ class PlaywrightSlackUiMessageSenderTest {
                   <div data-qa="reply_container">
                     <div data-qa="message_input" data-channel-id="C0CK3QVB8AC"
                          data-thread-ts="1794935682.674949">
-                      <div role="textbox" contenteditable="true" data-team-id="T0CJ373PAR1"></div>
+                      <div role="textbox" contenteditable="true" data-team-id="T0CJ373PAR1">$initialDraft</div>
                     </div>
                     <button type="button" data-qa="texty_send_button" aria-label="Send message"
                             aria-disabled="true">Send</button>
