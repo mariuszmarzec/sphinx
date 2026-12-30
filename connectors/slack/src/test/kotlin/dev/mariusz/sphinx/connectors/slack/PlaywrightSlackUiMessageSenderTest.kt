@@ -745,17 +745,91 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `sends a thread reply in an exact one to one DM`() = runBlocking {
+        val session = threadSession(
+            conversationId = "D0CJD7Y6YKW",
+            conversationKind = ConversationKind.DIRECT_MESSAGE,
+            peerId = "U0CJD7XMS12",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Reply inside the exact DM thread"
+            val result = session.source.sendFromActiveConversation(
+                command = threadDmCommand(body, "thread-reply-dm"),
+                authorizeImmediatelyBeforeClick = { null },
+            )
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "1:1 DM thread send failed: $result",
+            )
+            assertEquals(body, sent.value.message.body)
+            assertEquals("D0CJD7Y6YKW", sent.value.message.reference.conversation.id.value)
+            assertEquals("1794935682.674949", sent.value.message.thread?.rootMessage?.id?.value)
+            val snapshots = session.source.readSnapshotsNow()
+            assertTrue(snapshots.any { it.conversationId == "D0CJD7Y6YKW" && it.text == body })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `sends a thread reply in a group DM with exact complete participant evidence`() = runBlocking {
+        val session = threadSession(
+            conversationId = "G0CK3QVB8AC",
+            conversationKind = ConversationKind.GROUP_DIRECT_MESSAGE,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Reply inside the exact group DM thread"
+            val result = session.source.sendFromActiveConversation(
+                command = threadGroupCommand(body, "thread-reply-group-dm"),
+                authorizeImmediatelyBeforeClick = { null },
+            )
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "Group DM thread send failed: $result",
+            )
+            assertEquals(body, sent.value.message.body)
+            assertEquals("G0CK3QVB8AC", sent.value.message.reference.conversation.id.value)
+            assertEquals("1794935682.674949", sent.value.message.thread?.rootMessage?.id?.value)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `group DM thread reply fails closed without complete participant evidence`() = runBlocking {
+        val session = threadSession(
+            conversationId = "G0CK3QVB8AC",
+            conversationKind = ConversationKind.GROUP_DIRECT_MESSAGE,
+            includeGroupParticipantEvidence = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            var authorizationChecks = 0
+            val result = session.source.sendFromActiveConversation(
+                command = threadGroupCommand("Must not send without member proof", "thread-reply-group-dm-no-members"),
+                authorizeImmediatelyBeforeClick = {
+                    authorizationChecks++
+                    null
+                },
+            )
+            val failure = assertIs<ConnectorResult.Failure>(result)
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("GROUP_DM_SEND_NOT_SUPPORTED", error.code)
+            assertEquals(0, authorizationChecks)
+            val snapshots = session.source.readSnapshotsNow()
+            assertFalse(snapshots.any { it.text == "Must not send without member proof" })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `final outbound denial prevents a thread reply click and leaves no new reply`() = runBlocking {
         val session = threadSession()
         try {
             session.source.readSnapshotsNow()
-            val rootTimestamp = "1794935682.674949"
-            val baseline = session.source.readThreadsViewNow()
-            val baselineReplyId = baseline?.entries?.single {
-                it.conversationId == "C0CK3QVB8AC" && it.rootMessageTs == rootTimestamp
-            }?.latestReply?.messageId
-            assertEquals("1794935694.518399", baselineReplyId)
-
             var authorizationChecks = 0
             var confirmedCallbacks = 0
             val result = session.source.sendFromActiveConversation(
@@ -775,12 +849,11 @@ class PlaywrightSlackUiMessageSenderTest {
             assertIs<ConnectorError.OutboundDenied>(failure.error)
             assertEquals(1, authorizationChecks)
             assertEquals(0, confirmedCallbacks)
-
-            val after = session.source.readThreadsViewNow()
-            val afterReplyId = after?.entries?.single {
-                it.conversationId == "C0CK3QVB8AC" && it.rootMessageTs == rootTimestamp
-            }?.latestReply?.messageId
-            assertEquals(baselineReplyId, afterReplyId, "A final authorization denial must not create a thread reply.")
+            val after = session.source.readSnapshotsNow()
+            assertFalse(
+                after.any { it.conversationId == "C0CK3QVB8AC" && it.text == "This must not be sent" },
+                "A final authorization denial must not create a thread reply.",
+            )
         } finally {
             session.close()
         }
