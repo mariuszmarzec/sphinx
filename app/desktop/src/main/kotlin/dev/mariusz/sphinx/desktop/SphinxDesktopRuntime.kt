@@ -11,6 +11,11 @@ import dev.mariusz.sphinx.application.MessagingApplicationApi
 import dev.mariusz.sphinx.automation.AutomationConfig
 import dev.mariusz.sphinx.automation.AutomationOrchestrator
 import dev.mariusz.sphinx.automation.AutomationService
+import dev.mariusz.sphinx.domain.ConnectorError
+import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.UserId
+import dev.mariusz.sphinx.domain.UserReference
+import dev.mariusz.sphinx.application.MessageSender
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ProviderId
 import dev.mariusz.sphinx.domain.ProviderReference
@@ -149,7 +154,16 @@ class SphinxDesktopRuntime private constructor(
 
     companion object {
         fun create(): SphinxDesktopRuntime =
-            create(defaultAppDataDirectory(), defaultConfigFile(), defaultWorkspaceConfigFile())
+            create(SlackBackendMode.PLAYWRIGHT)
+
+        /** Starts the shared MCP facade with the backend selected for this process. */
+        fun create(backendMode: SlackBackendMode): SphinxDesktopRuntime =
+            create(
+                defaultAppDataDirectory(),
+                defaultConfigFile(),
+                defaultWorkspaceConfigFile(),
+                backendMode = backendMode,
+            )
 
         /** Exports only privacy-filtered diagnostics; recovery payloads and browser state are never included. */
         fun exportDiagnostics(destination: Path): Path =
@@ -201,6 +215,7 @@ class SphinxDesktopRuntime private constructor(
             defaultProfileDirectory: Path = appDirectory.resolve("slack-browser-profile"),
             enableMcp: Boolean = true,
             enableBackgroundIntake: Boolean = true,
+            backendMode: SlackBackendMode = SlackBackendMode.PLAYWRIGHT,
         ): SphinxDesktopRuntime {
             Files.createDirectories(appDirectory)
             configFile.parent?.let { Files.createDirectories(it) }
@@ -210,7 +225,7 @@ class SphinxDesktopRuntime private constructor(
             var guardrailStore: SqliteAutomationGuardrailStore? = null
             var initializedSlackSource: PlaywrightSlackMessageSource? = null
             var initializedAutomationOrchestrator: AutomationOrchestrator? = null
-            var slackConnectorReference: AtomicReference<SlackMessagingConnector?>? = null
+            var slackApplicationApiReference: AtomicReference<SlackApplicationApi?>? = null
             var manualSendServiceReference: AtomicReference<ManualSendConfirmationService?>? = null
             var emojiReactionProposalServiceReference: AtomicReference<EmojiReactionProposalService?>? = null
             val crashHandler = CoroutineExceptionHandler { _, error ->
@@ -282,14 +297,14 @@ class SphinxDesktopRuntime private constructor(
                     kotlinx.serialization.json.JsonObject(emptyMap())
                 }
                 val workspaceRoot = Json.parseToJsonElement(workspaceConfigFile.toFile().readText()).jsonObject
-                val slackConnectorRef = AtomicReference<SlackMessagingConnector?>(null)
+                val slackApplicationApiRef = AtomicReference<SlackApplicationApi?>(null)
                 val manualSendServiceRef = AtomicReference<ManualSendConfirmationService?>(null)
                 val emojiReactionProposalServiceRef = AtomicReference<EmojiReactionProposalService?>(null)
-                slackConnectorReference = slackConnectorRef
+                slackApplicationApiReference = slackApplicationApiRef
                 manualSendServiceReference = manualSendServiceRef
                 emojiReactionProposalServiceReference = emojiReactionProposalServiceRef
                 val slackMcpProvider = SlackMcpProviderModule(
-                    connectorProvider = { slackConnectorRef.get() },
+                    applicationApiProvider = { slackApplicationApiRef.get() },
                     manualSendConfirmationServiceProvider = { manualSendServiceRef.get() },
                     emojiReactionProposalServiceProvider = { emojiReactionProposalServiceRef.get() },
                 )
@@ -304,6 +319,73 @@ class SphinxDesktopRuntime private constructor(
                 } else {
                     null
                 }
+                if (backendMode == SlackBackendMode.API) {
+                    // API mode does not construct or launch Playwright. The shared MCP facade
+                    // is still available, but this bootstrap deliberately fails closed until
+                    // OAuth and the Kotlin Web API transport are installed.
+                    val workspaceConfig = workspaceRoot["workspace"]?.jsonObject
+                        ?: throw IllegalArgumentException("workspace.json is missing the workspace object")
+                    val configuredProvider = workspaceConfig["provider"]?.jsonPrimitive?.contentOrNull
+                    require(configuredProvider == "slack") {
+                        "sphinx api requires workspace.provider=slack"
+                    }
+                    val workspaceId = workspaceConfig["id"]?.jsonPrimitive?.contentOrNull
+                        ?.takeIf(String::isNotBlank)
+                        ?: throw IllegalArgumentException("workspace.id is required for Slack API mode")
+                    val workspaceName = workspaceConfig["name"]?.jsonPrimitive?.contentOrNull
+                        ?.takeIf(String::isNotBlank)
+                        ?: "Slack workspace"
+                    val currentUserId = workspaceConfig["currentUserId"]?.jsonPrimitive?.contentOrNull
+                        ?.takeIf(String::isNotBlank)
+                        ?: throw IllegalArgumentException("workspace.currentUserId is required for Slack API mode")
+                    val workspaceReference = WorkspaceReference(
+                        provider = ProviderReference(ProviderId("slack"), "Slack"),
+                        id = WorkspaceId(workspaceId),
+                        displayName = workspaceName,
+                    )
+                    val currentUser = UserReference(workspaceReference, UserId(currentUserId))
+                    val allowlistConfig = runCatching { loadOutboundAllowlist(workspaceRoot) }
+                        .getOrElse { OutboundAllowlistConfig.missing() }
+                    val outboundPolicy = OutboundAuthorizationPolicy(allowlistConfig)
+                    val apiApplication = SlackApiAuthenticationRequired(
+                        workspace = workspaceReference,
+                        currentUser = currentUser,
+                        outboundPolicy = outboundPolicy,
+                    )
+                    slackApplicationApiRef.set(apiApplication)
+                    val authenticationRequiredSender = MessageSender { command ->
+                        apiApplication.sendMessage(command)
+                    }
+                    val manualSendConfirmationService = ManualSendConfirmationService(
+                        sender = authenticationRequiredSender,
+                        operatorApprovedSender = apiApplication::sendMessage,
+                    )
+                    manualSendServiceRef.set(manualSendConfirmationService)
+
+                    return SphinxDesktopRuntime(
+                        repository = repository,
+                        outboundAuditStore = outboundAuditStore,
+                        guardrailStore = null,
+                        scope = scope,
+                        source = null,
+                        intakeService = null,
+                        healthTracker = healthTracker,
+                        mcpHost = mcpHost,
+                        manualSendConfirmationService = manualSendConfirmationService,
+                        emojiReactionProposalService = null,
+                        sendMessagesSupported = false,
+                        startupMessage = buildString {
+                            append("Kotlin Slack API backend selected. No browser session was started. ")
+                            append("OAuth/API authentication is not configured yet; protected Slack operations fail closed with AUTHENTICATION_REQUIRED.")
+                            if (mcpHost != null) append(" The shared MCP facade is enabled on loopback.")
+                            if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
+                        },
+                        automationOrchestrator = null,
+                        userDirectoryStore = userDirectoryStore,
+                        applicationApi = apiApplication,
+                    )
+                }
+
                 val loaded = SlackBrowserConfigLoader.load(
                     file = workspaceConfigFile,
                     defaultProfileDirectory = defaultProfileDirectory,
@@ -420,7 +502,6 @@ class SphinxDesktopRuntime private constructor(
                         diagnostics = diagnostics,
                         userDirectoryStore = userDirectoryStore,
                     )
-                slackConnectorRef.set(slackConnector)
                 val manualSendConfirmationService = ManualSendConfirmationService(
                     sender = slackConnector,
                     operatorApprovedSender = slackConnector::sendAfterOperatorApproval,
@@ -461,6 +542,16 @@ class SphinxDesktopRuntime private constructor(
                     clock = Clock.systemUTC(),
                 )
                 emojiReactionProposalServiceRef.set(emojiReactionProposalService)
+                val completePlaywrightApplicationApi = PlaywrightSlackApplicationApi(
+                    messaging = MessagingApplicationApi(
+                        connector = slackConnector,
+                        workspace = slackConnector.workspaceReference,
+                        currentUser = slackConnector.operatorReference,
+                        reactionProposalService = emojiReactionProposalService,
+                    ),
+                    connector = slackConnector,
+                )
+                slackApplicationApiRef.set(completePlaywrightApplicationApi)
 
                 SphinxDesktopRuntime(
                     repository = repository,
@@ -486,15 +577,7 @@ class SphinxDesktopRuntime private constructor(
                     },
                     automationOrchestrator = automationOrchestrator,
                     userDirectoryStore = userDirectoryStore,
-                    applicationApi = SlackApplicationApi(
-                        messaging = MessagingApplicationApi(
-                            connector = slackConnector,
-                            workspace = slackConnector.workspaceReference,
-                            currentUser = slackConnector.operatorReference,
-                            reactionProposalService = emojiReactionProposalService,
-                        ),
-                        connector = slackConnector,
-                    ),
+                    applicationApi = completePlaywrightApplicationApi,
                 )
             } catch (error: Exception) {
                 DesktopCrashDiagnostics.recordBackgroundFailure("RUNTIME_CREATE", "INITIALIZATION", error)
@@ -515,7 +598,7 @@ class SphinxDesktopRuntime private constructor(
                     }
                 }
                 cleanupInitializationResource { manualSendServiceReference?.set(null) }
-                cleanupInitializationResource { slackConnectorReference?.set(null) }
+                cleanupInitializationResource { slackApplicationApiReference?.set(null) }
                 cleanupInitializationResource { emojiReactionProposalServiceReference?.set(null) }
                 cleanupInitializationResource { initializedSlackSource?.close() }
                 cleanupInitializationResource { initializedAutomationOrchestrator?.shutdown() }
