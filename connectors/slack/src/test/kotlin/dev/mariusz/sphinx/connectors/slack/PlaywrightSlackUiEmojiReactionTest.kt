@@ -1192,6 +1192,13 @@ class PlaywrightSlackUiEmojiReactionTest {
                   return containers.length === 1 ? containers[0] : null;
                 }
 
+                // Preserve the established fixture signal for both zero-click and mutated states.
+                const initialTargetMessage = targetMessage();
+                const initialTargetContent = initialTargetMessage?.querySelector('[data-qa="message_content"]');
+                if (initialTargetContent) {
+                  initialTargetContent.textContent = 'Fixture message awaiting an exact reaction [reaction-ui-clicks:0]';
+                }
+
                 function noteReactionUiClick() {
                   reactionUiClickCount += 1;
                   const message = targetMessage();
