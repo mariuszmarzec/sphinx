@@ -22,6 +22,8 @@ import dev.mariusz.sphinx.domain.MessagePageRequest
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.ScopedConversationReference
 import dev.mariusz.sphinx.infrastructure.sqlite.SqliteInboxRepository
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -120,6 +122,8 @@ class SlackObservationIntakeIsolationTest {
             maxFreshnessAgeMillis = 1_000,
             clock = connectorClock,
             diagnostics = diagnosticLogger,
+            outboundAuditRecorder = OutboundAuditRecorder { },
+            outboundDenialNotifier = OutboundDenialNotifier { },
         )
 
         val inbox = SqliteInboxRepository(temporaryDirectory.resolve("inbox.db"))
