@@ -1162,7 +1162,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                   <button type="button" data-qa="texty_send_button">Send</button>
                 </div>
               </aside>
-              """} ?: ""}}
+              """} ?: ""}
               $duplicateMessageHtml
             </div>
             <div data-qa="emoji_picker"
