@@ -649,7 +649,8 @@ object SlackLiveE2ERunner {
                 val legacyConversationId = options["conversation-id"]
                 val destinationId = options["destination-id"] ?: legacyConversationId
                     ?: throw ScenarioBlocked("Missing --destination-id (or legacy --conversation-id).")
-                val conversationId = options["thread-conversation-id"] ?: legacyConversationId ?: destinationId
+                val conversationId = options["thread-conversation-id"] ?: legacyConversationId
+                    ?: throw ScenarioBlocked("Missing --thread-conversation-id (or legacy --conversation-id).")
                 val conversationKind = if (options["thread-conversation-kind"] != null) {
                     options.enum<ConversationKind>("thread-conversation-kind")
                 } else {
