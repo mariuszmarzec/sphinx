@@ -67,6 +67,7 @@ import java.net.URI
 
 fun main(args: Array<String>) {
     DesktopCrashDiagnostics.install()
+    val slackBackendMode = SlackBackendMode.fromArguments(args)
     if (args.firstOrNull() == "--export-diagnostics") {
         val destination = args.getOrNull(1)?.let { java.nio.file.Path.of(it) }
             ?: java.nio.file.Path.of(
@@ -94,7 +95,7 @@ fun main(args: Array<String>) {
             title = "Sphinx — Slack Inbox",
         ) {
             MaterialTheme {
-                SphinxRoot()
+                SphinxRoot(slackBackendMode)
             }
         }
     }
@@ -103,10 +104,10 @@ fun main(args: Array<String>) {
 }
 
 @Composable
-private fun SphinxRoot() {
+private fun SphinxRoot(backendMode: SlackBackendMode) {
     val runtime = remember {
         DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_CREATE_STARTING")
-        SphinxDesktopRuntime.create().also { rt ->
+        SphinxDesktopRuntime.create(backendMode).also { rt ->
             DesktopCrashDiagnostics.recordLifecycleEvent("RUNTIME_CREATED")
             // Register shutdown hook for SIGTERM/SIGINT and uncaught exception paths
             DesktopShutdownHook.register(rt)
