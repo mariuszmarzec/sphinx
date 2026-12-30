@@ -392,6 +392,9 @@ class SlackMcpProviderModuleTest {
                     permalinkSchema.properties?.get("permalink")?.jsonObject?.get("format")?.jsonPrimitive?.content,
                 )
                 val historySchema = tools.single { it.name == "sphinx_conversation_history" }.inputSchema
+                val includeThreadContextSchema = historySchema.properties?.get("includeThreadContext")?.jsonObject
+                assertEquals(true, includeThreadContextSchema?.get("default")?.jsonPrimitive?.content?.toBoolean())
+                assertTrue(includeThreadContextSchema?.get("description")?.jsonPrimitive?.content.orEmpty().contains("Always enabled"))
                 assertEquals(
                     setOf("OLDER", "NEWER"),
                     historySchema.properties?.get("direction")?.jsonObject
@@ -687,6 +690,7 @@ class SlackMcpProviderModuleTest {
                         "conversationId" to "C1234567",
                         "conversationKind" to "PUBLIC_CHANNEL",
                         "limit" to 10,
+                        "includeThreadContext" to false,
                     ),
                 )
                 assertFalse(history.isError == true)
