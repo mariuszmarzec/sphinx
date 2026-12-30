@@ -152,8 +152,8 @@ class SlackMcpProviderModule(
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callNavigateGlobalThreadsView(applicationApi, request) }
 
-        manualSendConfirmationServiceProvider()?.let { confirmationService ->
-            if (applicationApi.supports(ConnectorCapability.SEND_MESSAGES)) {
+        val confirmationService = manualSendConfirmationServiceProvider()
+            ?: ManualSendConfirmationService(sender = connector)
                 server.addTool(
                     name = SEND_MESSAGE_TOOL,
                     title = "Send a Slack message or request one-time Desktop approval",
@@ -180,7 +180,6 @@ class SlackMcpProviderModule(
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
-            }
             server.addTool(
                 name = PREPARE_MANUAL_SEND_TOOL,
                 title = "Prepare a Slack message for operator review",
@@ -197,7 +196,6 @@ class SlackMcpProviderModule(
                 inputSchema = prepareManualSendSchema(),
                 toolAnnotations = LIVE_SCAN_ANNOTATIONS,
             ) { request -> callPrepareManualSend(applicationApi, confirmationService, request) }
-        }
 
         server.addTool(
             name = RESOLVE_DESTINATION_TOOL,
@@ -222,10 +220,8 @@ class SlackMcpProviderModule(
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(applicationApi, request) }
 
-        reactionProposalService?.let { _ ->
-            if (applicationApi.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)) {
-                server.addTool(
-                    name = MODIFY_EMOJI_REACTION_TOOL,
+        server.addTool(
+            name = MODIFY_EMOJI_REACTION_TOOL,
                     title = "Modify a Slack emoji reaction",
                     description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID. Sphinx first uses the exact DM introduction-row peer selectors when configured; otherwise it may resolve the sole non-operator U… sender from message containers explicitly bound to that exact D… conversation. If zero or multiple peer IDs are evidenced, fail closed. Never add a /dm/{conversationId} allowlist rule. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is always exposed so agents can attempt the capability; missing selectors or positive READ evidence produce an explicit runtime failure before any click.",
                     inputSchema = modifyEmojiReactionSchema(),
@@ -238,8 +234,6 @@ class SlackMcpProviderModule(
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callModifyEmojiReaction(applicationApi, request) }
-            }
-        }
     }
 
     private suspend fun callUnreadConversations(
