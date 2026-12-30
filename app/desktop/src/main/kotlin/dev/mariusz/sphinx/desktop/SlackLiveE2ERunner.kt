@@ -586,7 +586,10 @@ object SlackLiveE2ERunner {
                             )
                         }.getOrNull()
 
-                        if (sentRoot.message.body != rootBody || replyCommand == null) {
+                        val rootAuthorMatches = sentRoot.message.author.id == api.currentUser.id &&
+                            sentRoot.message.author.workspace.provider.id == workspace.provider.id &&
+                            sentRoot.message.author.workspace.id == workspace.id
+                        if (sentRoot.message.body != rootBody || !rootAuthorMatches || replyCommand == null) {
                             Outcome(
                                 scenario,
                                 "FAIL",
@@ -612,10 +615,13 @@ object SlackLiveE2ERunner {
                                             rootReference.conversation.workspace.id &&
                                             sentReply.reference.conversation.id == rootReference.conversation.id &&
                                             sentReply.reference.conversation.kind == rootReference.conversation.kind
+                                    val replyAuthorMatches = sentReply.author.id == api.currentUser.id &&
+                                        sentReply.author.workspace.provider.id == workspace.provider.id &&
+                                        sentReply.author.workspace.id == workspace.id
                                     val verified = sentReply.body == replyBody &&
                                         sentReply.reference.id.value.isNotBlank() &&
                                         sentReply.reference.id != rootReference.id &&
-                                        exactConversation && exactRoot
+                                        replyAuthorMatches && exactConversation && exactRoot
                                     if (verified) {
                                         Outcome(
                                             scenario,
