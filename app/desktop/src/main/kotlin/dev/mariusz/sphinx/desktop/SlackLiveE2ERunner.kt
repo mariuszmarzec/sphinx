@@ -566,9 +566,9 @@ object SlackLiveE2ERunner {
                         "Destination resolution failed: " + safeErrorCode(resolution.error) + ". No message was sent.",
                     )
                 }
-                if (destination is MessagingDestination.GroupDirectMessage && destination.participants == null) {
-                    throw ScenarioBlocked("The exact Group DM participant set is unavailable; no root message was sent.")
-                }
+                // The resolver may not know Group DM members from message history.
+                // The Playwright sender obtains the complete set from the live group header
+                // and fails closed before sending when that provider evidence is unavailable.
 
                 when (val rootResult = api.sendMessage(
                     SendMessageCommand(destination = destination, body = rootBody, requestId = rootRequestId),
@@ -643,14 +643,47 @@ object SlackLiveE2ERunner {
             }
             "thread-reply" -> {
                 requireSendAuthorization(options)
-                val channelId = options.required("conversation-id")
-                val conversationKind = options.enum<ConversationKind>("conversation-kind")
-                if (conversationKind != ConversationKind.PUBLIC_CHANNEL && conversationKind != ConversationKind.PRIVATE_CHANNEL) {
-                    throw ScenarioBlocked("Thread replies require a public or private channel.")
-                }
+                // Keep the legacy CHANNEL flags working, but make USER/DM and GROUP DM
+                // explicit. A 1:1 DM's peer USER ID and conversation D... ID are distinct.
+                val kind = options.enumOr("destination-kind", DestinationKind.CHANNEL)
+                val legacyConversationId = options["conversation-id"]
+                val destinationId = options["destination-id"] ?: legacyConversationId
+                    ?: throw ScenarioBlocked("Missing --destination-id (or legacy --conversation-id).")
+                val conversationId = options["thread-conversation-id"] ?: legacyConversationId ?: destinationId
+                val conversationKind = options["thread-conversation-kind"]
+                    ?.let { raw ->
+                        enumValues<ConversationKind>().firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                    } ?: options["conversation-kind"]?.let { raw ->
+                        enumValues<ConversationKind>().firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                    } ?: throw ScenarioBlocked("Missing --thread-conversation-kind (or legacy --conversation-kind).")
                 val rootTimestamp = options.required("thread-root")
-                val conversation = ScopedConversationReference(workspace, ConversationId(channelId), conversationKind)
-                val destination = MessagingDestination.Channel(workspace, ConversationId(channelId), channelName = null)
+                val validTarget = when (kind) {
+                    DestinationKind.USER ->
+                        destinationId.matches(Regex("^U[A-Z0-9]{4,30}$")) &&
+                            conversationId.matches(Regex("^D[A-Z0-9]{4,30}$")) &&
+                            conversationKind == ConversationKind.DIRECT_MESSAGE
+                    DestinationKind.CHANNEL ->
+                        destinationId.matches(Regex("^C[A-Z0-9]{4,30}$")) &&
+                            conversationId == destinationId &&
+                            conversationKind in setOf(ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL)
+                    DestinationKind.GROUP_DIRECT_MESSAGE ->
+                        destinationId.matches(Regex("^G[A-Z0-9]{4,30}$")) &&
+                            conversationId == destinationId &&
+                            conversationKind == ConversationKind.GROUP_DIRECT_MESSAGE
+                }
+                if (!validTarget || !rootTimestamp.matches(Regex("^\\d{10}\\.\\d{6}$"))) {
+                    throw ScenarioBlocked("The destination kind/ID and exact thread conversation ID/root do not match.")
+                }
+                val conversation = ScopedConversationReference(
+                    workspace = workspace,
+                    id = ConversationId(conversationId),
+                    kind = conversationKind,
+                )
+                val destination = when (kind) {
+                    DestinationKind.USER -> MessagingDestination.User(workspace, dev.mariusz.sphinx.domain.UserId(destinationId))
+                    DestinationKind.CHANNEL -> MessagingDestination.Channel(workspace, ConversationId(destinationId))
+                    DestinationKind.GROUP_DIRECT_MESSAGE -> MessagingDestination.GroupDirectMessage(workspace, ConversationId(destinationId))
+                }
                 val command = SendMessageCommand(
                     destination = destination,
                     body = options.required("message"),
