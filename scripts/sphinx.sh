@@ -11,14 +11,17 @@ fail() { printf '[sphinx] ERROR: %s\n' "$1" >&2; exit 1; }
 usage() {
   cat <<'USAGE'
 Usage:
-  sphinx             Start Sphinx Desktop (and MCP when enabled in config).
+  sphinx             Start Sphinx Desktop + MCP with the Playwright Slack backend.
   sphinx run         Same as above.
+  sphinx api         Start the same MCP interface with the Kotlin Slack API backend.
   sphinx doctor      Check local prerequisites and configuration.
   sphinx update      Fast-forward this clean checkout to the latest origin/main.
   sphinx install     Re-run the installer from this checkout.
   sphinx --help      Show this help.
 
-The MCP HTTP host is part of the Desktop process; it is not a separate command.
+The MCP HTTP host is part of the Sphinx process; both backends expose the same Slack MCP tools.
+The default launch uses Playwright. "sphinx api" selects the Kotlin Web API backend and
+does not start the Playwright browser.
 USAGE
 }
 
@@ -196,6 +199,15 @@ case "$ACTION" in
     say "Java: $(java -version 2>&1 | head -n 1)"
     say "Gradle: $("$GRADLEW" --version | awk '$1 == "Gradle" { print $2; exit }')"
     say "Runtime checks passed."
+    ;;
+  api)
+    shift || true
+    (($# == 0)) || fail "The api command takes no options."
+    check_config
+    check_runtime
+    say "Starting Sphinx with the Kotlin Slack API backend + shared MCP..."
+    cd "$REPO_ROOT"
+    exec "$GRADLEW" :app:desktop:run --no-daemon --console=plain --args=api
     ;;
   run)
     shift || true
