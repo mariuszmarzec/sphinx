@@ -757,6 +757,43 @@ class SlackMessagingConnectorTest {
         )
         assertNull(historyOnly.messages.single().threadContext)
 
+        val observedReply = SlackThreadMessageSnapshot(
+            messageId = "300.1",
+            senderId = "U-REPLY",
+            senderName = "Reply",
+            sentAt = "2026-11-19T10:01:00Z",
+            text = "captured thread reply",
+            permalink = "https://app.slack.com/client/T-TEST/C-PLAIN/p300.1",
+        )
+        val renderedThreadConnector = connector(
+            FakeReader(
+                listOf(
+                    message(id = "300", conversation = "C-PLAIN").copy(
+                        threadRootTs = "300",
+                        threadMessages = listOf(observedReply),
+                    ),
+                ),
+            ),
+            threadContextSupported = false,
+        )
+        val renderedThread = assertSuccess(
+            renderedThreadConnector.getConversationHistory(
+                ConversationHistoryQuery(
+                    dev.mariusz.sphinx.domain.ScopedConversationReference(
+                        renderedThreadConnector.workspaceReference,
+                        ConversationId("C-PLAIN"),
+                        ConversationKind.PUBLIC_CHANNEL,
+                    ),
+                    includeThreadContext = false,
+                ),
+            ),
+        )
+        assertEquals(
+            "captured thread reply",
+            renderedThread.messages.single().threadContext?.replies?.single()?.body,
+            "An explicit false request must not disable the always-on thread context capability",
+        )
+
         val configuredButNotRendered = connector(
             FakeReader(
                 listOf(
@@ -1541,7 +1578,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `history cursor is scoped to conversation and thread context`() = runBlocking {
+    fun `history cursor is conversation scoped while thread context is always enabled`() = runBlocking {
         val source = FakeReader(
             listOf(
                 message(id = "scope-1", conversation = "C-SCOPE-A"),
@@ -1580,7 +1617,7 @@ class SlackMessagingConnectorTest {
             assertIs<ConnectorError.Failed>(otherConversation.error).code,
         )
 
-        val otherThreadMode = assertIs<ConnectorResult.Failure>(
+        val sameConversationWithThreadContext = assertSuccess(
             connector.getConversationHistory(
                 ConversationHistoryQuery(
                     conversation = conversationA,
@@ -1590,8 +1627,9 @@ class SlackMessagingConnectorTest {
             ),
         )
         assertEquals(
-            "CURSOR_SCOPE_MISMATCH",
-            assertIs<ConnectorError.Failed>(otherThreadMode.error).code,
+            listOf("scope-2"),
+            sameConversationWithThreadContext.messages.map { it.reference.id.value },
+            "An explicit true or false cannot create a separate cursor mode; thread context is always enabled",
         )
     }
 
