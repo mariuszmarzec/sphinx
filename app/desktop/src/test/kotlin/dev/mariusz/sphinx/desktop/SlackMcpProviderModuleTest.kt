@@ -532,7 +532,7 @@ class SlackMcpProviderModuleTest {
                         "workspaceId" to "T-TEST",
                         "conversationId" to "C1234567",
                         "conversationKind" to "PUBLIC_CHANNEL",
-                        "refresh" to false,
+                        "refresh" to true,
                     ),
                 )
                 assertFalse(historyResult.isError == true)
