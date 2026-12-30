@@ -34,8 +34,12 @@ class SlackLiveE2EThreadReplyCommandTest {
                 sentRoot("C01234567", ConversationKind.PUBLIC_CHANNEL),
             MessagingDestination.User(workspace, UserId("U01234568"), "Test user") to
                 sentRoot("D01234567", ConversationKind.DIRECT_MESSAGE),
-            MessagingDestination.GroupDirectMessage(workspace, ConversationId("G01234567"), "Test group") to
-                sentRoot("G01234567", ConversationKind.GROUP_DIRECT_MESSAGE),
+            MessagingDestination.GroupDirectMessage(
+                workspace,
+                ConversationId("G01234567"),
+                "Test group",
+                participants = listOf(operator, UserReference(workspace, UserId("U01234569"), "Peer")),
+            ) to sentRoot("G01234567", ConversationKind.GROUP_DIRECT_MESSAGE),
         )
 
         cases.forEachIndexed { index, (destination, root) ->
