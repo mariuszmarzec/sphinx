@@ -1501,6 +1501,16 @@ class PlaywrightSlackMessageSource(
                     if (destination is MessagingDestination.GroupDirectMessage &&
                         (!supportsGroupDirectMessageSend || destination.participants == null)
                     ) return@withContext sendFailure("GROUP_DM_SEND_NOT_SUPPORTED")
+                    // Match ordinary sends: open only the unique exact destination row
+                    // (or resolve the exact 1:1 DM) through the existing READ-gated path.
+                    // Thread resolution itself never guesses or navigates to another target.
+                    if (!ensureSendTargetConversation(
+                            page = activePage,
+                            command = command.copy(thread = null),
+                            expectedWorkspaceId = expectedWorkspaceId,
+                            traceId = "thread-send-${command.requestId}",
+                        )
+                    ) return@withContext sendFailure("SLACK_DESTINATION_NAVIGATION_NOT_CONFIRMED")
 
                     val initialPageUrl = if (config.mockFixturePath != null) {
                         config.workspaceUrl
