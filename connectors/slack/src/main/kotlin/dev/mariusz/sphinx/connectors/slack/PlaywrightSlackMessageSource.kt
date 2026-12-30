@@ -1572,7 +1572,7 @@ class PlaywrightSlackMessageSource(
                             threadReplyRenderingsAgree(
                                 resolution,
                                 expectedBody = "",
-                                expectSendEnabled = false,
+                                expectSendEnabled = null,
                             )
                         ) {
                             composerCleared = true
@@ -1791,7 +1791,7 @@ class PlaywrightSlackMessageSource(
     private fun inspectThreadReplyRenderings(
         resolution: SlackThreadReplyComposerResolution,
         expectedBody: String,
-        expectSendEnabled: Boolean,
+        expectSendEnabled: Boolean?,
     ): SlackThreadReplyRenderingsAgreementStatus {
         if (resolution.status != SlackThreadReplyComposerResolutionStatus.RESOLVED ||
             resolution.renderings.isEmpty() ||
@@ -1822,7 +1822,7 @@ class PlaywrightSlackMessageSource(
     private fun threadReplyRenderingsAgree(
         resolution: SlackThreadReplyComposerResolution,
         expectedBody: String,
-        expectSendEnabled: Boolean,
+        expectSendEnabled: Boolean?,
     ): Boolean = inspectThreadReplyRenderings(
         resolution = resolution,
         expectedBody = expectedBody,
