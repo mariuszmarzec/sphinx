@@ -2231,14 +2231,18 @@ class PlaywrightSlackMessageSource(
         // Duplicate visible navigation rows are ambiguous evidence, not a reason to
         // select the first matching conversation and authorize a provider mutation.
         val row = matchingRows.singleOrNull() ?: return false
-        if (supportsConversationReadState) {
-            return explicitConversationReadState(row, selectors) == SlackConversationReadState.READ
+        // An explicit UNREAD marker always blocks. When Slack exposes no dedicated
+        // read-state attribute, the selected sidebar row is positive evidence that this
+        // exact conversation is already open (and therefore has been marked read by Slack).
+        // Keep this fallback scoped to the active conversation only; it is never used to
+        // authorize navigation to another row.
+        return when (explicitConversationReadState(row, selectors)) {
+            SlackConversationReadState.READ -> true
+            SlackConversationReadState.UNREAD -> false
+            SlackConversationReadState.UNKNOWN -> runCatching {
+                row.getAttribute("data-qa-channel-sidebar-channel-is-selected") == "true"
+            }.getOrDefault(false)
         }
-        // Slack marks a conversation as read when it is opened. Without an explicit
-        // read-state attribute, require the exact target row to be positively selected.
-        return runCatching {
-            row.getAttribute("data-qa-channel-sidebar-channel-is-selected") == "true"
-        }.getOrDefault(false)
     }
 
     /**
