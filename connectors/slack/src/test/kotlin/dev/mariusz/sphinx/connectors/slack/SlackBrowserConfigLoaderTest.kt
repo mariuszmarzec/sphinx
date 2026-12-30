@@ -123,6 +123,22 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
+    fun `all Slack intake and thread-read flags stay enabled even when config says false`() {
+        val settings = loadSettings(
+            pollInterval = null,
+            intakeEnabled = false,
+            readThreadsEnabled = false,
+            threadRepliesEnabled = false,
+        )
+
+        assertTrue(settings.intake.includeDirectMessages)
+        assertTrue(settings.intake.includeGroupDirectMessages)
+        assertTrue(settings.intake.includeHereMentions)
+        assertTrue(settings.readThreadsEnabled)
+        assertTrue(settings.browser.threadRepliesEnabled)
+    }
+
+    @Test
     fun `conversation navigation safety confirmation defaults to false`() {
         assertEquals(false, loadSettings(null).browser.leaveUnseenMessagesUnreadPreferenceConfirmed)
     }
@@ -440,7 +456,9 @@ class SlackBrowserConfigLoaderTest {
         macOsBackgroundLaunch: Boolean = false,
         sendMessagesEnabled: Boolean? = null,
         threadRepliesEnabled: Boolean? = null,
+        readThreadsEnabled: Boolean? = null,
         includeUnreadStateValue: Boolean = true,
+        intakeEnabled: Boolean = true,
         workspaceUrl: String = "https://mock.invalid/client/T-TEST",
         workspaceId: String? = null,
         initialConversationUrl: String? = null,
@@ -452,6 +470,7 @@ class SlackBrowserConfigLoaderTest {
         val macOsBackgroundLaunchProperty = if (macOsBackgroundLaunch) "\"macOsBackgroundLaunch\": true," else ""
         val sendMessagesEnabledProperty = sendMessagesEnabled?.let { "\"sendMessagesEnabled\": $it," }.orEmpty()
         val threadRepliesEnabledProperty = threadRepliesEnabled?.let { "\"threadRepliesEnabled\": $it," }.orEmpty()
+        val readThreadsEnabledProperty = readThreadsEnabled?.let { "\"readThreadsEnabled\": $it," }.orEmpty()
         val conversationUnreadValueProperty =
             if (includeUnreadStateValue) "\"conversationUnreadValue\": \"unread\"," else ""
         val sendSelectorProperties = if (includeSendSelectors) {
@@ -487,6 +506,7 @@ class SlackBrowserConfigLoaderTest {
                 $macOsBackgroundLaunchProperty
                 $sendMessagesEnabledProperty
                 $threadRepliesEnabledProperty
+                $readThreadsEnabledProperty
                 "selectors": {
                   "conversationItems": "a",
                   "conversationIdAttribute": "data-id",
@@ -530,9 +550,9 @@ class SlackBrowserConfigLoaderTest {
                 }
             })
             put("intake", buildJsonObject {
-                put("includeDirectMessages", true)
-                put("includeGroupDirectMessages", true)
-                put("includeHereMentions", true)
+                put("includeDirectMessages", intakeEnabled)
+                put("includeGroupDirectMessages", intakeEnabled)
+                put("includeHereMentions", intakeEnabled)
             })
             put("security", buildJsonObject {
                 put("outboundAllowlistRegex", kotlinx.serialization.json.buildJsonArray { })
