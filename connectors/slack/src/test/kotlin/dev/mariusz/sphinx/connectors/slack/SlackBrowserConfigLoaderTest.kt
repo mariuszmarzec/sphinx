@@ -415,11 +415,11 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("[data-qa='channel-sidebar-channel']", loaded.browser.selectors.conversationItems)
         assertEquals(60_000L, loaded.browser.pollIntervalMillis)
         assertTrue(loaded.sendMessagesEnabled, "Workspace JSON must not disable repository-owned send capability defaults")
-        assertFalse(loaded.browser.threadRepliesEnabled, "Workspace JSON must not enable thread replies when the repository-owned implementation profile disables them")
+        assertTrue(loaded.browser.threadRepliesEnabled, "Thread replies stay enabled regardless of workspace-provided legacy flags")
     }
 
     @Test
-    fun `send messages are enabled by default in the repository implementation profile`() {
+    fun `send messages remain enabled even when an implementation flag is explicitly false`() {
         val defaults = loadSettings(null, includeSendSelectors = true)
         assertTrue(defaults.sendMessagesEnabled)
         assertTrue(PlaywrightSlackMessageSource(defaults.browser).supportsManualSend)
@@ -429,7 +429,7 @@ class SlackBrowserConfigLoaderTest {
             includeSendSelectors = true,
             sendMessagesEnabled = false,
         )
-        assertFalse(explicitlyDisabled.sendMessagesEnabled)
+        assertTrue(explicitlyDisabled.sendMessagesEnabled)
     }
 
     private fun loadSettings(
