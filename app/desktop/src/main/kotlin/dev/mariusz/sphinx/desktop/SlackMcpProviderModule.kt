@@ -59,10 +59,10 @@ import java.time.Instant
  * open Threads-view reader remains passive.
  */
 class SlackMcpProviderModule(
-    private val applicationApiProvider: (() -> SlackApplicationApi?)? = null,
     private val connectorProvider: (() -> SlackMessagingConnector?)? = null,
     private val manualSendConfirmationServiceProvider: () -> ManualSendConfirmationService? = { null },
     private val emojiReactionProposalServiceProvider: () -> EmojiReactionProposalService? = { null },
+    private val applicationApiProvider: (() -> SlackApplicationApi?)? = null,
 ) : McpProviderModule {
     override val providerId: String = "slack"
 
