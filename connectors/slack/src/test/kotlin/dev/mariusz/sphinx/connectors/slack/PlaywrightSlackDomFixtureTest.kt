@@ -75,6 +75,8 @@ class PlaywrightSlackDomFixtureTest {
             workspaceName = "Sphinx Mock",
             workspaceUrl = "https://mock.invalid/client/T-MOCK",
             currentUserId = "U-MARIUSZ",
+            // This fixture verifies read-state behavior only; it does not exercise outbound sending.
+            sendMessagesEnabled = false,
             threadContextSupported = true,
         )
 
