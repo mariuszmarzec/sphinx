@@ -754,6 +754,7 @@ class PlaywrightSlackUiMessageSenderTest {
         )
         try {
             session.source.readSnapshotsNow()
+            session.source.setMockActiveConversationForTesting("C0OTHER1234")
             val body = "Reply from a DM that was not initially open"
             val result = session.source.sendFromActiveConversation(
                 command = threadDmCommand(body, "thread-reply-unopened-dm"),
