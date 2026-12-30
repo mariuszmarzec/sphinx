@@ -222,7 +222,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = MODIFY_EMOJI_REACTION_TOOL,
                     title = "Modify a Slack emoji reaction",
-                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. To react to the latest message authored by the operator, choose the newest exact message/reply whose author ID is the configured current user; do not limit selection to top-level messages. For a reply inside threadContext.replies, use that reply's messageId as message.id and copy the parent message.thread object unchanged (rootMessageId and conversationId). For a standalone reply message, copy its own message.thread object unchanged. Sphinx opens that exact thread in the already-active conversation and confirms the exact reply ID is present before acting. A flattened threadRootMessageId is also accepted for compatibility. Never substitute the thread root or an older top-level message when a reply target cannot be confirmed. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID. Sphinx first uses the exact DM introduction-row peer selectors when configured; otherwise it may resolve the sole non-operator U… sender from message containers explicitly bound to that exact D… conversation. If zero or multiple peer IDs are evidenced, fail closed. Never add a /dm/{conversationId} allowlist rule. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is always exposed so agents can attempt the capability; missing selectors or positive READ evidence produce an explicit runtime failure before any click.",
+                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. To react to the latest message authored by the operator, choose the newest exact message/reply with operatorAuthored=true (or verify author.id equals the configured current user); do not limit selection to top-level messages. History results mark each message and each threadContext.replies item with operatorAuthored. For a reply inside threadContext.replies, use that reply's messageId as message.id and copy the parent message.thread object unchanged (rootMessageId and conversationId). For a standalone reply message, copy its own message.thread object unchanged. Sphinx opens that exact thread in the already-active conversation and confirms the exact reply ID is present before acting. A flattened threadRootMessageId is also accepted for compatibility. Never substitute the thread root or an older top-level message when a reply target cannot be confirmed. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID. Sphinx first uses the exact DM introduction-row peer selectors when configured; otherwise it may resolve the sole non-operator U… sender from message containers explicitly bound to that exact D… conversation. If zero or multiple peer IDs are evidenced, fail closed. Never add a /dm/{conversationId} allowlist rule. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is always exposed so agents can attempt the capability; missing selectors or positive READ evidence produce an explicit runtime failure before any click.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callModifyEmojiReaction(applicationApi, request) }
@@ -302,7 +302,7 @@ class SlackMcpProviderModule(
             refresh = args.bool("refresh") ?: true,
         )
         return when (val result = connector.getRecentMessages(query)) {
-            is ConnectorResult.Success -> pageResult(result.value)
+            is ConnectorResult.Success -> pageResult(result.value, connector.currentUser.id.value)
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
@@ -339,7 +339,7 @@ class SlackMcpProviderModule(
             includeThreadContext = true,
         )
         return when (val result = connector.getConversationHistory(query)) {
-            is ConnectorResult.Success -> conversationHistoryPageResult(result.value)
+            is ConnectorResult.Success -> conversationHistoryPageResult(result.value, connector.currentUser.id.value)
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
@@ -355,7 +355,7 @@ class SlackMcpProviderModule(
             ?: return toolError("MISSING_PERMALINK")
         val refresh = args.bool("refresh") ?: true
         return when (val result = connector.readMessageByPermalink(permalink, refresh)) {
-            is ConnectorResult.Success -> success(messageJson(result.value))
+            is ConnectorResult.Success -> success(messageJson(result.value, connector.currentUser.id.value))
             is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
@@ -373,7 +373,7 @@ class SlackMcpProviderModule(
         return when (val result = connector.readThreadByPermalink(permalink)) {
             is ConnectorResult.Success -> success(
                 buildJsonObject {
-                    put("rootMessage", messageJson(result.value.rootMessage))
+                    put("rootMessage", messageJson(result.value.rootMessage, connector.currentUser.id.value))
                     put(
                         "requestedMessage",
                         buildJsonObject {
@@ -1129,9 +1129,9 @@ class SlackMcpProviderModule(
      * Expose the targeted UI traversal outcome without claiming that the UI provides
      * exhaustive server-side history. Cached/non-Playwright reads leave traversal fields null.
      */
-    private fun conversationHistoryPageResult(page: MessagePage): CallToolResult = success(
+    private fun conversationHistoryPageResult(page: MessagePage, operatorUserId: String): CallToolResult = success(
         buildJsonObject {
-            put("messages", JsonArray(page.messages.map(::messageJson)))
+            put("messages", JsonArray(page.messages.map { messageJson(it, operatorUserId) }))
             put("nextCursor", page.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
             val traversal = page.metadata["historyTraversal"]
             put(
@@ -1170,7 +1170,7 @@ class SlackMcpProviderModule(
         },
     )
 
-    private fun pageResult(page: MessagePage): CallToolResult = success(
+    private fun pageResult(page: MessagePage, operatorUserId: String): CallToolResult = success(
         buildJsonObject {
             put("messages", JsonArray(page.messages.map(::messageJson)))
             put("nextCursor", page.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
@@ -1188,7 +1188,10 @@ class SlackMcpProviderModule(
         },
     )
 
-    private fun messageJson(message: dev.mariusz.sphinx.domain.NormalizedMessage) = buildJsonObject {
+    private fun messageJson(
+        message: dev.mariusz.sphinx.domain.NormalizedMessage,
+        operatorUserId: String,
+    ) = buildJsonObject {
         put(
             "provider",
             buildJsonObject {
@@ -1207,6 +1210,7 @@ class SlackMcpProviderModule(
             },
         )
         put("messageId", message.reference.id.value)
+        put("operatorAuthored", message.author.id.value == operatorUserId)
         put(
             "author",
             buildJsonObject {
@@ -1268,6 +1272,10 @@ class SlackMcpProviderModule(
                             context.replies.map { reply ->
                                 buildJsonObject {
                                     put("messageId", reply.messageId?.value?.let(::JsonPrimitive) ?: JsonNull)
+                                    put(
+                                        "operatorAuthored",
+                                        reply.author?.id?.value?.let { JsonPrimitive(it == operatorUserId) } ?: JsonNull,
+                                    )
                                     put(
                                         "author",
                                         reply.author?.let { author ->
