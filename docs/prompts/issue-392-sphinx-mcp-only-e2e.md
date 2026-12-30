@@ -53,7 +53,7 @@ For each tested operation, verify as many of the following as apply:
 
 Use existing project test infrastructure and conventions. Do not create a parallel test runner or a new Gradle E2E task just for this work. First identify the existing test entry points and use them. If a necessary acceptance case is missing, add it to the existing test structure. Keep implementation changes limited to defects demonstrated by a failing acceptance test.
 
-## Offline deterministic E2E scenarios — all mandatory
+## Offline deterministic E2E scenarios — all mandatory (groups A–L)
 
 For every scenario below, execute an actual public MCP call against the offline fake environment. Assert both the externally visible response and the relevant internal/browser/provider/audit effects. A test that stops at an internal helper is not sufficient.
 
@@ -180,6 +180,51 @@ These cases are mandatory in the offline deterministic E2E suite and must use th
 
 A dispatch failure such as `Unknown tool 'sphinx.send_message'` is a FAIL at the MCP-client boundary even if the server advertises a differently named tool. A `DESTINATION_ALREADY_ALLOWLISTED` result is a routing instruction to the direct-send tool, not a successful send and not a reason to stop the workflow. These offline tests do not authorize any live Slack mutation.
 
+### K. Complete connector capability contract — all 13 values
+
+This group is mandatory. The test must prove both the complete connector declaration and the public MCP operation surface. Do not equate one MCP tool with one capability: several capabilities are represented by fields in a returned message, and several share a tool with a typed `kind` argument.
+
+First, assert through the offline application/connector test harness that `descriptor.capabilities.supported` is exactly the complete `ConnectorCapability` set below (13/13), not a subset inferred from configured selectors. Then use a real MCP client and the public tool-call path for every mapped operation. `tools/list` must contain the tools needed to attempt every operation even when the fake implementation deliberately omits its selectors or service dependency.
+
+| Connector capability | Public MCP operation / evidence surface | Mandatory assertions |
+|---|---|---|
+| `READ_RECENT_MESSAGES` | `sphinx_recent_messages` | Read a bounded recent page; verify cursor/freshness and exact provider messages. |
+| `READ_CONVERSATION_HISTORY` | `sphinx_conversation_history` | Read an exact channel, 1:1 DM and Group DM history independently; verify conversation kind and scope. |
+| `READ_THREADS` | `sphinx_conversation_history` with `includeThreadContext=true`, plus `sphinx_thread_by_permalink` | Return captured thread replies and explicit `COMPLETE`/`PARTIAL`/`UNKNOWN` completeness. A request with `includeThreadContext=false` must behave identically to `true`; missing reply evidence remains null/UNKNOWN/PARTIAL, never a successful top-level-history fallback. |
+| `READ_GLOBAL_THREADS_VIEW` | `sphinx_threads_view` | Read the currently visible global Threads root list and latest visible replies; verify passive read behavior and honest pagination metadata. |
+| `NAVIGATE_GLOBAL_THREADS_VIEW` | `sphinx_navigate_threads_view` | In the offline fake browser, invoke navigation and verify the exact global Threads route, unique target selection, route outcome and no unintended message/read-state mutation. The tool must remain exposed when navigation selectors are missing; invocation must return an explicit failure rather than hiding the capability. |
+| `READ_ATTACHMENTS` | `attachments[]` in `sphinx_recent_messages` and `sphinx_conversation_history` message results | Use fixtures with attachment metadata and verify `id`, `fileName`, `mediaType`, `sizeBytes` and `permalink` survive the public MCP serialization. This contract is attachment metadata unless the public tool explicitly returns file content; never claim binary download was tested when it was not. Missing selectors/evidence must remain explicitly unavailable, not fabricated. |
+| `READ_UNREAD_STATE` | `sphinx_unread_conversations`; `sphinx_recent_messages` with `unreadOnly=true` | Test explicit `READ`, `UNREAD` and `UNKNOWN`; verify the result distinguishes each state and that an empty/unknown result is never upgraded to READ or UNREAD. |
+| `READ_MESSAGE_MUTATIONS` | `mutationStateAvailable` and `mutation.{editedAt,deletedAt}` in message results from `sphinx_recent_messages` and `sphinx_conversation_history` | Use edited, deleted and uninspected fixtures. Verify the public response preserves exact mutation metadata and `mutationStateAvailable=null` when the provider did not inspect it. Do not represent absence of evidence as “not edited” or “not deleted”. |
+| `RESOLVE_USERS` | `sphinx_search_users`; `sphinx_resolve_destination` with `destinationKind=USER` | Verify exact ID, display name, real name and username matching, persisted directory results, ambiguity and not-found behavior. |
+| `RESOLVE_CHANNELS` | `sphinx_resolve_destination` with `destinationKind=CHANNEL` | Verify exact canonical channel ID, name matching, ambiguity and that a channel is not represented as a user. |
+| `RESOLVE_GROUP_DIRECT_MESSAGES` | `sphinx_resolve_destination` with `destinationKind=GROUP_DIRECT_MESSAGE` | Verify exact group conversation ID/kind and participant evidence; a participant must never be substituted as a 1:1 USER destination. |
+| `SEND_MESSAGES` | `sphinx_send_message` and the exact aliases returned by `tools/list` | Execute the guarded top-level send and thread-reply paths from groups E, F and J. Verify all names reach the same authorization/audit/provider handler. Missing send selectors/dependencies leave the capability exposed but return an explicit invocation failure. |
+| `MODIFY_EMOJI_REACTIONS` | `sphinx_modify_emoji_reaction` | Execute both `ADD` and `REMOVE` through public MCP calls. Verify idempotency, exact target/read-state checks, durable audit and zero UI actions when denied or unsupported. The tool remains exposed without reaction selectors/service dependencies and reports the runtime failure. |
+
+For every mapped tool, inspect the exact schema from `tools/list`, call it with valid minimal fixture arguments, and record the actual returned structured fields, typed error, browser route and provider/audit side effects. Include compatibility aliases only when they are actually returned by `tools/list`; never guess tool names.
+
+Repeat the catalogue and invocation checks with deliberately incomplete fake selector profiles and with optional reaction/manual-send dependencies absent. In those cases:
+- the complete 13-value connector capability set and public MCP tools remain discoverable;
+- calls are attempted through MCP rather than skipped based on a `supports*` preflight;
+- unsupported operations return their typed error or `UNKNOWN`/`PARTIAL` evidence;
+- no mutation is reported as successful and no provider side effect occurs unless the normal authorization and evidence gates pass.
+
+### L. Always-on feature flags and intake behavior
+
+This group verifies feature flags separately from the 13-value connector capability enum. It must use the existing offline config/runtime test infrastructure and then exercise the resulting behavior through the offline MCP surface where a public operation exists.
+
+1. Supply a valid Slack workspace config and a valid repository-owned implementation fixture in which these legacy booleans are explicitly `false`: `threadRepliesEnabled`, `includeDirectMessages`, `includeGroupDirectMessages`, `includeHereMentions`, `sendMessagesEnabled` and `readThreadsEnabled`. The loaded/runtime values must nevertheless remain `true`.
+2. Verify that `supportsManualSend`, `supportsGroupDirectMessageSend`, `supportsThreadSend`, `supportsConversationReadState`, `supportsEmojiReactions`, `supportsTargetedConversationHistory` and `supportsUserDirectorySearch` are all `true` even when their corresponding selectors are absent or incomplete.
+3. Through `sphinx_recent_messages`, verify that the intake path attempts direct messages, group direct messages, direct mentions and `@here` candidates with fixtures for each. The corresponding feature must not disappear because a configuration boolean is false. Do not fabricate message content or a peer identity when the fixture lacks evidence.
+4. Through `sphinx_conversation_history`, explicitly pass `includeThreadContext=false` and prove that captured replies are still included exactly as when it is `true`. If no thread root/reply evidence exists, preserve null/UNKNOWN/PARTIAL rather than making up an empty thread.
+5. Supply root config with `mcp.enabled=false` and with `mcp.providers` absent or empty. In the production runtime creation path, verify the local MCP host remains enabled and the built-in Slack provider is discovered; then call `tools/list` and representative public operations. Do not disable MCP through a test-only constructor parameter.
+6. Supply `outbound.automation.automaticMessages.enabled=false` and `automaticReplies.enabled=false`. Verify both are loaded as enabled and verify the existing offline runtime/automation harness actually attempts each configured automation path with fake inputs. Assert policy denials, rate limits, idempotency, loop detection and provider failures are still handled honestly.
+7. Assert the emergency stop and operator safety controls are not rewritten as feature toggles: `emergencyDisable` remains an authoritative global stop; outbound allowlist, rate limits, durable audit/denial sinks, exact destination identity, positive READ evidence, Group DM participant checks and explicit read-only-navigation attestation remain enforced. A missing selector or dependency is an implementation/runtime limitation, not permission to bypass one of these controls.
+8. Do not interpret browser mode/resource settings such as `headless`, `macOsBackgroundLaunch`, polling intervals or timeouts as capability switches. Their configured values retain their own meanings.
+
+A forced-on capability means “advertise and attempt the operation”, not “pretend the provider succeeded”. Unsupported or unimplemented behavior must be visible as an invocation error or honest UNKNOWN/PARTIAL result, with zero unverified side effects.
+
 ## Offline execution requirements
 
 Execute the focused Slack MCP/integration test suites and relevant Desktop/browser suites using the repository's existing test harness. Then execute the normal required verification/build checks for the affected modules using existing project commands. Do not invent commands or claim that a command ran when it did not.
@@ -240,7 +285,7 @@ Provide a factual report with these sections.
 
 ### 2. Offline E2E results
 
-Create a table with one row for each scenario group A–J and include:
+Create a table with one row for each scenario group A–L and include:
 
 - scenario group and concrete behavior tested;
 - exact test class and method(s);
@@ -248,6 +293,10 @@ Create a table with one row for each scenario group A–J and include:
 - whether execution occurred;
 - outcome: PASS, FAIL, BLOCKED, NOT RUN, or NOT VERIFIED;
 - concise evidence, including relevant assertion/provider/audit result.
+
+In addition to the A–L scenario table, create a second table with exactly 13 rows — one for each `ConnectorCapability` value from group K. For each capability report its mapped public MCP tool/field, exact call or evidence source, whether the operation was actually invoked, runtime result (including explicit unsupported/UNKNOWN/PARTIAL), observed side effects, and PASS/FAIL/BLOCKED/NOT VERIFIED. Do not mark a capability PASS solely because its enum value or tool name is present.
+
+Create a separate feature-flag table for every flag in group L. Record the supplied false/missing config input, loaded effective value, runtime/tool-discovery result, operation attempt and safety-gate outcome. Include the two automation types separately. Any flag not tested must be NOT RUN.
 
 Include exact commands, totals for passed/failed/skipped/not-run, build status, failure details, artifacts/reports, modified files, and commit SHAs.
 
@@ -289,4 +338,4 @@ The overall result must be **NOT FULLY ACCEPTED** unless all mandatory offline s
 
 ## Final operating instruction
 
-Complete the mandatory offline E2E work first. Do not stop after checking that MCP is connected. Do not ask the operator to consult another file or issue. Do not claim completion without executed public-boundary tests and concrete evidence. If execution is blocked, state the precise blocker, preserve the uncompleted scenarios as NOT RUN, and provide all results that were successfully obtained.
+Complete every mandatory offline E2E scenario group A–L first. Do not stop after checking that MCP is connected. Do not ask the operator to consult another file or issue. Do not claim completion without executed public-boundary tests and concrete evidence. If execution is blocked, state the precise blocker, preserve the uncompleted scenarios as NOT RUN, and provide all results that were successfully obtained.
