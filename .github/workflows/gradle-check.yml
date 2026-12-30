@@ -33,6 +33,8 @@ jobs:
         run: npx --yes playwright@1.66.1 install-deps chromium
       - name: Install Playwright Chromium
         run: ./gradlew :connectors:slack:installSlackBrowser --no-build-cache --console=plain
+      - name: Verify startup-selected Slack backend contract with mocks
+        run: ./gradlew :app:desktop:test --tests dev.mariusz.sphinx.desktop.SlackBackendSelectionTest --rerun-tasks --no-build-cache --max-workers=1 --console=plain
       - name: Compile and test all JVM modules
         run: ./gradlew check --rerun-tasks --no-build-cache --max-workers=1 --console=plain
       - name: Upload Gradle test reports
