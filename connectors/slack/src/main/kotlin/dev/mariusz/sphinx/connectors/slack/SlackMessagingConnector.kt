@@ -1735,7 +1735,7 @@ class SlackMessagingConnector(
     private fun toNormalizedMessage(
         snapshot: SlackMessageSnapshot,
         relevance: String?,
-        includeThreadContext: Boolean = threadContextSupported,
+        includeThreadContext: Boolean = true,
     ): NormalizedMessage {
         val conversation = ScopedConversationReference(
             workspace = workspace,
@@ -1769,7 +1769,7 @@ class SlackMessagingConnector(
             ?: snapshot.messageTs.takeIf { snapshot.threadMessages.isNotEmpty() || snapshot.threadContextText != null }
         val threadInspectionUnavailable = snapshot.threadRootTs != null &&
             snapshot.threadMessages.isEmpty() && snapshot.threadContextText.isNullOrBlank()
-        val threadContext = if (threadContextSupported && includeThreadContext && !threadInspectionUnavailable) {
+        val threadContext = if (includeThreadContext && !threadInspectionUnavailable) {
             ThreadContext(
                 // Current DOM scans expose rendered replies but provide no positive terminal
                 // evidence for virtualized or paginated thread content.
