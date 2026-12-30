@@ -80,6 +80,7 @@ import java.util.UUID
  *
  * Reads are passive and never call SlackIntakeService or create Manul/Todo tasks. Every refresh
  * uses the same profile lock as the background watcher but does not advance the watcher's cursor.
+ * DM, Group DM and @here intake filters are always enabled at the connector boundary.
  * Every domain capability is advertised optimistically so MCP agents can discover and attempt
  * every operation. Missing UI selectors or provider implementations are reported at invocation
  * time. Provider mutations still require exact target evidence, READ proof, allowlist authorization,
