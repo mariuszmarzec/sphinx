@@ -1513,7 +1513,8 @@ class PlaywrightSlackMessageSource(
                         ?: return@withContext sendFailure("SLACK_WORKSPACE_NOT_CONFIRMED")
                     val destination = command.destination
                     if (destination is MessagingDestination.GroupDirectMessage &&
-                        (                            !supportsGroupDirectMessageParticipantEvidence ||
+                        (!supportsGroupDirectMessageSend ||
+                            !supportsGroupDirectMessageParticipantEvidence ||
                             destination.participants == null)
                     ) return@withContext sendFailure("GROUP_DM_THREAD_REPLY_NOT_SUPPORTED")
                     // Match ordinary sends: open only the unique exact destination row
@@ -1808,7 +1809,8 @@ class PlaywrightSlackMessageSource(
         ) return null
 
         if (destination is MessagingDestination.GroupDirectMessage &&
-            (                !supportsGroupDirectMessageParticipantEvidence ||
+            (!supportsGroupDirectMessageSend ||
+                !supportsGroupDirectMessageParticipantEvidence ||
                 destination.participants == null)
         ) return null
 
