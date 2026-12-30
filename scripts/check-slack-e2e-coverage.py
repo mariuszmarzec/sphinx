@@ -115,6 +115,8 @@ def check_live_catalog(catalog: str, runbook: str, runner: str) -> int:
         fail("send-and-thread-reply must contain exactly two one-shot application sends.")
     for required in (
         'options.boolean("authorize-thread-reply")',
+        "api.supportsThreadSend()",
+        "destination.participants == null",
         "buildSlackLiveE2EThreadReplyCommand(",
         "sentReply.thread?.rootMessage == rootReference",
     ):
