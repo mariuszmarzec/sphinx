@@ -126,6 +126,8 @@ tasks.register<JavaExec>("liveSlackE2E") {
             "slackLiveE2EDestinationId" to "destination-id",
             "slackLiveE2EConversationId" to "conversation-id",
             "slackLiveE2EConversationKind" to "conversation-kind",
+            "slackLiveE2EThreadConversationId" to "thread-conversation-id",
+            "slackLiveE2EThreadConversationKind" to "thread-conversation-kind",
             "slackLiveE2EMessagePermalink" to "permalink",
             "slackLiveE2EMessageId" to "message-id",
             "slackLiveE2EEmoji" to "emoji",
