@@ -97,24 +97,19 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
-    fun `thread replies are disabled by default and require explicit opt in`() {
-        val disabled = PlaywrightSlackMessageSource(loadSettings(null, includeSendSelectors = true).browser)
-        assertEquals(false, disabled.supportsThreadSend)
+    fun `thread replies are enabled by default when the repository selector profile is complete`() {
+        val enabled = PlaywrightSlackMessageSource(loadSettings(null).browser)
+        assertTrue(enabled.supportsThreadSend)
 
-        val enabledSettings = loadSettings(
-            pollInterval = null,
-            includeSendSelectors = true,
-            threadRepliesEnabled = true,
+        val explicitlyDisabled = PlaywrightSlackMessageSource(
+            loadSettings(pollInterval = null, threadRepliesEnabled = false).browser,
         )
-        val enabled = PlaywrightSlackMessageSource(enabledSettings.browser)
-        assertEquals(true, enabled.supportsThreadSend)
+        assertFalse(explicitlyDisabled.supportsThreadSend)
     }
 
     @Test
     fun `thread reply opt in is independent from ordinary channel and DM sender selectors`() {
-        val source = PlaywrightSlackMessageSource(
-            loadSettings(pollInterval = null, threadRepliesEnabled = true).browser,
-        )
+        val source = PlaywrightSlackMessageSource(loadSettings(pollInterval = null).browser)
         assertEquals(false, source.supportsManualSend)
         assertEquals(true, source.supportsThreadSend)
     }
@@ -399,7 +394,8 @@ class SlackBrowserConfigLoaderTest {
               "security": {},
               "slack": {
                 "pollIntervalMillis": 1,
-                "sendMessagesEnabled": true,
+                "sendMessagesEnabled": false,
+                "threadRepliesEnabled": false,
                 "selectors": { "conversationItems": "BROKEN_SELECTOR" }
               }
             }
@@ -410,7 +406,22 @@ class SlackBrowserConfigLoaderTest {
 
         assertEquals("[data-qa='channel-sidebar-channel']", loaded.browser.selectors.conversationItems)
         assertEquals(60_000L, loaded.browser.pollIntervalMillis)
-        assertFalse(loaded.sendMessagesEnabled)
+        assertTrue(loaded.sendMessagesEnabled, "Workspace JSON must not disable repository-owned send capability defaults")
+        assertTrue(loaded.browser.threadRepliesEnabled, "Workspace JSON must not disable repository-owned thread capability defaults")
+    }
+
+    @Test
+    fun `send messages are enabled by default in the repository implementation profile`() {
+        val defaults = loadSettings(null, includeSendSelectors = true)
+        assertTrue(defaults.sendMessagesEnabled)
+        assertTrue(PlaywrightSlackMessageSource(defaults.browser).supportsManualSend)
+
+        val explicitlyDisabled = loadSettings(
+            pollInterval = null,
+            includeSendSelectors = true,
+            sendMessagesEnabled = false,
+        )
+        assertFalse(explicitlyDisabled.sendMessagesEnabled)
     }
 
     private fun loadSettings(
@@ -419,7 +430,8 @@ class SlackBrowserConfigLoaderTest {
         nameSelectorProperties: String = "",
         reactionProperties: String? = null,
         macOsBackgroundLaunch: Boolean = false,
-        threadRepliesEnabled: Boolean = false,
+        sendMessagesEnabled: Boolean? = null,
+        threadRepliesEnabled: Boolean? = null,
         includeUnreadStateValue: Boolean = true,
         workspaceUrl: String = "https://mock.invalid/client/T-TEST",
         workspaceId: String? = null,
@@ -430,7 +442,8 @@ class SlackBrowserConfigLoaderTest {
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-config-test")
         val pollProperty = pollInterval?.let { "\"pollIntervalMillis\": $it," }.orEmpty()
         val macOsBackgroundLaunchProperty = if (macOsBackgroundLaunch) "\"macOsBackgroundLaunch\": true," else ""
-        val threadRepliesEnabledProperty = if (threadRepliesEnabled) "\"threadRepliesEnabled\": true," else ""
+        val sendMessagesEnabledProperty = sendMessagesEnabled?.let { "\"sendMessagesEnabled\": $it," }.orEmpty()
+        val threadRepliesEnabledProperty = threadRepliesEnabled?.let { "\"threadRepliesEnabled\": $it," }.orEmpty()
         val conversationUnreadValueProperty =
             if (includeUnreadStateValue) "\"conversationUnreadValue\": \"unread\"," else ""
         val sendSelectorProperties = if (includeSendSelectors) {
@@ -464,6 +477,7 @@ class SlackBrowserConfigLoaderTest {
                 ${readOnlyNavigationAttestationWorkspaceId?.let { "\"readOnlyNavigationAttestationWorkspaceId\": \"$it\"," } ?: ""}
                 $pollProperty
                 $macOsBackgroundLaunchProperty
+                $sendMessagesEnabledProperty
                 $threadRepliesEnabledProperty
                 "selectors": {
                   "conversationItems": "a",
