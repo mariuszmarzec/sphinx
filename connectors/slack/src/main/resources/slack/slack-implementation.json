@@ -56,9 +56,9 @@
         "Send message",
         "Send now"
       ],
-      "directMessagePeerRowSelector": null,
-      "directMessagePeerMemberSelector": null,
-      "directMessagePeerMemberIdAttribute": null,
+      "directMessagePeerRowSelector": "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
+      "directMessagePeerMemberSelector": "[data-member-id]",
+      "directMessagePeerMemberIdAttribute": "data-member-id",
       "directMessageSidebarPeerSelector": null,
       "directMessageSidebarPeerMemberIdAttribute": null,
       "groupDmParticipantsContainerSelector": null,
