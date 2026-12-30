@@ -222,7 +222,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = MODIFY_EMOJI_REACTION_TOOL,
                     title = "Modify a Slack emoji reaction",
-                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. For a thread reply, pass its exact threadRootMessageId from the conversation-history message.thread.rootMessageId; Sphinx opens that exact thread in the already-active conversation and confirms the reply is present before acting. Never substitute the thread root or a different top-level message when a reply target cannot be confirmed. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID. Sphinx first uses the exact DM introduction-row peer selectors when configured; otherwise it may resolve the sole non-operator U… sender from message containers explicitly bound to that exact D… conversation. If zero or multiple peer IDs are evidenced, fail closed. Never add a /dm/{conversationId} allowlist rule. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is always exposed so agents can attempt the capability; missing selectors or positive READ evidence produce an explicit runtime failure before any click.",
+                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. For a thread reply, copy the exact message.thread object from conversation history unchanged (rootMessageId and conversationId); Sphinx opens that exact thread in the already-active conversation and confirms the reply is present before acting. A flattened threadRootMessageId is also accepted for compatibility. Never substitute the thread root or a different top-level message when a reply target cannot be confirmed. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID. Sphinx first uses the exact DM introduction-row peer selectors when configured; otherwise it may resolve the sole non-operator U… sender from message containers explicitly bound to that exact D… conversation. If zero or multiple peer IDs are evidenced, fail closed. Never add a /dm/{conversationId} allowlist rule. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is always exposed so agents can attempt the capability; missing selectors or positive READ evidence produce an explicit runtime failure before any click.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callModifyEmojiReaction(applicationApi, request) }
@@ -944,7 +944,27 @@ class SlackMcpProviderModule(
         } ?: return toolError("MISSING_CONVERSATION_KIND")
         val messageId = message.string("id")?.takeIf(String::isNotBlank)
             ?: return toolError("MISSING_MESSAGE_ID")
-        val threadRootMessageId = message.string("threadRootMessageId")?.let { value ->
+        val threadMetadata = when (val value = message["thread"]) {
+            null, JsonNull -> null
+            is JsonObject -> value
+            else -> return toolError("INVALID_THREAD_METADATA")
+        }
+        val nestedThreadConversationId = threadMetadata?.string("conversationId")
+        if (nestedThreadConversationId != null && nestedThreadConversationId != conversationId) {
+            return toolError("THREAD_CONVERSATION_MISMATCH")
+        }
+        val nestedThreadRootMessageId = threadMetadata?.string("rootMessageId")
+        val flatThreadRootMessageId = message.string("threadRootMessageId")
+        if (nestedThreadRootMessageId != null && flatThreadRootMessageId != null &&
+            nestedThreadRootMessageId != flatThreadRootMessageId
+        ) {
+            return toolError("THREAD_ROOT_IDENTITY_MISMATCH")
+        }
+        val threadRootValue = nestedThreadRootMessageId ?: flatThreadRootMessageId
+        if (threadMetadata != null && threadRootValue == null) {
+            return toolError("INVALID_THREAD_ROOT_MESSAGE_ID")
+        }
+        val threadRootMessageId = threadRootValue?.let { value ->
             if (!SLACK_THREAD_TIMESTAMP.matches(value) || value == messageId) {
                 return toolError("INVALID_THREAD_ROOT_MESSAGE_ID")
             }
@@ -1494,7 +1514,19 @@ class SlackMcpProviderModule(
                                 },
                             )
                             put("id", stringSchema("Exact provider message ID/timestamp of the target message"))
-                            put("threadRootMessageId", stringSchema("For a thread reply, copy thread.rootMessageId from the history result. Required to open and verify the exact thread before reacting; omit for top-level messages."))
+                            put(
+                                "thread",
+                                buildJsonObject {
+                                    put("type", "object")
+                                    put("description", "Copy the exact thread object from the conversation-history message. Required for replies; omit/null for top-level messages.")
+                                    put("properties", buildJsonObject {
+                                        put("rootMessageId", stringSchema("Exact root timestamp from message.thread.rootMessageId"))
+                                        put("conversationId", stringSchema("Must equal message.conversation.id"))
+                                    })
+                                    put("required", JsonArray(listOf(JsonPrimitive("rootMessageId"), JsonPrimitive("conversationId"))))
+                                },
+                            )
+                            put("threadRootMessageId", stringSchema("Compatibility field for the exact root timestamp; prefer passing message.thread from conversation history unchanged."))
                         },
                     )
                     put("required", JsonArray(listOf(JsonPrimitive("conversation"), JsonPrimitive("id"))))
