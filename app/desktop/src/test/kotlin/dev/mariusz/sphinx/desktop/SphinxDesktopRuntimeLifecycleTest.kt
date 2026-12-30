@@ -309,39 +309,9 @@ class SphinxDesktopRuntimeLifecycleTest {
         processCallsFile: Path,
         mcpEnabled: Boolean = false,
     ) {
-        val root = buildJsonObject {
-            put("slack", buildJsonObject {
-                put("workspaceName", "Sphinx Runtime Fixture")
-                put("workspaceUrl", "https://runtime.mock/client/T-RUNTIME")
-                put("currentUserId", "U-MARIUSZ")
-                put("profileDirectory", profileDirectory.toString())
-                put("mockFixturePath", fixtureFile.toString())
-                put("emitExistingMessagesOnFirstScan", true)
-                put("pollIntervalMillis", 5_000)
-                put("maxConversationsPerCycle", 5)
-                put("maxMessagesPerConversation", 20)
-                put("headless", true)
-                put("selectors", buildJsonObject {
-                    put("conversationItems", "[data-sphinx='conversation']")
-                    put("conversationIdAttribute", "data-channel-id")
-                    put("conversationKindAttribute", "data-channel-kind")
-                    put("conversationTitle", "[data-sphinx='conversation-title']")
-                    put("messageContainers", "[data-sphinx='message']")
-                    put("messageIdAttribute", "data-message-id")
-                    put("messageConversationIdAttribute", "data-conversation-id")
-                    put("messageText", "[data-sphinx='message-text']")
-                    put("senderName", "[data-sphinx='sender-name']")
-                    put("senderIdSelector", "[data-sphinx='sender']")
-                    put("senderIdAttribute", "data-user-id")
-                    put("timestampSelector", "[data-sphinx='timestamp']")
-                    put("timestampAttribute", "datetime")
-                    put("mentionTargetSelector", "[data-sphinx='mention']")
-                    put("mentionTargetAttribute", "data-user-id")
-                })
-            })
+        // App-wide configuration is deliberately separate from workspace data.
+        val appConfig = buildJsonObject {
             put("manul", buildJsonObject {
-                // A local shell command records attempted dispatch and exits non-zero.
-                // It deliberately does not invoke Manul, Todo MCP or any external service.
                 put("shellExecutable", "/bin/bash")
                 put("shellCommand", "printf 'attempt\\n' >> '$processCallsFile'; exit 1")
             })
@@ -353,7 +323,32 @@ class SphinxDesktopRuntimeLifecycleTest {
                 }
             })
         }
-        Files.writeString(appDirectory.resolve("sphinx.json"), root.toString())
+        Files.writeString(appDirectory.resolve("sphinx.json"), appConfig.toString())
+
+        // The mock fixture path is workspace-specific data; all DOM selectors and
+        // behavior remain in the repository-owned mock implementation resource.
+        val workspaceConfig = buildJsonObject {
+            put("schemaVersion", 1)
+            put("workspace", buildJsonObject {
+                put("provider", "mock")
+                put("name", "Sphinx Runtime Fixture")
+                put("url", "https://runtime.mock/client/T-RUNTIME")
+                put("currentUserId", "U-MARIUSZ")
+                put("browserProfileDirectory", profileDirectory.toString())
+                put("fixturePath", fixtureFile.toString())
+                put("leaveUnseenMessagesUnreadPreferenceConfirmed", true)
+            })
+            put("intake", buildJsonObject {
+                put("includeDirectMessages", true)
+                put("includeGroupDirectMessages", true)
+                put("includeHereMentions", true)
+            })
+            put("security", buildJsonObject {
+                put("outboundAllowlistRegex", buildJsonArray {})
+                put("slackNameAllowlist", buildJsonArray {})
+            })
+        }
+        Files.writeString(appDirectory.resolve("workspace.json"), workspaceConfig.toString())
     }
 
     private fun mockWorkspaceHtml(): String = """

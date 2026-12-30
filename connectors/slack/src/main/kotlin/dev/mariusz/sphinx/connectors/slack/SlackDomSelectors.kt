@@ -1,6 +1,6 @@
 package dev.mariusz.sphinx.connectors.slack
 
-/** CSS selectors/attributes must be captured from an actual Slack UI session and supplied by config. */
+/** CSS selectors/attributes are captured from Slack UI and shipped in versioned repository resources. */
 data class SlackDomSelectors(
     val conversationItems: String,
     val conversationIdAttribute: String,
@@ -81,7 +81,7 @@ data class SlackDomSelectors(
             senderName, senderIdSelector, senderIdAttribute, timestampSelector, timestampAttribute,
         )
         require(required.all(String::isNotBlank)) {
-            "Slack DOM selectors are incomplete. Inspect the Slack UI and configure every required selector; defaults are intentionally not guessed."
+            "Repository-owned Slack DOM selectors are incomplete. Update the versioned implementation profile using captured Slack evidence."
         }
         require(required.none { it.contains("__SET_AFTER_INSPECTING_REAL_SLACK_DOM__") }) {
             "Slack DOM selector placeholders remain. Inspect a real Slack workspace and replace every placeholder before starting the watcher."
@@ -161,7 +161,7 @@ data class SlackDomSelectors(
                 !conversationReadValue.isNullOrBlank() &&
                 (conversationUnreadValue == null || conversationUnreadValue.isNotBlank())
         require(readStateUnconfigured || readStatePositiveReadConfigured) {
-            "Conversation READ evidence requires an attribute and exact READ value; the UNREAD value is optional"
+            "Repository READ evidence requires an attribute and exact READ value; the UNREAD value is optional"
         }
         require(conversationReadValue == null || conversationReadValue != conversationUnreadValue) {
             "Conversation READ and UNREAD values must be different"
@@ -209,9 +209,9 @@ enum class SlackReactionPickerOwnershipMode {
 /**
  * Evidence-backed emoji reaction selectors for the Slack UI.
  *
- * Every field must be captured from a real Slack session and supplied by config.
- * Absent (null) fields mean the reaction capability stays unavailable; partially
- * configured sets are rejected by [validate].
+ * Every field must be captured from a real Slack session and shipped in the
+ * repository-owned implementation resource. Absent (null) fields mean the
+ * reaction capability stays unavailable; partially configured sets are rejected.
  */
 data class SlackReactionsDomSelectors(
     /** Root reaction row inside a message container; required to enable reactions. */
@@ -318,8 +318,8 @@ data class SlackReactionsDomSelectors(
 }
 
 /**
- * DOM selectors for Slack's visible people-search surface. Every selector must be
- * captured from the authenticated workspace; there are intentionally no defaults.
+ * DOM selectors for Slack's visible people-search surface. Every selector is captured from the authenticated workspace and shipped in the repository-owned
+ * implementation resource; user workspace JSON cannot replace it.
  */
 data class SlackUserSearchDomSelectors(
     val searchTriggerSelector: String,

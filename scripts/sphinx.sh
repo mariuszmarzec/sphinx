@@ -34,223 +34,95 @@ case "$OS_NAME" in
     ;;
 esac
 
-CONFIG_FILE="$CONFIG_DIR/sphinx.json"
+APP_CONFIG="$CONFIG_DIR/sphinx.json"
+WORKSPACE_CONFIG="$CONFIG_DIR/workspace.json"
 MCP_ENABLED=false
 MCP_URL="http://127.0.0.1:38700/mcp"
 
 check_config() {
-  [[ -f "$CONFIG_FILE" ]] || fail "Missing Sphinx runtime configuration. Run the Sphinx installer first."
+  [[ -f "$APP_CONFIG" ]] || fail "Missing app configuration: $APP_CONFIG. Run the Sphinx installer first."
+  [[ -f "$WORKSPACE_CONFIG" ]] || fail "Missing workspace configuration: $WORKSPACE_CONFIG. Run the Sphinx installer first."
+  [[ -f "$REPO_ROOT/connectors/slack/src/main/resources/slack/slack-implementation.json" ]] || fail "Repository-owned Slack implementation resource is missing."
+  [[ -f "$REPO_ROOT/connectors/slack/src/main/resources/slack/mock-implementation.json" ]] || fail "Repository-owned mock implementation resource is missing."
   command -v python3 >/dev/null 2>&1 || fail "python3 is required."
   local state
-  state="$(python3 - "$CONFIG_FILE" <<'PY'
-import json
-import sys
-try:
-    with open(sys.argv[1], encoding="utf-8") as source:
-        config = json.load(source)
-except Exception:
-    raise SystemExit("Unable to read or parse Sphinx runtime configuration.")
-if not isinstance(config, dict):
-    raise SystemExit("Sphinx runtime configuration must be a JSON object.")
-mcp = config.get("mcp") or {}
+  state="$(python3 - "$APP_CONFIG" "$WORKSPACE_CONFIG" <<'PY'
+import json, sys
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as source:
+            return json.load(source)
+    except Exception as error:
+        raise SystemExit(f"Unable to read or parse {path}: {error}")
+app = load(sys.argv[1])
+workspace_root = load(sys.argv[2])
+if not isinstance(app, dict):
+    raise SystemExit("sphinx.json must be a JSON object")
+if "slack" in app:
+    raise SystemExit("Legacy Slack implementation settings remain in sphinx.json; run the installer/migrator.")
+if not isinstance(workspace_root, dict) or workspace_root.get("schemaVersion") != 1:
+    raise SystemExit("workspace.json must be a schemaVersion 1 object")
+workspace = workspace_root.get("workspace")
+intake = workspace_root.get("intake", {})
+security = workspace_root.get("security")
+if not isinstance(workspace, dict) or not isinstance(security, dict):
+    raise SystemExit("workspace.json must contain workspace and security objects")
+for key in ("provider", "name", "url", "currentUserId"):
+    if not isinstance(workspace.get(key), str) or not workspace[key].strip():
+        raise SystemExit(f"workspace.{key} must be a non-empty string")
+if workspace["provider"] == "slack":
+    if not isinstance(workspace.get("id"), str) or not __import__("re").fullmatch(r"T[A-Z0-9]{6,30}", workspace["id"]):
+        raise SystemExit("workspace.id must be a Slack workspace/team ID such as T0123456789")
+elif workspace["provider"] != "mock":
+    raise SystemExit("workspace.provider must be slack or mock")
+if not isinstance(intake, dict):
+    raise SystemExit("workspace intake settings must be an object")
+for key in ("includeDirectMessages", "includeGroupDirectMessages", "includeHereMentions"):
+    if key in intake and type(intake[key]) is not bool:
+        raise SystemExit(f"intake.{key} must be a boolean")
+regex = security.get("outboundAllowlistRegex", [])
+names = security.get("slackNameAllowlist", [])
+if not isinstance(regex, list) or not all(isinstance(item, str) for item in regex):
+    raise SystemExit("security.outboundAllowlistRegex must be an array of strings")
+if not isinstance(names, list) or not all(isinstance(item, dict) for item in names):
+    raise SystemExit("security.slackNameAllowlist must be an array of objects")
+mcp = app.get("mcp", {})
 if not isinstance(mcp, dict):
-    raise SystemExit("Invalid Sphinx MCP configuration.")
-port_value = mcp.get("port", 38700)
-endpoint_value = mcp.get("endpointPath", "/mcp")
-if type(port_value) is not int or not isinstance(endpoint_value, str):
-    raise SystemExit("Invalid Sphinx MCP port or endpointPath.")
-port = port_value
-endpoint = endpoint_value
-if not (1 <= port <= 65535) or not endpoint.startswith("/"):
-    raise SystemExit("Invalid Sphinx MCP port or endpointPath.")
-
-slack_value = config.get("slack")
-slack = slack_value if isinstance(slack_value, dict) else None
-selectors_value = slack.get("selectors") if isinstance(slack, dict) else None
-selectors = selectors_value if isinstance(selectors_value, dict) else None
-
-outbound_value = config.get("outbound")
-outbound = outbound_value if isinstance(outbound_value, dict) else ({} if outbound_value is None else None)
-automation_value = outbound.get("automation", {}) if isinstance(outbound, dict) else None
-automation = automation_value if isinstance(automation_value, dict) else None
-
-def bool_status(section, key, default=False):
-    if not isinstance(section, dict):
+    raise SystemExit("sphinx.json mcp must be an object")
+port = mcp.get("port", 38700)
+endpoint = mcp.get("endpointPath", "/mcp")
+if type(port) is not int or not (1 <= port <= 65535) or not isinstance(endpoint, str) or not endpoint.startswith("/"):
+    raise SystemExit("Invalid Sphinx MCP port or endpointPath")
+outbound = app.get("outbound", {})
+if not isinstance(outbound, dict):
+    raise SystemExit("sphinx.json outbound must be an object")
+automation = outbound.get("automation", {})
+if not isinstance(automation, dict):
+    raise SystemExit("sphinx.json outbound.automation must be an object")
+def boolean(section, key, default=False):
+    value = section.get(key, default) if isinstance(section, dict) else default
+    if type(value) is not bool:
         return "unknown"
-    if key not in section:
-        return "true" if default is True else "false"
-    value = section[key]
-    if value is True:
-        return "true"
-    if value is False:
-        return "false"
-    return "unknown"
-
-def nested_enabled(section, key):
-    if not isinstance(section, dict):
-        return "unknown"
-    if key not in section:
-        return "false"
-    value = section[key]
+    return "true" if value else "false"
+def enabled(section, key):
+    value = section.get(key, {}) if isinstance(section, dict) else {}
     if not isinstance(value, dict):
         return "unknown"
-    return bool_status(value, "enabled")
-
-def string_status(section, key):
-    if not isinstance(section, dict):
-        return "unknown"
-    if key not in section or section[key] is None:
-        return "false"
-    value = section[key]
-    if not isinstance(value, str):
-        return "unknown"
-    normalized = value.strip()
-    if not normalized:
-        return "unknown"
-    if "__SET_AFTER_INSPECTING_REAL_SLACK_DOM__" in normalized:
-        return "unknown"
-    return "true"
-
-def complete_fields_status(section, keys):
-    states = [string_status(section, key) for key in keys]
-    if "unknown" in states:
-        return "unknown"
-    return "true" if all(state == "true" for state in states) else "false"
-
-def optional_string_status(section, key):
-    if not isinstance(section, dict):
-        return "unknown"
-    if key not in section or section[key] is None:
-        return "true"
-    return string_status(section, key)
-
-def combined_status(*states):
-    if "false" in states:
-        return "false"
-    if "unknown" in states:
-        return "unknown"
-    return "true"
-
-def reaction_selectors_status(section):
-    if not isinstance(section, dict):
-        return "unknown"
-    if "reactions" not in section or section["reactions"] is None:
-        return "false"
-    reactions = section["reactions"]
-    if not isinstance(reactions, dict):
-        return "unknown"
-
-    base = complete_fields_status(reactions, [
-        "containerSelector",
-        "reactionButtonSelector",
-        "reactionEmojiAttribute",
-        "addReactionButtonSelector",
-        "pickerRootSelector",
-        "pickerEmojiSelector",
-        "pickerEmojiAttribute",
-    ])
-    base = combined_status(
-        base,
-        optional_string_status(reactions, "reactionEmojiElementSelector"),
-    )
-    legacy_state = string_status(reactions, "operatorReactedIndicatorSelector")
-    explicit_state_keys = [
-        "operatorReactedAttribute",
-        "operatorReactedValue",
-        "operatorNotReactedValue",
-    ]
-    explicit_state = complete_fields_status(reactions, explicit_state_keys)
-    has_any_explicit_state_field = any(
-        isinstance(reactions.get(key), str) and bool(reactions.get(key).strip())
-        for key in explicit_state_keys
-    )
-    explicit_values_are_distinct = (
-        reactions.get("operatorReactedValue") != reactions.get("operatorNotReactedValue")
-    )
-    if legacy_state == "true" and explicit_state == "false" and not has_any_explicit_state_field:
-        operator_state = "true"
-    elif legacy_state == "false" and explicit_state == "true" and explicit_values_are_distinct:
-        operator_state = "true"
-    elif "unknown" in (legacy_state, explicit_state):
-        operator_state = "unknown"
-    else:
-        operator_state = "false"
-
-    ownership_mode = reactions.get("pickerOwnershipMode", "EXPLICIT_TARGET_ATTRIBUTES")
-    if not isinstance(ownership_mode, str):
-        ownership = "unknown"
-    elif ownership_mode == "EXPLICIT_TARGET_ATTRIBUTES":
-        ownership = complete_fields_status(reactions, [
-            "pickerMessageIdAttribute",
-            "pickerConversationIdAttribute",
-        ])
-    elif ownership_mode == "CAUSAL_SINGLETON":
-        owner_fields = [
-            string_status(reactions, "pickerMessageIdAttribute"),
-            string_status(reactions, "pickerConversationIdAttribute"),
-        ]
-        if "unknown" in owner_fields:
-            ownership = "unknown"
-        else:
-            ownership = "true" if all(state == "false" for state in owner_fields) else "false"
-    else:
-        ownership = "unknown"
-
-    return combined_status(base, operator_state, ownership)
-
-read_state_configured = complete_fields_status(selectors, [
-    "conversationReadStateAttribute",
-    "conversationReadValue",
-    "conversationUnreadValue",
-])
-if read_state_configured == "true":
-    read_state_configured = (
-        "true"
-        if selectors.get("conversationReadValue") != selectors.get("conversationUnreadValue")
-        else "false"
-    )
-message_conversation_id_configured = string_status(selectors, "messageConversationIdAttribute")
-reaction_selectors_configured = reaction_selectors_status(selectors)
-reaction_capability_configured = combined_status(
-    read_state_configured,
-    message_conversation_id_configured,
-    reaction_selectors_configured,
-)
-
-def empty_array_status(section, key):
-    if not isinstance(section, dict):
-        return "unknown"
-    if key not in section:
-        return "true"
-    value = section[key]
-    if not isinstance(value, list):
-        return "unknown"
-    return "true" if len(value) == 0 else "false"
-
-regex_empty = empty_array_status(outbound, "allowlistRegex")
-name_allowlist_empty = empty_array_status(outbound, "slackNameAllowlist")
-combined_allowlist_empty = combined_status(regex_empty, name_allowlist_empty)
-
+    return boolean(value, "enabled", False)
 print("true" if mcp.get("enabled") is True else "false")
 print(f"http://127.0.0.1:{port}{endpoint}")
-print(f"slack.sendMessagesEnabled={bool_status(slack, 'sendMessagesEnabled')}")
-print(f"slack.threadRepliesEnabled={bool_status(slack, 'threadRepliesEnabled')}")
-print(f"slack.includeGroupDirectMessages={bool_status(slack, 'includeGroupDirectMessages', default=True)}")
-print(f"slack.conversationReadStateConfigured={read_state_configured}")
-print(f"slack.messageConversationIdConfigured={message_conversation_id_configured}")
-print(f"slack.reactionsDomSelectorsConfigured={reaction_selectors_configured}")
-print(f"slack.emojiReactionsCapabilityConfigured={reaction_capability_configured}")
-print(f"outbound.automaticMessagesEnabled={nested_enabled(automation, 'automaticMessages')}")
-print(f"outbound.automaticRepliesEnabled={nested_enabled(automation, 'automaticReplies')}")
-print(f"outbound.emergencyDisable={bool_status(automation, 'emergencyDisable')}")
-print(f"outbound.allowlistRegex.empty={regex_empty}")
-print(f"outbound.slackNameAllowlist.empty={name_allowlist_empty}")
-print(f"outbound.allowlist.empty={combined_allowlist_empty}")
+print(f"workspace.provider={workspace['provider']}")
+print(f"workspace.identityConfigured={'true' if all(str(workspace.get(k, '')).strip() for k in ('name','url','currentUserId')) else 'false'}")
+print(f"security.outboundAllowlistRegex.empty={'true' if not regex else 'false'}")
+print(f"security.slackNameAllowlist.empty={'true' if not names else 'false'}")
+print(f"outbound.automaticMessagesEnabled={enabled(automation, 'automaticMessages')}")
+print(f"outbound.automaticRepliesEnabled={enabled(automation, 'automaticReplies')}")
+print(f"outbound.emergencyDisable={boolean(automation, 'emergencyDisable', False)}")
 PY
-)" || fail "Unable to read or validate the Sphinx runtime configuration."
+)" || fail "Unable to validate the Sphinx app/workspace configuration."
   MCP_ENABLED="$(sed -n '1p' <<<"$state")"
   MCP_URL="$(sed -n '2p' <<<"$state")"
-  SAFETY_STATUS="$(sed -n '3,15p' <<<"$state")"
+  SAFETY_STATUS="$(sed -n '3,10p' <<<"$state")"
 }
 
 check_runtime() {

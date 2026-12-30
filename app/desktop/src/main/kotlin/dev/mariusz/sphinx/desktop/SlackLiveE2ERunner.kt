@@ -61,8 +61,8 @@ object SlackLiveE2ERunner {
     @JvmStatic
     fun main(args: Array<String>) = runBlocking {
         val suppliedOptions = parseArguments(args)
-        val configFile = Path.of(suppliedOptions.required("config")).toAbsolutePath().normalize()
-        val defaults = SlackLiveE2EDefaults.fromConfig(configFile, suppliedOptions)
+        val workspaceConfigFile = Path.of(suppliedOptions.required("config")).toAbsolutePath().normalize()
+        val defaults = SlackLiveE2EDefaults.fromConfig(workspaceConfigFile, suppliedOptions)
         val options = defaults.options
         val expectedWorkspaceId = defaults.workspaceId
         val scenarios = options.required("scenario").split(',').map(String::trim).filter(String::isNotEmpty)
@@ -101,9 +101,9 @@ object SlackLiveE2ERunner {
         var runtime: SphinxDesktopRuntime? = null
         val outcomes = mutableListOf<Outcome>()
         try {
-            runtime = SphinxDesktopRuntime.createForE2E(appDirectory, configFile)
+            runtime = SphinxDesktopRuntime.createForE2E(appDirectory, workspaceConfigFile)
             val api = runtime.applicationApi
-                ?: throw IllegalStateException("Slack application API was not initialized; inspect the local Sphinx config.")
+                ?: throw IllegalStateException("Slack application API was not initialized; inspect the local Sphinx workspace config.")
             require(api.workspace.id.value == expectedWorkspaceId) {
                 "Configured workspace does not match --workspace-id; refusing to run against another workspace."
             }

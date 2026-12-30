@@ -8,7 +8,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Resolves the minimal live E2E command from the user's existing Sphinx config.
+ * Resolves the minimal live E2E command from the user's existing workspace config.
  *
  * The defaults are intentionally read-only. User lookup targets the configured current user by
  * canonical ID, avoiding hardcoded workspace/member IDs while still exercising exact-ID search.
@@ -30,20 +30,20 @@ internal data class SlackLiveE2EDefaults(
             require(Files.isRegularFile(configFile)) { "Config file does not exist: $configFile" }
 
             val root = Json.parseToJsonElement(Files.readString(configFile)).jsonObject
-            val slack = root["slack"]?.jsonObject
-                ?: error("Config file must contain a 'slack' object.")
+            val workspace = root["workspace"]?.jsonObject
+                ?: error("Workspace config must contain a 'workspace' object.")
 
-            val configuredWorkspaceId = slack["workspaceId"]?.jsonPrimitive?.contentOrNull
+            val configuredWorkspaceId = workspace["id"]?.jsonPrimitive?.contentOrNull
                 ?.takeIf(String::isNotBlank)
-                ?: error("Config file must define slack.workspaceId.")
+                ?: error("Workspace config must define workspace.id.")
             require(configuredWorkspaceId.matches(Regex("^T[A-Z0-9]{6,30}$"))) {
-                "Config slack.workspaceId must be a Slack workspace/team ID."
+                "Workspace config workspace.id must be a Slack workspace/team ID."
             }
 
-            val currentUserId = slack["currentUserId"]?.jsonPrimitive?.contentOrNull
+            val currentUserId = workspace["currentUserId"]?.jsonPrimitive?.contentOrNull
                 ?.takeIf(String::isNotBlank)
             require(currentUserId == null || currentUserId.matches(Regex("^U[A-Z0-9]{6,30}$"))) {
-                "Config slack.currentUserId must be a Slack member ID."
+                "Workspace config workspace.currentUserId must be a Slack member ID."
             }
 
             val resolved = suppliedOptions.toMutableMap()

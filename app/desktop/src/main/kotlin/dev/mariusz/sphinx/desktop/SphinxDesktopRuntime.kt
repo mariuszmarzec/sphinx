@@ -149,7 +149,8 @@ class SphinxDesktopRuntime private constructor(
     }
 
     companion object {
-        fun create(): SphinxDesktopRuntime = create(defaultAppDataDirectory(), defaultConfigFile())
+        fun create(): SphinxDesktopRuntime =
+            create(defaultAppDataDirectory(), defaultConfigFile(), defaultWorkspaceConfigFile())
 
         /** Exports only privacy-filtered diagnostics; recovery payloads and browser state are never included. */
         fun exportDiagnostics(destination: Path): Path =
@@ -157,7 +158,7 @@ class SphinxDesktopRuntime private constructor(
 
         /** Creates a runtime in an explicit application-data directory (also used by isolated lifecycle tests). */
         internal fun create(appDirectory: Path): SphinxDesktopRuntime =
-            create(appDirectory, appDirectory.resolve("sphinx.json"))
+            create(appDirectory, appDirectory.resolve("sphinx.json"), appDirectory.resolve("workspace.json"))
 
         /**
          * Builds the same Slack connector/application API for a local E2E process without
@@ -166,11 +167,12 @@ class SphinxDesktopRuntime private constructor(
          */
         internal fun createForE2E(
             appDirectory: Path,
-            configFile: Path,
+            workspaceConfigFile: Path,
             browserProfileDirectory: Path = defaultAppDataDirectory().resolve("slack-browser-profile"),
         ): SphinxDesktopRuntime = create(
             appDirectory = appDirectory,
-            configFile = configFile,
+            configFile = appDirectory.resolve("sphinx.json"),
+            workspaceConfigFile = workspaceConfigFile,
             defaultProfileDirectory = browserProfileDirectory,
             enableMcp = false,
             enableBackgroundIntake = false,
@@ -185,11 +187,17 @@ class SphinxDesktopRuntime private constructor(
             appDirectory: Path,
             onInitialized: (PlaywrightSlackMessageSource, AutomationOrchestrator, CoroutineScope) -> Unit,
         ): SphinxDesktopRuntime =
-            create(appDirectory, appDirectory.resolve("sphinx.json"), onInitialized)
+            create(
+                appDirectory,
+                appDirectory.resolve("sphinx.json"),
+                appDirectory.resolve("workspace.json"),
+                onInitialized,
+            )
 
         private fun create(
             appDirectory: Path,
             configFile: Path,
+            workspaceConfigFile: Path,
             initializationHook: ((PlaywrightSlackMessageSource, AutomationOrchestrator, CoroutineScope) -> Unit)? = null,
             defaultProfileDirectory: Path = appDirectory.resolve("slack-browser-profile"),
             enableMcp: Boolean = true,
@@ -247,7 +255,7 @@ class SphinxDesktopRuntime private constructor(
             )
             val healthTracker = ConnectorHealthTracker()
 
-            if (!Files.isRegularFile(configFile)) {
+            if (!Files.isRegularFile(workspaceConfigFile)) {
                 return SphinxDesktopRuntime(
                     repository = repository,
                     outboundAuditStore = outboundAuditStore,
@@ -260,7 +268,7 @@ class SphinxDesktopRuntime private constructor(
                     manualSendConfirmationService = null,
                     emojiReactionProposalService = null,
                     sendMessagesSupported = false,
-                    startupMessage = "Slack watcher is not configured. Create $configFile using config/sphinx.example.json; no Slack session is started.",
+                    startupMessage = "Slack watcher is not configured. Create $workspaceConfigFile using config/sphinx.workspace.example.json; no Slack session is started.",
                     automationOrchestrator = null,
                     userDirectoryStore = userDirectoryStore,
                 )
@@ -269,7 +277,12 @@ class SphinxDesktopRuntime private constructor(
             var mcpHost: LocalMcpHost? = null
             var mcpConfigFailure: String? = null
             return try {
-                val root = Json.parseToJsonElement(configFile.toFile().readText()).jsonObject
+                val root = if (Files.isRegularFile(configFile)) {
+                    Json.parseToJsonElement(configFile.toFile().readText()).jsonObject
+                } else {
+                    kotlinx.serialization.json.JsonObject(emptyMap())
+                }
+                val workspaceRoot = Json.parseToJsonElement(workspaceConfigFile.toFile().readText()).jsonObject
                 val slackConnectorRef = AtomicReference<SlackMessagingConnector?>(null)
                 val manualSendServiceRef = AtomicReference<ManualSendConfirmationService?>(null)
                 val emojiReactionProposalServiceRef = AtomicReference<EmojiReactionProposalService?>(null)
@@ -293,7 +306,7 @@ class SphinxDesktopRuntime private constructor(
                     null
                 }
                 val loaded = SlackBrowserConfigLoader.load(
-                    file = configFile,
+                    file = workspaceConfigFile,
                     defaultProfileDirectory = defaultProfileDirectory,
                 )
                 val manul = root["manul"]?.jsonObject
@@ -370,7 +383,7 @@ class SphinxDesktopRuntime private constructor(
                     },
                 )
                 initializedSlackSource = source
-                val allowlistConfigResult = runCatching { loadOutboundAllowlist(root) }
+                val allowlistConfigResult = runCatching { loadOutboundAllowlist(workspaceRoot) }
                 val allowlistConfig = allowlistConfigResult.getOrElse { OutboundAllowlistConfig.missing() }
                 val outboundPolicy = OutboundAuthorizationPolicy(allowlistConfig)
                 val allowlistValid = allowlistConfigResult.isSuccess &&
@@ -388,8 +401,7 @@ class SphinxDesktopRuntime private constructor(
                     scope = scope,
                 )
                 initializedAutomationOrchestrator = automationOrchestrator
-                val sendMessagesRequested = root["slack"]?.jsonObject
-                    ?.get("sendMessagesEnabled")?.jsonPrimitive?.booleanOrNull ?: false
+                val sendMessagesRequested = loaded.sendMessagesEnabled
                 val sendSelectors = loaded.browser.selectors
                 val sendSelectorsConfigured = sendSelectors.sendComposerRootSelector != null &&
                     sendSelectors.sendComposerSelector != null &&
@@ -480,7 +492,7 @@ class SphinxDesktopRuntime private constructor(
                         if (mcpHost != null) append(" Local MCP host is enabled and will bind to 127.0.0.1 when started.")
                         if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
                         if (sendMessagesEnabled) append(" Manual Slack sending is enabled behind the outbound allowlist and explicit desktop confirmation.")
-                        else append(" Manual Slack sending remains disabled; it requires slack.sendMessagesEnabled=true, a valid non-empty outbound.allowlistRegex, and the complete captured composer/peer selector profile.")
+                        else append(" Manual Slack sending remains disabled in the repository-owned implementation profile; a reviewed provider-resource change, a valid non-empty workspace.security outbound allowlist, and the complete captured composer/peer selector profile are required.")
                     },
                     automationOrchestrator = automationOrchestrator,
                     userDirectoryStore = userDirectoryStore,
@@ -619,32 +631,46 @@ class SphinxDesktopRuntime private constructor(
         }
 
         private fun loadOutboundAllowlist(
-            root: kotlinx.serialization.json.JsonObject,
+            workspaceRoot: kotlinx.serialization.json.JsonObject,
         ): OutboundAllowlistConfig {
-            val outbound = root["outbound"]?.jsonObject ?: return OutboundAllowlistConfig.missing()
-            val rules = outbound["allowlistRegex"]?.jsonArray?.map { element ->
+            val security = workspaceRoot["security"]?.jsonObject
+                ?: return OutboundAllowlistConfig.missing()
+            val rules = security["outboundAllowlistRegex"]?.jsonArray?.map { element ->
                 val primitive = element.jsonPrimitive
-                require(primitive.isString) { "outbound.allowlistRegex entries must be strings" }
+                require(primitive.isString) { "workspace.security.outboundAllowlistRegex entries must be strings" }
                 primitive.content
             }.orEmpty()
-            val slackNameRules = outbound["slackNameAllowlist"]?.jsonArray?.mapIndexed { index, element ->
+            val slackNameRules = security["slackNameAllowlist"]?.jsonArray?.mapIndexed { index, element ->
                 val rule = element.jsonObject
                 val workspaceId = rule["workspaceId"]?.jsonPrimitive?.content
                     ?.takeIf(String::isNotBlank)
-                    ?: throw IllegalArgumentException("outbound.slackNameAllowlist[$index].workspaceId is required")
+                    ?: throw IllegalArgumentException("workspace.security.slackNameAllowlist[$index].workspaceId is required")
                 val kind = when (rule["destinationKind"]?.jsonPrimitive?.content) {
                     "USER" -> SlackNameDestinationKind.USER
                     "CHANNEL" -> SlackNameDestinationKind.CHANNEL
                     else -> throw IllegalArgumentException(
-                        "outbound.slackNameAllowlist[$index].destinationKind must be USER or CHANNEL",
+                        "workspace.security.slackNameAllowlist[$index].destinationKind must be USER or CHANNEL",
                     )
                 }
                 val regex = rule["regex"]?.jsonPrimitive?.content
                     ?.takeIf(String::isNotBlank)
-                    ?: throw IllegalArgumentException("outbound.slackNameAllowlist[$index].regex is required")
+                    ?: throw IllegalArgumentException("workspace.security.slackNameAllowlist[$index].regex is required")
                 SlackNameAllowlistRule(workspaceId, kind, regex)
             }.orEmpty()
             return OutboundAllowlistConfig(rules = rules, slackNameRules = slackNameRules)
+        }
+
+        internal fun defaultWorkspaceConfigFile(
+            environment: Map<String, String> = System.getenv(),
+            userHome: Path = Path.of(System.getProperty("user.home")),
+            isWindows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
+        ): Path {
+            val localAppData = environment["LOCALAPPDATA"]
+            return if (isWindows && !localAppData.isNullOrBlank()) {
+                Path.of(localAppData, "Sphinx", "workspace.json")
+            } else {
+                userHome.resolve(".config").resolve("sphinx").resolve("workspace.json")
+            }
         }
 
         internal fun defaultConfigFile(

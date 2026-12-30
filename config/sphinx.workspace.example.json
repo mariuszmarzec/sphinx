@@ -3,9 +3,9 @@
   "workspace": {
     "provider": "slack",
     "name": "YOUR_WORKSPACE_NAME",
-    "id": "T0000000000",
-    "url": "https://app.slack.com/client/T0000000000",
-    "currentUserId": "U0000000000",
+    "id": "YOUR_WORKSPACE_ID",
+    "url": "https://app.slack.com/client/YOUR_WORKSPACE_ID",
+    "currentUserId": "YOUR_USER_ID",
     "browserProfileDirectory": "",
     "initialConversationUrl": null,
     "readOnlyNavigationAttestationWorkspaceId": null,

@@ -89,7 +89,7 @@ compose.desktop {
  *
  * Example:
  * ./gradlew :app:desktop:liveSlackE2E \
- *   -PslackLiveE2EConfig="$HOME/.config/sphinx/sphinx.json"
+ *   -PslackLiveE2EConfig="$HOME/.config/sphinx/workspace.json"
  *
  * Workspace and safe read-only scenario defaults are inferred from the config.
  * Optional -PslackLiveE2EWorkspaceId / -PslackLiveE2EScenario properties override them.

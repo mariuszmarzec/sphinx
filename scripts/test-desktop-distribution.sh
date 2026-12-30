@@ -37,6 +37,33 @@ cat > "$SMOKE_ROOT/home/.config/sphinx/sphinx.json" <<'JSON'
   }
 }
 JSON
+# Deliberately use HTTP so SlackBrowserConfigLoader rejects this workspace before
+# constructing a Slack connector. The independent generic MCP host must still start.
+cat > "$SMOKE_ROOT/home/.config/sphinx/workspace.json" <<'JSON'
+{
+  "schemaVersion": 1,
+  "workspace": {
+    "provider": "slack",
+    "name": "Sphinx Packaged Smoke Workspace",
+    "id": "T0123456789",
+    "url": "http://invalid-smoke-workspace.local/client/T0123456789",
+    "currentUserId": "U0123456789",
+    "browserProfileDirectory": "",
+    "initialConversationUrl": null,
+    "readOnlyNavigationAttestationWorkspaceId": null,
+    "leaveUnseenMessagesUnreadPreferenceConfirmed": false
+  },
+  "intake": {
+    "includeDirectMessages": true,
+    "includeGroupDirectMessages": true,
+    "includeHereMentions": true
+  },
+  "security": {
+    "outboundAllowlistRegex": [],
+    "slackNameAllowlist": []
+  }
+}
+JSON
 command -v Xvfb >/dev/null 2>&1 || { echo "Xvfb is required" >&2; exit 1; }
 DISPLAY_NUMBER=97
 while [[ -e "/tmp/.X11-unix/X$DISPLAY_NUMBER" ]]; do DISPLAY_NUMBER=$((DISPLAY_NUMBER + 1)); done

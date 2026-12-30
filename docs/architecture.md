@@ -8,6 +8,16 @@ Sphinx is a local-first Slack communication triage assistant. Slack is accessed 
 
 The project Gradle version is `1.0.0` while the release is being prepared. No `v1.0.0` tag or GitHub Release exists yet; see [issue #266](https://github.com/mariuszmarzec/sphinx/issues/266). The 110-state corpus and current acceptance evidence are documented in the release scope. Live Slack completeness remains distinct from offline parser coverage.
 
+## Configuration ownership
+
+Sphinx uses two user-owned JSON files and checked-in provider resources:
+
+- `sphinx.json` contains application/service settings such as MCP transport, Manul command configuration and autonomous messaging guardrails.
+- `workspace.json` (schema version 1) contains provider/workspace identity, browser profile path, operator read-state preference, intake filters and workspace-scoped outbound allowlists.
+- `connectors/slack/src/main/resources/slack/slack-implementation.json` and `mock-implementation.json` own selectors, browser scan limits/timing, interaction strategy and provider capability flags. Runtime code loads these resources from the classpath; workspace JSON cannot override them, even if stale implementation keys are present.
+
+The installer migrates the former combined `sphinx.json` format on upgrade. It backs up the source before removing legacy Slack implementation/security keys, while preserving app-level MCP/Manul/automation settings. The standalone migrator is dry-run by default.
+
 ## Watcher and intake flow
 
 ```text
@@ -18,7 +28,7 @@ Dedicated Playwright Chromium profile
     |
     v
 PlaywrightSlackMessageSource
-    |  configurable, capture-backed DOM selectors
+    |  repository-owned, capture-backed DOM selectors
     |  positive read-state/navigation guards
     |  per-conversation persistent cursor
     v

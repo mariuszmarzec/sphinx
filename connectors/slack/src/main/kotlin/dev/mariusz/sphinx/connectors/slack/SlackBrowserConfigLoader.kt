@@ -7,19 +7,48 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.contentOrNull
 import java.nio.file.Path
 
 data class LoadedSlackSettings(
     val browser: PlaywrightSlackConfig,
     val intake: SlackIntakeSettings,
+    /** Repository-owned feature gate; deliberately not user-configurable. */
+    val sendMessagesEnabled: Boolean = false,
 )
 
 object SlackBrowserConfigLoader {
-    fun load(file: Path, defaultProfileDirectory: Path): LoadedSlackSettings {
+    fun load(file: Path, defaultProfileDirectory: Path): LoadedSlackSettings =
+        loadFrom(file, defaultProfileDirectory, null)
+
+    /**
+     * Test seam for exercising selector validation without making implementation values
+     * user-configurable. Production runtime only calls [load], which reads a classpath resource.
+     */
+    internal fun loadWithImplementationForTest(
+        workspaceFile: Path,
+        defaultProfileDirectory: Path,
+        implementationFile: Path,
+    ): LoadedSlackSettings {
+        val override = Json.parseToJsonElement(implementationFile.toFile().readText()).jsonObject
+        return loadFrom(workspaceFile, defaultProfileDirectory, override)
+    }
+
+    private fun loadFrom(
+        file: Path,
+        defaultProfileDirectory: Path,
+        implementationOverride: JsonObject?,
+    ): LoadedSlackSettings {
         val root = Json.parseToJsonElement(file.toFile().readText()).jsonObject
-        val slack = root.requiredObject("slack")
-        val selectorsJson = slack.requiredObject("selectors")
+        val schemaVersion = root["schemaVersion"]?.jsonPrimitive?.intOrNull
+            ?: throw IllegalArgumentException("Workspace config must declare integer schemaVersion.")
+        require(schemaVersion == 1) { "Unsupported workspace config schemaVersion: $schemaVersion" }
+        val workspace = root.requiredObject("workspace")
+        val intakeJson = root["intake"]?.jsonObject ?: JsonObject(emptyMap())
+        val provider = workspace.requiredString("provider")
+        val implementation = (implementationOverride ?: loadImplementation(provider)).requiredObject("slack")
+        val selectorsJson = implementation.requiredObject("selectors")
 
         fun requiredString(source: JsonObject, key: String): String =
             source[key]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
@@ -31,7 +60,7 @@ object SlackBrowserConfigLoader {
         fun optionalStringList(source: JsonObject, key: String): List<String> =
             source[key]?.jsonArray?.map { element ->
                 val primitive = element.jsonPrimitive
-                require(primitive.isString) { "Slack config '$key' entries must be strings" }
+                require(primitive.isString) { "Repository Slack implementation '$key' entries must be strings" }
                 primitive.content
             }.orEmpty()
 
@@ -41,7 +70,7 @@ object SlackBrowserConfigLoader {
         fun optionalLong(source: JsonObject, key: String, default: Long): Long {
             val configured = source[key] ?: return default
             return runCatching { configured.jsonPrimitive.longOrNull }.getOrNull()
-                ?: throw IllegalArgumentException("Slack config '$key' must be an integer; got $configured")
+                ?: throw IllegalArgumentException("Repository Slack implementation '$key' must be an integer; got $configured")
         }
 
         val reactionSelectors = selectorsJson["reactions"]?.let { value ->
@@ -63,7 +92,7 @@ object SlackBrowserConfigLoader {
                 pickerOwnershipMode = optionalString(reactionJson, "pickerOwnershipMode")?.let { configured ->
                     SlackReactionPickerOwnershipMode.values().firstOrNull { it.name == configured }
                         ?: throw IllegalArgumentException(
-                            "Slack config 'pickerOwnershipMode' must be one of " +
+                            "Repository Slack implementation 'pickerOwnershipMode' must be one of " +
                                 SlackReactionPickerOwnershipMode.values().joinToString { it.name } +
                                 "; got '$configured'",
                         )
@@ -74,10 +103,16 @@ object SlackBrowserConfigLoader {
             )
         }
 
-        val currentUserId = requiredString(slack, "currentUserId")
-        val workspaceUrl = requiredString(slack, "workspaceUrl")
-        require(!currentUserId.startsWith("YOUR_") && !workspaceUrl.contains("YOUR_")) {
-            "Replace Slack workspaceUrl and currentUserId placeholders before starting the watcher."
+        val currentUserId = requiredString(workspace, "currentUserId")
+        val workspaceUrl = requiredString(workspace, "url")
+        val workspaceName = requiredString(workspace, "name")
+        val workspaceId = optionalString(workspace, "id")?.takeUnless { it.startsWith("YOUR_") }
+        require(provider == "mock" || workspaceId?.matches(Regex("^T[A-Z0-9]{6,30}$")) == true) {
+            "workspace.id must be a Slack workspace/team ID."
+        }
+        require(!currentUserId.startsWith("YOUR_") && !workspaceUrl.contains("YOUR_") &&
+            !workspaceName.startsWith("YOUR_")) {
+            "Replace workspace.name, workspace.url and workspace.currentUserId placeholders before starting the watcher."
         }
         val userSearchSelectors = selectorsJson["userSearch"]?.jsonObject?.let { searchJson ->
             SlackUserSearchDomSelectors(
@@ -154,38 +189,56 @@ object SlackBrowserConfigLoader {
 
         return LoadedSlackSettings(
             browser = PlaywrightSlackConfig(
-                workspaceName = requiredString(slack, "workspaceName"),
+                workspaceName = workspaceName,
                 workspaceUrl = workspaceUrl,
                 currentUserId = currentUserId,
-                profileDirectory = optionalString(slack, "profileDirectory")?.let { Path.of(it) }
-                    ?: defaultProfileDirectory,
+                profileDirectory = optionalString(workspace, "browserProfileDirectory")
+                    ?.takeIf(String::isNotBlank)?.let { Path.of(it) } ?: defaultProfileDirectory,
                 selectors = selectors,
                 leaveUnseenMessagesUnreadPreferenceConfirmed =
-                    optionalBoolean(slack, "leaveUnseenMessagesUnreadPreferenceConfirmed", false),
-                mockFixturePath = optionalString(slack, "mockFixturePath")?.let { Path.of(it) },
-                emitExistingMessagesOnFirstScan = optionalBoolean(slack, "emitExistingMessagesOnFirstScan", false),
-                pollIntervalMillis = optionalLong(slack, "pollIntervalMillis", 60_000),
-                maxConversationsPerCycle = optionalLong(slack, "maxConversationsPerCycle", 100).toInt(),
-                maxMessagesPerConversation = optionalLong(slack, "maxMessagesPerConversation", 40).toInt(),
-                navigationTimeoutMillis = optionalLong(slack, "navigationTimeoutMillis", 12_000).toDouble(),
-                headless = optionalBoolean(slack, "headless", false),
-                macOsBackgroundLaunch = optionalBoolean(slack, "macOsBackgroundLaunch", false),
-                workspaceId = optionalString(slack, "workspaceId")
-                    ?.takeUnless { it.startsWith("YOUR_") },
+                    optionalBoolean(workspace, "leaveUnseenMessagesUnreadPreferenceConfirmed", false),
+                mockFixturePath = (optionalString(workspace, "fixturePath")
+                    ?: optionalString(implementation, "mockFixturePath"))?.let { Path.of(it) },
+                emitExistingMessagesOnFirstScan = optionalBoolean(implementation, "emitExistingMessagesOnFirstScan", false),
+                pollIntervalMillis = optionalLong(implementation, "pollIntervalMillis", 60_000),
+                maxConversationsPerCycle = optionalLong(implementation, "maxConversationsPerCycle", 100).toInt(),
+                maxMessagesPerConversation = optionalLong(implementation, "maxMessagesPerConversation", 40).toInt(),
+                navigationTimeoutMillis = optionalLong(implementation, "navigationTimeoutMillis", 12_000).toDouble(),
+                headless = optionalBoolean(implementation, "headless", false),
+                macOsBackgroundLaunch = optionalBoolean(implementation, "macOsBackgroundLaunch", false),
+                workspaceId = workspaceId,
                 readOnlyNavigationAttestationWorkspaceId =
-                    optionalString(slack, "readOnlyNavigationAttestationWorkspaceId"),
-                initialConversationUrl = optionalString(slack, "initialConversationUrl"),
-                threadRepliesEnabled = optionalBoolean(slack, "threadRepliesEnabled", false),
+                    optionalString(workspace, "readOnlyNavigationAttestationWorkspaceId"),
+                initialConversationUrl = optionalString(workspace, "initialConversationUrl"),
+                threadRepliesEnabled = optionalBoolean(implementation, "threadRepliesEnabled", false),
             ),
             intake = SlackIntakeSettings(
                 currentUserId = currentUserId,
-                includeDirectMessages = optionalBoolean(slack, "includeDirectMessages", true),
-                includeGroupDirectMessages = optionalBoolean(slack, "includeGroupDirectMessages", true),
-                includeHereMentions = optionalBoolean(slack, "includeHereMentions", true),
+                includeDirectMessages = optionalBoolean(intakeJson, "includeDirectMessages", true),
+                includeGroupDirectMessages = optionalBoolean(intakeJson, "includeGroupDirectMessages", true),
+                includeHereMentions = optionalBoolean(intakeJson, "includeHereMentions", true),
             ),
+            sendMessagesEnabled = optionalBoolean(implementation, "sendMessagesEnabled", false),
         )
     }
 
     private fun JsonObject.requiredObject(key: String): JsonObject =
         this[key]?.jsonObject ?: throw IllegalArgumentException("Missing JSON object: $key")
+
+    private fun JsonObject.requiredString(key: String): String =
+        this[key]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+            ?: throw IllegalArgumentException("Missing required workspace value: $key")
+
+    private fun loadImplementation(provider: String): JsonObject {
+        val resource = when (provider) {
+            "slack" -> "/slack/slack-implementation.json"
+            "mock" -> "/slack/mock-implementation.json"
+            else -> throw IllegalArgumentException("Unsupported workspace provider: $provider")
+        }
+        val stream = SlackBrowserConfigLoader::class.java.getResourceAsStream(resource)
+            ?: throw IllegalStateException("Repository-owned Slack implementation resource is missing: $resource")
+        return stream.bufferedReader(Charsets.UTF_8).use { reader ->
+            Json.parseToJsonElement(reader.readText()).jsonObject
+        }
+    }
 }

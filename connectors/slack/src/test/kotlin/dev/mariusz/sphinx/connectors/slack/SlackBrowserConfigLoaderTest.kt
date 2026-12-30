@@ -1,5 +1,11 @@
 package dev.mariusz.sphinx.connectors.slack
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.jsonObject
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -373,6 +379,40 @@ class SlackBrowserConfigLoaderTest {
         }
     }
 
+    @Test
+    fun `legacy Slack fields in workspace JSON cannot override repository implementation`() {
+        val directory = Files.createTempDirectory("sphinx-repo-owned-slack-config")
+        val workspaceFile = directory.resolve("workspace.json")
+        Files.writeString(
+            workspaceFile,
+            """
+            {
+              "schemaVersion": 1,
+              "workspace": {
+                "provider": "slack",
+                "name": "Sphinx Test",
+                "id": "T0123456789",
+                "url": "https://app.slack.com/client/T0123456789",
+                "currentUserId": "U0123456789"
+              },
+              "intake": {},
+              "security": {},
+              "slack": {
+                "pollIntervalMillis": 1,
+                "sendMessagesEnabled": true,
+                "selectors": { "conversationItems": "BROKEN_SELECTOR" }
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val loaded = SlackBrowserConfigLoader.load(workspaceFile, directory.resolve("profile"))
+
+        assertEquals("[data-qa='channel-sidebar-channel']", loaded.browser.selectors.conversationItems)
+        assertEquals(60_000L, loaded.browser.pollIntervalMillis)
+        assertFalse(loaded.sendMessagesEnabled)
+    }
+
     private fun loadSettings(
         pollInterval: String?,
         includeSendSelectors: Boolean = false,
@@ -413,7 +453,7 @@ class SlackBrowserConfigLoaderTest {
         val userSearchSelectorProperties = userSearchProperties?.let { """,
                   "userSearch": $it
             """ } ?: ""
-        val config = """
+        val legacyConfig = """
             {
               "slack": {
                 "workspaceName": "Sphinx Test",
@@ -449,8 +489,49 @@ class SlackBrowserConfigLoaderTest {
               }
             }
         """.trimIndent()
-        val configFile = temporaryDirectory.resolve("sphinx.json")
-        Files.writeString(configFile, config)
-        return SlackBrowserConfigLoader.load(configFile, temporaryDirectory.resolve("profile"))
+
+        val legacySlack = Json.parseToJsonElement(legacyConfig).jsonObject["slack"]!!.jsonObject
+        val workspaceFile = temporaryDirectory.resolve("workspace.json")
+        val implementationFile = temporaryDirectory.resolve("implementation.json")
+        val workspace = buildJsonObject {
+            put("schemaVersion", 1)
+            put("workspace", buildJsonObject {
+                put("provider", "mock")
+                put("name", "Sphinx Test")
+                put("url", workspaceUrl)
+                put("currentUserId", "U-TEST")
+                put("browserProfileDirectory", temporaryDirectory.resolve("profile").toString())
+                workspaceId?.let { put("id", it) }
+                initialConversationUrl?.let { put("initialConversationUrl", it) }
+                readOnlyNavigationAttestationWorkspaceId?.let {
+                    put("readOnlyNavigationAttestationWorkspaceId", it)
+                }
+            })
+            put("intake", buildJsonObject {
+                put("includeDirectMessages", true)
+                put("includeGroupDirectMessages", true)
+                put("includeHereMentions", true)
+            })
+            put("security", buildJsonObject {
+                put("outboundAllowlistRegex", kotlinx.serialization.json.buildJsonArray { })
+                put("slackNameAllowlist", kotlinx.serialization.json.buildJsonArray { })
+            })
+        }
+        val implementationKeys = setOf(
+            "workspaceName", "workspaceUrl", "currentUserId", "workspaceId", "profileDirectory",
+            "initialConversationUrl", "readOnlyNavigationAttestationWorkspaceId",
+            "leaveUnseenMessagesUnreadPreferenceConfirmed", "includeDirectMessages",
+            "includeGroupDirectMessages", "includeHereMentions",
+        )
+        val implementation = buildJsonObject {
+            put("slack", JsonObject(legacySlack.filterKeys { it !in implementationKeys }))
+        }
+        Files.writeString(workspaceFile, workspace.toString())
+        Files.writeString(implementationFile, implementation.toString())
+        return SlackBrowserConfigLoader.loadWithImplementationForTest(
+            workspaceFile,
+            temporaryDirectory.resolve("profile"),
+            implementationFile,
+        )
     }
 }
