@@ -986,6 +986,10 @@ class SlackMcpProviderModule(
             }
         }
 
+        proposal.failureCode?.takeIf(String::isNotBlank)?.let { failureCode ->
+            if (failureCode == "AUTHENTICATION_REQUIRED") return toolError(failureCode)
+        }
+
         return when (proposal.status) {
             EmojiReactionProposalStatus.PENDING_REVIEW -> success(
                 buildJsonObject {
