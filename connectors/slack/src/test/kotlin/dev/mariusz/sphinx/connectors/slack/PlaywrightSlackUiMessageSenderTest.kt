@@ -745,6 +745,32 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `opens an unopened exact DM before opening its message thread`() = runBlocking {
+        val session = threadSession(
+            conversationId = "D0CJD7Y6YKW",
+            conversationKind = ConversationKind.DIRECT_MESSAGE,
+            peerId = "U0CJD7XMS12",
+            initialActiveConversationId = "C0OTHER1234",
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Reply from a DM that was not initially open"
+            val result = session.source.sendFromActiveConversation(
+                command = threadDmCommand(body, "thread-reply-unopened-dm"),
+                authorizeImmediatelyBeforeClick = { null },
+            )
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "Unopened DM thread send failed: $result",
+            )
+            assertEquals(body, sent.value.message.body)
+            assertEquals("D0CJD7Y6YKW", sent.value.message.reference.conversation.id.value)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `sends a thread reply in an exact one to one DM`() = runBlocking {
         val session = threadSession(
             conversationId = "D0CJD7Y6YKW",
@@ -944,6 +970,7 @@ class PlaywrightSlackUiMessageSenderTest {
         conversationKind: ConversationKind = ConversationKind.PUBLIC_CHANNEL,
         peerId: String = "U0CJD7XMS12",
         includeGroupParticipantEvidence: Boolean = true,
+        initialActiveConversationId: String = conversationId,
     ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-thread-send-test")
         val fixture = directory.resolve("conversation-thread.html")
@@ -1000,13 +1027,20 @@ class PlaywrightSlackUiMessageSenderTest {
                 </style>
               </head>
               <body>
-                <div data-sphinx-current-route="/client/T0CJ373PAR1/$conversationId"></div>
+                <div data-sphinx-current-route="/client/T0CJ373PAR1/$initialActiveConversationId"></div>
                 <nav aria-label="Workspace conversations">
+                  ${if (initialActiveConversationId != conversationId) """
+                    <a data-qa="channel-sidebar-channel"
+                       data-qa-channel-sidebar-channel-id="$initialActiveConversationId"
+                       data-qa-channel-sidebar-channel-type="channel"
+                       data-read-state="read"
+                       href="#/client/T0CJ373PAR1/$initialActiveConversationId">Other conversation</a>
+                  """ else ""}
                   <a data-qa="channel-sidebar-channel"
                      data-qa-channel-sidebar-channel-id="$conversationId"
                      data-qa-channel-sidebar-channel-type="$sidebarKind"
                      data-read-state="read"
-                     href="/client/T0CJ373PAR1/$conversationId">Conversation</a>
+                     href="${if (initialActiveConversationId == conversationId) "/client/T0CJ373PAR1/$conversationId" else "#/client/T0CJ373PAR1/$conversationId"}">${if (conversationKind == ConversationKind.DIRECT_MESSAGE) "MarcuTester" else "Conversation"}</a>
                 </nav>
                 <h2 data-sphinx="conversation-title">Conversation</h2>
                 $groupHeader
@@ -1029,6 +1063,12 @@ class PlaywrightSlackUiMessageSenderTest {
                   </div>
                 </aside>
                 <script>
+                  document.querySelectorAll('nav a[data-qa="channel-sidebar-channel"]').forEach(row => {
+                    row.addEventListener("click", () => {
+                      document.querySelector("[data-sphinx-current-route]")
+                        .setAttribute("data-sphinx-current-route", row.getAttribute("href").replace(/^#/, ""));
+                    });
+                  });
                   document.querySelectorAll('button[aria-label="Reply in thread"]').forEach(button => {
                     button.addEventListener("click", () => {
                       document.querySelector('[aria-label^="Thread in"]').removeAttribute("hidden");
@@ -1134,6 +1174,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 selectors = selectors,
                 mockFixturePath = fixture,
                 emitExistingMessagesOnFirstScan = true,
+                leaveUnseenMessagesUnreadPreferenceConfirmed = true,
                 headless = true,
                 navigationTimeoutMillis = 2_000.0,
                 threadRepliesEnabled = true,
