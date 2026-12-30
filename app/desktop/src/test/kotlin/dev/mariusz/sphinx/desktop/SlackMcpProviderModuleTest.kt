@@ -1051,7 +1051,7 @@ class SlackMcpProviderModuleTest {
                 assertFalse(tools.any { it.name == "sphinx_confirm_emoji_reaction" })
                 val reactionMessageSchema = reactionTool.inputSchema.properties?.get("message")?.jsonObject
                 assertTrue(
-                    reactionMessageSchema?.get("properties")?.jsonObject?.containsKey("threadRootMessageId") == true,
+                    reactionMessageSchema?.get("properties")?.jsonObject?.containsKey("thread") == true,
                     "Reaction MCP schema must expose exact thread-root identity for reply targets",
                 )
 
@@ -1067,7 +1067,10 @@ class SlackMcpProviderModuleTest {
                             "kind" to "PUBLIC_CHANNEL",
                         ),
                         "id" to "1794935736.924989",
-                        "threadRootMessageId" to "1794935682.674949",
+                        "thread" to mapOf(
+                            "rootMessageId" to "1794935682.674949",
+                            "conversationId" to "C-TEST",
+                        ),
                     ),
                     "emoji" to "thumbsup",
                     "action" to "ADD",
@@ -1139,7 +1142,10 @@ class SlackMcpProviderModuleTest {
                                 "kind" to "PUBLIC_CHANNEL",
                             ),
                             "id" to "1794935736.924989",
-                            "threadRootMessageId" to "1794935682.674950",
+                            "thread" to mapOf(
+                                "rootMessageId" to "1794935682.674950",
+                                "conversationId" to "C-TEST",
+                            ),
                         )
                     ),
                 )
