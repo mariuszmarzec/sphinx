@@ -166,6 +166,20 @@ For every scenario below, execute an actual public MCP call against the offline 
 7. Verify recovery inspects the exact prior operation and does not issue a blind second mutation.
 8. Verify partial writes and database failures are handled without reporting a completed provider action that did not occur.
 
+### J. MCP client tool-name dispatch and direct-send continuation
+
+These cases are mandatory in the offline deterministic E2E suite and must use the real public MCP client `callTool(...)` path against the fake provider/browser boundary.
+
+1. Assert that `tools/list` exposes the canonical `sphinx_send_message` tool and the compatibility spelling `sphinx.send_message`.
+2. Invoke `sphinx.send_message` exactly as listed. Verify it reaches the same guarded send handler as `sphinx_send_message`; it must not fail with an unknown-tool/dispatch error.
+3. Invoke `sphinx_send_message` as a compatibility comparison and verify both names share the same schema, validation, authorization, audit and provider behavior.
+4. Exercise `sphinx_prepare_manual_send` for a destination that is already explicitly allowlisted. It must return the typed `DESTINATION_ALREADY_ALLOWLISTED` result and must not create a proposal, call the provider, or claim a send.
+5. After that exact result, continue with the exact direct-send tool name returned by `tools/list`, using the same workspace, canonical destination, body and request ID. Verify a single provider send, `status=SENT`, exact canonical destination, ALLOWED then SENT audit evidence, and no pending Desktop proposal.
+6. Exercise a non-allowlisted destination separately. Verify it returns `PENDING_REVIEW` without a provider send; never treat this result as SENT.
+7. Assert that a tool name not returned by `tools/list` is never guessed or invoked. Record the exact advertised and invoked names in the test evidence.
+
+A dispatch failure such as `Unknown tool 'sphinx.send_message'` is a FAIL at the MCP-client boundary even if the server advertises a differently named tool. A `DESTINATION_ALREADY_ALLOWLISTED` result is a routing instruction to the direct-send tool, not a successful send and not a reason to stop the workflow. These offline tests do not authorize any live Slack mutation.
+
 ## Offline execution requirements
 
 Execute the focused Slack MCP/integration test suites and relevant Desktop/browser suites using the repository's existing test harness. Then execute the normal required verification/build checks for the affected modules using existing project commands. Do not invent commands or claim that a command ran when it did not.
@@ -226,7 +240,7 @@ Provide a factual report with these sections.
 
 ### 2. Offline E2E results
 
-Create a table with one row for each scenario group A–I and include:
+Create a table with one row for each scenario group A–J and include:
 
 - scenario group and concrete behavior tested;
 - exact test class and method(s);

@@ -239,6 +239,7 @@ class SlackMcpProviderModuleTest {
                         "resolve_destination",
                         "prepare_manual_send",
                         "send_message",
+                        "sphinx.send_message",
                     ),
                     tools.map { it.name }.toSet(),
                 )
@@ -1267,8 +1268,32 @@ class SlackMcpProviderModuleTest {
                 val tools = client.listTools().tools
                 assertTrue(tools.any { it.name == "sphinx_send_message" })
                 assertTrue(tools.any { it.name == "sphinx_prepare_manual_send" })
+                assertTrue(tools.any { it.name == "sphinx.send_message" })
+                // Reproduce clients that emit the server.tool name instead of the
+                // flattened server_tool alias. This must reach the real public MCP handler.
+                val allowedPrepare = client.callTool(
+                    name = "sphinx_prepare_manual_send",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "USER",
+                        "destinationId" to "U-ALEX-1",
+                        "body" to "Allowed without review",
+                        "requestId" to "allowlisted-direct-send",
+                    ),
+                )
+                assertTrue(allowedPrepare.isError == true)
+                val allowedPrepareJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(allowedPrepare.content.single()).text,
+                ).jsonObject
+                assertEquals(
+                    "DESTINATION_ALREADY_ALLOWLISTED",
+                    allowedPrepareJson.getValue("error").jsonPrimitive.content,
+                )
+                assertTrue(source.sentCommands.isEmpty(), "Preparation must never send the message")
+                assertTrue(manualSendService.pendingProposals().isEmpty(), "An allowlisted destination must not create a proposal")
+
                 val sent = client.callTool(
-                    name = "sphinx_send_message",
+                    name = "sphinx.send_message",
                     arguments = mapOf(
                         "workspaceId" to "T-TEST",
                         "destinationKind" to "USER",
