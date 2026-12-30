@@ -1639,15 +1639,6 @@ class PlaywrightSlackMessageSource(
                         return@withContext sendFailure("THREAD_COMPOSER_DRAFT_NOT_SYNCHRONIZED")
                     }
 
-                    // Authorize the exact destination and body only after the draft is ready.
-                    val authorizationError = authorizeImmediatelyBeforeClick()
-                    if (authorizationError != null) {
-                        clearThreadReplyDraftIfStillTarget(
-                            activePage, command, thread, expectedWorkspaceId, target, command.body,
-                        )
-                        return@withContext ConnectorResult.Failure(authorizationError)
-                    }
-
                     // Revalidate active conversation, direct-message peer / group membership,
                     // READ evidence, root identity, editor body and Send control after audit.
                     val finalPageUrl = if (config.mockFixturePath != null) {
@@ -1691,6 +1682,17 @@ class PlaywrightSlackMessageSource(
                             activePage, command, thread, expectedWorkspaceId, target, command.body,
                         )
                         return@withContext sendFailure("THREAD_SEND_CONTROL_DISABLED")
+                    }
+
+                    // Final allowlist revalidation and durable authorization are the last
+                    // operation before the provider click. Do not read or mutate the UI between
+                    // this check and the one permitted Send click.
+                    val authorizationError = authorizeImmediatelyBeforeClick()
+                    if (authorizationError != null) {
+                        clearThreadReplyDraftIfStillTarget(
+                            activePage, command, thread, expectedWorkspaceId, target, command.body,
+                        )
+                        return@withContext ConnectorResult.Failure(authorizationError)
                     }
 
                     // Never retry after the provider click: a timeout can follow a successful
