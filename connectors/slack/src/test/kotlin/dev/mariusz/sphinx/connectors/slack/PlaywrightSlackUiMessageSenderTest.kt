@@ -844,7 +844,7 @@ class PlaywrightSlackUiMessageSenderTest {
             )
             val failure = assertIs<ConnectorResult.Failure>(result)
             val error = assertIs<ConnectorError.Failed>(failure.error)
-            assertEquals("GROUP_DM_SEND_NOT_SUPPORTED", error.code)
+            assertEquals("GROUP_DM_THREAD_REPLY_NOT_SUPPORTED", error.code)
             assertEquals(0, authorizationChecks)
             val snapshots = session.source.readSnapshotsNow()
             assertFalse(snapshots.any { it.text == "Must not send without member proof" })
