@@ -795,20 +795,65 @@ class PlaywrightSlackUiMessageSenderTest {
     private fun threadCommand(
         body: String,
         requestId: String,
+    ): SendMessageCommand = threadCommand(
+        destination = MessagingDestination.Channel(
+            workspace = threadWorkspace,
+            conversationId = ConversationId("C0CK3QVB8AC"),
+            displayName = "#ventures-engineering",
+        ),
+        conversationId = "C0CK3QVB8AC",
+        kind = ConversationKind.PUBLIC_CHANNEL,
+        body = body,
+        requestId = requestId,
+    )
+
+    private fun threadDmCommand(body: String, requestId: String): SendMessageCommand =
+        threadCommand(
+            destination = MessagingDestination.User(
+                workspace = threadWorkspace,
+                userId = UserId("U0CJD7XMS12"),
+                displayName = "MarcuTester",
+            ),
+            conversationId = "D0CJD7Y6YKW",
+            kind = ConversationKind.DIRECT_MESSAGE,
+            body = body,
+            requestId = requestId,
+        )
+
+    private fun threadGroupCommand(body: String, requestId: String): SendMessageCommand {
+        val members = listOf("UMARIUSZ", "UPEER001", "UPEER002").map { id ->
+            UserReference(threadWorkspace, UserId(id))
+        }
+        return threadCommand(
+            destination = MessagingDestination.GroupDirectMessage(
+                workspace = threadWorkspace,
+                conversationId = ConversationId("G0CK3QVB8AC"),
+                displayName = "Sphinx test group",
+                participants = members,
+            ),
+            conversationId = "G0CK3QVB8AC",
+            kind = ConversationKind.GROUP_DIRECT_MESSAGE,
+            body = body,
+            requestId = requestId,
+        )
+    }
+
+    private fun threadCommand(
+        destination: MessagingDestination,
+        conversationId: String,
+        kind: ConversationKind,
+        body: String,
+        requestId: String,
     ): SendMessageCommand {
         val rootTimestamp = "1794935682.674949"
         val conversation = ScopedConversationReference(
             workspace = threadWorkspace,
-            id = ConversationId("C0CK3QVB8AC"),
-            kind = ConversationKind.PUBLIC_CHANNEL,
-            displayName = "#ventures-engineering",
+            id = ConversationId(conversationId),
+            kind = kind,
+            displayName = destination.displayName,
         )
         return SendMessageCommand(
-            destination = MessagingDestination.Channel(
-                workspace = threadWorkspace,
-                conversationId = ConversationId("C0CK3QVB8AC"),
-                displayName = "#ventures-engineering",
-            ),
+            destination = destination,
             body = body,
             thread = ThreadReference(
                 rootMessage = MessageReference(
@@ -820,141 +865,145 @@ class PlaywrightSlackUiMessageSenderTest {
         )
     }
 
-    private fun threadSession(initialDraft: String = ""): Session {
+    private fun threadSession(
+        initialDraft: String = "",
+        conversationId: String = "C0CK3QVB8AC",
+        conversationKind: ConversationKind = ConversationKind.PUBLIC_CHANNEL,
+        peerId: String = "U0CJD7XMS12",
+        includeGroupParticipantEvidence: Boolean = true,
+    ): Session {
         val directory = Files.createTempDirectory("sphinx-slack-thread-send-test")
-        val fixture = directory.resolve("threads.html")
-        var html = Files.readString(
-            Path.of(
-                requireNotNull(
-                    javaClass.getResource("/slack/fixtures/sphinx-lab-global-threads-app-host.html"),
-                ).toURI(),
-            ),
-        ).replace("\r\n", "\n")
+        val fixture = directory.resolve("conversation-thread.html")
+        val rootTimestamp = "1794935682.674949"
+        val sidebarKind = when (conversationKind) {
+            ConversationKind.PUBLIC_CHANNEL, ConversationKind.PRIVATE_CHANNEL -> "channel"
+            ConversationKind.DIRECT_MESSAGE -> "im"
+            ConversationKind.GROUP_DIRECT_MESSAGE -> "mpim"
+        }
+        val rootSender = when (conversationKind) {
+            ConversationKind.DIRECT_MESSAGE -> peerId
+            ConversationKind.GROUP_DIRECT_MESSAGE -> "UPEER001"
+            else -> "UPEER001"
+        }
+        val participantIds = listOf("UMARIUSZ", "UPEER001", "UPEER002")
+        val groupHeader = if (conversationKind == ConversationKind.GROUP_DIRECT_MESSAGE &&
+            includeGroupParticipantEvidence
+        ) {
+            """
+                <section data-sphinx="group-dm-participants"
+                         data-conversation-id="$conversationId"
+                         data-member-count="${participantIds.size}">
+                  ${participantIds.joinToString("\n") { id ->
+                      """<button type="button" data-sphinx="group-member" data-member-id="$id">Member</button>"""
+                  }}
+                </section>
+            """.trimIndent()
+        } else {
+            ""
+        }
 
-        // The global Threads capture intentionally has no workspace sidebar. The
-        // source's shared browser bootstrap performs an ordinary observation scan,
-        // so add one inert, read-state-confirmed channel row outside every Threads
-        // role=list. This boots the fixture without changing the Threads DOM evidence
-        // used by the reply resolver.
-        html = html.replace(
-            "<body>",
-            """<body>
-              <nav aria-label="Workspace conversations">
-                <a data-qa="channel-sidebar-channel"
-                   data-qa-channel-sidebar-channel-id="C0CK3QVB8AC"
-                   data-qa-channel-sidebar-channel-type="channel"
-                   data-read-state="read"
-                   href="/client/T0CJ373PAR1/C0CK3QVB8AC">#ventures-engineering</a>
-              </nav>""",
-        )
+        fun messageMarkup(id: String, senderId: String, body: String, includeThreadButton: Boolean) = """
+            <div role="presentation" data-qa="message_container"
+                 data-msg-ts="$id" data-msg-channel-id="$conversationId">
+              <button data-qa="message_sender_name" data-message-sender="$senderId">$senderId</button>
+              <div data-qa="message_content">$body</div>
+              <time data-ts="$id"></time>
+              <a data-ts="$id" href="/archives/$conversationId/p${id.replace(".", "")}">Timestamp</a>
+              ${if (includeThreadButton) """<button type="button" aria-label="Reply in thread">Reply in thread</button>""" else ""}
+            </div>
+        """.trimIndent()
 
-        // The live capture has the composer/editor but the passive source fixture omits the Send control.
-        // Add the exact observed control to each reply_container and make the editable surface explicit.
-        html = html.replace(
-            """<div role="textbox" data-team-id="T0CJ373PAR1"></div>""",
-            """<div role="textbox" contenteditable="true" data-team-id="T0CJ373PAR1">$initialDraft</div>""",
-        )
-        val composerEnd = """      </div>
-    </div>
-  </div>"""
-        val composerEndWithSend = """      </div>
-      <button type="button" data-qa="texty_send_button" aria-label="Send message"
-              aria-disabled="true">Send</button>
-    </div>
-  </div>"""
-        html = html.replace(composerEnd, composerEndWithSend)
-
-        // Slack mirrors the selected composer in a separate, one-thread detail list.
-        val detailPane = """
-            <aside id="thread-detail-pane">
-              <div role="list" style="min-height:2px">
-                <div role="listitem" data-qa="virtual-list-item" style="min-height:2px">
+        val mainRoot = messageMarkup(rootTimestamp, rootSender, "koty lubią mleko", true)
+        val threadRoot = messageMarkup(rootTimestamp, rootSender, "koty lubią mleko", false)
+        val html = """
+            <!doctype html>
+            <html>
+              <head>
+                <meta charset="utf-8">
+                <style>
+                  [data-qa='message_container'], [data-qa='reply_container'],
+                  [data-qa='message_input'], [data-qa='message_input'] [contenteditable='true'],
+                  button[data-qa='texty_send_button'] { display:block; min-height:2px; min-width:2px; }
+                </style>
+              </head>
+              <body>
+                <div data-sphinx-current-route="/client/T0CJ373PAR1/$conversationId"></div>
+                <nav aria-label="Workspace conversations">
+                  <a data-qa="channel-sidebar-channel"
+                     data-qa-channel-sidebar-channel-id="$conversationId"
+                     data-qa-channel-sidebar-channel-type="$sidebarKind"
+                     data-read-state="read"
+                     href="/client/T0CJ373PAR1/$conversationId">Conversation</a>
+                </nav>
+                <h2 data-sphinx="conversation-title">Conversation</h2>
+                $groupHeader
+                <section data-qa="messages">$mainRoot</section>
+                <div data-qa="message_input_container">
+                  <div data-qa="message_input" data-channel-id="$conversationId">
+                    <div role="textbox" contenteditable="true"></div>
+                  </div>
+                  <button type="button" aria-label="Send" aria-disabled="true">Send</button>
+                </div>
+                <aside aria-label="Thread in Conversation" hidden>
+                  $threadRoot
                   <div data-qa="reply_container">
-                    <div data-qa="message_input" data-channel-id="C0CK3QVB8AC"
-                         data-thread-ts="1794935682.674949">
-                      <div role="textbox" contenteditable="true" data-team-id="T0CJ373PAR1">$initialDraft</div>
+                    <div data-qa="message_input" data-channel-id="$conversationId"
+                         data-thread-ts="$rootTimestamp">
+                      <div role="textbox" contenteditable="true">$initialDraft</div>
                     </div>
                     <button type="button" data-qa="texty_send_button" aria-label="Send message"
                             aria-disabled="true">Send</button>
                   </div>
-                </div>
-              </div>
-            </aside>
-        """.trimIndent()
-        val styleAndBehavior = """
-            <style>
-              [role='list'], [role='listitem'], [data-qa='reply_container'],
-              [data-qa='message_input'], [data-qa='message_input'] [contenteditable='true'],
-              button[data-qa='texty_send_button'] {
-                display: block;
-                min-height: 2px;
-                min-width: 2px;
-              }
-            </style>
-            <script>
-              const inputs = Array.from(document.querySelectorAll("[data-qa='message_input']"));
-              for (const input of inputs) {
-                const editor = input.querySelector("[contenteditable='true']");
-                editor.addEventListener("input", () => {
-                  const rootTs = input.getAttribute("data-thread-ts");
-                  const body = editor.innerText;
-                  for (const mirror of inputs) {
-                    if (mirror.getAttribute("data-thread-ts") !== rootTs) continue;
-                    const mirrorEditor = mirror.querySelector("[contenteditable='true']");
-                    if (mirrorEditor !== editor) mirrorEditor.textContent = body;
-                    const send = mirror.closest("[data-qa='reply_container']")
-                      .querySelector("button[data-qa='texty_send_button']");
-                    send.setAttribute("aria-disabled", body.length > 0 ? "false" : "true");
+                </aside>
+                <script>
+                  document.querySelectorAll('button[aria-label="Reply in thread"]').forEach(button => {
+                    button.addEventListener("click", () => {
+                      document.querySelector('[aria-label^="Thread in"]').removeAttribute("hidden");
+                    });
+                  });
+                  const editor = document.querySelector(
+                    '[aria-label^="Thread in"] [data-qa="message_input"] [contenteditable="true"]'
+                  );
+                  const send = document.querySelector(
+                    '[aria-label^="Thread in"] button[data-qa="texty_send_button"]'
+                  );
+                  if (editor && send) {
+                    editor.addEventListener("input", () => {
+                      send.setAttribute("aria-disabled", editor.innerText.trim().length > 0 ? "false" : "true");
+                    });
+                    send.addEventListener("click", () => {
+                      const body = editor.innerText;
+                      if (!body.trim() || send.getAttribute("aria-disabled") !== "false") return;
+                      const message = document.createElement("div");
+                      message.setAttribute("role", "presentation");
+                      message.setAttribute("data-qa", "message_container");
+                      message.setAttribute("data-msg-ts", "1794935800.123456");
+                      message.setAttribute("data-msg-channel-id", "$conversationId");
+                      const author = document.createElement("button");
+                      author.setAttribute("data-qa", "message_sender_name");
+                      author.setAttribute("data-message-sender", "UMARIUSZ");
+                      author.textContent = "UMARIUSZ";
+                      const text = document.createElement("div");
+                      text.setAttribute("data-qa", "message_content");
+                      text.textContent = body;
+                      const time = document.createElement("time");
+                      time.setAttribute("data-ts", "1794935800.123456");
+                      const link = document.createElement("a");
+                      link.setAttribute("data-ts", "1794935800.123456");
+                      link.setAttribute("href", "/archives/$conversationId/p1794935800123456");
+                      message.append(author, text, time, link);
+                      document.querySelector('[aria-label^="Thread in"]').insertBefore(
+                        message,
+                        document.querySelector('[aria-label^="Thread in"] [data-qa="reply_container"]')
+                      );
+                      editor.innerText = "";
+                      send.setAttribute("aria-disabled", "true");
+                    });
                   }
-                });
-              }
-              document.querySelectorAll("button[data-qa='texty_send_button']").forEach(button => {
-                button.addEventListener("click", () => {
-                  const replyContainer = button.closest("[data-qa='reply_container']");
-                  const input = replyContainer.querySelector("[data-qa='message_input']");
-                  const rootTs = input.getAttribute("data-thread-ts");
-                  const body = input.querySelector("[contenteditable='true']").innerText;
-                  if (!body) return;
-
-                  const row = document.createElement("div");
-                  row.setAttribute("role", "listitem");
-                  row.setAttribute("data-qa", "virtual-list-item");
-                  const message = document.createElement("div");
-                  message.setAttribute("role", "presentation");
-                  message.setAttribute("data-qa", "message_container");
-                  message.setAttribute("data-msg-ts", "1794935800.123456");
-                  message.setAttribute("data-msg-channel-id", "C0CK3QVB8AC");
-                  const author = document.createElement("button");
-                  author.setAttribute("data-qa", "message_sender_name");
-                  author.setAttribute("data-message-sender", "UMARIUSZ");
-                  author.textContent = "Operator";
-                  const content = document.createElement("div");
-                  content.setAttribute("data-qa", "message_content");
-                  content.textContent = body;
-                  const time = document.createElement("a");
-                  time.setAttribute("data-ts", "1794935800.123456");
-                  time.setAttribute("href", "/archives/C0CK3QVB8AC/p1794935800123456");
-                  time.textContent = "time";
-                  message.append(author, content, time);
-                  row.append(message);
-                  const composerRow = button.closest("[role='listitem']");
-                  composerRow.parentElement.insertBefore(row, composerRow);
-
-                  for (const mirror of inputs) {
-                    if (mirror.getAttribute("data-thread-ts") !== rootTs) continue;
-                    mirror.querySelector("[contenteditable='true']").textContent = "";
-                    mirror.closest("[data-qa='reply_container']")
-                      .querySelector("button[data-qa='texty_send_button']")
-                      .setAttribute("aria-disabled", "true");
-                  }
-                });
-              });
-            </script>
+                </script>
+              </body>
+            </html>
         """.trimIndent()
-        html = html.replace(
-            "</body>",
-            "$detailPane\n$styleAndBehavior\n</body>",
-        )
         Files.writeString(fixture, html)
 
         val selectors = SlackDomSelectors(
@@ -974,6 +1023,31 @@ class PlaywrightSlackUiMessageSenderTest {
             permalinkSelector = "a[data-ts][href*='/archives/']",
             mentionTargetSelector = "[data-member-id]",
             mentionTargetAttribute = "data-member-id",
+            conversationReadStateAttribute = "data-read-state",
+            conversationReadValue = "read",
+            conversationUnreadValue = "unread",
+            sendComposerRootSelector = "[data-qa='message_input_container']",
+            sendComposerSelector = "[data-qa='message_input'][data-channel-id]",
+            sendComposerConversationIdAttribute = "data-channel-id",
+            sendComposerEditorSelector = "[role='textbox'][contenteditable='true']",
+            sendButtonSelector = "button[aria-label]",
+            sendButtonLabelAttribute = "aria-label",
+            sendButtonExactLabels = listOf("Send"),
+            groupDmParticipantsContainerSelector = if (conversationKind == ConversationKind.GROUP_DIRECT_MESSAGE &&
+                includeGroupParticipantEvidence
+            ) "[data-sphinx='group-dm-participants']" else null,
+            groupDmParticipantsConversationIdAttribute = if (conversationKind == ConversationKind.GROUP_DIRECT_MESSAGE &&
+                includeGroupParticipantEvidence
+            ) "data-conversation-id" else null,
+            groupDmParticipantsCountAttribute = if (conversationKind == ConversationKind.GROUP_DIRECT_MESSAGE &&
+                includeGroupParticipantEvidence
+            ) "data-member-count" else null,
+            groupDmParticipantMemberSelector = if (conversationKind == ConversationKind.GROUP_DIRECT_MESSAGE &&
+                includeGroupParticipantEvidence
+            ) "[data-sphinx='group-member']" else null,
+            groupDmParticipantMemberIdAttribute = if (conversationKind == ConversationKind.GROUP_DIRECT_MESSAGE &&
+                includeGroupParticipantEvidence
+            ) "data-member-id" else null,
             threads = SlackThreadsDomSelectors(),
         )
         val source = PlaywrightSlackMessageSource(
@@ -994,12 +1068,6 @@ class PlaywrightSlackUiMessageSenderTest {
         )
         return Session(source, directory)
     }
-
-    private fun command() = SendMessageCommand(
-        destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
-        body = "Approved test message",
-        requestId = "manual-send-test",
-    )
 
     private fun session(
         conversationId: String = "DMOCK123",
