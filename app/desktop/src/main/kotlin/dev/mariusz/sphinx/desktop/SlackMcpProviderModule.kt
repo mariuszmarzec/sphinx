@@ -993,6 +993,7 @@ class SlackMcpProviderModule(
                     put("conversationId", conversationId)
                     put("conversationKind", kind.name)
                     put("messageId", messageId)
+                    threadRootMessageId?.value?.let { put("threadRootMessageId", it) }
                     put("canonicalDestination", proposal.canonicalDestination)
                     put("emoji", emoji)
                     put("action", action.name)
@@ -1017,6 +1018,7 @@ class SlackMcpProviderModule(
                     put("conversationId", conversationId)
                     put("conversationKind", kind.name)
                     put("messageId", messageId)
+                    threadRootMessageId?.value?.let { put("threadRootMessageId", it) }
                     put("emoji", emoji)
                     put("action", action.name)
                     put("canonicalDestination", proposal.canonicalDestination)
@@ -1054,6 +1056,9 @@ class SlackMcpProviderModule(
                                             },
                                         )
                                         put("id", outcome.message.id.value)
+                                        outcome.message.threadRootMessageId?.value?.let {
+                                            put("threadRootMessageId", it)
+                                        }
                                     },
                                 )
                                 put("emoji", outcome.emoji)
