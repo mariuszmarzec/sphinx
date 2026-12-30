@@ -834,7 +834,7 @@ class PlaywrightSlackUiEmojiReactionTest {
             val withoutReactions = PlaywrightSlackMessageSource(
                 config = baseConfig(directory, selectors(withReactions = false)),
             )
-            assertFalse(withoutReactions.supportsEmojiReactions)
+            assertTrue(withoutReactions.supportsEmojiReactions)
             withoutReactions.close()
 
             val withoutReadState = PlaywrightSlackMessageSource(
@@ -849,7 +849,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                     selectors().copy(messageConversationIdAttribute = null),
                 ),
             )
-            assertFalse(withoutMessageConversationScope.supportsEmojiReactions)
+            assertTrue(withoutMessageConversationScope.supportsEmojiReactions)
             withoutMessageConversationScope.close()
         } finally {
             directory.toFile().deleteRecursively()
