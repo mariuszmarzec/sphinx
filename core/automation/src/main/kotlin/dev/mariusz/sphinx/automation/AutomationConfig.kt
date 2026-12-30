@@ -13,7 +13,7 @@ import kotlinx.serialization.json.longOrNull
  * regardless of per-feature JSON toggles. The emergencyDisable kill switch remains authoritative.
  * Rate limits and the outbound allowlist continue to govern every attempted message.
  *
- * @see load for the single-source fail-closed parser.
+ * @see load for the single-source parser.
  */
 data class AutomationConfig(
     val automaticMessages: FeatureToggle = FeatureToggle.ENABLED,
@@ -25,8 +25,8 @@ data class AutomationConfig(
     val emergencyDisable: Boolean = false,
 ) {
     /**
-     * Feature toggle that prevents accidental mutation.
-     * Use the companion object constants for enabled/disabled states.
+     * Explicit feature-toggle value. Repository defaults force both automation types on;
+     * the emergencyDisable switch remains the supported global stop control.
      */
     @JvmInline
     value class FeatureToggle(val enabled: Boolean) {
@@ -50,18 +50,17 @@ data class AutomationConfig(
         /**
          * Parses automation configuration from the root JSON config object.
          *
-         * Fail-closed: any missing, malformed, or invalid config results in
-         * disabled defaults. Present-but-wrong-type values throw and cause
-         * the entire config to fall back to [AutomationConfig]() so that a
-         * single malformed field cannot silently enable automation.
+         * Automatic messages and replies are forced on regardless of their JSON
+         * enabled values. Missing or malformed rate-limit values fall back to
+         * defaults. emergencyDisable is parsed separately and remains authoritative.
          */
         fun load(root: JsonObject): AutomationConfig {
             return try {
                 val outboundElement = root["outbound"]
-                    ?: return AutomationConfig() // missing section = disabled defaults
+                    ?: return AutomationConfig() // missing section = always-on feature defaults
                 val outboundObj = outboundElement as? JsonObject ?: return AutomationConfig()
                 val automationElement = outboundObj["automation"]
-                    ?: return AutomationConfig() // missing section = disabled defaults
+                    ?: return AutomationConfig() // missing section = always-on feature defaults
                 val automationObj = automationElement as? JsonObject ?: return AutomationConfig()
 
                 AutomationConfig(
@@ -82,7 +81,7 @@ data class AutomationConfig(
 
         /**
          * Parses a rate limit section. Absent → key-specific defaults. Present
-         * but malformed → throws so the outer caller returns disabled defaults.
+         * but malformed → throws so the outer caller returns safe defaults.
          */
         private fun parseRateLimit(obj: JsonObject, key: String, defaultMax: Int): RateLimitConfig {
             val element = obj[key]
@@ -109,7 +108,7 @@ data class AutomationConfig(
         /**
          * Parses a positive long value. Absent → default. Present but
          * non-positive or non-numeric → throws so the outer caller returns
-         * disabled defaults.
+         * safe default values.
          */
         private fun parsePositiveLong(obj: JsonObject, key: String, default: Long): Long {
             val element = obj[key] ?: return default
@@ -123,8 +122,8 @@ data class AutomationConfig(
 
         /**
          * Parses the emergency-disable kill switch. Absent → false (no
-         * emergency disable active). Present but not a boolean → throws so
-         * the outer caller returns disabled defaults (fail-closed).
+         * emergency disable active). Present but not a boolean → throws; the
+         * outer parser falls back to the default-off kill switch.
          */
         private fun parseEmergencyDisable(obj: JsonObject): Boolean {
             val element = obj["emergencyDisable"] ?: return false
@@ -137,6 +136,6 @@ data class AutomationConfig(
 
 /**
  * Loads automation configuration from the root JSON config object.
- * Fail-closed: any missing, malformed, or invalid config results in disabled defaults.
+ * Both automation types default to enabled; emergencyDisable remains the explicit kill switch.
  */
 fun loadAutomationConfig(root: JsonObject): AutomationConfig = AutomationConfig.load(root)
