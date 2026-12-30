@@ -591,8 +591,6 @@ class SphinxDesktopRuntime private constructor(
             require(configuredIds.distinct().size == configuredIds.size) {
                 "MCP provider IDs must be unique"
             }
-            if (configuredIds.isEmpty()) return emptyList()
-
             val discoveredModules = try {
                 ServiceLoader.load(McpProviderModule::class.java).toList()
             } catch (_: java.util.ServiceConfigurationError) {
@@ -602,6 +600,8 @@ class SphinxDesktopRuntime private constructor(
             require(availableModules.map { it.providerId }.distinct().size == availableModules.size) {
                 "Installed MCP provider module IDs must be unique"
             }
+            // An omitted provider list means expose every installed provider, not none.
+            if (configuredIds.isEmpty()) return availableModules
             val discovered = availableModules.associateBy { it.providerId }
             return configuredIds.map { providerId ->
                 discovered[providerId] ?: UnavailableMcpProviderModule(providerId)
