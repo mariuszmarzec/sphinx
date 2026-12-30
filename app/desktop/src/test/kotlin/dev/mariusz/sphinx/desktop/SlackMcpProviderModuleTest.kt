@@ -1460,7 +1460,13 @@ class SlackMcpProviderModuleTest {
             currentUserId = "U-OPERATOR",
             sendMessagesEnabled = true,
             outboundPolicy = OutboundAuthorizationPolicy(
-                OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/channel/C1234567$")),
+                OutboundAllowlistConfig(
+                    rules = listOf(
+                        "^slack://T-TEST/channel/C1234567$",
+                        "^slack://T-TEST/user/U-ALEX-1$",
+                        "^slack://T-TEST/group/G-ALEX-2$",
+                    ),
+                ),
             ),
             outboundAuditRecorder = OutboundAuditRecorder { auditRecords += it },
             outboundDenialNotifier = OutboundDenialNotifier { },
