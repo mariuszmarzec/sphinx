@@ -230,6 +230,7 @@ def check_shared_application_boundary(runner: str, facade: str, mcp_adapter: str
         "searchUserDirectory",
         "outboundDecision",
         "canPrepareManualApproval",
+        "supportsThreadSend",
     }
     missing = sorted(method for method in required_facade_methods if not re.search(rf"\b{method}\s*\(", facade))
     if missing:
