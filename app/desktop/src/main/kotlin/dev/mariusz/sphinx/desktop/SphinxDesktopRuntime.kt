@@ -35,7 +35,6 @@ import dev.mariusz.sphinx.security.SlackNameDestinationKind
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.security.OutboundAuditRecorder
 import dev.mariusz.sphinx.security.OutboundDenialNotifier
-import dev.mariusz.sphinx.security.ReloadResult
 import dev.mariusz.sphinx.mcp.LocalMcpHost
 import dev.mariusz.sphinx.mcp.McpHostConfig
 import dev.mariusz.sphinx.mcp.ProviderNeutralMcpServerFactory
@@ -481,7 +480,7 @@ class SphinxDesktopRuntime private constructor(
                         if (mcpHost != null) append(" Local MCP host is enabled and will bind to 127.0.0.1 when started.")
                         if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
                         if (sendMessagesEnabled) {
-                            append(" Manual Slack sending capability is enabled; direct sends still require an exact outbound allowlist match, verified destination/composer identity, durable audit and post-send confirmation.")
+                            append(" Manual Slack sending capability is enabled; direct sends still require an exact outbound allowlist match, verified destination/composer identity, durable audit and post-send verification.")
                         } else {
                             append(" Manual Slack sending capability is unavailable because the repository-owned profile disables it or lacks a complete captured composer selector set.")
                         }
