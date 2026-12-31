@@ -188,7 +188,10 @@ class SlackApiDirectoryApplicationApiTest {
             assertEquals("root", result.value.messages.single().body)
             assertEquals(ThreadContextCompleteness.COMPLETE, result.value.messages.single().threadContext?.completeness)
             assertEquals("reply", result.value.messages.single().threadContext?.replies?.single()?.body)
-            assertEquals(listOf("conversations.history", "conversations.replies"), methods)
+            assertEquals(
+                listOf("conversations.history", "conversations.replies", "chat.getPermalink"),
+                methods,
+            )
             assertTrue(!api.supports(ConnectorCapability.READ_RECENT_MESSAGES))
         }
     }
