@@ -78,7 +78,7 @@ class SlackApiMutationClient(
      * Advances the current user's read marker to an explicit message timestamp.
      * This is a mutation and therefore never participates in automatic retry.
      */
-    fun markConversationRead(channelId: String, messageTimestamp: String): SlackApiReadMarker = {
+    fun markConversationRead(channelId: String, messageTimestamp: String): SlackApiReadMarker {
         require(channelId.matches(CONVERSATION_ID)) { "A Slack conversation ID is required." }
         require(messageTimestamp.matches(SLACK_TIMESTAMP)) { "A Slack message timestamp is required." }
         val response = api.call(
