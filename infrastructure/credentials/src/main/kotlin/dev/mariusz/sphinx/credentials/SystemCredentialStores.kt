@@ -22,7 +22,7 @@ internal data class CredentialProcessResult(
 )
 
 internal fun interface CredentialProcessRunner {
-    fun run(command: List<String>, stdin: String = ""): CredentialProcessResult
+    fun run(command: List<String>, stdin: String): CredentialProcessResult
 }
 
 /**
@@ -110,7 +110,7 @@ class LinuxSecretServiceCredentialStore internal constructor(
 
     override fun get(key: String): String? {
         CredentialStoreKeys.validate(key)
-        val result = runner.run(listOf(executable, "lookup", "service", SERVICE, "account", key))
+        val result = runner.run(listOf(executable, "lookup", "service", SERVICE, "account", key), stdin = "")
         if (result.exitCode == NOT_FOUND_EXIT) return null
         if (result.exitCode != 0) {
             throw CredentialStoreException(
@@ -122,7 +122,7 @@ class LinuxSecretServiceCredentialStore internal constructor(
 
     override fun delete(key: String) {
         CredentialStoreKeys.validate(key)
-        val result = runner.run(listOf(executable, "clear", "service", SERVICE, "account", key))
+        val result = runner.run(listOf(executable, "clear", "service", SERVICE, "account", key), stdin = "")
         if (result.exitCode != 0 && result.exitCode != NOT_FOUND_EXIT) {
             throw CredentialStoreException("Linux Secret Service could not delete the Slack credential.")
         }
@@ -152,7 +152,7 @@ class MacOsKeychainCredentialStore internal constructor(
     override fun get(key: String): String? {
         CredentialStoreKeys.validate(key)
         val result = runner.run(
-            listOf(executable, "find-generic-password", "-a", key, "-s", SERVICE, "-w"),
+            listOf(executable, "find-generic-password", "-a", key, "-s", SERVICE, "-w"), stdin = "",
         )
         if (result.exitCode in NOT_FOUND_EXITS && result.stdout.isBlank()) return null
         if (result.exitCode != 0) {
@@ -164,7 +164,7 @@ class MacOsKeychainCredentialStore internal constructor(
     override fun delete(key: String) {
         CredentialStoreKeys.validate(key)
         val result = runner.run(
-            listOf(executable, "delete-generic-password", "-a", key, "-s", SERVICE),
+            listOf(executable, "delete-generic-password", "-a", key, "-s", SERVICE), stdin = "",
         )
         if (result.exitCode != 0 && result.exitCode !in NOT_FOUND_EXITS) {
             throw CredentialStoreException("macOS Keychain could not delete the Slack credential.")
