@@ -6,6 +6,7 @@ import dev.mariusz.sphinx.slackapi.http.SlackRequestSafety
 import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -38,9 +39,6 @@ data class SlackMessageSearchQuery(
         require(toUserId == null || USER_ID.matches(toUserId)) { "Slack to-user filter must be a user ID." }
         require(page >= 1) { "Slack search page must be positive." }
         require(pageSize in 1..100) { "Slack search page size must be between 1 and 100." }
-        require(listOfNotNull(after, before, on).distinct().size == listOfNotNull(after, before, on).size) {
-            "Slack search date filters must be distinct; use one date mode at a time."
-        }
         require(after == null || before == null || !after.isAfter(before)) {
             "Slack search after date cannot be later than before date."
         }
