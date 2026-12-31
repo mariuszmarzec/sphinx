@@ -52,6 +52,23 @@ class SlackBrowserConfigLoaderTest {
         )
         assertEquals("[data-member-id]", selectors.directMessagePeerMemberSelector)
         assertEquals("data-member-id", selectors.directMessagePeerMemberIdAttribute)
+
+        // This test loads the bundled repository-owned implementation profile (not the
+        // synthetic legacy config produced by loadSettings below).
+        val peopleSearch = requireNotNull(selectors.userSearch)
+        assertEquals("[data-qa='top_nav_search']", peopleSearch.searchTriggerSelector)
+        assertEquals("[data-qa='texty_input']", peopleSearch.searchInputSelector)
+        assertEquals(
+            "#c-search_autocomplete__suggestion_list [data-qa='member_name']",
+            peopleSearch.userResultItemsSelector,
+        )
+        assertEquals("data-member-id", peopleSearch.userIdAttribute)
+        assertTrue(PlaywrightSlackMessageSource(
+            SlackBrowserConfigLoader.load(
+                workspaceFile,
+                directory.resolve("profile"),
+            ).browser,
+        ).supportsUserDirectorySearch)
         selectors.validate()
     }
 
@@ -243,15 +260,9 @@ class SlackBrowserConfigLoaderTest {
         search.validate()
         assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
 
-        val productionSearch = requireNotNull(loadSettings(null).browser.selectors.userSearch)
-        assertEquals("[data-qa='top_nav_search']", productionSearch.searchTriggerSelector)
-        assertEquals("[data-qa='texty_input']", productionSearch.searchInputSelector)
-        assertEquals(
-            "#c-search_autocomplete__suggestion_list [data-qa='member_name']",
-            productionSearch.userResultItemsSelector,
-        )
-        assertEquals("data-member-id", productionSearch.userIdAttribute)
-        assertTrue(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
+        // loadSettings() intentionally builds an isolated legacy test config that does
+        // not load the bundled production implementation resource.
+        assertFalse(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
     }
 
     @Test
