@@ -602,8 +602,11 @@ class PlaywrightSlackMessageSource(
                         for (index in 0 until rows.count().coerceAtMost(100)) {
                             val row = rows.nth(index)
                             if (!runCatching { row.isVisible }.getOrDefault(false)) continue
-                            val userId = row.getAttribute(searchSelectors.userIdAttribute)
-                                ?.takeIf(SlackUserIdFormat::isValid) ?: continue
+                            // Slack's global people search renders the name in a nested
+                            // [data-qa='member_name'] node. The opaque member ID belongs to
+                            // its containing suggestion row, not necessarily the name node.
+                            val userId = findUserIdOnResultOrAncestors(row, searchSelectors.userIdAttribute)
+                                ?: continue
                             fun readField(selector: String?): String? {
                                 if (selector == null) return null
                                 val field = row.locator(selector)
@@ -634,6 +637,26 @@ class PlaywrightSlackMessageSource(
                 results
             }
         }
+    }
+
+    /**
+     * Resolve the provider ID from the result node or its closest containing suggestion
+     * element. Slack's autocomplete puts the visible member name in a nested span while
+     * the stable data-member-id is attached to an ancestor. Never derive identity from text.
+     */
+    private fun findUserIdOnResultOrAncestors(result: Locator, attribute: String): String? {
+        var current = result
+        for (depth in 0..10) {
+            val id = runCatching { current.getAttribute(attribute) }
+                .getOrNull()
+                ?.takeIf(SlackUserIdFormat::isValid)
+            if (id != null) return id
+
+            val parent = current.locator("xpath=..")
+            if (runCatching { parent.count() }.getOrDefault(0) == 0) return null
+            current = parent
+        }
+        return null
     }
 
     override suspend fun readSnapshotObservationNow(traceId: String): SlackSnapshotObservation {

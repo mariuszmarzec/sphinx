@@ -41,10 +41,11 @@ class SlackBrowserConfigLoaderTest {
             """.trimIndent(),
         )
 
-        val selectors = SlackBrowserConfigLoader.load(
+        val settings = SlackBrowserConfigLoader.load(
             workspaceFile,
             directory.resolve("profile"),
-        ).browser.selectors
+        )
+        val selectors = settings.browser.selectors
 
         assertEquals(
             "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
@@ -52,6 +53,18 @@ class SlackBrowserConfigLoaderTest {
         )
         assertEquals("[data-member-id]", selectors.directMessagePeerMemberSelector)
         assertEquals("data-member-id", selectors.directMessagePeerMemberIdAttribute)
+
+        // This test loads the bundled repository-owned implementation profile (not the
+        // synthetic legacy config produced by loadSettings below).
+        val peopleSearch = requireNotNull(selectors.userSearch)
+        assertEquals("[data-qa='top_nav_search']", peopleSearch.searchTriggerSelector)
+        assertEquals("[data-qa='texty_input']", peopleSearch.searchInputSelector)
+        assertEquals(
+            "#c-search_autocomplete__suggestion_list [data-qa='member_name']",
+            peopleSearch.userResultItemsSelector,
+        )
+        assertEquals("data-member-id", peopleSearch.userIdAttribute)
+        assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
         selectors.validate()
     }
 
@@ -242,6 +255,9 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("button[data-captured-open-dm]", search.openDirectMessageSelector)
         search.validate()
         assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
+
+        // loadSettings() intentionally builds an isolated legacy test config that does
+        // not load the bundled production implementation resource.
         assertFalse(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
     }
 
