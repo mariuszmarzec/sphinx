@@ -33,10 +33,39 @@ directory cache. The API only returns conversations and users visible to the aut
 Slack user; it cannot enumerate private conversations the user cannot access. Email lookup
 does not silently fall back to a name search when its scope is missing.
 
-## Current implementation boundary
+## Shared application, MCP and CLI integration
 
-This connector-level slice adds the shared resolver, typed outcomes, cursor paging, cache
-integration and offline fake-server tests. The Desktop/MCP adapter and CLI commands that
-consume this resolver remain tracked as the integration portion of #420; until they are
-wired, API mode continues to fail closed for those public operations and never falls back
-to Playwright.
+The same `SlackApiDirectoryClient` is used by:
+
+- `SlackApiDirectoryApplicationApi`, the API implementation of the existing
+  `SlackApplicationApi` contract used by the shared MCP tool catalogue;
+- `SlackApiDirectoryCommand`, exposed as `sphinx api users`,
+  `sphinx api resolve`, `sphinx api conversations`, and `sphinx api open`.
+
+Both adapters use `SlackApiDirectoryClientFactory` and the same exact workspace/user
+account selector (`workspace.id:workspace.currentUserId`). When several OAuth accounts
+are connected, the runtime never chooses the first account or falls back to Playwright.
+Email addresses are used for matching but are not printed by the CLI.
+
+Examples:
+
+```bash
+sphinx api users "Alex" --limit 20
+sphinx api resolve user "U123456"
+sphinx api resolve channel "engineering"
+sphinx api resolve mpim "Alex,Sam"
+sphinx api conversations all
+sphinx api conversations im
+sphinx api open U123456
+sphinx api open U123456,U234567
+```
+
+Opening a DM/MPIM uses `prevent_creation=true` by default. A caller must explicitly add
+`--allow-create` to opt into creating a new conversation.
+
+The API application advertises only the three directory capabilities implemented here.
+Conversation history, message sends, reactions, thread operations and navigation remain
+explicitly unavailable in API mode until their adapters are implemented; they fail with
+`SLACK_API_OPERATION_NOT_IMPLEMENTED` after authentication. Before a matching OAuth account
+is configured, protected operations fail with `AUTHENTICATION_REQUIRED`. Neither state
+falls back to the Playwright browser session.
