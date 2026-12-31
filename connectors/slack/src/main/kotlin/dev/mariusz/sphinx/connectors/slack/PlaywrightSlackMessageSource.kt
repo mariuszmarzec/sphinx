@@ -3306,6 +3306,19 @@ class PlaywrightSlackMessageSource(
                 .firstOrNull()
                 ?: destination.userId.value
             input.first().fill(query)
+            val appliedQuery = runCatching { input.first().inputValue() }
+                .getOrElse { runCatching { input.first().innerText() }.getOrDefault("") }
+            if (appliedQuery.trim() != query.trim()) return false
+
+            // Sending must use the same submitted People result set as directory
+            // resolution. Never select a mixed autocomplete draft/recent-place row.
+            input.first().press("Enter")
+            clickUniqueVisibleExactText(
+                page = page,
+                exactText = "People",
+                timeoutMillis = config.navigationTimeoutMillis,
+                failureCode = "SLACK_USER_SEARCH_PEOPLE_FILTER_NOT_FOUND",
+            )
 
             val rows = page.locator(search.userResultItemsSelector)
             waitForVisiblePeopleSearchResults(rows)
