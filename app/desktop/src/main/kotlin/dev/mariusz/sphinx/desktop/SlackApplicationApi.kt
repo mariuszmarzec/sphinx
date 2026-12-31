@@ -20,6 +20,8 @@ import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.MessagePage
+import dev.mariusz.sphinx.domain.MessageSearchQuery
+import dev.mariusz.sphinx.domain.MessageSearchPage
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
@@ -49,6 +51,7 @@ interface SlackApplicationApi {
 
     suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage>
     suspend fun getConversationHistory(query: ConversationHistoryQuery): ConnectorResult<MessagePage>
+    suspend fun searchMessages(query: MessageSearchQuery): ConnectorResult<MessageSearchPage>
     suspend fun resolveDestination(query: DestinationQuery): ConnectorResult<dev.mariusz.sphinx.domain.DestinationResolution>
     suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage>
     suspend fun modifyReaction(command: EmojiReactionCommand): EmojiReactionProposal
