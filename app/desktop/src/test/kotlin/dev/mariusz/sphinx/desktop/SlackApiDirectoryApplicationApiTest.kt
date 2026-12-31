@@ -1,5 +1,6 @@
 package dev.mariusz.sphinx.desktop
 
+import dev.mariusz.sphinx.application.MessagingApplicationApi
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import dev.mariusz.sphinx.domain.ConnectorCapability
@@ -17,6 +18,8 @@ import dev.mariusz.sphinx.domain.WorkspaceId
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
+import dev.mariusz.sphinx.security.OutboundAuditRecorder
+import dev.mariusz.sphinx.security.OutboundDenialNotifier
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
 import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.slackapi.search.SlackApiSearchClient
@@ -43,6 +46,39 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class SlackApiDirectoryApplicationApiTest {
+    @Test
+    fun `API application facade advertises injected guarded send and thread-send capability`() = runBlocking {
+        FakeSlackServer { exchange ->
+            exchange.respond(200, """{"ok":true}""")
+        }.use { server ->
+            val currentUser = UserReference(server.workspace, UserId("U999999"))
+            val connector = SlackApiOutboundMessagingConnector(
+                workspace = server.workspace,
+                currentUser = currentUser,
+                directory = SlackApiDirectoryClient(server.workspace.id.value, server.client()),
+                mutations = dev.mariusz.sphinx.slackapi.mutations.SlackApiMutationClient(
+                    server.workspace.id.value,
+                    server.client(),
+                ),
+                outboundPolicy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing()),
+                auditRecorder = OutboundAuditRecorder.NoOp,
+                denialNotifier = OutboundDenialNotifier.NoOp,
+                sendEnabled = true,
+                reactionsEnabled = false,
+            )
+            val messaging = MessagingApplicationApi(
+                connector = connector,
+                workspace = server.workspace,
+                currentUser = currentUser,
+            )
+            val api = server.applicationApi(outboundMessaging = messaging)
+
+            assertTrue(api.supports(ConnectorCapability.SEND_MESSAGES))
+            assertTrue(api.supportsThreadSend())
+            assertTrue(!api.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
+        }
+    }
+
     @Test
     fun userResolutionAndSearchToolShareOneCompleteDirectoryRead() = runBlocking {
         val calls = AtomicInteger()
@@ -286,7 +322,7 @@ class SlackApiDirectoryApplicationApiTest {
             displayName = "Slack API test workspace",
         )
 
-        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false, withSearch: Boolean = false): SlackApiDirectoryApplicationApi {
+        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false, withSearch: Boolean = false, outboundMessaging: MessagingApplicationApi? = null): SlackApiDirectoryApplicationApi {
             val client = SlackWebApiClient(
                 workspaceId = workspace.id.value,
                 tokenProvider = SlackAccessTokenProvider { "xoxp-test-token" },
@@ -319,6 +355,7 @@ class SlackApiDirectoryApplicationApiTest {
                 ),
                 history = if (withHistory) SlackApiHistoryClient(workspace, client) else null,
                 search = if (withSearch) SlackApiSearchClient(client) else null,
+                outboundMessaging = outboundMessaging,
                 clock = FixedClock(Instant.parse("2026-12-31T00:00:00Z")),
             )
         }
