@@ -183,6 +183,30 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `search ignores a matching Unreads and drafts suggestion and resolves the People result`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            userSearchConfigured = true,
+            userSearchNestedResultConfigured = true,
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            // The fixture exposes "mmawsff02" in the mixed autocomplete's
+            // Unreads & drafts section, but the selected People results contain
+            // the actual user row. Only the latter may establish identity.
+            val entries = session.source.searchUsersNow("mmawsff02", "resolve-handle-from-people-results")
+
+            assertEquals(1, entries.size)
+            assertEquals("UTESTER01", entries.single().userId)
+            assertEquals("Sphinx Tester", entries.single().displayName)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `live user search discovers canonical ID from an exact-name DM header when autocomplete omits it`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
