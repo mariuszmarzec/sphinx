@@ -13,6 +13,7 @@ import dev.mariusz.sphinx.domain.DestinationResolution
 import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.UserReference
+import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.slackapi.directory.SlackApiConversation
 import dev.mariusz.sphinx.slackapi.directory.SlackApiConversationKind
