@@ -301,7 +301,6 @@ class PlaywrightSlackUiMessageSenderTest {
                     destination = MessagingDestination.User(
                         workspace,
                         UserId("UTESTER01"),
-                        "Sphinx Tester",
                         "mmawsff02",
                     ),
                     body = body,
