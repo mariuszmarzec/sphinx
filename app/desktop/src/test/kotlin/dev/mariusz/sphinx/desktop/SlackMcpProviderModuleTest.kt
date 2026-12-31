@@ -371,7 +371,7 @@ class SlackMcpProviderModuleTest {
                 assertSchema(
                     "sphinx_prepare_manual_send",
                     setOf(
-                        "providerId", "workspaceId", "destinationKind", "destinationId", "body", "requestId",
+                        "providerId", "workspaceId", "destinationKind", "destinationId", "recipientQuery", "body", "requestId",
                         "threadRootTimestamp", "threadConversationKind", "threadConversationId",
                     ),
                     setOf("destinationKind", "destinationId", "body", "requestId"),
@@ -1578,7 +1578,7 @@ class SlackMcpProviderModuleTest {
                 val tool = client.listTools().tools.single { it.name == "sphinx_send_message" }
                 assertEquals(
                     setOf(
-                        "providerId", "workspaceId", "destinationKind", "destinationId",
+                        "providerId", "workspaceId", "destinationKind", "destinationId", "recipientQuery",
                         "body", "requestId", "threadRootTimestamp", "threadConversationKind", "threadConversationId",
                     ),
                     tool.inputSchema.properties?.keys.orEmpty(),
