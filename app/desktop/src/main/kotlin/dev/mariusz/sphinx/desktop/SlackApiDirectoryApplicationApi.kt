@@ -22,6 +22,7 @@ import dev.mariusz.sphinx.slackapi.directory.SlackApiUserMatch
 import dev.mariusz.sphinx.slackapi.directory.SlackApiUserMatchField
 import dev.mariusz.sphinx.slackapi.directory.SlackApiUserSearchResult
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
+import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode
 import dev.mariusz.sphinx.slackapi.http.SlackApiException
 import java.time.Clock
@@ -38,6 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal class SlackApiDirectoryApplicationApi(
     private val unavailableApi: SlackApiAuthenticationRequired,
     private val directory: SlackApiDirectoryClient,
+    private val history: SlackApiHistoryClient? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : SlackApplicationApi by unavailableApi {
     private data class CachedUserSearch(
@@ -49,15 +51,35 @@ internal class SlackApiDirectoryApplicationApi(
 
     override val descriptor = unavailableApi.descriptor.copy(
         capabilities = ConnectorCapabilities(
-            supported = setOf(
-                ConnectorCapability.RESOLVE_USERS,
-                ConnectorCapability.RESOLVE_CHANNELS,
-                ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES,
-            ),
+            supported = buildSet {
+                add(ConnectorCapability.RESOLVE_USERS)
+                add(ConnectorCapability.RESOLVE_CHANNELS)
+                add(ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES)
+                if (history != null) {
+                    add(ConnectorCapability.READ_CONVERSATION_HISTORY)
+                    add(ConnectorCapability.READ_THREADS)
+                }
+            },
         ),
     )
 
     override val supportsLiveUserSearch: Boolean = true
+
+    override suspend fun getConversationHistory(
+        query: dev.mariusz.sphinx.domain.ConversationHistoryQuery,
+    ): ConnectorResult<dev.mariusz.sphinx.domain.MessagePage> {
+        val client = history ?: return unavailableApi.getConversationHistory(query)
+        if (query.conversation.workspace != workspace) {
+            return failure("WORKSPACE_MISMATCH", "The requested history workspace does not match the selected Slack account.")
+        }
+        return try {
+            ConnectorResult.Success(client.readConversationHistory(query))
+        } catch (error: SlackApiException) {
+            ConnectorResult.Failure(error.toConnectorError())
+        } catch (_: IllegalArgumentException) {
+            failure("SLACK_API_INVALID_HISTORY_QUERY", "The Slack history query was invalid.")
+        }
+    }
 
     override fun supports(capability: ConnectorCapability): Boolean =
         descriptor.capabilities.supports(capability)
