@@ -409,9 +409,19 @@ internal class SlackApiOutboundMessagingConnector(
             first.conversationId == second.conversationId &&
                 first.channelName.equals(second.channelName, ignoreCase = true)
         first is MessagingDestination.GroupDirectMessage && second is MessagingDestination.GroupDirectMessage ->
-            first.conversationId == second.conversationId &&
-                (first.participants == null || first.participants.map { it.id }.toSet() == second.participants?.map { it.id }?.toSet())
+            sameGroupAuthorizationIdentity(first, second)
         else -> false
+    }
+
+    private fun sameGroupAuthorizationIdentity(
+        first: MessagingDestination.GroupDirectMessage,
+        second: MessagingDestination.GroupDirectMessage,
+    ): Boolean {
+        val expectedParticipants = first.participants
+        val currentParticipants = second.participants
+        return first.conversationId == second.conversationId &&
+            (expectedParticipants == null ||
+                expectedParticipants.map { it.id }.toSet() == currentParticipants?.map { it.id }?.toSet())
     }
 
     private fun SlackApiException.toConnectorError(writeOperation: Boolean): ConnectorError = when (code) {
