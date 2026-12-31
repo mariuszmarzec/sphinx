@@ -103,7 +103,12 @@ class SlackApiHistoryClient(
             decodeMessage(
                 raw = raw,
                 conversation = query.conversation,
-                threadContext = raw.threadContextKey()?.let(threadContexts::get),
+                threadContext = raw.threadContextKey()?.let { root ->
+                    threadContexts[root] ?: ThreadContext(
+                        replies = emptyList(),
+                        completeness = ThreadContextCompleteness.UNKNOWN,
+                    )
+                },
                 resolvedPermalink = raw.string("permalink") ?: raw.string("permalink_public")
                     ?: raw.string("permalink_url") ?: raw.string("ts")?.let(permalinkMap::get),
             )
