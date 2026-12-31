@@ -3,6 +3,8 @@ package dev.mariusz.sphinx.slackapi.mutations
 import dev.mariusz.sphinx.slackapi.http.SlackApiHttpMethod
 import dev.mariusz.sphinx.slackapi.http.SlackRequestSafety
 import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Workspace-bound Slack message and reaction mutations.
