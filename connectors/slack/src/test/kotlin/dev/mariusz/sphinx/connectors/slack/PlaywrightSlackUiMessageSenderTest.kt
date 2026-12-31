@@ -183,6 +183,31 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `live user search discovers canonical ID from an exact-name DM header when autocomplete omits it`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            userSearchConfigured = true,
+            userSearchNestedResultConfigured = true,
+            userSearchNestedResultHasId = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            val entries = session.source.searchUsersNow("Sphinx Tester", "resolve-user-without-dom-id")
+
+            assertEquals(1, entries.size)
+            assertEquals("UTESTER01", entries.single().userId)
+            assertEquals("Sphinx Tester", entries.single().displayName)
+            assertEquals("DMOCK456", session.source.readSnapshotsNow().firstOrNull {
+                it.conversationId == "DMOCK456"
+            }?.conversationId)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `opens exact-name People result without a member ID and verifies the DM header before sending`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
