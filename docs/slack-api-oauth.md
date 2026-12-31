@@ -88,6 +88,46 @@ single-use: Sphinx does not blindly retry a refresh after an ambiguous network o
 If the user-access response does not provide refresh metadata, Sphinx treats the token as
 non-expiring until Slack rejects it and the account must be reconnected.
 
+## API mutation opt-in
+
+Slack Web API message writes and reactions use the same Sphinx outbound authorization policy
+and durable SQLite audit/denial store as the Playwright backend. They are separate explicit
+opt-ins in the local `sphinx.json`:
+
+```json
+{
+  "slackApi": {
+    "mutations": {
+      "sendEnabled": false,
+      "reactionsEnabled": false
+    }
+  }
+}
+```
+
+Both switches default to `false`. Enabling a switch exposes the corresponding API backend
+capability; it does not authorize an operation by itself. A valid, non-empty
+`workspace.security.outboundAllowlistRegex` or the supported typed Slack name allowlist
+must still match the exact canonical destination. Missing/invalid allowlist, unavailable
+durable audit/denial storage, workspace mismatch, stale/ambiguous destination identity or a
+missing required OAuth scope blocks the operation before the Slack mutation.
+
+For sends, Sphinx resolves the exact channel, 1:1 DM peer or Group DM from the selected
+workspace directory before calling `chat.postMessage`. Thread replies bind the exact
+conversation and root timestamp. The request ID is converted into a stable Slack
+`client_msg_id` for duplicate-delivery protection. Mutating Web API requests are marked
+`MUTATING` in the transport and are never automatically retried after an ambiguous response;
+an unknown result must be reconciled, not blindly resent with a new request ID.
+
+Reactions use the durable, single-use `EmojiReactionProposalService` claim/CAS path, the same
+outbound allowlist and durable audit/denial store, and a fresh exact conversation identity
+check. Direct-message policy is evaluated against the canonical peer user ID rather than the
+`D...` conversation ID. The reaction switch remains off by default.
+
+The low-level `conversations.mark` transport exists, but this does not yet expose a public
+MCP read-state mutation. That operation stays unavailable until it is integrated into the
+same guarded application path and exact-message confirmation contract.
+
 ## Current implementation boundary
 
 OAuth, secure credential storage and CLI account management are implemented in #418.
