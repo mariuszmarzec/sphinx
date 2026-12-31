@@ -155,18 +155,20 @@ class SlackWebApiClientTest {
     fun networkFailureForReadIsRetryableInPrincipleButBounded() {
         val transport = ScriptedTransport(
             IOException("network unavailable"),
+            response(200, """{"ok":true,"messages":[]}"""),
         )
-        val client = client(transport)
+        val delays = mutableListOf<Duration>()
+        val client = client(transport, sleeper = SlackApiSleeper { delays += it })
 
-        val failure = assertIs<SlackApiResult.Failure>(client.execute(readRequest()))
-        assertEquals(SlackApiErrorCode.NETWORK_ERROR, failure.error.code)
-        assertEquals(1, failure.attempts)
-        assertFalse(failure.error.outcomeMayBeUnknown)
+        val success = assertIs<SlackApiResult.Success>(client.execute(readRequest()))
+        assertEquals(2, success.attempts)
+        assertEquals(listOf(Duration.ofMillis(250)), delays)
+        assertEquals(2, transport.requests.size)
     }
 
     @Test
     fun malformedSlackJsonIsTypedAndDoesNotExposeRawBody() {
-        val transport = ScriptedTransport(response(200, """{"private_message":"super-secret-body""""))
+        val transport = ScriptedTransport(response(200, "super-secret-body"))
         val failure = assertIs<SlackApiResult.Failure>(client(transport).execute(readRequest()))
         assertEquals(SlackApiErrorCode.INVALID_RESPONSE, failure.error.code)
         assertFalse(failure.error.message.contains("super-secret"))
