@@ -667,7 +667,7 @@ class PlaywrightSlackMessageSource(
                     if (idBackedEntries.isNotEmpty()) {
                         idBackedEntries
                     } else {
-                        // Some Slack autocomplete builds expose the exact People name but
+                        // Some Slack People result rows expose the exact name but
                         // omit data-member-id from the search DOM. Resolve the ID from the
                         // opened 1:1 DM header instead of treating the person as absent.
                         // This only clicks one exact visible name match; the canonical ID is
