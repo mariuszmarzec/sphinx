@@ -222,7 +222,7 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
-    fun `live people search availability reflects the captured selector profile` {
+    fun `live people search availability reflects the captured selector profile`() {
         val settings = loadSettings(
             null,
             userSearchProperties = """{
