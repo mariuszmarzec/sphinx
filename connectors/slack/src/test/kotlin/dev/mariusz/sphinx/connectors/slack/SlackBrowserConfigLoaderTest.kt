@@ -242,7 +242,16 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("button[data-captured-open-dm]", search.openDirectMessageSelector)
         search.validate()
         assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
-        assertFalse(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
+
+        val productionSearch = requireNotNull(loadSettings(null).browser.selectors.userSearch)
+        assertEquals("[data-qa='top_nav_search']", productionSearch.searchTriggerSelector)
+        assertEquals("[data-qa='texty_input']", productionSearch.searchInputSelector)
+        assertEquals(
+            "#c-search_autocomplete__suggestion_list [data-qa='member_name']",
+            productionSearch.userResultItemsSelector,
+        )
+        assertEquals("data-member-id", productionSearch.userIdAttribute)
+        assertTrue(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
     }
 
     @Test
