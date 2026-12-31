@@ -1,6 +1,6 @@
 # Slack user directory and people search
 
-Sphinx maintains a local SQLite user directory in the existing `inbox.db`. Entries are scoped by the exact Slack workspace ID and canonical Slack user ID.
+Sphinx maintains a local SQLite user directory in the existing `inbox.db`. Entries are scoped by the exact Slack workspace ID and canonical Slack user ID. Slack user IDs may start with `U` or `W`; Sphinx preserves both forms because Enterprise Grid uses `W`-prefixed global user IDs.
 
 ## What gets indexed
 
@@ -23,7 +23,7 @@ Group-DM rows are deliberately excluded from individual user indexing. Partial o
 
 Slack UI selectors are workspace/version-specific and MUST be captured from the authenticated Slack UI. Do not copy guessed selectors from examples or another workspace.
 
-Add a `userSearch` object under `slack.selectors` in `sphinx.json`, using values observed in the real Slack people-search UI:
+Add a `userSearch` object to the repository-owned `connectors/slack/src/main/resources/slack/slack-implementation.json` under `slack.selectors`. Do not put implementation selectors in the workspace-specific `sphinx.json`. Use values captured from the authenticated Slack UI; the local workspace JSON remains limited to workspace/environment settings:
 
 ```json
 {
@@ -33,7 +33,7 @@ Add a `userSearch` object under `slack.selectors` in `sphinx.json`, using values
         "searchTriggerSelector": "<captured unique search trigger selector>",
         "searchInputSelector": "<captured unique search input selector>",
         "userResultItemsSelector": "<captured selector for people results only>",
-        "userIdAttribute": "<captured attribute containing the Slack U... user ID>",
+        "userIdAttribute": "<captured attribute containing the Slack U... or W... user ID>",
         "displayNameSelector": "<captured display-name child selector>",
         "realNameSelector": "<captured real-name child selector>",
         "usernameSelector": "<captured username child selector>"
@@ -43,7 +43,7 @@ Add a `userSearch` object under `slack.selectors` in `sphinx.json`, using values
 }
 ```
 
-The four required fields must be configured together. At least one name-field selector is required. The result-row selector must select people only, not channels or message results. The source checks that the current workspace route is unchanged, closes the search overlay with Escape, and serializes all access through the shared Playwright profile mutex. If the profile is absent or invalid, `sphinx_search_users` reports `liveSearchAvailable=false` and continues to search the local index.
+The four required fields must be configured together. At least one name-field selector is required. The result-row selector must select people only, not channels or message results. The source checks that the current workspace route is unchanged, closes the search overlay with Escape, and serializes all access through the shared Playwright profile mutex. If the profile is absent or invalid, Sphinx still exposes the MCP search tool, but reports `liveSearchAvailable=false`. It searches the local index; when a refresh finds no indexed match and live selectors are missing, it returns `USER_SEARCH_NOT_CONFIGURED` instead of presenting an empty result as authoritative.
 
 To allow sending to a user whose DM is not already open, capture and add `openDirectMessageSelector` inside the people-result row. This selector must identify the exact UI action that opens a DM with that person (not merely open a profile). The sender searches using the requested name when available, filters results by the canonical requested Slack User ID, requires exactly one matching result and one visible/enabled action, clicks once, then verifies the resulting workspace route, 1:1 DM kind, exact peer ID from the DM header, READ state and composer binding before the normal allowlist/audit/final-send checks. The conversation ID is obtained from the resulting Slack UI route; it is never derived from the user ID. Without this captured action selector, unopened-DM sending remains unavailable and fails closed.
 

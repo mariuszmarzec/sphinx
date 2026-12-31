@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
+import dev.mariusz.sphinx.connectors.slack.SlackUserIdFormat
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
 import dev.mariusz.sphinx.application.EmojiReactionProposalService
 import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
@@ -231,7 +232,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = MODIFY_EMOJI_REACTION_TOOL,
                     title = "Modify a Slack emoji reaction",
-                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. To react to the latest message authored by the operator, choose the newest exact message/reply with operatorAuthored=true (or verify author.id equals the configured current user); do not limit selection to top-level messages. History results mark each message and each threadContext.replies item with operatorAuthored. For a reply inside threadContext.replies, use that reply's messageId as message.id and copy the parent message.thread object unchanged (rootMessageId and conversationId). For a standalone reply message, copy its own message.thread object unchanged. Sphinx opens that exact thread in the already-active conversation and confirms the exact reply ID is present before acting. A flattened threadRootMessageId is also accepted for compatibility. Never substitute the thread root or an older top-level message when a reply target cannot be confirmed. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID. Sphinx first uses the exact DM introduction-row peer selectors when configured; otherwise it may resolve the sole non-operator U… sender from message containers explicitly bound to that exact D… conversation. If zero or multiple peer IDs are evidenced, fail closed. Never add a /dm/{conversationId} allowlist rule. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is always exposed so agents can attempt the capability; missing selectors or positive READ evidence produce an explicit runtime failure before any click.",
+                    description = "Add or remove an emoji reaction on the exact message when its workspace-scoped conversation matches the outbound allowlist. To react to the latest message authored by the operator, choose the newest exact message/reply with operatorAuthored=true (or verify author.id equals the configured current user); do not limit selection to top-level messages. History results mark each message and each threadContext.replies item with operatorAuthored. For a reply inside threadContext.replies, use that reply's messageId as message.id and copy the parent message.thread object unchanged (rootMessageId and conversationId). For a standalone reply message, copy its own message.thread object unchanged. Sphinx opens that exact thread in the already-active conversation and confirms the exact reply ID is present before acting. A flattened threadRootMessageId is also accepted for compatibility. Never substitute the thread root or an older top-level message when a reply target cannot be confirmed. The MCP request executes the operation directly; Desktop confirmation is not required for allowlisted destinations. The connector rechecks the allowlist, exact active conversation/message identity and positive READ state immediately before the provider click. For a Slack 1:1 DM, authorization is against the verified peer USER ID (slack://{workspaceId}/user/{peerUserId}), not the D… DM conversation ID. Sphinx first uses the exact DM introduction-row peer selectors when configured; otherwise it may resolve the sole non-operator Slack user (U… or W…) sender from message containers explicitly bound to that exact D… conversation. If zero or multiple peer IDs are evidenced, fail closed. Never add a /dm/{conversationId} allowlist rule. Missing, foreign, ambiguous, unread, UNKNOWN or non-allowlisted targets fail closed. Use a unique requestId for idempotent replay; reusing it for different target data is rejected. The tool is always exposed so agents can attempt the capability; missing selectors or positive READ evidence produce an explicit runtime failure before any click.",
                     inputSchema = modifyEmojiReactionSchema(),
                     toolAnnotations = MODIFY_REACTION_ANNOTATIONS,
                 ) { request -> callModifyEmojiReaction(applicationApi, request) }
@@ -638,7 +639,7 @@ class SlackMcpProviderModule(
                 ?: return ManualSendCommandResolution(error = toolError("INVALID_THREAD_CONVERSATION_KIND"))
             val validTarget = when (kind) {
                 DestinationKind.USER ->
-                    destinationId.matches(SLACK_USER_ID) &&
+                    SlackUserIdFormat.isValid(destinationId) &&
                         threadConversationId.matches(SLACK_DM_CONVERSATION_ID) &&
                         conversationKind == ConversationKind.DIRECT_MESSAGE
                 DestinationKind.CHANNEL ->
@@ -1606,7 +1607,6 @@ class SlackMcpProviderModule(
         const val THREAD_BY_PERMALINK_TOOL = "sphinx_thread_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
         const val SEARCH_USERS_TOOL = "sphinx_search_users"
-        val SLACK_USER_ID = Regex("^U[A-Z0-9]{4,30}$")
         val SLACK_DM_CONVERSATION_ID = Regex("^D[A-Z0-9]{4,30}$")
         val SLACK_CHANNEL_ID = Regex("^C[A-Z0-9]{4,30}$")
         val SLACK_GROUP_DM_ID = Regex("^G[A-Z0-9]{4,30}$")
