@@ -76,6 +76,60 @@ class PlaywrightSlackDomFixtureTest {
     }
 
     @Test
+    fun `people search resolves the member ID from the suggestion ancestor`() = runBlocking {
+        val original = Files.readString(
+            Path.of(requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI()),
+        ).replace("\\r\\n", "\\n")
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-user-search-ancestor-test")
+        val fixture = temporaryDirectory.resolve("mock-workspace-search-ancestor.html")
+        val peopleSearchMarkup = """
+            <button type="button" data-user-search-trigger>Search people</button>
+            <input type="text" data-user-search-input />
+            <div id="c-search_autocomplete__suggestion_list">
+              <div role="option" class="member-suggestion">
+                <div data-member-id="W0123ABCDE">
+                  <span data-qa="member-entity__primary-name">
+                    <span data-qa="member_name">mmawsff02</span>
+                  </span>
+                </div>
+              </div>
+              <div role="option" class="member-suggestion">
+                <span data-qa="member_name">unresolved-name-without-provider-id</span>
+              </div>
+            </div>
+        """.trimIndent()
+        Files.writeString(fixture, original.replace("</body>", "$peopleSearchMarkup\\n</body>"))
+
+        val selectors = fixtureSelectors().copy(
+            userSearch = SlackUserSearchDomSelectors(
+                searchTriggerSelector = "button[data-user-search-trigger]",
+                searchInputSelector = "input[data-user-search-input]",
+                userResultItemsSelector = "#c-search_autocomplete__suggestion_list [data-qa='member_name']",
+                userIdAttribute = "data-member-id",
+                displayNameSelector = "xpath=.",
+            ),
+        )
+        val source = PlaywrightSlackMessageSource(
+            fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                workspaceUrl = "https://mock.invalid/client/TMOCK123",
+                workspaceId = "TMOCK123",
+                selectors = selectors,
+            ),
+        )
+
+        val entries = try {
+            source.readSnapshotsNow()
+            source.searchUsersNow("mmawsff02", "nested-slack-people-search")
+        } finally {
+            source.close()
+        }
+
+        assertEquals(1, entries.size)
+        assertEquals("W0123ABCDE", entries.single().userId)
+        assertEquals("mmawsff02", entries.single().displayName)
+    }
+
+    @Test
     fun `on demand MCP read scans snapshots without advancing the watcher cursor`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),
