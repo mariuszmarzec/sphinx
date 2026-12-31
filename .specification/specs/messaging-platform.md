@@ -1,12 +1,12 @@
 # Messaging platform requirements
 
-**Status:** Approved amendment requested by operator 2026-12-18; implementation tracked in issue #288.  
+**Status:** Approved amendments requested by operator 2026-12-18 and 2026-12-30; current Slack backend contract tracked in issue #415.  
 **Baseline SHA:** `0d1859df54e7897d790b7f1d2c49b64f747bebd0`  
 **Source issue:** #6 · **Tracker:** #3
 
 ## Goal and vocabulary
 
-Sphinx is a local-first, provider-neutral messaging assistant. Slack is the first real provider and MUST use Playwright only. Teams is a future provider; this milestone creates generic extension points but does not implement Teams.
+Sphinx is a local-first, provider-neutral messaging assistant. Slack is exposed through one stable MCP facade backed by a startup-selected Slack backend. Standard Sphinx startup uses the existing Playwright implementation; "sphinx api" uses the independent Kotlin Slack Web API implementation. Both backends implement the same Slack application contract and MCP tool catalogue. Teams is a future provider; this milestone creates generic extension points but does not implement Teams.
 
 A **manual send** is an operator-requested MCP action with explicit Sphinx UI confirmation. An **automatic message/reply** is an agent-initiated outbound action permitted only by an explicit configuration opt-in.
 
@@ -36,6 +36,24 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 - Slack is the only production connector in this milestone; Teams implementation is out of scope.
 
 **Verification:** contract tests with Slack and a fake provider that intentionally lacks capabilities.
+
+## REQ-PLAT-003 — Startup-selected Slack implementations behind one MCP facade
+
+**Requirement:** Sphinx MUST expose one stable Slack MCP facade and select one of two independent Slack backend implementations at process startup. The default Sphinx launch MUST select the existing Playwright/UI backend. The explicit "sphinx api" launch MUST select the Kotlin Slack Web API backend. Both modes MUST expose the same MCP tool names, argument schemas, result contracts and stable error codes.
+
+**Acceptance criteria**
+- The MCP facade depends only on a Slack application/backend interface; it MUST NOT import or branch on the concrete Playwright connector or the HTTP API client.
+- The Playwright implementation remains an independent implementation and retains its current UI/session behavior, safety gates and test suite.
+- The Kotlin API implementation is independent of Playwright and MUST NOT launch, read or reuse the Playwright browser profile/session.
+- Backend selection occurs once during process startup and remains immutable for the lifetime of that instance. There is no implicit per-operation fallback, retry or failover between Playwright and API.
+- Standard startup selects Playwright; "sphinx api" selects the API implementation. The two modes may run simultaneously as separate Sphinx processes with independently configured runtime/credential state.
+- MCP tools are registered from one facade in both modes. Tool registration and JSON schemas do not change according to backend; an unsupported operation, missing OAuth scope or missing authentication is represented by a typed runtime error and MUST NOT be silently returned as empty data.
+- The API implementation uses documented Slack Web API methods by default. Undocumented Slack internal/Edge endpoints and scraping tokens from browser storage are prohibited unless a separate ADR explicitly approves them.
+- API operations requiring authentication return AUTHENTICATION_REQUIRED until OAuth is configured. The API mode MUST NOT silently reuse the Playwright login.
+- All API writes continue to use Sphinx outbound authorization, durable audit/denial handling, operator-confirmation rules and no-blind-retry semantics. API authentication is not a substitute for Sphinx authorization.
+- No migration or removal of the Playwright implementation is part of this requirement. Migration requires a later parity review, stable live operation and a separate approved issue/ADR.
+
+**Verification:** mock/contract tests prove identical MCP tool names and schemas in both modes, default/API startup selection, API mode creates no Playwright source/session, and unauthenticated API operations fail closed with typed errors.
 
 ## REQ-MCP-001 — Local MCP server
 
@@ -107,7 +125,7 @@ A **manual send** is an operator-requested MCP action with explicit Sphinx UI co
 
 ## REQ-MCP-014 — Search and persistent Slack user directory
 
-**Requirement:** Slack recipient discovery MUST be independent of message-history snapshots. Sphinx MUST maintain a workspace-scoped local user directory and provide explicit user search by canonical Slack user ID, display name, real name and username. Slack remains Playwright-only; do not introduce Slack Web/API calls.
+**Requirement:** Slack recipient discovery MUST be independent of message-history snapshots. Sphinx MUST maintain a workspace-scoped local user directory and provide explicit user search by canonical Slack user ID, display name, real name and username. In the Playwright backend, live search remains UI/Playwright-only and MUST NOT call Slack Web/API. The independent API backend may implement the same MCP contract through documented Slack Web API methods under REQ-PLAT-003.
 
 **Acceptance criteria**
 - The user directory is keyed by exact `(provider, workspace ID, user ID)` and persists across Sphinx restarts in the existing local application database.

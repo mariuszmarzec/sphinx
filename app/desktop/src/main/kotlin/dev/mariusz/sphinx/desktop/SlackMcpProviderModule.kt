@@ -59,17 +59,36 @@ import java.time.Instant
  * open Threads-view reader remains passive.
  */
 class SlackMcpProviderModule(
-    private val connectorProvider: () -> SlackMessagingConnector?,
+    private val connectorProvider: (() -> SlackMessagingConnector?)? = null,
     private val manualSendConfirmationServiceProvider: () -> ManualSendConfirmationService? = { null },
     private val emojiReactionProposalServiceProvider: () -> EmojiReactionProposalService? = { null },
+    private val applicationApiProvider: (() -> SlackApplicationApi?)? = null,
 ) : McpProviderModule {
     override val providerId: String = "slack"
+
+    /**
+     * Resolve the startup-selected backend. The legacy connector provider is retained only
+     * as a source-compatible constructor for existing Playwright tests and callers.
+     */
+    private fun applicationApi(): SlackApplicationApi? {
+        applicationApiProvider?.invoke()?.let { return it }
+        val connector = connectorProvider?.invoke() ?: return null
+        return PlaywrightSlackApplicationApi(
+            messaging = MessagingApplicationApi(
+                connector = connector,
+                workspace = connector.workspaceReference,
+                currentUser = connector.operatorReference,
+                reactionProposalService = emojiReactionProposalServiceProvider(),
+            ),
+            connector = connector,
+        )
+    }
 
     @Volatile
     private var started = false
 
     override suspend fun start() {
-        checkNotNull(connectorProvider()) { "Slack connector is not configured" }
+        checkNotNull(applicationApi()) { "Slack backend is not configured" }
         started = true
     }
 
@@ -79,22 +98,12 @@ class SlackMcpProviderModule(
 
     override fun diagnostics(): McpProviderDiagnostics = McpProviderDiagnostics(
         providerId = providerId,
-        state = if (started && connectorProvider() != null) McpProviderState.READY else McpProviderState.STOPPED,
+        state = if (started && applicationApi() != null) McpProviderState.READY else McpProviderState.STOPPED,
     )
 
     override fun registerTools(server: Server) {
         check(started) { "Slack MCP provider is not started" }
-        val connector = checkNotNull(connectorProvider()) { "Slack connector is not configured" }
-        val reactionProposalService = emojiReactionProposalServiceProvider()
-        val applicationApi = SlackApplicationApi(
-            messaging = MessagingApplicationApi(
-                connector = connector,
-                workspace = connector.workspaceReference,
-                currentUser = connector.operatorReference,
-                reactionProposalService = reactionProposalService,
-            ),
-            connector = connector,
-        )
+        val applicationApi = checkNotNull(applicationApi()) { "Slack backend is not configured" }
 
         server.addTool(
             name = UNREAD_CONVERSATIONS_TOOL,
@@ -975,6 +984,10 @@ class SlackMcpProviderModule(
             } else {
                 toolError("REACTION_PROPOSAL_PREPARE_FAILED")
             }
+        }
+
+        proposal.failureCode?.takeIf(String::isNotBlank)?.let { failureCode ->
+            if (failureCode == "AUTHENTICATION_REQUIRED") return toolError(failureCode)
         }
 
         return when (proposal.status) {

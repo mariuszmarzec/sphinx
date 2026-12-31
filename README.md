@@ -4,7 +4,7 @@
 
 Sphinx is a local-first Slack communication triage assistant built with Kotlin/JVM and Compose Desktop.
 
-**Slack collection is Playwright-only.** Sphinx reads the visible Slack web application in a dedicated persistent browser profile. It does not use Slack Web API, Events API, Socket Mode, OAuth tokens, or bot tokens.
+Slack is exposed through one MCP facade and a startup-selected backend. Standard `sphinx` launch uses the existing Playwright/UI backend and its dedicated persistent browser profile. `sphinx api` selects the independent Kotlin Slack Web API backend. Both modes expose the same Slack MCP tools and schemas; the MCP client does not need a different configuration. Backend selection is fixed for the process lifetime, with no silent fallback between implementations.
 
 ## Version and release status
 
@@ -27,6 +27,14 @@ sphinx
 ```
 
 The same command can be run as `sphinx run`. Use `sphinx update` to fast-forward a clean checkout from `origin/main` (it refuses local modifications or diverged history), and `sphinx doctor` to check Java, Gradle and runtime configuration. From an existing checkout, rerun setup with `./install.sh`; the installer preserves workspace settings while enabling MCP. Pass `--no-mcp` only when the local MCP host should remain disabled.
+
+To select the Kotlin Slack API backend, run:
+
+```bash
+sphinx api
+```
+
+This starts the same MCP facade without launching Playwright. In this initial backend-selection change the API transport and OAuth flow are not yet implemented; operations deliberately return `AUTHENTICATION_REQUIRED` rather than using the browser session. OAuth, secure credential storage and Slack Web API operations are tracked separately in [#418](https://github.com/mariuszmarzec/sphinx/issues/418) and [#419](https://github.com/mariuszmarzec/sphinx/issues/419).
 
 The MCP host is part of the Desktop process, not a separate service. Its default endpoint is `http://127.0.0.1:38700/mcp`; configure an MCP client with Streamable HTTP and no Authorization header. The host binds only to `127.0.0.1` and retains DNS-rebinding, Host and Origin checks. Local processes on the same machine can access it.
 

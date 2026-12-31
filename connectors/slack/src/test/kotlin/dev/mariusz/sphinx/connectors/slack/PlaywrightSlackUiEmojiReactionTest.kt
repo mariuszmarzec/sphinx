@@ -500,7 +500,7 @@ class PlaywrightSlackUiEmojiReactionTest {
 
     @Test
     fun `refuses a reaction when the conversation read state is unknown`() = runBlocking {
-        val session = session(readState = "mystery")
+        val session = session(readState = "mystery", selectedConversation = false)
         try {
             session.source.readSnapshotsNow()
 
@@ -519,6 +519,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         val session = session(
             readState = "mystery",
             readOnlyNavigationAttestation = true,
+            selectedConversation = false,
         )
         try {
             session.source.readSnapshotsNow()
@@ -813,7 +814,11 @@ class PlaywrightSlackUiEmojiReactionTest {
             readSession.close()
         }
 
-        val unknownSession = session(withUnreadStateValue = false, readState = "unread")
+        val unknownSession = session(
+            withUnreadStateValue = false,
+            readState = "unread",
+            selectedConversation = false,
+        )
         try {
             unknownSession.source.readSnapshotsNow()
             assertTrue(unknownSession.source.supportsEmojiReactions)
@@ -905,6 +910,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         capturedReactionChipShape: Boolean = false,
         capturedUnknownPressedValue: Boolean = false,
         readOnlyNavigationAttestation: Boolean = false,
+        selectedConversation: Boolean = true,
         onScanStarted: () -> Unit = {},
         onScanSucceeded: (Boolean) -> Unit = {},
     ): Session {
@@ -932,6 +938,7 @@ class PlaywrightSlackUiEmojiReactionTest {
                 replacePickerAfterOpen = replacePickerAfterOpen,
                 capturedReactionChipShape = capturedReactionChipShape,
                 capturedUnknownPressedValue = capturedUnknownPressedValue,
+                selectedConversation = selectedConversation,
             ),
         )
         val source = PlaywrightSlackMessageSource(
@@ -1070,6 +1077,7 @@ class PlaywrightSlackUiEmojiReactionTest {
         replacePickerAfterOpen: Boolean,
         capturedReactionChipShape: Boolean,
         capturedUnknownPressedValue: Boolean,
+        selectedConversation: Boolean,
     ): String = """
         <!doctype html>
         <html lang="en">
@@ -1087,7 +1095,7 @@ class PlaywrightSlackUiEmojiReactionTest {
               <a data-qa="channel-sidebar-channel"
                  data-qa-channel-sidebar-channel-id="$conversationId"
                  data-qa-channel-sidebar-channel-type="$conversationKindValue"
-                 data-qa-channel-sidebar-channel-is-selected="true"
+                 data-qa-channel-sidebar-channel-is-selected="${if (selectedConversation) "true" else "false"}"
                  data-read-state="$readState"
                  href="#/client/TMOCK123/$conversationId">Sphinx Tester</a>
             </nav>
