@@ -214,6 +214,14 @@ class SlackMcpProviderModule(
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(applicationApi, request) }
         server.addTool(
+            name = SEARCH_MESSAGES_TOOL,
+            title = "Search Slack messages",
+            description = "Search messages through the selected Slack backend. In API mode this uses the official search.messages Web API with bounded page/count and filters for exact conversation ID, from/to user IDs, inclusive date terms and thread-only. Search may be subject to Slack token type, workspace access and granted search:read scope; unsupported access and provider failures are returned as typed errors, never empty result sets. Slack search may not cover inaccessible private conversations or all message retention. Permalinks are accepted only from verified Slack archive hosts and callers must retain exact workspace/conversation identity. The browser backend reports UNSUPPORTED_CAPABILITY rather than silently using another backend.",
+            inputSchema = searchMessagesSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callSearchMessages(applicationApi, request) }
+
+        server.addTool(
             name = SEARCH_USERS_TOOL,
             title = "Search Slack users",
             description = "Search Slack users by exact user ID, display name, real name or username. Sphinx first indexes identities from message authors and mention IDs, plus exact one-to-one DM peer IDs from visible sidebar rows when the corresponding captured sidebar peer selectors are configured; entries persist across restarts. When the capture-backed people-search selector profile is configured, refresh also searches Slack's visible people-search UI through Playwright and merges results into the directory. Without that selector profile, search is limited to previously observed users; the response reports liveSearchAvailable=false. Ambiguous results are returned without selecting one.",
@@ -897,6 +905,97 @@ class SlackMcpProviderModule(
         }
     }
 
+    private suspend fun callSearchMessages(
+        connector: SlackApplicationApi,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        if (!connector.supports(ConnectorCapability.SEARCH_MESSAGES)) {
+            return toolError("UNSUPPORTED_CAPABILITY", ConnectorCapability.SEARCH_MESSAGES.name)
+        }
+        val text = args.string("query")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_QUERY")
+        if (text.length > 1_000) return toolError("INVALID_QUERY_LENGTH")
+        val conversationId = args.string("conversationId")?.let {
+            if (!it.matches(Regex("^[CDG][A-Z0-9]{2,}$"))) return toolError("INVALID_CONVERSATION_ID")
+            ConversationId(it)
+        }
+        val fromUserId = args.string("fromUserId")?.let {
+            if (!it.matches(Regex("^U[A-Z0-9]{2,}$"))) return toolError("INVALID_FROM_USER_ID")
+            UserId(it)
+        }
+        val toUserId = args.string("toUserId")?.let {
+            if (!it.matches(Regex("^U[A-Z0-9]{2,}$"))) return toolError("INVALID_TO_USER_ID")
+            UserId(it)
+        }
+        fun parseDate(name: String): java.time.LocalDate? {
+            val value = args.string(name) ?: return null
+            return runCatching { java.time.LocalDate.parse(value) }.getOrNull()
+        }
+        val after = parseDate("after") ?: if (args.string("after") != null) return toolError("INVALID_AFTER_DATE") else null
+        val before = parseDate("before") ?: if (args.string("before") != null) return toolError("INVALID_BEFORE_DATE") else null
+        val on = parseDate("on") ?: if (args.string("on") != null) return toolError("INVALID_ON_DATE") else null
+        if (after != null && before != null && after.isAfter(before)) return toolError("INVALID_DATE_RANGE")
+        val page = args.int("page") ?: 1
+        if (page < 1) return toolError("INVALID_PAGE")
+        val pageSize = args.int("pageSize") ?: 100
+        if (pageSize !in 1..100) return toolError("INVALID_PAGE_SIZE")
+        val query = MessageSearchQuery(
+            text = text,
+            conversationId = conversationId,
+            fromUserId = fromUserId,
+            toUserId = toUserId,
+            after = after,
+            before = before,
+            on = on,
+            threadOnly = args.bool("threadOnly") ?: false,
+            page = page,
+            pageSize = pageSize,
+        )
+        return when (val result = connector.searchMessages(query)) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("matches", JsonArray(result.value.matches.map { match ->
+                        buildJsonObject {
+                            put("workspaceId", match.conversation.workspace.id.value)
+                            put("conversation", buildJsonObject {
+                                put("id", match.conversation.id.value)
+                                put("kind", match.conversation.kind.name)
+                                put("name", match.conversation.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                            })
+                            put("message", buildJsonObject {
+                                put("id", match.message.id.value)
+                                put("threadRootMessageId", match.threadRootMessageId?.value?.let(::JsonPrimitive) ?: JsonNull)
+                            })
+                            put("author", match.author?.let { author ->
+                                buildJsonObject {
+                                    put("id", author.id.value)
+                                    put("displayName", author.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                                    put("username", match.username?.let(::JsonPrimitive) ?: JsonNull)
+                                }
+                            } ?: JsonNull)
+                            put("sentAt", match.sentAt.toString())
+                            put("text", match.body)
+                            put("permalink", match.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                        }
+                    }))
+                    put("pagination", buildJsonObject {
+                        put("page", result.value.page)
+                        put("pageSize", result.value.pageSize)
+                        put("totalMatches", result.value.totalMatches?.let(::JsonPrimitive) ?: JsonNull)
+                        put("totalPages", result.value.totalPages?.let(::JsonPrimitive) ?: JsonNull)
+                        put("hasMore", result.value.hasMore)
+                    })
+                    put("requestId", result.value.requestId?.let(::JsonPrimitive) ?: JsonNull)
+                    put("providerQuery", result.value.providerQuery?.let(::JsonPrimitive) ?: JsonNull)
+                },
+            )
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
     private suspend fun callResolveDestination(
         connector: SlackApplicationApi,
         request: CallToolRequest,
@@ -1512,6 +1611,24 @@ class SlackMcpProviderModule(
         required = listOf("destinationKind", "destinationId", "body", "requestId"),
     )
 
+    private fun searchMessagesSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("query", stringSchema("Slack search text; not blank and up to 1000 characters"))
+            put("conversationId", stringSchema("Optional exact C..., D... or G... conversation ID"))
+            put("fromUserId", stringSchema("Optional exact Slack user ID"))
+            put("toUserId", stringSchema("Optional exact Slack user ID"))
+            put("after", stringSchema("Optional inclusive lower date bound (YYYY-MM-DD)", "date"))
+            put("before", stringSchema("Optional upper date bound (YYYY-MM-DD)", "date"))
+            put("on", stringSchema("Optional exact date (YYYY-MM-DD)", "date"))
+            put("threadOnly", booleanSchema("Only return messages in threads", false))
+            put("page", integerSchema("One-based page number", 1, 1000000, 1))
+            put("pageSize", integerSchema("Maximum page size", 1, 100, 100))
+        },
+        required = listOf("query"),
+    )
+
     private fun searchUsersSchema() = ToolSchema(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
@@ -1655,6 +1772,7 @@ class SlackMcpProviderModule(
         const val THREAD_BY_PERMALINK_TOOL = "sphinx_thread_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
         const val SEARCH_USERS_TOOL = "sphinx_search_users"
+        const val SEARCH_MESSAGES_TOOL = "sphinx_search_messages"
         val SLACK_DM_CONVERSATION_ID = Regex("^D[A-Z0-9]{4,30}$")
         val SLACK_CHANNEL_ID = Regex("^C[A-Z0-9]{4,30}$")
         val SLACK_GROUP_DM_ID = Regex("^G[A-Z0-9]{4,30}$")
