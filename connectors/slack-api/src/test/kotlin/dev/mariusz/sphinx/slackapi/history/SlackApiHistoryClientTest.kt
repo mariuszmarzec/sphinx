@@ -142,7 +142,7 @@ class SlackApiHistoryClientTest {
 
             assertEquals("1735689600.000000", message.reference.threadRootMessageId?.value)
             assertEquals("1735689600.000000", message.thread?.rootMessage?.id?.value)
-            assertEquals(listOf("1735689600.000000"), requestedThreadTimestamp)
+            assertEquals(listOf("1735689600.000000"), requestedThreadTimestamp.filterNotNull())
             assertEquals(ThreadContextCompleteness.COMPLETE, message.threadContext?.completeness)
         }
     }
@@ -409,7 +409,7 @@ class SlackApiHistoryClientTest {
             )
         }
 
-        fun history(maxThreadPages: Int = 10): SlackApiHistoryClient {
+        fun history(maxThreadPages: Int = 10, maxThreadsPerHistoryPage: Int = 20): SlackApiHistoryClient {
             val api = SlackWebApiClient(
                 workspaceId = workspace.id.value,
                 tokenProvider = SlackAccessTokenProvider { "xoxp-test-token" },
@@ -426,6 +426,7 @@ class SlackApiHistoryClientTest {
                 workspace = workspace,
                 api = api,
                 maxThreadPages = maxThreadPages,
+                maxThreadsPerHistoryPage = maxThreadsPerHistoryPage,
             )
         }
 
