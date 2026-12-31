@@ -4,9 +4,11 @@ import dev.mariusz.sphinx.slackapi.directory.SlackApiConversation
 import dev.mariusz.sphinx.slackapi.directory.SlackApiConversationKind
 import dev.mariusz.sphinx.slackapi.directory.SlackApiConversationSearchResult
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryPage
+import dev.mariusz.sphinx.slackapi.directory.SlackApiConversationSearchResult
 import dev.mariusz.sphinx.slackapi.directory.SlackApiResolutionStatus
 import dev.mariusz.sphinx.slackapi.directory.SlackApiUserSearchResult
 import dev.mariusz.sphinx.slackapi.oauth.SlackOAuthException
+import dev.mariusz.sphinx.slackapi.http.SlackApiException
 
 /**
  * CLI commands use exactly the same SlackApiDirectoryClient and account-selection factory as
@@ -76,14 +78,33 @@ internal object SlackApiDirectoryCommand {
         val limitArgs = if (query == null) arguments.drop(1) else arguments.drop(2)
         val limit = parseLimit(limitArgs)
         val directory = directory()
-        if (query != null) {
+        val allKindsRequested = type.equals("all", ignoreCase = true)
+        if (query != null && allKindsRequested) {
+            val page = directory.listConversations(kinds = SlackApiConversationKind.entries.toSet())
+            val normalized = query.removePrefix("#")
+            val exactId = page.items.filter { it.id.equals(query, ignoreCase = true) }
+            val exactName = if (exactId.isEmpty()) page.items.filter {
+                it.name?.removePrefix("#")?.equals(normalized, ignoreCase = true) == true
+            } else emptyList()
+            val partial = if (exactId.isEmpty() && exactName.isEmpty()) page.items.filter {
+                it.name?.contains(normalized, ignoreCase = true) == true
+            } else emptyList()
+            val matches = (exactId.ifEmpty { exactName.ifEmpty { partial } })
+                .sortedWith(compareBy<SlackApiConversation> { it.name.orEmpty().lowercase() }.thenBy { it.id })
+                .take(limit)
+            val status = when {
+                !page.isComplete -> SlackApiResolutionStatus.INCOMPLETE
+                matches.isEmpty() -> SlackApiResolutionStatus.NOT_FOUND
+                matches.size == 1 -> SlackApiResolutionStatus.UNIQUE
+                else -> SlackApiResolutionStatus.AMBIGUOUS
+            }
+            printConversationResult(
+                SlackApiConversationSearchResult(query, matches, status, page.isComplete, page.nextCursor),
+            )
+        } else if (query != null) {
             printConversationResult(directory.searchConversations(query, kind, limit))
         } else {
-            val kinds = if (type.equals("all", ignoreCase = true)) {
-                SlackApiConversationKind.entries.toSet()
-            } else {
-                setOf(kind)
-            }
+            val kinds = if (allKindsRequested) SlackApiConversationKind.entries.toSet() else setOf(kind)
             printConversationPage(directory.listConversations(kinds = kinds), limit)
         }
         return 0
@@ -164,13 +185,9 @@ internal object SlackApiDirectoryCommand {
         page: SlackApiDirectoryPage<SlackApiConversation>,
         limit: Int,
     ) {
-        val status = when {
-            !page.isComplete -> SlackApiResolutionStatus.INCOMPLETE
-            page.items.isEmpty() -> SlackApiResolutionStatus.NOT_FOUND
-            page.items.size == 1 -> SlackApiResolutionStatus.UNIQUE
-            else -> SlackApiResolutionStatus.AMBIGUOUS
-        }
-        printHeader(status, page.isComplete, page.nextCursor)
+        println("status: LISTED")
+        println("complete: ${page.isComplete}")
+        page.nextCursor?.let { println("nextCursor: $it") }
         println("conversations: ${page.items.size}")
         page.items.take(limit).forEach(::printConversation)
     }
