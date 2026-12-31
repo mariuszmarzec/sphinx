@@ -46,11 +46,15 @@ data class SlackApiEndpoints(
         require(baseUri.isAbsolute && baseUri.host != null && baseUri.path.endsWith("/")) {
             "Slack Web API base URI must be an absolute URI ending in '/'."
         }
-        val secure = baseUri.scheme.equals("https", ignoreCase = true)
+        val officialSlackEndpoint = baseUri.scheme.equals("https", ignoreCase = true) &&
+            baseUri.host.equals("slack.com", ignoreCase = true) &&
+            baseUri.port in setOf(-1, 443) &&
+            baseUri.path == "/api/"
         val localTestEndpoint = baseUri.scheme.equals("http", ignoreCase = true) &&
-            baseUri.host.lowercase() in setOf("localhost", "127.0.0.1", "::1")
-        require(secure || localTestEndpoint) {
-            "Slack Web API requests must use HTTPS. HTTP is allowed only for loopback tests."
+            baseUri.host == "127.0.0.1" &&
+            baseUri.port in 1..65_535
+        require(officialSlackEndpoint || localTestEndpoint) {
+            "Slack Web API requests must use https://slack.com/api/. HTTP is allowed only for 127.0.0.1 tests."
         }
         require(baseUri.rawUserInfo == null && baseUri.rawQuery == null && baseUri.rawFragment == null) {
             "Slack Web API base URI cannot contain credentials, query parameters or fragments."
@@ -144,10 +148,11 @@ class SlackRateLimitCoordinator {
 
     fun awaitPermit(key: String) {
         while (true) {
-            val remaining = (blockedUntilNanos[key] ?: return) - System.nanoTime()
+            val blockedUntil = blockedUntilNanos[key] ?: return
+            val remaining = blockedUntil - System.nanoTime()
             if (remaining <= 0L) {
-                blockedUntilNanos.remove(key)
-                return
+                blockedUntilNanos.remove(key, blockedUntil)
+                continue
             }
             try {
                 val millis = remaining / 1_000_000L

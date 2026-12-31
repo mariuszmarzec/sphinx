@@ -25,6 +25,22 @@ import kotlin.test.assertTrue
 
 class SlackWebApiClientTest {
     @Test
+    fun refusesNonSlackHttpsHostsAndNonLoopbackHttpEndpoints() {
+        assertFailsWith<IllegalArgumentException> {
+            SlackApiEndpoints(URI("https://example.com/api/"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SlackApiEndpoints(URI("https://slack.com.evil.example/api/"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SlackApiEndpoints(URI("http://192.0.2.10:8765/api/"))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SlackApiEndpoints(URI("https://slack.com/other/"))
+        }
+    }
+
+    @Test
     fun sendsBearerAuthenticatedJsonAndReturnsSafeResponseMetadata() {
         var authorization: String? = null
         var contentType: String? = null
