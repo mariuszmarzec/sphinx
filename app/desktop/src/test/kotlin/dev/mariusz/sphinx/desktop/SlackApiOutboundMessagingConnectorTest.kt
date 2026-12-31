@@ -34,9 +34,11 @@ import dev.mariusz.sphinx.slackapi.http.SlackApiRetryPolicy
 import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
 import dev.mariusz.sphinx.slackapi.mutations.SlackApiMutationClient
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.net.InetSocketAddress
 import java.net.URI
-import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.UUID
@@ -92,7 +94,7 @@ class SlackApiOutboundMessagingConnectorTest {
                     """{"ok":true,"channels":[{"id":"C123456","name":"engineering","is_channel":true,"is_private":false,"is_archived":false,"is_member":true}],"response_metadata":{"next_cursor":""}}""",
                 )
                 "chat.postMessage" -> {
-                    sendBody.putAll(exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8).form())
+                    sendBody.putAll(exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8).jsonFields())
                     exchange.respond(
                         """{"ok":true,"channel":"C123456","message":{"ts":"1700000001.000002","user":"U999999","text":"hello API"}}""",
                     )
@@ -140,7 +142,7 @@ class SlackApiOutboundMessagingConnectorTest {
                     """{"ok":true,"channels":[{"id":"C123456","name":"engineering","is_channel":true,"is_private":false,"is_archived":false,"is_member":true}],"response_metadata":{"next_cursor":""}}""",
                 )
                 "chat.postMessage" -> {
-                    requestBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8).form()
+                    requestBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8).jsonFields()
                     exchange.respond(
                         """{"ok":true,"channel":"C123456","message":{"ts":"1700000002.000003","thread_ts":"1700000000.000001","user":"U999999","text":"thread reply"}}""",
                     )
@@ -307,11 +309,10 @@ class SlackApiOutboundMessagingConnectorTest {
         }
     }
 
-    private fun String.form(): Map<String, String> =
-        split("&").filter(String::isNotBlank).associate { part ->
-            URLDecoder.decode(part.substringBefore("="), StandardCharsets.UTF_8) to
-                URLDecoder.decode(part.substringAfter("=", ""), StandardCharsets.UTF_8)
-        }
+    private fun String.jsonFields(): Map<String, String> =
+        Json.parseToJsonElement(this).jsonObject.mapNotNull { (key, value) ->
+            runCatching { key to value.jsonPrimitive.content }.getOrNull()
+        }.toMap()
 
     private fun HttpExchange.respond(body: String) {
         val bytes = body.toByteArray(StandardCharsets.UTF_8)
