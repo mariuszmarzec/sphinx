@@ -41,7 +41,7 @@ class SlackOAuthClientTest {
             val authorization = assertNotNull(authorizeUri)
             val query = parseQueryParams(authorization.rawQuery.orEmpty())
             assertEquals("client-id-123", query["client_id"])
-            assertEquals("users:read,search:read", query["scope"])
+            assertEquals("search:read,users:read", query["scope"])
             assertNull(query["user_scope"])
             assertEquals("S256", query["code_challenge_method"])
             assertEquals(43, query["code_challenge"]?.length)
