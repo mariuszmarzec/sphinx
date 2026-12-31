@@ -68,12 +68,28 @@ object SlackUserSearchCapture {
                         query,
                         pagePath: location.pathname,
                         matchCount: rows.length,
+                        searchInput: (() => {
+                          const input = body.querySelector('[data-qa="texty_input"]');
+                          return input ? {attrs: attrs(input), text: norm(input.innerText)} : null;
+                        })(),
+                        suggestionList: (() => {
+                          const input = body.querySelector('[data-qa="texty_input"]');
+                          const id = input?.getAttribute('aria-controls');
+                          const list = id ? document.getElementById(id) : null;
+                          return list ? {id, attrs: attrs(list), text: norm(list.innerText).slice(0, 4000),
+                            outerHTML: list.outerHTML.slice(0, 30000)} : null;
+                        })(),
                         matches: rows.map(el => {
                           let node = el, ancestors = [];
-                          for (let i=0; node && i<4; i++, node=node.parentElement) ancestors.push({
-                            tag: node.tagName, attrs: attrs(node), text: norm(node.innerText).slice(0, 500)
+                          for (let i=0; node && i<10; i++, node=node.parentElement) ancestors.push({
+                            tag: node.tagName, attrs: attrs(node), text: norm(node.innerText).slice(0, 1000),
+                            outerHTML: node.outerHTML.slice(0, 16000)
                           });
-                          return {tag: el.tagName, attrs: attrs(el), text: norm(el.innerText).slice(0, 500),
+                          const actionable = el.closest('[role="option"], [role="button"], button, a[href], [data-qa*="member"]');
+                          return {tag: el.tagName, attrs: attrs(el), text: norm(el.innerText).slice(0, 1000),
+                            actionable: actionable ? {tag: actionable.tagName, attrs: attrs(actionable),
+                              text: norm(actionable.innerText).slice(0, 1000),
+                              outerHTML: actionable.outerHTML.slice(0, 16000)} : null,
                             ancestors, outerHTML: el.outerHTML.slice(0, 12000)};
                         })
                       }, null, 2);
