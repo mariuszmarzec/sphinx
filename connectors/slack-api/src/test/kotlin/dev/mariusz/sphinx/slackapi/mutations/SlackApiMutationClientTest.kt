@@ -26,8 +26,8 @@ class SlackApiMutationClientTest {
             hits.incrementAndGet()
             assertEquals("chat.postMessage", exchange.requestURI.path.substringAfterLast('/'))
             val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
-            assertTrue(body.contains("\\\"channel\\\":\\\"C123456\\\""))
-            assertTrue(body.contains("\\\"thread_ts\\\":\\\"1700000000.000001\\\""))
+            assertTrue(body.contains("\"channel\":\"C123456\""))
+            assertTrue(body.contains("\"thread_ts\":\"1700000000.000001\""))
             exchange.respond("""{"ok":true,"channel":"C123456","message":{"ts":"1700000001.000002","thread_ts":"1700000000.000001","user":"U999999","text":"reply"}}""")
         }.use { server ->
             val result = server.client().postMessage("C123456", "reply", "1700000000.000001")
@@ -58,9 +58,9 @@ class SlackApiMutationClientTest {
         FakeSlackApi { exchange ->
             methods += exchange.requestURI.path.substringAfterLast('/')
             val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
-            assertTrue(body.contains("\\\"channel\\\":\\\"G123456\\\""))
-            assertTrue(body.contains("\\\"timestamp\\\":\\\"1700000001.000002\\\""))
-            assertTrue(body.contains("\\\"name\\\":\\\"smile\\\""))
+            assertTrue(body.contains("\"channel\":\"G123456\""))
+            assertTrue(body.contains("\"timestamp\":\"1700000001.000002\""))
+            assertTrue(body.contains("\"name\":\"smile\""))
             exchange.respond("""{"ok":true}""")
         }.use { server ->
             val api = server.client()
