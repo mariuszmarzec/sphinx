@@ -22,6 +22,8 @@ include(
     ":core:application",
     ":core:automation",
     ":connectors:slack",
+    ":connectors:slack-api",
+    ":infrastructure:credentials",
     ":infrastructure:browser-recorder",
     ":infrastructure:sqlite",
     ":infrastructure:manul",

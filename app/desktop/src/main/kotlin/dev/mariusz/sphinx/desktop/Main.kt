@@ -68,6 +68,12 @@ import java.net.URI
 fun main(args: Array<String>) {
     DesktopCrashDiagnostics.install()
     val slackBackendMode = SlackBackendMode.fromArguments(args)
+    if (args.firstOrNull() == "api" && args.getOrNull(1) in setOf("login", "accounts", "logout")) {
+        val exitCode = SlackApiOAuthCommand.execute(args.drop(1))
+        DesktopCrashDiagnostics.recordMainReturnedCleanly()
+        if (exitCode != 0) kotlin.system.exitProcess(exitCode)
+        return
+    }
     if (args.firstOrNull() == "--export-diagnostics") {
         val destination = args.getOrNull(1)?.let { java.nio.file.Path.of(it) }
             ?: java.nio.file.Path.of(

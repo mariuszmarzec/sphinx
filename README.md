@@ -28,13 +28,15 @@ sphinx
 
 The same command can be run as `sphinx run`. Use `sphinx update` to fast-forward a clean checkout from `origin/main` (it refuses local modifications or diverged history), and `sphinx doctor` to check Java, Gradle and runtime configuration. From an existing checkout, rerun setup with `./install.sh`; the installer preserves workspace settings while enabling MCP. Pass `--no-mcp` only when the local MCP host should remain disabled.
 
-To select the Kotlin Slack API backend, run:
+To connect a Slack user account for the Kotlin API backend, first configure the Slack public app Client ID and PKCE callback as described in [Slack API OAuth setup](docs/slack-api-oauth.md), then run:
 
 ```bash
+sphinx api login
+sphinx api accounts
 sphinx api
 ```
 
-This starts the same MCP facade without launching Playwright. In this initial backend-selection change the API transport and OAuth flow are not yet implemented; operations deliberately return `AUTHENTICATION_REQUIRED` rather than using the browser session. OAuth, secure credential storage and Slack Web API operations are tracked separately in [#418](https://github.com/mariuszmarzec/sphinx/issues/418) and [#419](https://github.com/mariuszmarzec/sphinx/issues/419).
+Use `sphinx api logout WORKSPACE_ID:USER_ID` to revoke and remove a selected account. OAuth uses the user-centric Slack flow with PKCE and stores credentials in the OS credential manager (Windows Credential Manager, macOS Keychain, or Linux Secret Service); no client secret or Playwright browser session is used. The shared API backend still returns `AUTHENTICATION_REQUIRED` for Web API operations until the Kotlin transport and MCP adapter in [#419](https://github.com/mariuszmarzec/sphinx/issues/419) are implemented.
 
 The MCP host is part of the Desktop process, not a separate service. Its default endpoint is `http://127.0.0.1:38700/mcp`; configure an MCP client with Streamable HTTP and no Authorization header. The host binds only to `127.0.0.1` and retains DNS-rebinding, Host and Origin checks. Local processes on the same machine can access it.
 

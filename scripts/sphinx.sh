@@ -14,6 +14,9 @@ Usage:
   sphinx             Start Sphinx Desktop + MCP with the Playwright Slack backend.
   sphinx run         Same as above.
   sphinx api         Start the same MCP interface with the Kotlin Slack API backend.
+  sphinx api login   Connect a Slack user account through OAuth + PKCE.
+  sphinx api accounts  List connected Slack API accounts (never prints tokens).
+  sphinx api logout <workspace:user>  Revoke and remove one Slack account.
   sphinx doctor      Check local prerequisites and configuration.
   sphinx update      Fast-forward this clean checkout to the latest origin/main.
   sphinx install     Re-run the installer from this checkout.
@@ -202,12 +205,40 @@ case "$ACTION" in
     ;;
   api)
     shift || true
-    (($# == 0)) || fail "The api command takes no options."
-    check_config
-    check_runtime
-    say "Starting Sphinx with the Kotlin Slack API backend + shared MCP..."
-    cd "$REPO_ROOT"
-    exec "$GRADLEW" :app:desktop:run --no-daemon --console=plain --args=api
+    subcommand="${1:-run}"
+    case "$subcommand" in
+      login|accounts)
+        shift
+        (($# == 0)) || fail "Usage: sphinx api $subcommand"
+        [[ -f "$APP_CONFIG" ]] || fail "Missing app configuration: $APP_CONFIG. Run the Sphinx installer first."
+        check_runtime
+        say "Running Slack OAuth $subcommand (user token, PKCE; no client secret)..."
+        cd "$REPO_ROOT"
+        exec "$GRADLEW" :app:desktop:run --no-daemon --console=plain --args="api $subcommand"
+        ;;
+      logout)
+        shift
+        (($# == 1)) || fail "Usage: sphinx api logout <workspace-id:user-id> (see 'sphinx api accounts')."
+        [[ "$1" =~ ^T[A-Z0-9]{6,30}:U[A-Z0-9]{6,30}$ ]] || fail "Account key must have the form WORKSPACE_ID:USER_ID."
+        [[ -f "$APP_CONFIG" ]] || fail "Missing app configuration: $APP_CONFIG. Run the Sphinx installer first."
+        check_runtime
+        say "Revoking and removing Slack account $1..."
+        cd "$REPO_ROOT"
+        exec "$GRADLEW" :app:desktop:run --no-daemon --console=plain --args="api logout $1"
+        ;;
+      run)
+        shift || true
+        (($# == 0)) || fail "The api command takes no options."
+        check_config
+        check_runtime
+        say "Starting Sphinx with the Kotlin Slack API backend + shared MCP..."
+        cd "$REPO_ROOT"
+        exec "$GRADLEW" :app:desktop:run --no-daemon --console=plain --args=api
+        ;;
+      *)
+        fail "Unknown API command: $subcommand. Use login, accounts, logout, or run."
+        ;;
+    esac
     ;;
   run)
     shift || true
