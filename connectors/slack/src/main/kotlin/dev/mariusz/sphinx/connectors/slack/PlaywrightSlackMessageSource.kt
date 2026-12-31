@@ -595,8 +595,8 @@ class PlaywrightSlackMessageSource(
                             .setTimeout(config.navigationTimeoutMillis),
                     )
                     input.first().fill(query)
-                    activePage.waitForTimeout(500.0)
                     val rows = activePage.locator(searchSelectors.userResultItemsSelector)
+                    waitForVisiblePeopleSearchResults(rows)
                     val now = Instant.now()
                     buildList {
                         for (index in 0 until rows.count().coerceAtMost(100)) {
@@ -636,6 +636,21 @@ class PlaywrightSlackMessageSource(
                 }
                 results
             }
+        }
+    }
+
+    /**
+     * Slack autocomplete is asynchronous. Wait briefly for the first visible People
+     * result instead of sampling the DOM after an arbitrary fixed 500 ms delay.
+     * A timeout is a legitimate empty search result; identity is still validated below.
+     */
+    private fun waitForVisiblePeopleSearchResults(rows: Locator) {
+        runCatching {
+            rows.first().waitFor(
+                Locator.WaitForOptions()
+                    .setState(WaitForSelectorState.VISIBLE)
+                    .setTimeout(minOf(config.navigationTimeoutMillis, 3_000.0)),
+            )
         }
     }
 
@@ -3100,9 +3115,9 @@ class PlaywrightSlackMessageSource(
                 .firstOrNull()
                 ?: destination.userId.value
             input.first().fill(query)
-            page.waitForTimeout(500.0)
 
             val rows = page.locator(search.userResultItemsSelector)
+            waitForVisiblePeopleSearchResults(rows)
             val exactMatches = buildList {
                 for (index in 0 until rows.count().coerceAtMost(100)) {
                     val result = rows.nth(index)
