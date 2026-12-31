@@ -232,6 +232,7 @@ class SlackMcpProviderModuleTest {
                         "sphinx_thread_by_permalink",
                         "sphinx_resolve_destination",
                         "sphinx_search_users",
+                        "sphinx_search_messages",
                         "sphinx_threads_view",
                         "sphinx_navigate_threads_view",
                         "sphinx_prepare_manual_send",
@@ -268,6 +269,16 @@ class SlackMcpProviderModuleTest {
                 assertEquals(false, passiveThreadsTool.annotations?.destructiveHint)
                 assertEquals(true, passiveThreadsTool.annotations?.idempotentHint)
 
+                val searchTool = tools.single { it.name == "sphinx_search_messages" }
+                assertEquals(true, searchTool.annotations?.readOnlyHint)
+                assertEquals(false, searchTool.annotations?.destructiveHint)
+                assertEquals(true, searchTool.annotations?.idempotentHint)
+                assertTrue(searchTool.description.orEmpty().contains("search.messages"))
+                assertTrue(searchTool.description.orEmpty().contains("search:read"))
+                assertTrue(searchTool.inputSchema.properties?.keys.orEmpty().containsAll(
+                    setOf("query", "conversationId", "fromUserId", "toUserId", "after", "before", "on", "threadOnly", "page", "pageSize"),
+                ))
+                assertEquals("date", searchTool.inputSchema.properties?.get("after")?.jsonObject?.get("format")?.jsonPrimitive?.content)
                 val historyTool = tools.single { it.name == "sphinx_conversation_history" }
                 assertTrue(historyTool.description.orEmpty().contains("bounded upward traversal"))
                 assertTrue(historyTool.description.orEmpty().contains("virtualized DOM windows"))
