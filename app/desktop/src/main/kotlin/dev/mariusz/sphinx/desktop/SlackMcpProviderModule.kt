@@ -1282,6 +1282,22 @@ class SlackMcpProviderModule(
                 },
             ),
         )
+        put(
+            "reactions",
+            JsonArray(
+                message.reactions.map { reaction ->
+                    buildJsonObject {
+                        put("name", reaction.name)
+                        put("count", reaction.count)
+                        put(
+                            "users",
+                            JsonArray(reaction.users.map { user -> JsonPrimitive(user.id.value) }),
+                        )
+                        put("reactedByCurrentUser", reaction.reactedByCurrentUser?.let(::JsonPrimitive) ?: JsonNull)
+                    }
+                },
+            ),
+        )
         put("readState", message.readState.name)
         put("conversationReadState", message.conversationReadState.name)
         put("operatorRelevance", message.operatorRelevance?.let(::JsonPrimitive) ?: JsonNull)
