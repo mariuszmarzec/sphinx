@@ -25,9 +25,6 @@ import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource
 import dev.mariusz.sphinx.connectors.slack.SlackBrowserConfigLoader
 import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
-import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
-import dev.mariusz.sphinx.slackapi.http.OAuthSlackAccessTokenProvider
-import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
 import dev.mariusz.sphinx.infrastructure.logging.DiagnosticSupportBundleExporter
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
@@ -361,12 +358,13 @@ class SphinxDesktopRuntime private constructor(
                     val outboundPolicy = OutboundAuthorizationPolicy(allowlistConfig)
                     val directoryApplication = runCatching {
                         val oauthClient = SlackApiOAuthClientFactory.create()
-                        // The workspace config is the account selector. Never choose the first
-                        // credential when several workspaces or users are connected.
-                        val accountKey = "$workspaceId:$currentUserId"
-                        val account = oauthClient.loadAccount(accountKey)
-                            ?.takeIf { it.workspaceId == workspaceId && it.userId == currentUserId }
-                            ?: return@runCatching null
+                        val directoryContext = SlackApiDirectoryClientFactory.create(
+                            oauthClient = oauthClient,
+                            workspaceConfigFile = workspaceConfigFile,
+                        )
+                        require(directoryContext.workspaceId == workspaceId &&
+                            directoryContext.currentUserId == currentUserId
+                        ) { "Slack API directory account selection does not match the active workspace config." }
                         val unavailableOperations = SlackApiAuthenticationRequired(
                             workspace = workspaceReference,
                             currentUser = currentUser,
@@ -377,13 +375,9 @@ class SphinxDesktopRuntime private constructor(
                                 retryable = false,
                             ),
                         )
-                        val webApi = SlackWebApiClient(
-                            workspaceId = workspaceId,
-                            tokenProvider = OAuthSlackAccessTokenProvider(oauthClient, account.accountKey),
-                        )
                         SlackApiDirectoryApplicationApi(
                             unavailableApi = unavailableOperations,
-                            directory = SlackApiDirectoryClient(workspaceId, webApi),
+                            directory = directoryContext.directory,
                         )
                     }.getOrNull()
                     val apiApplication: SlackApplicationApi = directoryApplication
