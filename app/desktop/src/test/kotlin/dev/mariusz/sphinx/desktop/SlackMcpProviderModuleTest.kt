@@ -334,7 +334,7 @@ class SlackMcpProviderModuleTest {
                     "sphinx_conversation_history",
                     setOf(
                         "providerId", "workspaceId", "conversationId", "conversationKind",
-                        "conversationName", "limit", "cursor", "direction", "refresh",
+                        "conversationName", "limit", "cursor", "oldest", "latest", "direction", "refresh",
                         "includeThreadContext",
                     ),
                     setOf("conversationId", "conversationKind"),
