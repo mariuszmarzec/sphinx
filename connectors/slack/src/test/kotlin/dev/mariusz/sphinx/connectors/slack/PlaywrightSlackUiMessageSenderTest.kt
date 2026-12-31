@@ -1602,7 +1602,14 @@ class PlaywrightSlackUiMessageSenderTest {
                       const input = document.querySelector('[data-sphinx="people-search-input"]');
                       input.hidden = false;
                       input.addEventListener("input", () => {
-                        document.querySelector('[data-sphinx="people-search-result"]').hidden = input.value.trim().length === 0;
+                        const showResult = () => {
+                          document.querySelector('[data-sphinx="people-search-result"]').hidden = input.value.trim().length === 0;
+                        };
+                        if ($userSearchNestedResultConfigured) {
+                          setTimeout(showResult, 800);
+                        } else {
+                          showResult();
+                        }
                       });
                     });
                     const openDm = () => {
