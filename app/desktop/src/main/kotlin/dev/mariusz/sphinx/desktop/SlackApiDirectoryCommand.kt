@@ -4,7 +4,6 @@ import dev.mariusz.sphinx.slackapi.directory.SlackApiConversation
 import dev.mariusz.sphinx.slackapi.directory.SlackApiConversationKind
 import dev.mariusz.sphinx.slackapi.directory.SlackApiConversationSearchResult
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryPage
-import dev.mariusz.sphinx.slackapi.directory.SlackApiConversationSearchResult
 import dev.mariusz.sphinx.slackapi.directory.SlackApiResolutionStatus
 import dev.mariusz.sphinx.slackapi.directory.SlackApiUserSearchResult
 import dev.mariusz.sphinx.slackapi.oauth.SlackOAuthException
@@ -188,7 +187,7 @@ internal object SlackApiDirectoryCommand {
         println("status: LISTED")
         println("complete: ${page.isComplete}")
         page.nextCursor?.let { println("nextCursor: $it") }
-        println("conversations: ${page.items.size}")
+        println("conversations: ${page.items.take(limit).size}")
         page.items.take(limit).forEach(::printConversation)
     }
 
