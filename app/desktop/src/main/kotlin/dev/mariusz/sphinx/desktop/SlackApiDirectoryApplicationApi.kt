@@ -33,10 +33,9 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * API-mode directory adapter over the same SlackApplicationApi contract used by Playwright.
- * Only directory capabilities are advertised. Other API operations remain explicitly
- * unavailable until their dedicated adapters are implemented; this class never falls back
- * to Playwright.
+ * API-mode directory and history adapter over the same SlackApplicationApi contract used by Playwright.
+ * Only capabilities backed by the native Web API are advertised; other operations remain
+ * explicitly unavailable, and this class never falls back to Playwright.
  */
 internal class SlackApiDirectoryApplicationApi(
     private val unavailableApi: SlackApiAuthenticationRequired,
