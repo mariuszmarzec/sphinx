@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.URI
+import java.net.http.HttpTimeoutException
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.ArrayDeque
@@ -56,6 +57,39 @@ class SlackWebApiClientTest {
         assertEquals(setOf("channels:history", "groups:history"), failure.error.neededScopes)
         assertEquals(setOf("channels:read"), failure.error.providedScopes)
         assertFalse(failure.error.message.contains("xoxp"))
+    }
+
+    @Test
+    fun http401IsMappedToAuthenticationRequired() {
+        val client = client(ScriptedTransport(response(
+            status = 401,
+            body = """{"ok":false,"error":"invalid_auth"}""",
+        )))
+        val failure = assertIs<SlackApiResult.Failure>(client.execute(readRequest()))
+        assertEquals(SlackApiErrorCode.AUTHENTICATION_REQUIRED, failure.error.code)
+        assertEquals(401, failure.error.httpStatus)
+    }
+
+    @Test
+    fun http403MissingScopePreservesRequiredScopes() {
+        val client = client(ScriptedTransport(response(
+            status = 403,
+            body = """{"ok":false,"error":"missing_scope","needed":"users:read.email","provided":"users:read"}""",
+        )))
+        val failure = assertIs<SlackApiResult.Failure>(client.execute(readRequest()))
+        assertEquals(SlackApiErrorCode.MISSING_SCOPE, failure.error.code)
+        assertEquals(setOf("users:read.email"), failure.error.neededScopes)
+        assertEquals(setOf("users:read"), failure.error.providedScopes)
+    }
+
+    @Test
+    fun httpTimeoutAfterWriteIsAmbiguousAndNeverRetried() {
+        val transport = ScriptedTransport(HttpTimeoutException("request timed out"))
+        val client = client(transport, sleeper = SlackApiSleeper { error("writes must never be retried") })
+        val failure = assertIs<SlackApiResult.Failure>(client.execute(writeRequest()))
+        assertEquals(SlackApiErrorCode.AMBIGUOUS_WRITE_OUTCOME, failure.error.code)
+        assertTrue(failure.error.outcomeMayBeUnknown)
+        assertEquals(1, failure.attempts)
     }
 
     @Test
