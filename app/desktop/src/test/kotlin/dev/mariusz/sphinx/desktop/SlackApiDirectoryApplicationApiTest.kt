@@ -5,6 +5,13 @@ import com.sun.net.httpserver.HttpServer
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationHistoryQuery
+import dev.mariusz.sphinx.domain.ConversationId
+import dev.mariusz.sphinx.domain.ConversationKind
+import dev.mariusz.sphinx.domain.MessagePage
+import dev.mariusz.sphinx.domain.PageDirection
+import dev.mariusz.sphinx.domain.ScopedConversationReference
+import dev.mariusz.sphinx.domain.ThreadContextCompleteness
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.MessagingDestination
