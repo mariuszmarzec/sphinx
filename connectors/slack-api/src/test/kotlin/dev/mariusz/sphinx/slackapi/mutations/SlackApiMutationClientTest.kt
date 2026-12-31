@@ -60,8 +60,8 @@ class SlackApiMutationClientTest {
             hits.incrementAndGet()
             assertEquals("conversations.mark", exchange.requestURI.path.substringAfterLast('/'))
             val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
-            assertTrue(body.contains("\\\"channel\\\":\\\"D123456\\\""))
-            assertTrue(body.contains("\\\"ts\\\":\\\"1700000001.000002\\\""))
+            assertTrue(body.contains("\"channel\":\"D123456\""))
+            assertTrue(body.contains("\"ts\":\"1700000001.000002\""))
             exchange.respond("""{"ok":true}""")
         }.use { server ->
             val result = server.client().markConversationRead("D123456", "1700000001.000002")
