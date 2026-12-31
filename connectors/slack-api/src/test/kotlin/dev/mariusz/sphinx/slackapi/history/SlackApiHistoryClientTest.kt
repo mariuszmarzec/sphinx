@@ -58,7 +58,7 @@ class SlackApiHistoryClientTest {
                     if (query["cursor"] == null) {
                         exchange.respond(200, """{"ok":true,"messages":[
                             {"ts":"1735689600.000000","user":"U111111","text":"root"},
-                            {"ts":"1735689602.000000","thread_ts":"1735689600.000000","user":"U222222","text":"reply one"}
+                            {"ts":"1735689602.000000","thread_ts":"1735689600.000000","user":"U222222","text":"reply one","edited":{"ts":"1735689602.500000"},"files":[{"id":"F222222","name":"reply.png","mimetype":"image/png","size":20}],"reactions":[{"name":"heart","count":1,"users":["U333333"],"me":true}]}
                         ],"response_metadata":{"next_cursor":"reply-next"},"has_more":true}""")
                     } else {
                         exchange.respond(200, """{"ok":true,"messages":[
@@ -106,6 +106,11 @@ class SlackApiHistoryClientTest {
             assertEquals(ThreadContextCompleteness.COMPLETE, thread.completeness)
             assertEquals(2, thread.replies.size)
             assertEquals(listOf("reply one", "reply two"), thread.replies.map { it.body })
+            assertEquals("reply.png", thread.replies.first().attachments.single().fileName)
+            assertEquals(20L, thread.replies.first().attachments.single().sizeBytes)
+            assertEquals(Instant.parse("2025-01-01T00:00:02.500Z"), thread.replies.first().mutation.editedAt)
+            assertEquals("heart", thread.replies.first().reactions.single().name)
+            assertEquals(true, thread.replies.first().reactions.single().reactedByCurrentUser)
             assertEquals(2, replyQueries.size)
             assertEquals("1735689600.000000", replyQueries.first()["ts"])
             assertEquals("reply-next", replyQueries.last()["cursor"])
