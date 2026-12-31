@@ -356,11 +356,36 @@ class SphinxDesktopRuntime private constructor(
                     val allowlistConfig = runCatching { loadOutboundAllowlist(workspaceRoot) }
                         .getOrElse { OutboundAllowlistConfig.missing() }
                     val outboundPolicy = OutboundAuthorizationPolicy(allowlistConfig)
-                    val apiApplication = SlackApiAuthenticationRequired(
-                        workspace = workspaceReference,
-                        currentUser = currentUser,
-                        outboundPolicy = outboundPolicy,
-                    )
+                    val directoryApplication = runCatching {
+                        val oauthClient = SlackApiOAuthClientFactory.create()
+                        val directoryContext = SlackApiDirectoryClientFactory.create(
+                            oauthClient = oauthClient,
+                            workspaceConfigFile = workspaceConfigFile,
+                        )
+                        require(directoryContext.workspaceId == workspaceId &&
+                            directoryContext.currentUserId == currentUserId
+                        ) { "Slack API directory account selection does not match the active workspace config." }
+                        val unavailableOperations = SlackApiAuthenticationRequired(
+                            workspace = workspaceReference,
+                            currentUser = currentUser,
+                            outboundPolicy = outboundPolicy,
+                            protectedOperationError = ConnectorError.Failed(
+                                code = "SLACK_API_OPERATION_NOT_IMPLEMENTED",
+                                detail = "The selected Slack OAuth account is connected, but this operation is not implemented for the Web API backend yet.",
+                                retryable = false,
+                            ),
+                        )
+                        SlackApiDirectoryApplicationApi(
+                            unavailableApi = unavailableOperations,
+                            directory = directoryContext.directory,
+                        )
+                    }.getOrNull()
+                    val apiApplication: SlackApplicationApi = directoryApplication
+                        ?: SlackApiAuthenticationRequired(
+                            workspace = workspaceReference,
+                            currentUser = currentUser,
+                            outboundPolicy = outboundPolicy,
+                        )
                     slackApplicationApiRef.set(apiApplication)
                     val authenticationRequiredSender = MessageSender { command ->
                         apiApplication.sendMessage(command)
@@ -385,7 +410,11 @@ class SphinxDesktopRuntime private constructor(
                         sendMessagesSupported = false,
                         startupMessage = buildString {
                             append("Kotlin Slack API backend selected. No browser session was started. ")
-                            append("OAuth/API authentication is not configured yet; protected Slack operations fail closed with AUTHENTICATION_REQUIRED.")
+                            if (directoryApplication != null) {
+                                append("The workspace-matched OAuth account is connected; user, channel and MPIM directory resolution is available. History, message sending and reactions remain unavailable until their API adapters are implemented.")
+                            } else {
+                                append("No OAuth account matches workspace.id and workspace.currentUserId. Run 'sphinx api login'; protected Slack operations fail closed with AUTHENTICATION_REQUIRED.")
+                            }
                             if (mcpHost != null) append(" The shared MCP facade is enabled on loopback.")
                             if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
                         },
