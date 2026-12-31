@@ -20,13 +20,15 @@ import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.MessagePage
+import dev.mariusz.sphinx.domain.MessageSearchQuery
+import dev.mariusz.sphinx.domain.MessageSearchPage
+import java.time.Instant
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.SendMessageCommand
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.UserReference
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.security.OutboundDecision
-import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 /**
@@ -49,6 +51,7 @@ interface SlackApplicationApi {
 
     suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage>
     suspend fun getConversationHistory(query: ConversationHistoryQuery): ConnectorResult<MessagePage>
+    suspend fun searchMessages(query: MessageSearchQuery): ConnectorResult<MessageSearchPage>
     suspend fun resolveDestination(query: DestinationQuery): ConnectorResult<dev.mariusz.sphinx.domain.DestinationResolution>
     suspend fun sendMessage(command: SendMessageCommand): ConnectorResult<SentMessage>
     suspend fun modifyReaction(command: EmojiReactionCommand): EmojiReactionProposal
@@ -100,6 +103,11 @@ class PlaywrightSlackApplicationApi internal constructor(
 
     override suspend fun getConversationHistory(query: ConversationHistoryQuery) =
         messaging.getConversationHistory(query)
+
+    override suspend fun searchMessages(query: MessageSearchQuery): ConnectorResult<MessageSearchPage> =
+        ConnectorResult.Failure(
+            ConnectorError.UnsupportedCapability(ConnectorCapability.SEARCH_MESSAGES),
+        )
 
     override suspend fun resolveDestination(query: DestinationQuery) =
         messaging.resolveDestination(query)
@@ -170,6 +178,9 @@ class SlackApiAuthenticationRequired(
     }
 
     override suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
+        authenticationRequired()
+
+    override suspend fun searchMessages(query: MessageSearchQuery): ConnectorResult<MessageSearchPage> =
         authenticationRequired()
 
     override suspend fun getConversationHistory(query: ConversationHistoryQuery): ConnectorResult<MessagePage> =

@@ -19,6 +19,7 @@ import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
 import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
+import dev.mariusz.sphinx.slackapi.search.SlackApiSearchClient
 import dev.mariusz.sphinx.slackapi.http.SlackAccessTokenProvider
 import dev.mariusz.sphinx.slackapi.http.SlackApiEndpoints
 import dev.mariusz.sphinx.slackapi.http.SlackApiPaginator
@@ -197,6 +198,64 @@ class SlackApiDirectoryApplicationApiTest {
     }
 
     @Test
+    fun apiMessageSearchUsesSelectedWorkspaceClientAndPreservesExactMessageIdentity() = runBlocking {
+        var requested = emptyMap<String, String>()
+        FakeSlackServer { exchange ->
+            requested = exchange.query()
+            exchange.respond(200, """{"ok":true,"messages":{"pagination":{"total_count":11,"page":2,"per_page":10,"page_count":2},"matches":[
+                {"channel":{"id":"D123456","name":"dm-with-alex"},"ts":"1735689600.123456","user":"U111111","username":"alex","text":"exact hit","permalink":"https://team.slack.com/archives/D123456/p1735689600123456","thread_ts":"1735689500.000001"}
+            ]}}""")
+        }.use { server ->
+            val api = server.applicationApi(withSearch = true)
+            assertTrue(api.supports(ConnectorCapability.SEARCH_MESSAGES))
+            val page = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.MessageSearchPage>>(
+                api.searchMessages(
+                    dev.mariusz.sphinx.domain.MessageSearchQuery(
+                        text = "incident response",
+                        conversationId = dev.mariusz.sphinx.domain.ConversationId("D123456"),
+                        fromUserId = UserId("U111111"),
+                        after = java.time.LocalDate.parse("2025-01-01"),
+                        before = java.time.LocalDate.parse("2025-02-01"),
+                        threadOnly = true,
+                        page = 2,
+                        pageSize = 10,
+                    ),
+                ),
+            ).value
+            assertEquals("incident response in:D123456 from:<@U111111> after:2025-01-01 before:2025-02-01 is:thread", requested["query"])
+            assertEquals("2", requested["page"])
+            assertEquals("10", requested["count"])
+            assertEquals(2, page.page)
+            assertEquals(2, page.totalPages)
+            assertTrue(page.hasMore.not())
+            val match = page.matches.single()
+            assertEquals("D123456", match.conversation.id.value)
+            assertEquals(dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE, match.conversation.kind)
+            assertEquals("1735689600.123456", match.message.id.value)
+            assertEquals("1735689500.000001", match.threadRootMessageId?.value)
+            assertEquals("U111111", match.author?.id?.value)
+            assertEquals("https://team.slack.com/archives/D123456/p1735689600123456", match.permalink)
+            assertEquals(Instant.parse("2025-01-01T00:00:00.123456Z"), match.sentAt)
+        }
+    }
+
+    @Test
+    fun searchMissingScopeIsNotReportedAsAnEmptyPage() = runBlocking {
+        FakeSlackServer { exchange ->
+            exchange.respond(200, """{"ok":false,"error":"missing_scope","needed":"search:read","provided":"users:read"}""")
+        }.use { server ->
+            val failure = assertIs<ConnectorResult.Failure>(
+                server.applicationApi(withSearch = true).searchMessages(
+                    dev.mariusz.sphinx.domain.MessageSearchQuery(text = "hello"),
+                ),
+            )
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_MISSING_SCOPE", error.code)
+            assertTrue(error.detail.contains("search:read"))
+        }
+    }
+
+    @Test
     fun nonDirectoryApiOperationsStayExplicitlyUnavailableAfterOAuthIsConnected() = runBlocking {
         FakeSlackServer { exchange ->
             exchange.respond(200, """{"ok":true,"members":[],"response_metadata":{"next_cursor":""}}""")
@@ -226,7 +285,7 @@ class SlackApiDirectoryApplicationApiTest {
             displayName = "Slack API test workspace",
         )
 
-        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false): SlackApiDirectoryApplicationApi {
+        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false, withSearch: Boolean = false): SlackApiDirectoryApplicationApi {
             val client = SlackWebApiClient(
                 workspaceId = workspace.id.value,
                 tokenProvider = SlackAccessTokenProvider { "xoxp-test-token" },
@@ -258,6 +317,7 @@ class SlackApiDirectoryApplicationApiTest {
                     paginator = SlackApiPaginator(maxPages),
                 ),
                 history = if (withHistory) SlackApiHistoryClient(workspace, client) else null,
+                search = if (withSearch) SlackApiSearchClient(client) else null,
                 clock = FixedClock(Instant.parse("2026-12-31T00:00:00Z")),
             )
         }

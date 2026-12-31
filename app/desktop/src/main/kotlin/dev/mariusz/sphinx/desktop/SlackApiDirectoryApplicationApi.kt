@@ -13,6 +13,7 @@ import dev.mariusz.sphinx.domain.DestinationResolution
 import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.UserId
 import dev.mariusz.sphinx.domain.UserReference
+import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.slackapi.directory.SlackApiConversation
 import dev.mariusz.sphinx.slackapi.directory.SlackApiConversationKind
@@ -23,6 +24,8 @@ import dev.mariusz.sphinx.slackapi.directory.SlackApiUserMatchField
 import dev.mariusz.sphinx.slackapi.directory.SlackApiUserSearchResult
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
 import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
+import dev.mariusz.sphinx.slackapi.search.SlackApiSearchClient
+import dev.mariusz.sphinx.slackapi.search.SlackMessageSearchQuery
 import dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode
 import dev.mariusz.sphinx.slackapi.http.SlackApiException
 import java.time.Clock
@@ -40,6 +43,7 @@ internal class SlackApiDirectoryApplicationApi(
     private val unavailableApi: SlackApiAuthenticationRequired,
     private val directory: SlackApiDirectoryClient,
     private val history: SlackApiHistoryClient? = null,
+    private val search: SlackApiSearchClient? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : SlackApplicationApi by unavailableApi {
     private data class CachedUserSearch(
@@ -59,6 +63,7 @@ internal class SlackApiDirectoryApplicationApi(
                     add(ConnectorCapability.READ_CONVERSATION_HISTORY)
                     add(ConnectorCapability.READ_THREADS)
                 }
+                if (search != null) add(ConnectorCapability.SEARCH_MESSAGES)
             },
         ),
     )
@@ -78,6 +83,37 @@ internal class SlackApiDirectoryApplicationApi(
             ConnectorResult.Failure(error.toConnectorError())
         } catch (_: IllegalArgumentException) {
             failure("SLACK_API_INVALID_HISTORY_QUERY", "The Slack history query was invalid.")
+        }
+    }
+
+    override suspend fun searchMessages(
+        query: dev.mariusz.sphinx.domain.MessageSearchQuery,
+    ): ConnectorResult<dev.mariusz.sphinx.domain.MessageSearchPage> {
+        val client = search ?: return unavailableApi.searchMessages(query)
+        if (!supports(ConnectorCapability.SEARCH_MESSAGES)) {
+            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEARCH_MESSAGES))
+        }
+        return try {
+            ConnectorResult.Success(
+                client.search(
+                    SlackMessageSearchQuery(
+                        text = query.text,
+                        conversationId = query.conversationId?.value,
+                        fromUserId = query.fromUserId?.value,
+                        toUserId = query.toUserId?.value,
+                        after = query.after,
+                        before = query.before,
+                        on = query.on,
+                        threadOnly = query.threadOnly,
+                        page = query.page,
+                        pageSize = query.pageSize,
+                    ),
+                ).toDomain(workspace),
+            )
+        } catch (error: SlackApiException) {
+            ConnectorResult.Failure(error.toConnectorError())
+        } catch (_: IllegalArgumentException) {
+            failure("SLACK_API_INVALID_SEARCH_QUERY", "The Slack message search query was invalid.")
         }
     }
 
@@ -190,6 +226,55 @@ internal class SlackApiDirectoryApplicationApi(
 
     private fun failure(code: String, detail: String): ConnectorResult.Failure =
         ConnectorResult.Failure(ConnectorError.Failed(code = code, detail = detail, retryable = false))
+
+    private fun dev.mariusz.sphinx.slackapi.search.SlackMessageSearchPage.toDomain(
+        workspace: WorkspaceReference,
+    ): dev.mariusz.sphinx.domain.MessageSearchPage =
+        dev.mariusz.sphinx.domain.MessageSearchPage(
+            matches = matches.map { match ->
+                val kind = when (match.conversationId.firstOrNull()) {
+                    'D' -> dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE
+                    'G' -> dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE
+                    else -> dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL
+                }
+                val conversation = dev.mariusz.sphinx.domain.ScopedConversationReference(
+                    workspace = workspace,
+                    id = ConversationId(match.conversationId),
+                    kind = kind,
+                    displayName = match.conversationName,
+                    permalink = match.permalink,
+                )
+                val root = match.threadTimestamp?.let { dev.mariusz.sphinx.domain.MessageId(it) }
+                val author = match.userId?.let { UserReference(workspace, UserId(it), match.username, match.username) }
+                dev.mariusz.sphinx.domain.MessageSearchMatch(
+                    conversation = conversation,
+                    message = dev.mariusz.sphinx.domain.MessageReference(
+                        conversation,
+                        dev.mariusz.sphinx.domain.MessageId(match.timestamp),
+                        root,
+                    ),
+                    author = author,
+                    sentAt = parseSearchTimestamp(match.timestamp),
+                    body = match.text,
+                    permalink = match.permalink,
+                    threadRootMessageId = root,
+                    username = match.username,
+                )
+            },
+            page = page,
+            pageSize = pageSize,
+            totalMatches = totalMatches,
+            totalPages = totalPages,
+            hasMore = hasMore,
+            requestId = requestId,
+            providerQuery = slackQuery,
+        )
+
+    private fun parseSearchTimestamp(value: String): Instant {
+        val seconds = value.substringBefore('.').toLongOrNull() ?: return Instant.EPOCH
+        val fraction = value.substringAfter('.', "").padEnd(9, '0').take(9).toLongOrNull() ?: 0L
+        return Instant.ofEpochSecond(seconds, fraction)
+    }
 
     private fun SlackApiException.toConnectorError(): ConnectorError = when (code) {
         SlackApiErrorCode.AUTHENTICATION_REQUIRED ->
