@@ -1414,7 +1414,7 @@ class SlackMcpProviderModule(
             put("unreadOnly", booleanSchema("Return only messages in conversations with explicit UNREAD state. Never opens unread conversations; only returns messages already available in a passive scan/cache.", false))
             put("conversationId", stringSchema("Optional exact conversation ID filter"))
             put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Optional conversation kind filter"))
-            put("refresh", booleanSchema("Refresh Slack through the browser before reading; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable.", true))
+            put("refresh", booleanSchema("Refresh the selected Slack backend before reading (Playwright may navigate the browser; API uses documented Web API requests without opening the conversation). Set false to use cached data without a new scan; it may be stale or unavailable.", true))
         },
     )
 
