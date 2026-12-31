@@ -50,7 +50,7 @@ internal class SlackApiOutboundMessagingConnector(
     private val currentUser: UserReference,
     private val directory: SlackApiDirectoryClient,
     private val mutations: SlackApiMutationClient,
-    private val outboundPolicy: OutboundAuthorizationPolicy,
+    outboundPolicy: OutboundAuthorizationPolicy,
     auditRecorder: OutboundAuditRecorder,
     denialNotifier: OutboundDenialNotifier,
     sendEnabled: Boolean,
@@ -69,8 +69,9 @@ internal class SlackApiOutboundMessagingConnector(
     outboundAuditRecorder = auditRecorder,
     outboundDenialNotifier = denialNotifier,
 ) {
-    override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> = try {
-        require(command.destination.workspace == workspace) { "SLACK_API_WRITE_WORKSPACE_MISMATCH" }
+    override suspend fun send(command: SendMessageCommand): ConnectorResult<SentMessage> {
+        return try {
+            require(command.destination.workspace == workspace) { "SLACK_API_WRITE_WORKSPACE_MISMATCH" }
         require(command.body.isNotBlank()) { "SLACK_API_MESSAGE_BODY_EMPTY" }
         require(command.requestId.isNotBlank()) { "SLACK_API_REQUEST_ID_EMPTY" }
 
@@ -132,22 +133,23 @@ internal class SlackApiOutboundMessagingConnector(
                 ),
             ),
         )
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: SlackApiException) {
-        ConnectorResult.Failure(error.toConnectorError(writeOperation = true))
-    } catch (error: IllegalArgumentException) {
-        failure(
-            code = error.message?.takeIf { it.matches(SAFE_CODE) } ?: "SLACK_API_INVALID_WRITE_TARGET",
-            detail = "The Slack message target or payload could not be validated. No message was sent.",
-            retryable = false,
-        )
-    } catch (error: Exception) {
-        failure(
-            "SLACK_API_WRITE_OUTCOME_UNKNOWN",
-            "The Slack message write could not be confirmed. Do not retry automatically with a new request ID.",
-            retryable = false,
-        )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: SlackApiException) {
+            ConnectorResult.Failure(error.toConnectorError(writeOperation = true))
+        } catch (error: IllegalArgumentException) {
+            failure(
+                code = error.message?.takeIf { it.matches(SAFE_CODE) } ?: "SLACK_API_INVALID_WRITE_TARGET",
+                detail = "The Slack message target or payload could not be validated. No message was sent.",
+                retryable = false,
+            )
+        } catch (error: Exception) {
+            failure(
+                "SLACK_API_WRITE_OUTCOME_UNKNOWN",
+                "The Slack message write could not be confirmed. Do not retry automatically with a new request ID.",
+                retryable = false,
+            )
+        }
     }
 
     override suspend fun resolveProviderReactionAuthorizationDestination(
@@ -157,8 +159,9 @@ internal class SlackApiOutboundMessagingConnector(
     override suspend fun providerModifyReaction(
         command: EmojiReactionCommand,
         authorizationDestination: MessagingDestination?,
-    ): ConnectorResult<EmojiReactionResult> = try {
-        val reference = command.message
+    ): ConnectorResult<EmojiReactionResult> {
+        return try {
+            val reference = command.message
         require(reference.conversation.workspace == workspace) { "SLACK_API_REACTION_WORKSPACE_MISMATCH" }
         require(reference.id.value.matches(SLACK_TIMESTAMP)) { "SLACK_API_REACTION_MESSAGE_TIMESTAMP_INVALID" }
         reference.threadRootMessageId?.let {
@@ -200,22 +203,23 @@ internal class SlackApiOutboundMessagingConnector(
                 postActionState = if (result.added) "added" else "removed",
             ),
         )
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: SlackApiException) {
-        ConnectorResult.Failure(error.toConnectorError(writeOperation = true))
-    } catch (error: IllegalArgumentException) {
-        failure(
-            code = error.message?.takeIf { it.matches(SAFE_CODE) } ?: "SLACK_API_INVALID_REACTION_TARGET",
-            detail = "The Slack reaction target or emoji could not be validated. No reaction was applied.",
-            retryable = false,
-        )
-    } catch (error: Exception) {
-        failure(
-            "SLACK_API_REACTION_OUTCOME_UNKNOWN",
-            "The Slack reaction outcome could not be confirmed. Do not retry automatically.",
-            retryable = false,
-        )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: SlackApiException) {
+            ConnectorResult.Failure(error.toConnectorError(writeOperation = true))
+        } catch (error: IllegalArgumentException) {
+            failure(
+                code = error.message?.takeIf { it.matches(SAFE_CODE) } ?: "SLACK_API_INVALID_REACTION_TARGET",
+                detail = "The Slack reaction target or emoji could not be validated. No reaction was applied.",
+                retryable = false,
+            )
+        } catch (error: Exception) {
+            failure(
+                "SLACK_API_REACTION_OUTCOME_UNKNOWN",
+                "The Slack reaction outcome could not be confirmed. Do not retry automatically.",
+                retryable = false,
+            )
+        }
     }
 
     private fun resolveTopLevelDestination(destination: MessagingDestination): SlackApiConversation =
