@@ -25,6 +25,7 @@ import dev.mariusz.sphinx.connectors.slack.PlaywrightSlackMessageSource
 import dev.mariusz.sphinx.connectors.slack.SlackBrowserConfigLoader
 import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
+import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.infrastructure.logging.DiagnosticSupportBundleExporter
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
