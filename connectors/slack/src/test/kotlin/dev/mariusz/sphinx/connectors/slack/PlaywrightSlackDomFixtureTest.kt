@@ -25,6 +25,54 @@ import kotlin.test.assertTrue
 
 class PlaywrightSlackDomFixtureTest {
     @Test
+    fun `people search indexes Enterprise Grid users with W-prefixed IDs`() = runBlocking {
+        val original = Files.readString(
+            Path.of(requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI()),
+        ).replace("\r\n", "\n")
+        val temporaryDirectory = Files.createTempDirectory("sphinx-slack-w-user-search-test")
+        val fixture = temporaryDirectory.resolve("mock-workspace-with-w-prefixed-person.html")
+        val peopleSearchMarkup = """
+            <button type="button" data-user-search-trigger>Search people</button>
+            <input type="text" data-user-search-input />
+            <div data-user-search-result data-member-id="W0123ABCDE">
+              <span class="display-name">MMA WSFF</span>
+              <span class="real-name">M Mawsff</span>
+              <span class="username">mmawsff02</span>
+            </div>
+        """.trimIndent()
+        Files.writeString(fixture, original.replace("</body>", "$peopleSearchMarkup\n</body>"))
+
+        val selectors = fixtureSelectors().copy(
+            userSearch = SlackUserSearchDomSelectors(
+                searchTriggerSelector = "button[data-user-search-trigger]",
+                searchInputSelector = "input[data-user-search-input]",
+                userResultItemsSelector = "[data-user-search-result]",
+                userIdAttribute = "data-member-id",
+                displayNameSelector = ".display-name",
+                realNameSelector = ".real-name",
+                usernameSelector = ".username",
+            ),
+        )
+        val source = PlaywrightSlackMessageSource(
+            fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
+                workspaceId = "T-MOCK",
+                selectors = selectors,
+            ),
+        )
+
+        val entries = try {
+            source.searchUsersNow("mmawsff02", "w-prefixed-user-search")
+        } finally {
+            source.close()
+        }
+
+        assertEquals(1, entries.size)
+        assertEquals("W0123ABCDE", entries.single().userId)
+        assertEquals("mmawsff02", entries.single().username)
+        assertEquals("MMA WSFF", entries.single().displayName)
+    }
+
+    @Test
     fun `on demand MCP read scans snapshots without advancing the watcher cursor`() = runBlocking {
         val fixture = Path.of(
             requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI(),

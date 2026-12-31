@@ -591,7 +591,7 @@ class PlaywrightSlackMessageSource(
                             val row = rows.nth(index)
                             if (!runCatching { row.isVisible }.getOrDefault(false)) continue
                             val userId = row.getAttribute(searchSelectors.userIdAttribute)
-                                ?.takeIf { it.startsWith("U") && it.length in 5..32 } ?: continue
+                                ?.takeIf(SlackUserIdFormat::isValid) ?: continue
                             fun readField(selector: String?): String? {
                                 if (selector == null) return null
                                 val field = row.locator(selector)
@@ -700,7 +700,7 @@ class PlaywrightSlackMessageSource(
                 val members = row.locator(peerSelector)
                 if (members.count() != 1) continue
                 val userId = members.first().getAttribute(peerIdAttribute)
-                    ?.takeIf { it.startsWith("U") && it.length in 5..32 } ?: continue
+                    ?.takeIf(SlackUserIdFormat::isValid) ?: continue
                 val displayName = runCatching { row.innerText().trim() }
                     .getOrNull()?.takeIf(String::isNotBlank)
                 add(
@@ -2203,7 +2203,7 @@ class PlaywrightSlackMessageSource(
                         val peerLink = memberLinks.first()
                         if (runCatching { peerLink.isVisible }.getOrDefault(false)) {
                             val userId = peerLink.getAttribute(memberIdAttribute)
-                                ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) }
+                                ?.takeIf(SlackUserIdFormat::isValid)
                             if (userId != null) {
                                 // Username is optional metadata; canonical allowlist
                                 // authorization relies on the stable U… identity.
@@ -2231,7 +2231,7 @@ class PlaywrightSlackMessageSource(
         // links, or the D… conversation ID as a user identity.
         val messageConversationAttribute = selectors.messageConversationIdAttribute
             ?.takeIf(String::isNotBlank) ?: return null
-        if (!config.currentUserId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return null
+        if (!SlackUserIdFormat.isValid(config.currentUserId)) return null
         val messages = page.locator(selectors.messageContainers)
         val participantIds = mutableListOf<String>()
         for (index in 0 until messages.count()) {
@@ -2240,7 +2240,7 @@ class PlaywrightSlackMessageSource(
             val senderNodes = message.locator(selectors.senderIdSelector)
             if (senderNodes.count() != 1) continue
             val senderId = senderNodes.first().getAttribute(selectors.senderIdAttribute)
-                ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) }
+                ?.takeIf(SlackUserIdFormat::isValid)
                 ?: continue
             participantIds += senderId
         }
@@ -3036,7 +3036,7 @@ class PlaywrightSlackMessageSource(
         val search = config.selectors.userSearch ?: return false
         val openActionSelector = search.openDirectMessageSelector ?: return false
         if (!runCatching { search.validate() }.isSuccess) return false
-        if (!destination.userId.value.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
+        if (!SlackUserIdFormat.isValid(destination.userId.value)) return false
         if (config.mockFixturePath == null && !isConfiguredWorkspacePage(page.url())) return false
 
         val originalConversationId = currentConversationIdForSend(
@@ -3162,7 +3162,7 @@ class PlaywrightSlackMessageSource(
                 val node = nodes.nth(index)
                 if (!runCatching { node.isVisible }.getOrDefault(false)) return null
                 val id = node.getAttribute(memberIdAttribute)
-                    ?.takeIf { it.matches(Regex("^U[A-Z0-9]{4,30}$")) } ?: return null
+                    ?.takeIf(SlackUserIdFormat::isValid) ?: return null
                 add(id)
             }
         }
@@ -3263,7 +3263,7 @@ class PlaywrightSlackMessageSource(
         userId: String,
         expectedUsername: String? = null,
     ): Boolean {
-        if (!userId.matches(Regex("^U[A-Z0-9]{4,30}$"))) return false
+        if (!SlackUserIdFormat.isValid(userId)) return false
         val selectors = config.selectors
         val sidebarPeerSelector = selectors.directMessageSidebarPeerSelector
         val sidebarPeerIdAttribute = selectors.directMessageSidebarPeerMemberIdAttribute

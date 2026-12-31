@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
+import dev.mariusz.sphinx.connectors.slack.SlackUserIdFormat
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewSnapshot
 import dev.mariusz.sphinx.application.EmojiReactionProposalService
 import dev.mariusz.sphinx.application.EmojiReactionProposalStatus
@@ -638,7 +639,7 @@ class SlackMcpProviderModule(
                 ?: return ManualSendCommandResolution(error = toolError("INVALID_THREAD_CONVERSATION_KIND"))
             val validTarget = when (kind) {
                 DestinationKind.USER ->
-                    destinationId.matches(SLACK_USER_ID) &&
+                    SlackUserIdFormat.isValid(destinationId) &&
                         threadConversationId.matches(SLACK_DM_CONVERSATION_ID) &&
                         conversationKind == ConversationKind.DIRECT_MESSAGE
                 DestinationKind.CHANNEL ->
@@ -1606,7 +1607,6 @@ class SlackMcpProviderModule(
         const val THREAD_BY_PERMALINK_TOOL = "sphinx_thread_by_permalink"
         const val RESOLVE_DESTINATION_TOOL = "sphinx_resolve_destination"
         const val SEARCH_USERS_TOOL = "sphinx_search_users"
-        val SLACK_USER_ID = Regex("^U[A-Z0-9]{4,30}$")
         val SLACK_DM_CONVERSATION_ID = Regex("^D[A-Z0-9]{4,30}$")
         val SLACK_CHANNEL_ID = Regex("^C[A-Z0-9]{4,30}$")
         val SLACK_GROUP_DM_ID = Regex("^G[A-Z0-9]{4,30}$")

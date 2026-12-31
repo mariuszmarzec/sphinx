@@ -44,3 +44,14 @@ interface SlackUserDirectorySearchReader {
     val supportsUserDirectorySearch: Boolean
     suspend fun searchUsersNow(query: String, traceId: String): List<SlackUserDirectoryEntry>
 }
+
+
+/**
+ * Slack user IDs are opaque workspace/enterprise identities. Enterprise Grid may use W-prefixed
+ * IDs; callers must treat those exactly like the traditional U-prefixed IDs.
+ */
+object SlackUserIdFormat {
+    private val canonicalPattern = Regex("^[UW][A-Z0-9]{4,30}$")
+
+    fun isValid(value: String): Boolean = canonicalPattern.matches(value)
+}

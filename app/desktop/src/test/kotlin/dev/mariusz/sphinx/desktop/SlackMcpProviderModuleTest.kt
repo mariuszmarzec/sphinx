@@ -1513,6 +1513,7 @@ class SlackMcpProviderModuleTest {
                     rules = listOf(
                         "^slack://T-TEST/channel/C1234567$",
                         "^slack://T-TEST/user/U1234567$",
+                        "^slack://T-TEST/user/W1234567$",
                         "^slack://T-TEST/group/G1234567$",
                     ),
                 ),
@@ -1616,6 +1617,28 @@ class SlackMcpProviderModuleTest {
                 assertEquals("D1234567", dmCommand.thread?.rootMessage?.conversation?.id?.value)
                 assertEquals(ConversationKind.DIRECT_MESSAGE, dmCommand.thread?.rootMessage?.conversation?.kind)
 
+                val enterpriseGridDmReply = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "USER",
+                        "destinationId" to "W1234567",
+                        "body" to "Reply in an Enterprise Grid 1:1 DM thread",
+                        "requestId" to "thread-reply-enterprise-grid-dm-request-1",
+                        "threadRootTimestamp" to "1794935682.674949",
+                        "threadConversationId" to "D2345678",
+                        "threadConversationKind" to "DIRECT_MESSAGE",
+                    ),
+                )
+                assertFalse(enterpriseGridDmReply.isError == true)
+                val enterpriseGridDmCommand = reader.sentCommands.last()
+                assertEquals(
+                    "W1234567",
+                    (enterpriseGridDmCommand.destination as dev.mariusz.sphinx.domain.MessagingDestination.User)
+                        .userId.value,
+                )
+                assertEquals("D2345678", enterpriseGridDmCommand.thread?.rootMessage?.conversation?.id?.value)
+
                 val groupReply = client.callTool(
                     name = "sphinx_send_message",
                     arguments = mapOf(
@@ -1641,9 +1664,9 @@ class SlackMcpProviderModuleTest {
                     ConversationKind.GROUP_DIRECT_MESSAGE,
                     groupCommand.thread?.rootMessage?.conversation?.kind,
                 )
-                assertEquals(3, reader.sentCommands.size)
+                assertEquals(4, reader.sentCommands.size)
                 assertEquals(0, reader.snapshotReadCount, "Thread sends must not refresh/navigate Slack destinations.")
-                assertEquals(6, auditRecords.size)
+                assertEquals(8, auditRecords.size)
                 assertTrue(auditRecords.all { it.threadRootMessageId == "1794935682.674949" })
             } finally {
                 client.close()
