@@ -334,6 +334,15 @@ class SlackMcpProviderModule(
         val direction = args.string("direction")?.let {
             enumValueOrNull<PageDirection>(it) ?: return toolError("INVALID_DIRECTION")
         } ?: PageDirection.OLDER
+        val oldest = args.string("oldest")?.let {
+            runCatching { Instant.parse(it) }.getOrNull() ?: return toolError("INVALID_OLDEST")
+        }
+        val latest = args.string("latest")?.let {
+            runCatching { Instant.parse(it) }.getOrNull() ?: return toolError("INVALID_LATEST")
+        }
+        if (oldest != null && latest != null && oldest.isAfter(latest)) {
+            return toolError("INVALID_TIME_RANGE")
+        }
         val conversation = ScopedConversationReference(
             workspace = connector.workspace,
             id = ConversationId(conversationId),
@@ -345,8 +354,10 @@ class SlackMcpProviderModule(
             page = MessagePageRequest(limit, args.string("cursor")),
             direction = direction,
             refresh = args.bool("refresh") ?: (args.string("cursor") == null),
-            // Retained for schema compatibility; the feature is forced on for every request.
+            // Retained for schema compatibility; thread context remains enabled.
             includeThreadContext = true,
+            oldest = oldest,
+            latest = latest,
         )
         return when (val result = connector.getConversationHistory(query)) {
             is ConnectorResult.Success -> conversationHistoryPageResult(result.value, connector.currentUser.id.value)
@@ -1273,6 +1284,19 @@ class SlackMcpProviderModule(
         )
         put("readState", message.readState.name)
         put("conversationReadState", message.conversationReadState.name)
+        put("reactions", JsonArray(message.reactions.map { reaction ->
+            buildJsonObject {
+                put("name", reaction.name)
+                put("count", reaction.count)
+                put("reactedByCurrentUser", reaction.reactedByCurrentUser?.let(::JsonPrimitive) ?: JsonNull)
+                put("users", JsonArray(reaction.users.map { user ->
+                    buildJsonObject {
+                        put("id", user.id.value)
+                        put("displayName", user.displayName?.let(::JsonPrimitive) ?: JsonNull)
+                    }
+                }))
+            }
+        }))
         put("operatorRelevance", message.operatorRelevance?.let(::JsonPrimitive) ?: JsonNull)
         put(
             "threadContext",
@@ -1302,6 +1326,28 @@ class SlackMcpProviderModule(
                                     put("sentAt", reply.sentAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
                                     put("body", reply.body)
                                     put("permalink", reply.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                                    put("attachments", JsonArray(reply.attachments.map { attachment ->
+                                        buildJsonObject {
+                                            put("id", attachment.id?.value?.let(::JsonPrimitive) ?: JsonNull)
+                                            put("fileName", attachment.fileName?.let(::JsonPrimitive) ?: JsonNull)
+                                            put("mediaType", attachment.mediaType?.let(::JsonPrimitive) ?: JsonNull)
+                                            put("sizeBytes", attachment.sizeBytes?.let(::JsonPrimitive) ?: JsonNull)
+                                            put("permalink", attachment.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                                        }
+                                    }))
+                                    put("mutationStateAvailable", reply.mutationStateAvailable)
+                                    put("mutation", buildJsonObject {
+                                        put("editedAt", reply.mutation.editedAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                                        put("deletedAt", reply.mutation.deletedAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                                    })
+                                    put("reactions", JsonArray(reply.reactions.map { reaction ->
+                                        buildJsonObject {
+                                            put("name", reaction.name)
+                                            put("count", reaction.count)
+                                            put("reactedByCurrentUser", reaction.reactedByCurrentUser?.let(::JsonPrimitive) ?: JsonNull)
+                                            put("users", JsonArray(reaction.users.map { user -> JsonPrimitive(user.id.value) }))
+                                        }
+                                    }))
                                     put(
                                         "mentions",
                                         JsonArray(
@@ -1416,6 +1462,8 @@ class SlackMcpProviderModule(
             put("conversationName", stringSchema("Optional display name for context"))
             put("limit", integerSchema("Page size from 1 to 100", 1, 100, 50))
             put("cursor", stringSchema("Opaque cursor returned by the previous page"))
+            put("oldest", stringSchema("Inclusive lower timestamp bound as ISO-8601 instant", "date-time"))
+            put("latest", stringSchema("Inclusive upper timestamp bound as ISO-8601 instant", "date-time"))
             put("direction", enumSchema(PageDirection.entries.map { it.name }, "OLDER or NEWER"))
             put("refresh", booleanSchema("Refresh Slack through the browser before reading; defaults to true. This may navigate between conversations and affect read state; navigation is gated by positive READ evidence and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true (Slack's preference is best-effort). Set false to use cached data without a new scan; it may be stale or unavailable."))
             put("includeThreadContext", booleanSchema("Always enabled. A supplied false is ignored; unavailable DOM evidence remains UNKNOWN/PARTIAL rather than disabling thread context.", true))
