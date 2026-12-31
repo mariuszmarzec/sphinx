@@ -168,15 +168,16 @@ class SlackApiHistoryClient(
     }
 
     /**
-     * conversations.replies requires the root timestamp. If the history item is a reply,
-     * thread_ts is used instead of the reply's own timestamp. Slack returns the root message
-     * as the first item; it is deliberately excluded from ThreadContext.replies.
+     * conversations.replies accepts either the root timestamp or any message timestamp in
+     * that thread. Slack returns the root as the first item; discover that canonical root from
+     * the first response and exclude only that message from ThreadContext.replies.
      */
-    fun readThreadContext(conversationId: String, rootTimestamp: String): ThreadContext {
+    fun readThreadContext(conversationId: String, messageTimestamp: String): ThreadContext {
         require(conversationId.isNotBlank()) { "Conversation ID is required." }
-        require(rootTimestamp.isSlackTimestamp()) { "Thread root timestamp must be a canonical Slack timestamp." }
+        require(messageTimestamp.isSlackTimestamp()) { "Thread message timestamp must be a canonical Slack timestamp." }
 
         var lastHasMore = false
+        var canonicalRootTimestamp: String? = null
         return try {
             val page = threadPaginator.collect(
                 request = { params ->
@@ -184,19 +185,23 @@ class SlackApiHistoryClient(
                         method = "conversations.replies",
                         parameters = params + mapOf(
                             "channel" to conversationId,
-                            "ts" to rootTimestamp,
+                            "ts" to messageTimestamp,
                         ),
                         httpMethod = SlackApiHttpMethod.GET,
                         safety = SlackRequestSafety.READ_ONLY,
                     )
                     lastHasMore = response.payload.boolean("has_more") == true
+                    if (canonicalRootTimestamp == null) {
+                        canonicalRootTimestamp = response.payload.array("messages").firstOrNull()?.string("ts")
+                            ?: messageTimestamp
+                    }
                     response
                 },
                 decodeItems = { payload -> payload.array("messages") },
                 pageSize = 100,
             )
             val replies = page.items
-                .filterNot { it.string("ts") == rootTimestamp }
+                .filterNot { it.string("ts") == canonicalRootTimestamp }
                 .map { it.toThreadMessageContext() }
             val complete = page.isComplete && !lastHasMore
             ThreadContext(
