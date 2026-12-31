@@ -3,6 +3,12 @@
     "shellExecutable": "zsh",
     "shellCommand": "manul --prompt '' --todo-local --json"
   },
+  "slackApi": {
+    "oauth": {
+      "clientId": "YOUR_SLACK_APP_CLIENT_ID",
+      "redirectPort": 8765
+    }
+  },
   "mcp": {
     "enabled": true,
     "port": 38700,
