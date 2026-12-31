@@ -81,8 +81,9 @@ class SlackApiHistoryClientTest {
 
             assertEquals("C123456", historyQuery["channel"])
             assertEquals("25", historyQuery["limit"])
-            assertEquals("1735689600.0", historyQuery["oldest"])
-            assertEquals("1735776000.0", historyQuery["latest"])
+            assertEquals("1735689600.000000", historyQuery["oldest"])
+            assertEquals("1735776000.000000", historyQuery["latest"])
+            assertEquals("true", historyQuery["inclusive"])
             assertEquals("history-next", page.nextCursor)
             assertEquals("PARTIAL", page.metadata["completeness"])
 
