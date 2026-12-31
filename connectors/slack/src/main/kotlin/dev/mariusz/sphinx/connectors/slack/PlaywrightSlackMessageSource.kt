@@ -641,14 +641,23 @@ class PlaywrightSlackMessageSource(
                         // opened 1:1 DM header instead of treating the person as absent.
                         // This only clicks one exact visible name match; the canonical ID is
                         // accepted only after the resulting DM proves its peer in the DOM.
-                        val exactNameRows = buildList {
+                        val visiblePeopleRows = buildList {
                             for (index in 0 until rows.count().coerceAtMost(100)) {
                                 val row = rows.nth(index)
                                 if (!runCatching { row.isVisible }.getOrDefault(false)) continue
                                 val label = runCatching { row.innerText().trim() }.getOrDefault("")
-                                if (normalizeSlackSearchLabel(label) == normalizeSlackSearchLabel(query)) {
-                                    add(row to label)
-                                }
+                                if (label.isNotBlank()) add(row to label)
+                            }
+                        }
+                        val exactNameRows = if (SlackUserIdFormat.isValid(query)) {
+                            // A canonical U.../W... query can yield a single visible People
+                            // suggestion whose rendered label is a username rather than the ID.
+                            // The unique row is only a navigation candidate; the DM header must
+                            // prove this exact requested ID before it is returned.
+                            visiblePeopleRows.singleOrNull()?.let(::listOf).orEmpty()
+                        } else {
+                            visiblePeopleRows.filter { (_, label) ->
+                                normalizeSlackSearchLabel(label) == normalizeSlackSearchLabel(query)
                             }
                         }
                         val (resultRow, label) = exactNameRows.singleOrNull() ?: return@withContext emptyList()
@@ -688,7 +697,9 @@ class PlaywrightSlackMessageSource(
                         }
                         val peer = resolvedPeer
                         val conversationId = resolvedConversationId
+                        val expectedUserId = query.takeIf(SlackUserIdFormat::isValid)
                         if (peer == null || conversationId == null ||
+                            (expectedUserId != null && peer.first != expectedUserId) ||
                             (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url()))
                         ) {
                             emitDiagnostic(
