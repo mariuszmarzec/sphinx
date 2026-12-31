@@ -285,6 +285,42 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `opens the sole People result for a username even when its visible display name differs`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            userSearchConfigured = true,
+            userSearchNestedResultConfigured = true,
+            userSearchNestedResultHasId = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Username search must verify the canonical peer from the resulting DM header."
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(
+                        workspace,
+                        UserId("UTESTER01"),
+                        "Sphinx Tester",
+                        "mmawsff02",
+                    ),
+                    body = body,
+                    requestId = "manual-send-username-display-name-mismatch",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "The unique People row must be verified by canonical DM peer ID: $result",
+            )
+            assertEquals(body, sent.value.message.body)
+            assertEquals("DMOCK456", sent.value.message.reference.conversation.id.value)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `finds and opens an unopened DM by exact Slack user ID`() = runBlocking {
         val session = session(conversationId = "CMOCK123", conversationKind = "channel", userSearchConfigured = true)
         try {
