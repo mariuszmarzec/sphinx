@@ -9,6 +9,7 @@ junit = "5.11.4"
 re2j = "1.7"
 mcp-kotlin = "0.16.0"
 ktor = "3.6.1"
+jna = "5.19.1"
 
 [libraries]
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -16,6 +17,7 @@ re2j = { module = "com.google.re2j:re2j", version.ref = "re2j" }
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
 playwright = { module = "com.microsoft.playwright:playwright", version.ref = "playwright" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine", version.ref = "junit" }
 ktor-bom = { module = "io.ktor:ktor-bom", version.ref = "ktor" }
 ktor-server-netty = { module = "io.ktor:ktor-server-netty" }
