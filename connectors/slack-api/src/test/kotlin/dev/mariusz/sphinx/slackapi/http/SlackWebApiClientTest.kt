@@ -328,7 +328,6 @@ class SlackWebApiClientTest {
         cache: SlackApiResponseCache? = null,
     ) = SlackWebApiClient(
         tokenProvider = SlackAccessTokenProvider { "xoxp-test-user-token" },
-        baseUri = URI("https://slack.test/api/"),
         transport = transport,
         retryPolicy = SlackApiRetryPolicy(maxReadRetries = 2, baseDelay = Duration.ofMillis(250), maxDelay = Duration.ofSeconds(5)),
         sleeper = sleeper,
