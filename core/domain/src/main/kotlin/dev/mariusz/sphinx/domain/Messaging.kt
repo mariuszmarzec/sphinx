@@ -157,6 +157,10 @@ data class ThreadMessageContext(
     val body: String,
     val permalink: String? = null,
     val mentions: List<MentionTarget> = emptyList(),
+    val attachments: List<AttachmentMetadata> = emptyList(),
+    val mutation: MessageMutationState = MessageMutationState(),
+    val mutationStateAvailable: Boolean = false,
+    val reactions: List<MessageReaction> = emptyList(),
 )
 
 /**
