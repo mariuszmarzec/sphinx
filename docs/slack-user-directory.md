@@ -21,29 +21,25 @@ Group-DM rows are deliberately excluded from individual user indexing. Partial o
 
 ## Enabling live people search
 
-Slack UI selectors are workspace/version-specific and MUST be captured from the authenticated Slack UI. Do not copy guessed selectors from examples or another workspace.
-
-Add a `userSearch` object to the repository-owned `connectors/slack/src/main/resources/slack/slack-implementation.json` under `slack.selectors`. Do not put implementation selectors in the workspace-specific `sphinx.json`. Use values captured from the authenticated Slack UI; the local workspace JSON remains limited to workspace/environment settings:
+The production repository profile includes the global Slack autocomplete people-search selectors under `slack.selectors.userSearch`. Keep these implementation selectors in `connectors/slack/src/main/resources/slack/slack-implementation.json`; do not move them into the workspace-specific `sphinx.json`. The profile targets the captured top navigation search trigger, contenteditable query input and member-name suggestions:
 
 ```json
 {
   "slack": {
     "selectors": {
       "userSearch": {
-        "searchTriggerSelector": "<captured unique search trigger selector>",
-        "searchInputSelector": "<captured unique search input selector>",
-        "userResultItemsSelector": "<captured selector for people results only>",
-        "userIdAttribute": "<captured attribute containing the Slack U... or W... user ID>",
-        "displayNameSelector": "<captured display-name child selector>",
-        "realNameSelector": "<captured real-name child selector>",
-        "usernameSelector": "<captured username child selector>"
+        "searchTriggerSelector": "[data-qa='top_nav_search']",
+        "searchInputSelector": "[data-qa='texty_input']",
+        "userResultItemsSelector": "#c-search_autocomplete__suggestion_list [data-qa='member_name']",
+        "userIdAttribute": "data-member-id",
+        "displayNameSelector": "xpath=."
       }
     }
   }
 }
 ```
 
-The four required fields must be configured together. At least one name-field selector is required. The result-row selector must select people only, not channels or message results. The source checks that the current workspace route is unchanged, closes the search overlay with Escape, and serializes all access through the shared Playwright profile mutex. If the profile is absent or invalid, Sphinx still exposes the MCP search tool, but reports `liveSearchAvailable=false`. It searches the local index; when a refresh finds no indexed match and live selectors are missing, it returns `USER_SEARCH_NOT_CONFIGURED` instead of presenting an empty result as authoritative.
+The four required fields must be configured together. At least one name-field selector is required. The selector targets the member-name node in Slack's autocomplete People suggestions, not channel or message results. Slack places the stable `data-member-id` on a containing suggestion element rather than necessarily on the name node, so Playwright walks the name node and up to ten ancestors to find the nearest valid `U...` or `W...` ID. It never derives an ID from visible text. The source checks that the current workspace route is unchanged, closes the search overlay with Escape, and serializes all access through the shared Playwright profile mutex. If the profile is absent or invalid, Sphinx still exposes the MCP search tool, but reports `liveSearchAvailable=false`. It searches the local index; when a refresh finds no indexed match and live selectors are missing, it returns `USER_SEARCH_NOT_CONFIGURED` instead of presenting an empty result as authoritative.
 
 To allow sending to a user whose DM is not already open, capture and add `openDirectMessageSelector` inside the people-result row. This selector must identify the exact UI action that opens a DM with that person (not merely open a profile). The sender searches using the requested name when available, filters results by the canonical requested Slack User ID, requires exactly one matching result and one visible/enabled action, clicks once, then verifies the resulting workspace route, 1:1 DM kind, exact peer ID from the DM header, READ state and composer binding before the normal allowlist/audit/final-send checks. The conversation ID is obtained from the resulting Slack UI route; it is never derived from the user ID. Without this captured action selector, unopened-DM sending remains unavailable and fails closed.
 
