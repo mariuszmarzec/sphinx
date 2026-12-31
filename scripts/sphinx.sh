@@ -205,7 +205,7 @@ case "$ACTION" in
     ;;
   api)
     shift || true
-    local subcommand="${1:-run}"
+    subcommand="${1:-run}"
     case "$subcommand" in
       login|accounts)
         shift
