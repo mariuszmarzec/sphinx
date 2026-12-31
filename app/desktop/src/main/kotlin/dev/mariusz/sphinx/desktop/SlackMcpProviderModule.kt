@@ -1328,6 +1328,41 @@ class SlackMcpProviderModule(
                                     )
                                     put("sentAt", reply.sentAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
                                     put("body", reply.body)
+                                    put(
+                                        "attachments",
+                                        JsonArray(
+                                            reply.attachments.map { attachment ->
+                                                buildJsonObject {
+                                                    put("id", attachment.id?.value?.let(::JsonPrimitive) ?: JsonNull)
+                                                    put("fileName", attachment.fileName?.let(::JsonPrimitive) ?: JsonNull)
+                                                    put("mediaType", attachment.mediaType?.let(::JsonPrimitive) ?: JsonNull)
+                                                    put("sizeBytes", attachment.sizeBytes?.let(::JsonPrimitive) ?: JsonNull)
+                                                    put("permalink", attachment.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                                                }
+                                            },
+                                        ),
+                                    )
+                                    put(
+                                        "mutation",
+                                        buildJsonObject {
+                                            put("editedAt", reply.mutation.editedAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                                            put("deletedAt", reply.mutation.deletedAt?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                                        },
+                                    )
+                                    put("mutationStateAvailable", reply.mutationStateAvailable)
+                                    put(
+                                        "reactions",
+                                        JsonArray(
+                                            reply.reactions.map { reaction ->
+                                                buildJsonObject {
+                                                    put("name", reaction.name)
+                                                    put("count", reaction.count)
+                                                    put("users", JsonArray(reaction.users.map { JsonPrimitive(it.id.value) }))
+                                                    put("reactedByCurrentUser", reaction.reactedByCurrentUser?.let(::JsonPrimitive) ?: JsonNull)
+                                                }
+                                            },
+                                        ),
+                                    )
                                     put("permalink", reply.permalink?.let(::JsonPrimitive) ?: JsonNull)
                                     put(
                                         "mentions",
