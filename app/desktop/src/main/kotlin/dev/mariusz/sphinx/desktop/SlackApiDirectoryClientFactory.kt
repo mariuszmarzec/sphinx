@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.desktop
 
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
+import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.slackapi.http.OAuthSlackAccessTokenProvider
 import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
 import dev.mariusz.sphinx.slackapi.oauth.SlackOAuthClient
@@ -21,6 +22,8 @@ internal data class SlackApiDirectoryContext(
     val currentUserId: String,
     val accountKey: String,
     val directory: SlackApiDirectoryClient,
+    val api: SlackWebApiClient,
+    val history: SlackApiHistoryClient,
 )
 
 internal object SlackApiDirectoryClientFactory {
@@ -59,6 +62,17 @@ internal object SlackApiDirectoryClientFactory {
             currentUserId = currentUserId,
             accountKey = accountKey,
             directory = SlackApiDirectoryClient(workspaceId, client),
+            api = client,
+            history = SlackApiHistoryClient(
+                workspace = dev.mariusz.sphinx.domain.WorkspaceReference(
+                    provider = dev.mariusz.sphinx.domain.ProviderReference(
+                        dev.mariusz.sphinx.domain.ProviderId("slack"),
+                        "Slack",
+                    ),
+                    id = dev.mariusz.sphinx.domain.WorkspaceId(workspaceId),
+                ),
+                api = client,
+            ),
         )
     }
 }
