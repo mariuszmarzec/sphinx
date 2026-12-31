@@ -26,6 +26,7 @@ import dev.mariusz.sphinx.connectors.slack.SlackBrowserConfigLoader
 import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
+import dev.mariusz.sphinx.slackapi.search.SlackApiSearchClient
 import dev.mariusz.sphinx.infrastructure.logging.DiagnosticSupportBundleExporter
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
@@ -383,6 +384,7 @@ class SphinxDesktopRuntime private constructor(
                                 workspace = workspaceReference,
                                 api = directoryContext.api,
                             ),
+                            search = SlackApiSearchClient(directoryContext.api),
                         )
                     }.getOrNull()
                     val apiApplication: SlackApplicationApi = directoryApplication
@@ -416,7 +418,7 @@ class SphinxDesktopRuntime private constructor(
                         startupMessage = buildString {
                             append("Kotlin Slack API backend selected. No browser session was started. ")
                             if (directoryApplication != null) {
-                                append("The workspace-matched OAuth account is connected; user, channel and MPIM directory resolution is available. History, message sending and reactions remain unavailable until their API adapters are implemented.")
+                                append("The workspace-matched OAuth account is connected; user/channel/MPIM directory resolution, conversation history/threads and message search are available through the official Slack API. Sending and reactions remain unavailable until their guarded API adapters are implemented.")
                             } else {
                                 append("No OAuth account matches workspace.id and workspace.currentUserId. Run 'sphinx api login'; protected Slack operations fail closed with AUTHENTICATION_REQUIRED.")
                             }
