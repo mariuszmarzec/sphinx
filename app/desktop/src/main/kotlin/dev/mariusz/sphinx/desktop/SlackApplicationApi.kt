@@ -22,8 +22,6 @@ import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.MessageSearchQuery
 import dev.mariusz.sphinx.domain.MessageSearchPage
-import dev.mariusz.sphinx.slackapi.search.SlackApiSearchClient
-import dev.mariusz.sphinx.slackapi.search.SlackMessageSearchQuery
 import java.time.Instant
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.SendMessageCommand
@@ -31,7 +29,6 @@ import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.UserReference
 import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.security.OutboundDecision
-import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 private fun parseSlackTimestamp(value: String): Instant {
@@ -40,7 +37,7 @@ private fun parseSlackTimestamp(value: String): Instant {
     return Instant.ofEpochSecond(seconds, fraction)
 }
 
-private fun SlackApiSearchPage.toDomain(workspace: WorkspaceReference): MessageSearchPage =
+private fun dev.mariusz.sphinx.slackapi.search.SlackMessageSearchPage.toDomain(workspace: WorkspaceReference): MessageSearchPage =
     MessageSearchPage(
         matches = matches.map { match ->
             val kind = when (match.conversationId.firstOrNull()) {
@@ -82,12 +79,6 @@ private fun SlackApiSearchPage.toDomain(workspace: WorkspaceReference): MessageS
         requestId = requestId,
         providerQuery = slackQuery,
     )
-
-private fun parseSlackTimestamp(value: String): Instant {
-    val seconds = value.substringBefore('.').toLongOrNull() ?: return Instant.EPOCH
-    val fraction = value.substringAfter('.', "").padEnd(9, '0').take(9).toLongOrNull() ?: 0L
-    return Instant.ofEpochSecond(seconds, fraction)
-}
 
 /**
  * Stable application-facing Slack contract consumed by the MCP facade.
@@ -218,7 +209,6 @@ class SlackApiAuthenticationRequired(
         "Slack API OAuth is not configured. Run 'sphinx api login'; no Slack request was made.",
     ),
     private val historyClient: SlackApiHistoryClient? = null,
-    private val searchClient: SlackApiSearchClient? = null,
 ) : SlackApplicationApi {
     override val descriptor: ConnectorDescriptor = ConnectorDescriptor(
         provider = workspace.provider,
@@ -238,55 +228,6 @@ class SlackApiAuthenticationRequired(
 
     override suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
         authenticationRequired()
-
-    override suspend fun searchMessages(query: MessageSearchQuery): ConnectorResult<MessageSearchPage> =
-        searchClient?.let { client ->
-            if (!descriptor.capabilities.supports(ConnectorCapability.SEARCH_MESSAGES)) {
-                return@let ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEARCH_MESSAGES))
-            }
-            try {
-                ConnectorResult.Success(
-                    client.search(
-                        SlackMessageSearchQuery(
-                            text = query.text,
-                            conversationId = query.conversationId?.value,
-                            fromUserId = query.fromUserId?.value,
-                            toUserId = query.toUserId?.value,
-                            after = query.after,
-                            before = query.before,
-                            on = query.on,
-                            threadOnly = query.threadOnly,
-                            page = query.page,
-                            pageSize = query.pageSize,
-                        ),
-                    ).toDomain(workspace),
-                )
-            } catch (error: dev.mariusz.sphinx.slackapi.http.SlackApiException) {
-                val mapped = when (error.code) {
-                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.AUTHENTICATION_REQUIRED,
-                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.AUTHENTICATION_FAILED ->
-                        ConnectorError.AuthenticationRequired("Slack API authentication is required. Run 'sphinx api login'.")
-                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.MISSING_SCOPE ->
-                        ConnectorError.Failed("SLACK_MISSING_SCOPE", "The selected Slack OAuth account is missing the search:read scope.", false)
-                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.RATE_LIMITED ->
-                        ConnectorError.ProviderUnavailable("Slack rate-limited the message search request.", true)
-                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.TIMEOUT,
-                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.NETWORK_ERROR,
-                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.REQUEST_INTERRUPTED ->
-                        ConnectorError.ProviderUnavailable("Slack message search could not be completed.", true)
-                    else -> ConnectorError.Failed(
-                        "SLACK_API_${error.code.name}",
-                        error.message ?: "Slack message search failed.",
-                        false,
-                    )
-                }
-                ConnectorResult.Failure(mapped)
-            } catch (_: IllegalArgumentException) {
-                ConnectorResult.Failure(
-                    ConnectorError.Failed("SLACK_API_INVALID_SEARCH_QUERY", "The Slack message search query was invalid.", false),
-                )
-            }
-        } ?: authenticationRequired()
 
     override suspend fun searchMessages(query: MessageSearchQuery): ConnectorResult<MessageSearchPage> =
         searchClient?.let { client ->
