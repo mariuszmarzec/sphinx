@@ -205,6 +205,28 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `live user search by canonical ID verifies the sole People result against the DM header when DOM omits the ID`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            userSearchConfigured = true,
+            userSearchNestedResultConfigured = true,
+            userSearchNestedResultHasId = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            val entries = session.source.searchUsersNow("UTESTER01", "resolve-user-by-canonical-id")
+
+            assertEquals(1, entries.size)
+            assertEquals("UTESTER01", entries.single().userId)
+            assertEquals("Sphinx Tester", entries.single().displayName)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `opens exact-name People result without a member ID and verifies the DM header before sending`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
