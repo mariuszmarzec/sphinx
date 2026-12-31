@@ -392,6 +392,9 @@ class SlackMcpProviderModuleTest {
                     permalinkSchema.properties?.get("permalink")?.jsonObject?.get("format")?.jsonPrimitive?.content,
                 )
                 val historySchema = tools.single { it.name == "sphinx_conversation_history" }.inputSchema
+                assertTrue(historySchema.properties?.keys.orEmpty().containsAll(setOf("oldest", "latest")))
+                assertEquals("date-time", historySchema.properties?.get("oldest")?.jsonObject?.get("format")?.jsonPrimitive?.content)
+                assertEquals("date-time", historySchema.properties?.get("latest")?.jsonObject?.get("format")?.jsonPrimitive?.content)
                 val includeThreadContextSchema = historySchema.properties?.get("includeThreadContext")?.jsonObject
                 assertEquals(true, includeThreadContextSchema?.get("default")?.jsonPrimitive?.content?.toBoolean())
                 assertTrue(includeThreadContextSchema?.get("description")?.jsonPrimitive?.content.orEmpty().contains("Always enabled"))
@@ -429,6 +432,36 @@ class SlackMcpProviderModuleTest {
                         client.callTool(
                             name = "sphinx_recent_messages",
                             arguments = mapOf("workspaceId" to "T-TEST", "conversationKind" to "NOT_A_KIND"),
+                        ),
+                    ),
+                )
+
+                assertEquals(
+                    "INVALID_OLDEST",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_conversation_history",
+                            arguments = mapOf(
+                                "workspaceId" to "T-TEST",
+                                "conversationId" to "C-TEST",
+                                "conversationKind" to "PUBLIC_CHANNEL",
+                                "oldest" to "not-a-timestamp",
+                            ),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "INVALID_TIME_RANGE",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_conversation_history",
+                            arguments = mapOf(
+                                "workspaceId" to "T-TEST",
+                                "conversationId" to "C-TEST",
+                                "conversationKind" to "PUBLIC_CHANNEL",
+                                "oldest" to "2025-02-01T00:00:00Z",
+                                "latest" to "2025-01-01T00:00:00Z",
+                            ),
                         ),
                     ),
                 )
