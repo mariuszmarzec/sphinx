@@ -236,6 +236,55 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `recipient resolver performs live People search when no persistent directory store is installed`() = runBlocking {
+        val now = Instant.parse("2026-12-31T12:00:00Z")
+        var requestedQuery: String? = null
+        val source = object : SlackSnapshotReader, SlackUserDirectorySearchReader {
+            override val supportsUserDirectorySearch = true
+            override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = emptyList()
+            override suspend fun searchUsersNow(query: String, traceId: String): List<SlackUserDirectoryEntry> {
+                requestedQuery = query
+                assertTrue(traceId.isNotBlank())
+                return listOf(
+                    SlackUserDirectoryEntry(
+                        workspaceId = "T-TEST",
+                        userId = "UMMAWSFF02",
+                        displayName = "mmawsff02",
+                        username = "mmawsff02",
+                        firstSeenAt = now,
+                        lastSeenAt = now,
+                        updatedAt = now,
+                    ),
+                )
+            }
+        }
+        // Deliberately omit userDirectoryStore: live browser discovery must not depend
+        // on the persistent SQLite index being present or already populated.
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "UOPERATOR1",
+        )
+
+        val resolved = assertDestinationSuccess(
+            connector.resolveDestination(
+                DestinationQuery(
+                    connector.workspaceReference,
+                    DestinationKind.USER,
+                    "mmawsff02",
+                    refresh = true,
+                ),
+            ),
+        ).candidates.single() as MessagingDestination.User
+
+        assertEquals("mmawsff02", requestedQuery)
+        assertEquals("UMMAWSFF02", resolved.userId.value)
+        assertEquals("mmawsff02", resolved.displayName)
+        assertEquals(true, connector.supportsLiveUserSearch)
+    }
+
+    @Test
     fun `group direct message resolver keeps exact conversation identity distinct from users and channels`() = runBlocking {
         val group = message(
             id = "1798313796.826799",
