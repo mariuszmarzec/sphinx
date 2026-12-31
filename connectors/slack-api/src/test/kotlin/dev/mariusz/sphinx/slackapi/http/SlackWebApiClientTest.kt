@@ -245,6 +245,32 @@ class SlackWebApiClientTest {
         }
     }
 
+    @Test
+    fun rateLimitWindowIsScopedToWorkspaceAndMethod() {
+        val transport = ScriptedTransport(
+            response(429, """{"ok":false,"error":"ratelimited"}""", mapOf("Retry-After" to listOf("2"))),
+            response(200, """{"ok":true,"members":[]}"""),
+            response(200, """{"ok":true,"members":[]}"""),
+        )
+        val delays = mutableListOf<Duration>()
+        val client = SlackWebApiClient(
+            tokenProvider = SlackAccessTokenProvider { "xoxp-test-user-token" },
+            baseUri = URI("https://slack.test/api/"),
+            transport = transport,
+            retryPolicy = SlackApiRetryPolicy(maxReadRetries = 0),
+            sleeper = SlackApiSleeper { delays += it },
+        )
+        val request = SlackApiRequest(method = "users.list", workspaceKey = "T123:U456")
+
+        val first = assertIs<SlackApiResult.Failure>(client.execute(request))
+        assertEquals(SlackApiErrorCode.RATE_LIMITED, first.error.code)
+        assertIs<SlackApiResult.Success>(client.execute(request))
+        assertIs<SlackApiResult.Success>(client.execute(request.copy(workspaceKey = "T999:U888")))
+
+        assertEquals(listOf(Duration.ofSeconds(2)), delays)
+        assertEquals(3, transport.requests.size)
+    }
+
     private fun client(
         transport: SlackHttpTransport,
         sleeper: SlackApiSleeper = SlackApiSleeper { },
