@@ -163,9 +163,6 @@ class PlaywrightSlackApplicationApi internal constructor(
         messaging.getConversationHistory(query)
 
     override suspend fun searchMessages(query: MessageSearchQuery): ConnectorResult<MessageSearchPage> =
-        ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEARCH_MESSAGES))
-
-    override suspend fun searchMessages(query: MessageSearchQuery): ConnectorResult<MessageSearchPage> =
         ConnectorResult.Failure(
             ConnectorError.UnsupportedCapability(ConnectorCapability.SEARCH_MESSAGES),
         )
