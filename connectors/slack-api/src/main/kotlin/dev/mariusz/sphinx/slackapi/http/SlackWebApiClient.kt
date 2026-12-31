@@ -168,8 +168,13 @@ class SlackWebApiClient(
     private val rateLimitNotBefore = ConcurrentHashMap<String, Instant>()
     init {
         require(baseUri.isAbsolute && baseUri.host != null) { "Slack Web API base URI must be absolute." }
-        require(baseUri.scheme.equals("https", ignoreCase = true) || baseUri.host in LOOPBACK_HOSTS) {
-            "Slack Web API must use HTTPS except for loopback-only contract tests."
+        val host = baseUri.host.lowercase()
+        val isLoopbackTestEndpoint = host in LOOPBACK_HOSTS && baseUri.scheme.equals("http", ignoreCase = true)
+        val isOfficialSlackEndpoint = host == "slack.com" &&
+            baseUri.scheme.equals("https", ignoreCase = true) &&
+            (baseUri.port == -1 || baseUri.port == 443)
+        require(isOfficialSlackEndpoint || isLoopbackTestEndpoint) {
+            "Slack Web API must use https://slack.com/api/. HTTP is allowed only for loopback contract tests."
         }
         require(baseUri.rawUserInfo == null && baseUri.rawQuery == null && baseUri.rawFragment == null) {
             "Slack Web API base URI cannot contain user info, query or fragment."
@@ -314,9 +319,18 @@ class SlackWebApiClient(
             val body = try {
                 Json.parseToJsonElement(response.body).jsonObject
             } catch (_: Exception) {
+                val invalidResponseCode = if (request.operation == SlackApiOperation.WRITE) {
+                    SlackApiErrorCode.AMBIGUOUS_WRITE_OUTCOME
+                } else {
+                    SlackApiErrorCode.INVALID_RESPONSE
+                }
                 return failure(
-                    SlackApiErrorCode.INVALID_RESPONSE,
-                    "Slack Web API returned an invalid JSON object.",
+                    invalidResponseCode,
+                    if (request.operation == SlackApiOperation.WRITE) {
+                        "Slack write outcome is unknown because the response was not valid JSON. Verify the operation before retrying."
+                    } else {
+                        "Slack Web API returned an invalid JSON object."
+                    },
                     httpStatus = response.statusCode,
                     requestId = requestId,
                     attempts = attempts,
@@ -396,6 +410,8 @@ class SlackWebApiClient(
     }
 
     private fun awaitRateLimit(request: SlackApiRequest): Boolean {
+        val now = clock.instant()
+        rateLimitNotBefore.entries.removeIf { !it.value.isAfter(now) }
         val key = rateLimitKey(request)
         val until = rateLimitNotBefore[key] ?: return true
         val remaining = Duration.between(clock.instant(), until)
