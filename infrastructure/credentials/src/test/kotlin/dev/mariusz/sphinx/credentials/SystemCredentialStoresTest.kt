@@ -87,6 +87,15 @@ class SystemCredentialStoresTest {
     }
 
     @Test
+    fun `Darwin platform name selects macOS Keychain rather than Windows Credential Manager`() {
+        val store = SystemCredentialStoreFactory.create(
+            osName = "Darwin",
+            processRunner = RecordingRunner(),
+        )
+        assertIs<MacOsKeychainCredentialStore>(store)
+    }
+
+    @Test
     fun `unsupported operating systems never fall back to plaintext storage`() {
         val error = assertFailsWith<CredentialStoreException> {
             SystemCredentialStoreFactory.create(osName = "Plan 9")
