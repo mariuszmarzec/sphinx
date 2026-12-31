@@ -85,7 +85,7 @@ data class SlackApiRequest(
     }
 
     private companion object {
-        val METHOD_NAME = Regex("^[a-z][a-z0-9_.]{0,80}$")
+        val METHOD_NAME = Regex("^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*){1,4}$")
     }
 }
 
@@ -250,7 +250,9 @@ class SlackWebApiClient(
                 scheduleRateLimit(request, retryAfter ?: retryPolicy.baseDelay)
                 val retry = retryDelay(request, attempts, retryAfter)
                 if (retry != null) {
-                    if (!awaitRateLimit(request)) {
+                    // Retry-After starts when the response arrives; sleeping the parsed
+                    // duration here avoids shortening it by local processing time.
+                    if (!waitBeforeRetry(retry)) {
                         return failure(
                             SlackApiErrorCode.REQUEST_INTERRUPTED,
                             "Slack API retry was interrupted.",
@@ -289,6 +291,8 @@ class SlackWebApiClient(
                     )
                 }
                 val uncertainWrite = request.operation == SlackApiOperation.WRITE && response.statusCode in 500..599
+                val neededScopes = errorBody?.scopeSet("needed").orEmpty()
+                val providedScopes = errorBody?.scopeSet("provided").orEmpty()
                 val errorCode = when {
                     uncertainWrite -> SlackApiErrorCode.AMBIGUOUS_WRITE_OUTCOME
                     httpSlackError == "missing_scope" -> SlackApiErrorCode.MISSING_SCOPE
@@ -306,8 +310,8 @@ class SlackWebApiClient(
                         },
                         httpStatus = response.statusCode,
                         slackError = httpSlackError,
-                        neededScopes = errorBody?.scopeSet("needed").orEmpty(),
-                        providedScopes = errorBody?.scopeSet("provided").orEmpty(),
+                        neededScopes = neededScopes,
+                        providedScopes = providedScopes,
                         retryAfter = retryAfter,
                         requestId = requestId,
                         outcomeMayBeUnknown = uncertainWrite,
@@ -346,7 +350,7 @@ class SlackWebApiClient(
                     scheduleRateLimit(request, retryAfter ?: retryPolicy.baseDelay)
                     val retry = retryDelay(request, attempts, retryAfter)
                     if (retry != null) {
-                        if (awaitRateLimit(request)) continue
+                        if (waitBeforeRetry(retry)) continue
                         return failure(
                             SlackApiErrorCode.REQUEST_INTERRUPTED,
                             "Slack API retry was interrupted.",
