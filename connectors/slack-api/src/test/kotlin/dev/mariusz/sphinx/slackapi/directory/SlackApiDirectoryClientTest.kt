@@ -124,7 +124,7 @@ class SlackApiDirectoryClientTest {
         FakeSlackServer { exchange ->
             exchange.respond(200, """{"ok":true,"channels":[
                 {"id":"C111111","name":"engineering","is_channel":true},
-                {"id":"G222222","name":"engineering-private","is_group":true,"is_private":true}
+                {"id":"G222222","name":"engineering","is_group":true,"is_private":true}
             ],"response_metadata":{"next_cursor":""}}""")
         }.use { server ->
             val result = server.directory().searchConversations("engineering", SlackApiConversationKind.CHANNEL)
