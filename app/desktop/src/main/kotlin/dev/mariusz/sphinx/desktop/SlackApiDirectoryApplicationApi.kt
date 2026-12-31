@@ -23,6 +23,8 @@ import dev.mariusz.sphinx.slackapi.directory.SlackApiUserMatchField
 import dev.mariusz.sphinx.slackapi.directory.SlackApiUserSearchResult
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
 import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
+import dev.mariusz.sphinx.slackapi.search.SlackApiSearchClient
+import dev.mariusz.sphinx.slackapi.search.SlackMessageSearchQuery
 import dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode
 import dev.mariusz.sphinx.slackapi.http.SlackApiException
 import java.time.Clock
@@ -40,6 +42,7 @@ internal class SlackApiDirectoryApplicationApi(
     private val unavailableApi: SlackApiAuthenticationRequired,
     private val directory: SlackApiDirectoryClient,
     private val history: SlackApiHistoryClient? = null,
+    private val search: SlackApiSearchClient? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : SlackApplicationApi by unavailableApi {
     private data class CachedUserSearch(
@@ -59,6 +62,7 @@ internal class SlackApiDirectoryApplicationApi(
                     add(ConnectorCapability.READ_CONVERSATION_HISTORY)
                     add(ConnectorCapability.READ_THREADS)
                 }
+                if (search != null) add(ConnectorCapability.SEARCH_MESSAGES)
             },
         ),
     )
@@ -78,6 +82,37 @@ internal class SlackApiDirectoryApplicationApi(
             ConnectorResult.Failure(error.toConnectorError())
         } catch (_: IllegalArgumentException) {
             failure("SLACK_API_INVALID_HISTORY_QUERY", "The Slack history query was invalid.")
+        }
+    }
+
+    override suspend fun searchMessages(
+        query: dev.mariusz.sphinx.domain.MessageSearchQuery,
+    ): ConnectorResult<dev.mariusz.sphinx.domain.MessageSearchPage> {
+        val client = search ?: return unavailableApi.searchMessages(query)
+        if (!supports(ConnectorCapability.SEARCH_MESSAGES)) {
+            return ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEARCH_MESSAGES))
+        }
+        if (query.text.isBlank()) return failure("EMPTY_SEARCH_QUERY", "A non-empty Slack message search query is required.")
+        return try {
+            val result = client.search(
+                SlackMessageSearchQuery(
+                    text = query.text,
+                    conversationId = query.conversationId?.value,
+                    fromUserId = query.fromUserId?.value,
+                    toUserId = query.toUserId?.value,
+                    after = query.after,
+                    before = query.before,
+                    on = query.on,
+                    threadOnly = query.threadOnly,
+                    page = query.page,
+                    pageSize = query.pageSize,
+                ),
+            )
+            ConnectorResult.Success(unavailableApi.mapSearchPage(result))
+        } catch (error: SlackApiException) {
+            ConnectorResult.Failure(error.toConnectorError())
+        } catch (_: IllegalArgumentException) {
+            failure("SLACK_API_INVALID_SEARCH_QUERY", "The Slack message search query was invalid.")
         }
     }
 
