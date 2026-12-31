@@ -121,6 +121,19 @@ data class AttachmentMetadata(
     }
 }
 
+/** Reaction evidence returned by the provider for a message. */
+data class MessageReaction(
+    val name: String,
+    val count: Int,
+    val users: List<UserReference> = emptyList(),
+    val reactedByCurrentUser: Boolean? = null,
+) {
+    init {
+        require(name.isNotBlank()) { "Reaction name must not be blank" }
+        require(count >= 0) { "Reaction count cannot be negative" }
+    }
+}
+
 enum class MessageReadState {
     READ,
     UNREAD,
@@ -207,6 +220,7 @@ data class NormalizedMessage(
     val mutationStateAvailable: Boolean? = null,
     /** Conversation-level state from an explicit provider signal; never inferred from styling. */
     val conversationReadState: MessageReadState = MessageReadState.UNKNOWN,
+    val reactions: List<MessageReaction> = emptyList(),
 )
 
 enum class ConnectorCapability {
@@ -283,7 +297,17 @@ data class ConversationHistoryQuery(
     val direction: PageDirection = PageDirection.OLDER,
     val refresh: Boolean = true,
     val includeThreadContext: Boolean = true,
-)
+    /** Optional inclusive lower time bound; sent to Slack as `oldest`. */
+    val oldest: Instant? = null,
+    /** Optional inclusive upper time bound; sent to Slack as `latest`. */
+    val latest: Instant? = null,
+) {
+    init {
+        require(oldest == null || latest == null || !oldest.isAfter(latest)) {
+            "Conversation history oldest bound must not be later than latest bound"
+        }
+    }
+}
 
 enum class DestinationKind {
     USER,
