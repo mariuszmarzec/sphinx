@@ -90,7 +90,7 @@ class SlackApiMutationClient(
             httpMethod = SlackApiHttpMethod.POST,
             safety = SlackRequestSafety.MUTATING,
         )
-        SlackApiReadMarker(
+        return SlackApiReadMarker(
             workspaceId = workspaceId,
             conversationId = channelId,
             messageTimestamp = messageTimestamp,
