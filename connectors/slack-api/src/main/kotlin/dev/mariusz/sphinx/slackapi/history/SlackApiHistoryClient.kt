@@ -327,8 +327,18 @@ class SlackApiHistoryClient(
             author = authorId?.let { UserReference(workspace, UserId(it), displayName = string("username")) },
             sentAt = timestamp?.toInstant(),
             body = string("text").orEmpty(),
-            permalink = string("permalink")?.takeIf { it.startsWith("https://") },
+            permalink = (string("permalink") ?: string("permalink_public") ?: string("permalink_url"))
+                ?.takeIf { it.startsWith("https://") },
             mentions = string("text").orEmpty().toMentions(),
+            attachments = attachments(),
+            mutation = MessageMutationState(
+                editedAt = objectValue("edited")?.string("ts")?.toInstant(),
+                deletedAt = string("deleted_ts")?.toInstant()
+                    ?: if (string("subtype") == "message_deleted") timestamp?.toInstant() else null,
+            ),
+            mutationStateAvailable = containsKey("edited") || containsKey("deleted_ts") ||
+                string("subtype") == "message_deleted",
+            reactions = reactions(),
         )
     }
 
