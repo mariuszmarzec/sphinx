@@ -882,28 +882,41 @@ class SlackMcpProviderModule(
                 ) {
                     return toolError("USER_SEARCH_NOT_CONFIGURED")
                 }
+                val matchJson = if (matches.isNotEmpty()) {
+                    matches.map { match ->
+                        buildJsonObject {
+                            put("userId", match.user.userId)
+                            match.user.displayName?.let { put("displayName", it) }
+                            match.user.realName?.let { put("realName", it) }
+                            match.user.username?.let { put("username", it) }
+                            put("matchType", match.matchType)
+                            put("matchedFields", JsonArray(match.matchedFields.sortedBy { it.name }.map { JsonPrimitive(it.name) }))
+                            match.user.isBot?.let { put("isBot", it) }
+                            match.user.isDeleted?.let { put("isDeleted", it) }
+                            match.user.isRestricted?.let { put("isRestricted", it) }
+                        }
+                    }
+                } else {
+                    // When no persistent directory store is installed, live People search
+                    // still returns canonical destinations. Do not report matches=[] beside
+                    // a non-empty candidate list: the candidate identity is the result.
+                    result.value.candidates.filterIsInstance<MessagingDestination.User>().map { user ->
+                        buildJsonObject {
+                            put("userId", user.userId.value)
+                            user.displayName?.let { put("displayName", it) }
+                            user.username?.let { put("username", it) }
+                            put("matchType", "RESOLVED_DESTINATION")
+                            put("matchedFields", JsonArray(emptyList()))
+                        }
+                    }
+                }
                 success(
                     buildJsonObject {
                         put("query", term)
                         put("workspaceId", connector.workspace.id.value)
                         put("liveSearchAvailable", connector.supportsLiveUserSearch)
                         put("candidates", JsonArray(result.value.candidates.map(::destinationJson)))
-                        put(
-                            "matches",
-                            JsonArray(matches.map { match ->
-                                buildJsonObject {
-                                    put("userId", match.user.userId)
-                                    match.user.displayName?.let { put("displayName", it) }
-                                    match.user.realName?.let { put("realName", it) }
-                                    match.user.username?.let { put("username", it) }
-                                    put("matchType", match.matchType)
-                                    put("matchedFields", JsonArray(match.matchedFields.sortedBy { it.name }.map { JsonPrimitive(it.name) }))
-                                    match.user.isBot?.let { put("isBot", it) }
-                                    match.user.isDeleted?.let { put("isDeleted", it) }
-                                    match.user.isRestricted?.let { put("isRestricted", it) }
-                                }
-                            }),
-                        )
+                        put("matches", JsonArray(matchJson))
                     },
                 )
             }
