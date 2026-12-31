@@ -173,7 +173,9 @@ class SlackApiHistoryClientTest {
     fun historyCursorIsPassedThroughUnchangedAcrossCalls() {
         val requestedCursors = mutableListOf<String?>()
         FakeSlackServer { exchange ->
-            requestedCursors += exchange.query()["cursor"]
+            if (exchange.requestURI.path.endsWith("/conversations.history")) {
+                requestedCursors += exchange.query()["cursor"]
+            }
             exchange.respond(
                 200,
                 """{"ok":true,"messages":[
@@ -296,8 +298,11 @@ class SlackApiHistoryClientTest {
             )
             assertEquals(1, requestedRoots.size)
             assertEquals("1735689600.000000", requestedRoots.single())
-            assertEquals(ThreadContextCompleteness.COMPLETE, page.messages[0].threadContext?.completeness)
-            assertEquals(ThreadContextCompleteness.UNKNOWN, page.messages[1].threadContext?.completeness)
+            val contextsByTimestamp = page.messages.associate { message ->
+                message.reference.id.value to message.threadContext?.completeness
+            }
+            assertEquals(ThreadContextCompleteness.COMPLETE, contextsByTimestamp["1735689600.000000"])
+            assertEquals(ThreadContextCompleteness.UNKNOWN, contextsByTimestamp["1735689700.000000"])
         }
     }
 
