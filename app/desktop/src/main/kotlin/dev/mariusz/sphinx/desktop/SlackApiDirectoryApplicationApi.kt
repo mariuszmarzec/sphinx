@@ -73,6 +73,9 @@ internal class SlackApiDirectoryApplicationApi(
 
     override val supportsLiveUserSearch: Boolean = true
 
+    override fun supportsThreadSend(): Boolean =
+        outboundMessaging?.descriptor?.capabilities?.supports(ConnectorCapability.SEND_MESSAGES) == true
+
     override suspend fun getConversationHistory(
         query: dev.mariusz.sphinx.domain.ConversationHistoryQuery,
     ): ConnectorResult<dev.mariusz.sphinx.domain.MessagePage> {
