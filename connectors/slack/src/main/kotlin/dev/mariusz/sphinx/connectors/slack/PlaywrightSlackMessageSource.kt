@@ -2206,7 +2206,7 @@ class PlaywrightSlackMessageSource(
                                 ?.takeIf(SlackUserIdFormat::isValid)
                             if (userId != null) {
                                 // Username is optional metadata; canonical allowlist
-                                // authorization relies on the stable U… identity.
+                                // authorization relies on the stable Slack user ID.
                                 val username = selectors.directMessagePeerUsernameSelector?.let { usernameSelector ->
                                     val usernameNodes = peerLink.locator(usernameSelector)
                                     if (usernameNodes.count() != 1) null else {
