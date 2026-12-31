@@ -79,7 +79,7 @@ class PlaywrightSlackDomFixtureTest {
     fun `people search resolves the member ID from the suggestion ancestor`() = runBlocking {
         val original = Files.readString(
             Path.of(requireNotNull(javaClass.getResource("/slack/mock-workspace.html")).toURI()),
-        ).replace("\\r\\n", "\\n")
+        ).replace("\r\n", "\n")
         val temporaryDirectory = Files.createTempDirectory("sphinx-slack-user-search-ancestor-test")
         val fixture = temporaryDirectory.resolve("mock-workspace-search-ancestor.html")
         val peopleSearchMarkup = """
@@ -98,7 +98,7 @@ class PlaywrightSlackDomFixtureTest {
               </div>
             </div>
         """.trimIndent()
-        Files.writeString(fixture, original.replace("</body>", "$peopleSearchMarkup\\n</body>"))
+        Files.writeString(fixture, original.replace("</body>", "$peopleSearchMarkup\n</body>"))
 
         val selectors = fixtureSelectors().copy(
             userSearch = SlackUserSearchDomSelectors(
