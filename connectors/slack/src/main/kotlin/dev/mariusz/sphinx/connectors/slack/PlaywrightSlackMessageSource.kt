@@ -599,7 +599,11 @@ class PlaywrightSlackMessageSource(
                             .setTimeout(config.navigationTimeoutMillis),
                     )
                     input.first().fill(query)
-                    require(input.first().inputValue().trim() == query.trim()) {
+                    // Slack's global search control is contenteditable in some builds,
+                    // while Playwright inputValue() supports only native input elements.
+                    val appliedQuery = runCatching { input.first().inputValue() }
+                        .getOrElse { runCatching { input.first().innerText() }.getOrDefault("") }
+                    require(appliedQuery.trim() == query.trim()) {
                         "SLACK_USER_SEARCH_QUERY_NOT_APPLIED"
                     }
 
