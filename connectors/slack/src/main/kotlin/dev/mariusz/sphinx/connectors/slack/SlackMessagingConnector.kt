@@ -1707,7 +1707,7 @@ class SlackMessagingConnector(
         val liveSearch = source as? SlackUserDirectorySearchReader
         val liveEntries = if (refresh && liveSearch?.supportsUserDirectorySearch == true) {
             try {
-                liveSearch.searchUsersNow(term, traceId).also(store::upsert)
+                liveSearch.searchUsersNow(term, traceId).also { entries -> store.upsert(entries) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
