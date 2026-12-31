@@ -322,19 +322,21 @@ class SlackApiDirectoryApplicationApiTest {
             displayName = "Slack API test workspace",
         )
 
+        fun client(): SlackWebApiClient = SlackWebApiClient(
+            workspaceId = workspace.id.value,
+            tokenProvider = SlackAccessTokenProvider { "xoxp-test-token" },
+            endpoints = SlackApiEndpoints(URI("http://127.0.0.1:${server.address.port}/api/")),
+            retryPolicy = SlackApiRetryPolicy(
+                maxAttempts = 1,
+                initialBackoff = Duration.ZERO,
+                maxBackoff = Duration.ZERO,
+                maxServerRetryDelay = Duration.ZERO,
+            ),
+            requestTimeout = Duration.ofSeconds(2),
+        )
+
         fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false, withSearch: Boolean = false, outboundMessaging: MessagingApplicationApi? = null): SlackApiDirectoryApplicationApi {
-            val client = SlackWebApiClient(
-                workspaceId = workspace.id.value,
-                tokenProvider = SlackAccessTokenProvider { "xoxp-test-token" },
-                endpoints = SlackApiEndpoints(URI("http://127.0.0.1:${server.address.port}/api/")),
-                retryPolicy = SlackApiRetryPolicy(
-                    maxAttempts = 1,
-                    initialBackoff = Duration.ZERO,
-                    maxBackoff = Duration.ZERO,
-                    maxServerRetryDelay = Duration.ZERO,
-                ),
-                requestTimeout = Duration.ofSeconds(2),
-            )
+            val client = client()
             val user = UserReference(workspace, UserId("U999999"))
             val unavailable = SlackApiAuthenticationRequired(
                 workspace = workspace,
