@@ -1715,15 +1715,8 @@ class PlaywrightSlackUiMessageSenderTest {
                       const input = document.querySelector('[data-sphinx="people-search-input"]');
                       input.hidden = false;
                       input.addEventListener("input", () => {
-                        const showAutocomplete = () => {
-                          document.querySelector('[data-sphinx="search-autocomplete"]').hidden =
-                            input.value.trim().length === 0;
-                        };
-                        if ($userSearchNestedResultConfigured) {
-                          setTimeout(showAutocomplete, 800);
-                        } else {
-                          showAutocomplete();
-                        }
+                        document.querySelector('[data-sphinx="search-autocomplete"]').hidden =
+                          input.value.trim().length === 0;
                       });
                       input.addEventListener("keydown", event => {
                         if (event.key === "Enter") {
@@ -1734,7 +1727,14 @@ class PlaywrightSlackUiMessageSenderTest {
                       });
                     });
                     document.querySelector('[data-sphinx="people-filter"]')?.addEventListener("click", () => {
-                      document.querySelector('[data-sphinx="people-search-result"]').hidden = false;
+                      const showPeopleResults = () => {
+                        document.querySelector('[data-sphinx="people-search-result"]').hidden = false;
+                      };
+                      if ($userSearchNestedResultConfigured) {
+                        setTimeout(showPeopleResults, 800);
+                      } else {
+                        showPeopleResults();
+                      }
                     });
                     const openDm = () => {
                       const conversationId = "DMOCK456";
