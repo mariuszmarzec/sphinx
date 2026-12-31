@@ -273,6 +273,35 @@ class SlackApiHistoryClientTest {
     }
 
     @Test
+    fun threadsBeyondPerPageInspectionBoundAreExplicitlyUnknown() {
+        val requestedRoots = mutableListOf<String?>()
+        FakeSlackServer { exchange ->
+            when (exchange.requestURI.path.substringAfterLast("/")) {
+                "conversations.history" -> exchange.respond(200, """{"ok":true,"messages":[
+                    {"ts":"1735689600.000000","thread_ts":"1735689600.000000","reply_count":1,"user":"U111111","text":"root one"},
+                    {"ts":"1735689700.000000","thread_ts":"1735689700.000000","reply_count":1,"user":"U222222","text":"root two"}
+                ],"response_metadata":{"next_cursor":""}}""")
+                "conversations.replies" -> {
+                    requestedRoots += exchange.query()["ts"]
+                    exchange.respond(200, """{"ok":true,"messages":[
+                        {"ts":"1735689600.000000","user":"U111111","text":"root"}
+                    ],"response_metadata":{"next_cursor":""}}""")
+                }
+                "chat.getPermalink" -> exchange.respond(200, """{"ok":true,"permalink":"https://team.slack.com/archives/C123456/p1735689600000000"}""")
+                else -> exchange.respond(404, """{"ok":false,"error":"unknown_method"}""")
+            }
+        }.use { server ->
+            val page = server.history(maxThreadsPerHistoryPage = 1).readConversationHistory(
+                ConversationHistoryQuery(server.conversation(ConversationKind.PUBLIC_CHANNEL)),
+            )
+            assertEquals(1, requestedRoots.size)
+            assertEquals("1735689600.000000", requestedRoots.single())
+            assertEquals(ThreadContextCompleteness.COMPLETE, page.messages[0].threadContext?.completeness)
+            assertEquals(ThreadContextCompleteness.UNKNOWN, page.messages[1].threadContext?.completeness)
+        }
+    }
+
+    @Test
     fun threadPageBoundReturnsPartialContextWithOpaqueContinuation() {
         FakeSlackServer { exchange ->
             when (exchange.requestURI.path.substringAfterLast("/")) {
