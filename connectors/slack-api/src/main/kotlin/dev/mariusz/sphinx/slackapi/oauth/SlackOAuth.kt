@@ -241,7 +241,7 @@ class SlackOAuthClient(
                 endpoints.authorize,
                 linkedMapOf(
                     "client_id" to settings.clientId,
-                    "user_scope" to settings.userScopes.sorted().joinToString(","),
+                    "scope" to settings.userScopes.sorted().joinToString(","),
                     "redirect_uri" to redirectUri.toString(),
                     "state" to state,
                     "code_challenge" to challenge,
