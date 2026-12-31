@@ -1,6 +1,7 @@
 package dev.mariusz.sphinx.slackapi.http
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import java.time.Clock
@@ -91,12 +92,12 @@ class SlackApiResponseCache(
     }
 
     private fun key(workspaceKey: String, method: String, parameters: JsonObject): String =
-        "$workspaceKey\u0000$method\u0000§{canonical(parameters)}"
+        "$workspaceKey\u0000$method\u0000${canonical(parameters)}"
 
     private fun canonical(element: JsonElement): String = when (element) {
         is JsonObject -> JsonObject(element.toSortedMap()).let { sorted ->
             sorted.entries.joinToString(",", "{", "}") { (key, value) ->
-                "§{key.toJsonString()}:§{canonical(value)}"
+                "${key.toJsonString()}:${canonical(value)}"
             }
         }
         is JsonArray -> element.joinToString(",", "[", "]") { canonical(it) }
