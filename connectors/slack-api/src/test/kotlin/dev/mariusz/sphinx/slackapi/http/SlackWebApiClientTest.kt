@@ -22,6 +22,25 @@ import kotlin.test.assertTrue
 
 class SlackWebApiClientTest {
     @Test
+    fun rejectsNonSlackRemoteBaseUriToProtectBearerToken() {
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            SlackWebApiClient(
+                tokenProvider = SlackAccessTokenProvider { "xoxp-test-user-token" },
+                baseUri = URI("https://attacker.example/api/"),
+                transport = ScriptedTransport(),
+            )
+        }
+    }
+
+    @Test
+    fun malformedJsonAfterWriteIsAnAmbiguousOutcome() {
+        val client = client(ScriptedTransport(response(200, "not-json")))
+        val failure = assertIs<SlackApiResult.Failure>(client.execute(writeRequest()))
+        assertEquals(SlackApiErrorCode.AMBIGUOUS_WRITE_OUTCOME, failure.error.code)
+        assertTrue(failure.error.outcomeMayBeUnknown)
+    }
+
+    @Test
     fun successfulReadUsesBearerTokenAndReturnsSlackRequestId() {
         val transport = ScriptedTransport(response(
             status = 200,
@@ -214,7 +233,6 @@ class SlackWebApiClientTest {
             tokenProvider = SlackAccessTokenProvider { throw dev.mariusz.sphinx.slackapi.oauth.SlackOAuthException(
                 "private detail must not leak xoxp-token", "AUTHENTICATION_REQUIRED",
             ) },
-            baseUri = URI("https://slack.test/api/"),
             transport = ScriptedTransport(),
         )
 
@@ -289,8 +307,7 @@ class SlackWebApiClientTest {
         val delays = mutableListOf<Duration>()
         val client = SlackWebApiClient(
             tokenProvider = SlackAccessTokenProvider { "xoxp-test-user-token" },
-            baseUri = URI("https://slack.test/api/"),
-            transport = transport,
+                transport = transport,
             retryPolicy = SlackApiRetryPolicy(maxReadRetries = 0),
             sleeper = SlackApiSleeper { delays += it },
         )
