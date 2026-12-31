@@ -79,7 +79,7 @@ class SlackApiDirectoryClient(
     fun listUsers(refresh: Boolean = true): SlackApiDirectoryPage<SlackApiUser> {
         val key = "directory:users"
         if (!refresh) cache.get(workspaceId, key)?.let {
-            return SlackApiDirectoryPage(it.array("items").map(::decodeUser), true, null, 0, true)
+            return SlackApiDirectoryPage(it.array("items").map { it.jsonObject }.map(::decodeUser), true, null, 0, true)
         }
         val page = paginator.collect(
             request = { params -> api.call("users.list", params, SlackApiHttpMethod.GET, SlackRequestSafety.READ_ONLY) },
@@ -106,7 +106,7 @@ class SlackApiDirectoryClient(
         }.sorted()
         val key = "directory:conversations:${types.joinToString(",")}:archived=$includeArchived"
         if (!refresh) cache.get(workspaceId, key)?.let {
-            return SlackApiDirectoryPage(it.array("items").map(::decodeConversation), true, null, 0, true)
+            return SlackApiDirectoryPage(it.array("items").map { it.jsonObject }.map(::decodeConversation), true, null, 0, true)
         }
         val page = paginator.collect(
             request = { params ->
