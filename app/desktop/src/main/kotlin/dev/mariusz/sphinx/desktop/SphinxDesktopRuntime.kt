@@ -378,7 +378,7 @@ class SphinxDesktopRuntime private constructor(
                         SlackApiDirectoryApplicationApi(
                             unavailableApi = unavailableOperations,
                             directory = directoryContext.directory,
-                            history = directoryContext.history,
+                            history = SlackApiHistoryClient(workspace = workspaceReference, api = directoryContext.api),
                         )
                     }.getOrNull()
                     val apiApplication: SlackApplicationApi = directoryApplication
