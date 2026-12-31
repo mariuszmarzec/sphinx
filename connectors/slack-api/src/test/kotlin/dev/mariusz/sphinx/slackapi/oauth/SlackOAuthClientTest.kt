@@ -39,7 +39,7 @@ class SlackOAuthClientTest {
             val credentials = client.login()
 
             val authorization = assertNotNull(authorizeUri)
-            val query = parseQuery(authorization.rawQuery.orEmpty())
+            val query = parseQueryParams(authorization.rawQuery.orEmpty())
             assertEquals("client-id-123", query["client_id"])
             assertEquals("users:read,search:read", query["scope"])
             assertNull(query["user_scope"])
@@ -275,7 +275,7 @@ class SlackOAuthClientTest {
 
         private fun readForm(exchange: HttpExchange): Map<String, String> {
             val raw = exchange.requestBody.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-            return parseQuery(raw)
+            return parseQueryParams(raw)
         }
 
         private fun respond(exchange: HttpExchange, body: String) {
@@ -297,7 +297,7 @@ class SlackOAuthClientTest {
         overrideState: String? = null,
         providerError: String? = null,
     ) {
-        val query = parseQuery(authorizeUri.rawQuery.orEmpty())
+        val query = parseQueryParams(authorizeUri.rawQuery.orEmpty())
         val redirectUri = query.getValue("redirect_uri")
         val params = mutableListOf("state" to (overrideState ?: query.getValue("state")))
         code?.let { params += "code" to it }
@@ -312,11 +312,12 @@ class SlackOAuthClientTest {
         HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
     }
 
-    private fun parseQuery(query: String): Map<String, String> =
-        query.split('&').filter(String::isNotEmpty).associate { pair ->
-            val separator = pair.indexOf('=')
-            val key = URLDecoder.decode(if (separator < 0) pair else pair.substring(0, separator), StandardCharsets.UTF_8)
-            val value = URLDecoder.decode(if (separator < 0) "" else pair.substring(separator + 1), StandardCharsets.UTF_8)
-            key to value
-        }
 }
+
+private fun parseQueryParams(query: String): Map<String, String> =
+    query.split('&').filter(String::isNotEmpty).associate { pair ->
+        val separator = pair.indexOf('=')
+        val key = URLDecoder.decode(if (separator < 0) pair else pair.substring(0, separator), StandardCharsets.UTF_8)
+        val value = URLDecoder.decode(if (separator < 0) "" else pair.substring(separator + 1), StandardCharsets.UTF_8)
+        key to value
+    }
