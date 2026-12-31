@@ -563,9 +563,19 @@ class PlaywrightSlackMessageSource(
         return profileOperationQueue.withLock {
             withContext(browserDispatcher) {
                 val activePage = ensureBrowser(traceId)
-                val workspaceId = config.workspaceId ?: extractSlackWorkspaceId(config.workspaceUrl)
-                    ?: throw IllegalStateException("SLACK_WORKSPACE_ID_UNAVAILABLE")
-                require(isConfiguredWorkspacePage(activePage.url())) {
+                val workspaceId = config.workspaceId ?: (
+                    if (config.mockFixturePath != null) {
+                        extractMockWorkspaceId(config.workspaceUrl)
+                    } else {
+                        extractSlackWorkspaceId(config.workspaceUrl)
+                    }
+                ) ?: throw IllegalStateException("SLACK_WORKSPACE_ID_UNAVAILABLE")
+                val workspaceMatches = if (config.mockFixturePath != null) {
+                    extractMockWorkspaceId(config.workspaceUrl) == workspaceId
+                } else {
+                    isConfiguredWorkspacePage(activePage.url())
+                }
+                require(workspaceMatches) {
                     "SLACK_USER_SEARCH_WRONG_WORKSPACE"
                 }
                 val originalUrl = activePage.url()
