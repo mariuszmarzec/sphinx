@@ -25,6 +25,7 @@ enum class SlackUserMatchField {
     DISPLAY_NAME,
     REAL_NAME,
     USERNAME,
+    EMAIL,
 }
 
 data class SlackUserSearchMatch(
