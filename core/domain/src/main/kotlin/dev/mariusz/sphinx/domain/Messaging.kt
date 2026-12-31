@@ -121,6 +121,19 @@ data class AttachmentMetadata(
     }
 }
 
+/** Reaction evidence returned by a provider for a message. */
+data class MessageReaction(
+    val name: String,
+    val count: Int,
+    val users: List<UserReference> = emptyList(),
+    val reactedByCurrentUser: Boolean? = null,
+) {
+    init {
+        require(name.isNotBlank()) { "Reaction name must not be blank" }
+        require(count >= 0) { "Reaction count cannot be negative" }
+    }
+}
+
 enum class MessageReadState {
     READ,
     UNREAD,
@@ -144,6 +157,10 @@ data class ThreadMessageContext(
     val body: String,
     val permalink: String? = null,
     val mentions: List<MentionTarget> = emptyList(),
+    val attachments: List<AttachmentMetadata> = emptyList(),
+    val mutation: MessageMutationState = MessageMutationState(),
+    val mutationStateAvailable: Boolean = false,
+    val reactions: List<MessageReaction> = emptyList(),
 )
 
 /**
@@ -207,6 +224,7 @@ data class NormalizedMessage(
     val mutationStateAvailable: Boolean? = null,
     /** Conversation-level state from an explicit provider signal; never inferred from styling. */
     val conversationReadState: MessageReadState = MessageReadState.UNKNOWN,
+    val reactions: List<MessageReaction> = emptyList(),
 )
 
 enum class ConnectorCapability {
