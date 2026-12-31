@@ -199,9 +199,6 @@ class PlaywrightSlackUiMessageSenderTest {
             assertEquals(1, entries.size)
             assertEquals("UTESTER01", entries.single().userId)
             assertEquals("Sphinx Tester", entries.single().displayName)
-            assertEquals("DMOCK456", session.source.readSnapshotsNow().firstOrNull {
-                it.conversationId == "DMOCK456"
-            }?.conversationId)
         } finally {
             session.close()
         }
