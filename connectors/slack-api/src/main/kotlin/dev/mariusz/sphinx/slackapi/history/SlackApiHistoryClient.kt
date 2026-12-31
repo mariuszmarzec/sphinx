@@ -50,6 +50,7 @@ class SlackApiHistoryClient(
     private val api: SlackWebApiClient,
     private val maxThreadPages: Int = 10,
     private val maxThreadsPerHistoryPage: Int = 20,
+    private val maxPermalinkLookupsPerPage: Int = 20,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val threadPaginator = SlackApiPaginator(maxPages = maxThreadPages)
@@ -58,6 +59,7 @@ class SlackApiHistoryClient(
         require(workspace.provider.id.value == "slack") { "Slack API history requires a Slack workspace." }
         require(maxThreadPages in 1..100) { "Thread page bound must be between 1 and 100." }
         require(maxThreadsPerHistoryPage in 1..100) { "Thread inspection bound must be between 1 and 100." }
+        require(maxPermalinkLookupsPerPage in 0..100) { "Permalink lookup bound must be between 0 and 100." }
     }
 
     fun readConversationHistory(query: ConversationHistoryQuery): MessagePage {
@@ -95,11 +97,14 @@ class SlackApiHistoryClient(
         } else {
             emptyMap()
         }
+        val permalinkMap = resolvePermalinks(query.conversation.id.value, rawMessages)
         val normalized = rawMessages.map { raw ->
             decodeMessage(
                 raw = raw,
                 conversation = query.conversation,
-                threadContext = raw.threadRootTimestamp()?.let(threadContexts::get),
+                threadContext = raw.threadContextKey()?.let(threadContexts::get),
+                resolvedPermalink = raw.string("permalink") ?: raw.string("permalink_public")
+                    ?: raw.string("permalink_url") ?: raw.string("ts")?.let(permalinkMap::get),
             )
         }.sortedByDescending { it.sentAt }
 
@@ -120,6 +125,10 @@ class SlackApiHistoryClient(
                 put("pageLimit", query.page.limit.toString())
                 put("threadContextsRequested", query.includeThreadContext.toString())
                 put("threadContextsInspected", threadContexts.size.toString())
+                put("permalinksResolved", (rawMessages.count { raw ->
+                    raw.string("permalink") != null || raw.string("permalink_public") != null ||
+                        raw.string("permalink_url") != null || raw.string("ts")?.let(permalinkMap::containsKey) == true
+                }).toString())
                 put("workspaceId", workspace.id.value)
                 query.oldest?.let { put("oldest", it.toString()) }
                 query.latest?.let { put("latest", it.toString()) }
@@ -134,7 +143,9 @@ class SlackApiHistoryClient(
     ): Map<String, ThreadContext> {
         val roots = messages.mapNotNull { raw ->
             val timestamp = raw.string("ts") ?: return@mapNotNull null
-            val root = raw.threadRootTimestamp() ?: return@mapNotNull null
+            val root = raw.threadRootTimestamp()
+                ?: timestamp.takeIf { raw.int("reply_count") == 0 }
+                ?: return@mapNotNull null
             val replyCount = raw.int("reply_count")
             if (replyCount == 0 && root == timestamp) {
                 root to ThreadContext(
@@ -210,10 +221,41 @@ class SlackApiHistoryClient(
         }
     }
 
+    /**
+     * Slack history responses do not guarantee a permalink. Resolve only the first bounded
+     * number of messages that lack one, using the official chat.getPermalink method. A failure
+     * to resolve an optional permalink never turns a successful history page into a failure.
+     */
+    private fun resolvePermalinks(
+        conversationId: String,
+        messages: List<kotlinx.serialization.json.JsonObject>,
+    ): Map<String, String> {
+        val missing = messages.asSequence()
+            .filter { it.string("permalink") == null && it.string("permalink_public") == null && it.string("permalink_url") == null }
+            .mapNotNull { it.string("ts") }
+            .distinct()
+            .take(maxPermalinkLookupsPerPage)
+            .toList()
+        return buildMap {
+            missing.forEach { timestamp ->
+                val permalink = runCatching {
+                    api.call(
+                        method = "chat.getPermalink",
+                        parameters = mapOf("channel" to conversationId, "message_ts" to timestamp),
+                        httpMethod = SlackApiHttpMethod.GET,
+                        safety = SlackRequestSafety.READ_ONLY,
+                    ).payload.string("permalink")
+                }.getOrNull()?.takeIf { it.startsWith("https://") }
+                if (permalink != null) put(timestamp, permalink)
+            }
+        }
+    }
+
     private fun decodeMessage(
         raw: kotlinx.serialization.json.JsonObject,
         conversation: ScopedConversationReference,
         threadContext: ThreadContext?,
+        resolvedPermalink: String?,
     ): NormalizedMessage {
         val timestamp = raw.string("ts")?.takeIf(String::isNotBlank)
             ?: throw SlackApiException(
@@ -255,7 +297,7 @@ class SlackApiHistoryClient(
             sentAt = sentAt,
             body = raw.string("text").orEmpty(),
             thread = rootReference?.let(::ThreadReference),
-            permalink = raw.string("permalink")?.takeIf { it.startsWith("https://") },
+            permalink = resolvedPermalink?.takeIf { it.startsWith("https://") },
             mentions = raw.string("text").orEmpty().toMentions(),
             attachments = raw.attachments(),
             mutation = MessageMutationState(
@@ -351,6 +393,9 @@ class SlackApiHistoryClient(
         }
         return result.distinct()
     }
+
+    private fun kotlinx.serialization.json.JsonObject.threadContextKey(): String? =
+        threadRootTimestamp() ?: string("ts")?.takeIf { int("reply_count") == 0 }
 
     private fun kotlinx.serialization.json.JsonObject.threadRootTimestamp(): String? {
         val timestamp = string("ts") ?: return null
