@@ -595,8 +595,8 @@ class PlaywrightSlackMessageSource(
                             .setTimeout(config.navigationTimeoutMillis),
                     )
                     input.first().fill(query)
-                    activePage.waitForTimeout(500.0)
                     val rows = activePage.locator(searchSelectors.userResultItemsSelector)
+                    waitForVisiblePeopleSearchResults(rows)
                     val now = Instant.now()
                     buildList {
                         for (index in 0 until rows.count().coerceAtMost(100)) {
@@ -636,6 +636,21 @@ class PlaywrightSlackMessageSource(
                 }
                 results
             }
+        }
+    }
+
+    /**
+     * Slack autocomplete is asynchronous. Wait briefly for the first visible People
+     * result instead of sampling the DOM after an arbitrary fixed 500 ms delay.
+     * A timeout is a legitimate empty search result; identity is still validated below.
+     */
+    private fun waitForVisiblePeopleSearchResults(rows: Locator) {
+        runCatching {
+            rows.first().waitFor(
+                Locator.WaitForOptions()
+                    .setState(WaitForSelectorState.VISIBLE)
+                    .setTimeout(minOf(config.navigationTimeoutMillis, 3_000.0)),
+            )
         }
     }
 
@@ -3069,7 +3084,10 @@ class PlaywrightSlackMessageSource(
         traceId: String,
     ): Boolean {
         val search = config.selectors.userSearch ?: return false
-        val openActionSelector = search.openDirectMessageSelector ?: return false
+        // An explicit action selector is preferred when captured. Slack's autocomplete
+        // also supports delegated clicks on the exact member-name result itself, so the
+        // result node is a safe fallback when no dedicated action was captured.
+        val openActionSelector = search.openDirectMessageSelector
         if (!runCatching { search.validate() }.isSuccess) return false
         if (!SlackUserIdFormat.isValid(destination.userId.value)) return false
         if (config.mockFixturePath == null && !isConfiguredWorkspacePage(page.url())) return false
@@ -3092,26 +3110,32 @@ class PlaywrightSlackMessageSource(
                     .setState(WaitForSelectorState.VISIBLE)
                     .setTimeout(config.navigationTimeoutMillis),
             )
-            val query = destination.username?.trim()?.takeIf(String::isNotBlank)
+            val query = sequenceOf(destination.username, destination.displayName)
+                .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
+                .firstOrNull()
                 ?: destination.userId.value
             input.first().fill(query)
-            page.waitForTimeout(500.0)
 
             val rows = page.locator(search.userResultItemsSelector)
+            waitForVisiblePeopleSearchResults(rows)
             val exactMatches = buildList {
                 for (index in 0 until rows.count().coerceAtMost(100)) {
                     val result = rows.nth(index)
                     if (!runCatching { result.isVisible }.getOrDefault(false)) continue
-                    if (result.getAttribute(search.userIdAttribute) == destination.userId.value) add(result)
+                    if (findUserIdOnResultOrAncestors(result, search.userIdAttribute) == destination.userId.value) {
+                        add(result)
+                    }
                 }
             }
             val resultRow = exactMatches.singleOrNull() ?: return false
-            val openAction = resultRow.locator(openActionSelector)
+            val openAction = openActionSelector?.let { resultRow.locator(it) } ?: resultRow
             if (openAction.count() != 1 ||
                 !runCatching { openAction.first().isVisible && openAction.first().isEnabled }.getOrDefault(false)
             ) return false
 
-            // One click only. An ambiguous click is terminal; never retry a send/navigation action.
+            // Click only the unique result carrying the requested canonical member ID.
+            // If Slack opens a profile rather than a DM, the route/peer checks below fail
+            // and no message is sent. Never retry an ambiguous navigation click.
             openAction.first().click()
             val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000).toLong()
             var openedConversationId: String? = null
