@@ -34,9 +34,10 @@ object SystemCredentialStoreFactory {
     ): CredentialStore {
         val normalized = osName.lowercase()
         return when {
-            normalized.contains("win") -> WindowsCredentialStore()
             normalized.contains("mac") || normalized.contains("darwin") ->
                 MacOsKeychainCredentialStore(processRunner)
+            normalized.contains("windows") ->
+                WindowsCredentialStore()
             normalized.contains("linux") || normalized.contains("unix") ->
                 LinuxSecretServiceCredentialStore(processRunner)
             else -> throw CredentialStoreException(
