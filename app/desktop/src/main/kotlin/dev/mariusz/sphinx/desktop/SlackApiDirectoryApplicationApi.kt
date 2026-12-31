@@ -7,7 +7,9 @@ import dev.mariusz.sphinx.domain.ConnectorCapabilities
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.DestinationKind
+import dev.mariusz.sphinx.domain.MessagePage
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.DestinationResolution
 import dev.mariusz.sphinx.domain.MessagingDestination
@@ -22,6 +24,7 @@ import dev.mariusz.sphinx.slackapi.directory.SlackApiUserMatch
 import dev.mariusz.sphinx.slackapi.directory.SlackApiUserMatchField
 import dev.mariusz.sphinx.slackapi.directory.SlackApiUserSearchResult
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
+import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode
 import dev.mariusz.sphinx.slackapi.http.SlackApiException
 import java.time.Clock
@@ -38,6 +41,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal class SlackApiDirectoryApplicationApi(
     private val unavailableApi: SlackApiAuthenticationRequired,
     private val directory: SlackApiDirectoryClient,
+    private val history: SlackApiHistoryClient? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : SlackApplicationApi by unavailableApi {
     private data class CachedUserSearch(
@@ -49,11 +53,15 @@ internal class SlackApiDirectoryApplicationApi(
 
     override val descriptor = unavailableApi.descriptor.copy(
         capabilities = ConnectorCapabilities(
-            supported = setOf(
-                ConnectorCapability.RESOLVE_USERS,
-                ConnectorCapability.RESOLVE_CHANNELS,
-                ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES,
-            ),
+            supported = buildSet {
+                add(ConnectorCapability.RESOLVE_USERS)
+                add(ConnectorCapability.RESOLVE_CHANNELS)
+                add(ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES)
+                if (history != null) {
+                    add(ConnectorCapability.READ_CONVERSATION_HISTORY)
+                    add(ConnectorCapability.READ_THREADS)
+                }
+            },
         ),
     )
 
@@ -61,6 +69,23 @@ internal class SlackApiDirectoryApplicationApi(
 
     override fun supports(capability: ConnectorCapability): Boolean =
         descriptor.capabilities.supports(capability)
+
+    override suspend fun getConversationHistory(
+        query: ConversationHistoryQuery,
+    ): ConnectorResult<MessagePage> {
+        val historyClient = history
+            ?: return failure(
+                "SLACK_API_OPERATION_NOT_IMPLEMENTED",
+                "Conversation history is not available in this API adapter.",
+            )
+        return try {
+            ConnectorResult.Success(historyClient.readConversationHistory(query))
+        } catch (error: SlackApiException) {
+            ConnectorResult.Failure(error.toConnectorError())
+        } catch (error: IllegalArgumentException) {
+            failure("SLACK_HISTORY_INVALID_QUERY", "The Slack history query was invalid.")
+        }
+    }
 
     override suspend fun resolveDestination(
         query: DestinationQuery,
@@ -169,7 +194,20 @@ internal class SlackApiDirectoryApplicationApi(
     private fun failure(code: String, detail: String): ConnectorResult.Failure =
         ConnectorResult.Failure(ConnectorError.Failed(code = code, detail = detail, retryable = false))
 
-    private fun SlackApiException.toConnectorError(): ConnectorError = when (code) {
+    private fun SlackApiException.toConnectorError(): ConnectorError = when {
+        code == SlackApiErrorCode.SLACK_API_ERROR && slackError in HISTORY_INACCESSIBLE_ERRORS ->
+            ConnectorError.Failed(
+                code = "SLACK_HISTORY_INACCESSIBLE",
+                detail = "The selected Slack account cannot read this conversation's history. Check channel membership and the account's history scopes.",
+                retryable = false,
+            )
+        code == SlackApiErrorCode.SLACK_API_ERROR && slackError == "history_direction_unsupported" ->
+            ConnectorError.Failed(
+                code = "SLACK_HISTORY_DIRECTION_UNSUPPORTED",
+                detail = "Slack Web API cursor history supports older-page continuation; use OLDER or provide oldest/latest time bounds.",
+                retryable = false,
+            )
+        else -> when (code) {
         SlackApiErrorCode.AUTHENTICATION_REQUIRED ->
             ConnectorError.AuthenticationRequired("No matching Slack OAuth account is available. Run 'sphinx api login'.")
         SlackApiErrorCode.AUTHENTICATION_FAILED ->
@@ -190,9 +228,10 @@ internal class SlackApiDirectoryApplicationApi(
             ConnectorError.ProviderUnavailable("The Slack Web API directory request could not be completed.", retryable = true)
         else -> ConnectorError.Failed(
             code = "SLACK_API_${code.name}",
-            detail = message ?: "Slack Web API directory request failed.",
+            detail = message ?: "Slack Web API request failed.",
             retryable = false,
         )
+        }
     }
 
     private fun SlackApiUser.toDestination(): MessagingDestination.User =
@@ -255,5 +294,12 @@ internal class SlackApiDirectoryApplicationApi(
     private companion object {
         const val MAX_CACHED_USER_SEARCHES = 128
         val USER_SEARCH_CACHE_TTL: Duration = Duration.ofSeconds(30)
+        val HISTORY_INACCESSIBLE_ERRORS = setOf(
+            "channel_not_found",
+            "not_in_channel",
+            "is_archived",
+            "access_denied",
+            "restricted_action",
+        )
     }
 }
