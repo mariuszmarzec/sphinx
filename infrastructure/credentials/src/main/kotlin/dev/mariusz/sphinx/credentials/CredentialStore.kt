@@ -25,9 +25,12 @@ object CredentialStoreKeys {
 
 /** Factory for the native per-user store. There is deliberately no plaintext-file fallback. */
 object SystemCredentialStoreFactory {
-    fun create(
-        osName: String = System.getProperty("os.name").orEmpty(),
-        processRunner: CredentialProcessRunner = SystemCredentialProcessRunner(),
+    fun create(osName: String = System.getProperty("os.name").orEmpty()): CredentialStore =
+        create(osName, SystemCredentialProcessRunner())
+
+    internal fun create(
+        osName: String,
+        processRunner: CredentialProcessRunner,
     ): CredentialStore {
         val normalized = osName.lowercase()
         return when {
