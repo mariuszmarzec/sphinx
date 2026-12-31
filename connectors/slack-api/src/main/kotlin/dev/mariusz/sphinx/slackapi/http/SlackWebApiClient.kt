@@ -177,18 +177,18 @@ class SlackWebApiClient(
     }
 
     fun execute(request: SlackApiRequest): SlackApiResult {
+        if (request.operation == SlackApiOperation.READ && request.cacheTtl != null) {
+            val cached = cache?.get(request.workspaceKey, request.method, request.parameters)
+            if (cached != null) {
+                return SlackApiResult.Success(cached, 200, null, 0, fromCache = true)
+            }
+        }
         if (!awaitRateLimit(request)) {
             return failure(
                 SlackApiErrorCode.REQUEST_INTERRUPTED,
                 "Waiting for the Slack rate limit window was interrupted.",
                 attempts = 0,
             )
-        }
-        if (request.operation == SlackApiOperation.READ && request.cacheTtl != null) {
-            val cached = cache?.get(request.workspaceKey, request.method, request.parameters)
-            if (cached != null) {
-                return SlackApiResult.Success(cached, 200, null, 0, fromCache = true)
-            }
         }
         if (request.operation == SlackApiOperation.WRITE) {
             cache?.invalidateWorkspace(request.workspaceKey)
@@ -241,7 +241,7 @@ class SlackWebApiClient(
             val requestId = response.header(REQUEST_ID_HEADER)
             val retryAfter = parseRetryAfter(response.header(RETRY_AFTER_HEADER))
             if (response.statusCode == HTTP_TOO_MANY_REQUESTS) {
-                scheduleRateLimit(request, retryAfter ?: if (request.operation == SlackApiOperation.READ) retryPolicy.delayForRetry(attempts) else null)
+                scheduleRateLimit(request, retryAfter ?: retryPolicy.baseDelay)
                 val retry = retryDelay(request, attempts, retryAfter)
                 if (retry != null) {
                     if (!awaitRateLimit(request)) {
@@ -328,7 +328,7 @@ class SlackWebApiClient(
                 val needed = body.scopeSet("needed")
                 val provided = body.scopeSet("provided")
                 if (slackError == "ratelimited") {
-                    scheduleRateLimit(request, retryAfter ?: if (request.operation == SlackApiOperation.READ) retryPolicy.delayForRetry(attempts) else null)
+                    scheduleRateLimit(request, retryAfter ?: retryPolicy.baseDelay)
                     val retry = retryDelay(request, attempts, retryAfter)
                     if (retry != null) {
                         if (awaitRateLimit(request)) continue
