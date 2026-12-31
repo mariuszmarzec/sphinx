@@ -124,6 +124,7 @@ object SlackBrowserConfigLoader {
                 displayNameSelector = optionalString(searchJson, "displayNameSelector"),
                 realNameSelector = optionalString(searchJson, "realNameSelector"),
                 usernameSelector = optionalString(searchJson, "usernameSelector"),
+                openDirectMessageSelector = optionalString(searchJson, "openDirectMessageSelector"),
             )
         }
 

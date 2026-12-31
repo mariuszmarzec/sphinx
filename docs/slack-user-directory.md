@@ -33,7 +33,7 @@ Add a `userSearch` object to the repository-owned `connectors/slack/src/main/res
         "searchTriggerSelector": "<captured unique search trigger selector>",
         "searchInputSelector": "<captured unique search input selector>",
         "userResultItemsSelector": "<captured selector for people results only>",
-        "userIdAttribute": "<captured attribute containing the Slack U... user ID>",
+        "userIdAttribute": "<captured attribute containing the Slack U... or W... user ID>",
         "displayNameSelector": "<captured display-name child selector>",
         "realNameSelector": "<captured real-name child selector>",
         "usernameSelector": "<captured username child selector>"
