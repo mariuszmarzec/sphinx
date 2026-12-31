@@ -18,6 +18,7 @@ import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
+import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.slackapi.http.SlackAccessTokenProvider
 import dev.mariusz.sphinx.slackapi.http.SlackApiEndpoints
 import dev.mariusz.sphinx.slackapi.http.SlackApiPaginator
@@ -140,6 +141,74 @@ class SlackApiDirectoryApplicationApiTest {
     }
 
     @Test
+    fun conversationHistoryAndThreadsAreAdvertisedAndReturnedThroughTheSharedMcpApi() = runBlocking {
+        var methods = mutableListOf<String>()
+        FakeSlackServer { exchange ->
+            val method = exchange.requestURI.path.substringAfterLast("/")
+            methods += method
+            when (method) {
+                "conversations.history" -> exchange.respond(
+                    200,
+                    """{"ok":true,"messages":[
+                        {"ts":"1735689600.000000","thread_ts":"1735689600.000000","reply_count":1,"user":"U111111","text":"root"}
+                    ],"response_metadata":{"next_cursor":""}}""",
+                )
+                "conversations.replies" -> exchange.respond(
+                    200,
+                    """{"ok":true,"messages":[
+                        {"ts":"1735689600.000000","user":"U111111","text":"root"},
+                        {"ts":"1735689601.000000","thread_ts":"1735689600.000000","user":"U222222","text":"reply"}
+                    ],"response_metadata":{"next_cursor":""}}""",
+                )
+                else -> exchange.respond(404, """{"ok":false,"error":"unknown_method"}""")
+            }
+        }.use { server ->
+            val api = server.applicationApi()
+            val result = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.MessagePage>>(
+                api.getConversationHistory(
+                    ConversationHistoryQuery(
+                        conversation = ScopedConversationReference(
+                            workspace = server.workspace,
+                            id = ConversationId("C123456"),
+                            kind = ConversationKind.PUBLIC_CHANNEL,
+                        ),
+                    ),
+                ),
+            )
+
+            assertTrue(api.supports(ConnectorCapability.READ_CONVERSATION_HISTORY))
+            assertTrue(api.supports(ConnectorCapability.READ_THREADS))
+            assertEquals("root", result.value.messages.single().body)
+            assertEquals(ThreadContextCompleteness.COMPLETE, result.value.messages.single().threadContext?.completeness)
+            assertEquals("reply", result.value.messages.single().threadContext?.replies?.single()?.body)
+            assertEquals(listOf("conversations.history", "conversations.replies"), methods)
+            assertTrue(!api.supports(ConnectorCapability.READ_RECENT_MESSAGES))
+        }
+    }
+
+    @Test
+    fun inaccessibleConversationHistoryMapsToTypedConnectorFailure() = runBlocking {
+        FakeSlackServer { exchange ->
+            exchange.respond(200, """{"ok":false,"error":"channel_not_found"}""")
+        }.use { server ->
+            val failure = assertIs<ConnectorResult.Failure>(
+                server.applicationApi().getConversationHistory(
+                    ConversationHistoryQuery(
+                        ScopedConversationReference(
+                            server.workspace,
+                            ConversationId("G123456"),
+                            ConversationKind.PRIVATE_CHANNEL,
+                        ),
+                    ),
+                ),
+            )
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_HISTORY_INACCESSIBLE", error.code)
+            assertTrue(!error.retryable)
+        }
+    }
+
+    @Test
     fun nonDirectoryApiOperationsStayExplicitlyUnavailableAfterOAuthIsConnected() = runBlocking {
         FakeSlackServer { exchange ->
             exchange.respond(200, """{"ok":true,"members":[],"response_metadata":{"next_cursor":""}}""")
@@ -199,6 +268,10 @@ class SlackApiDirectoryApplicationApiTest {
                     workspaceId = workspace.id.value,
                     api = client,
                     paginator = SlackApiPaginator(maxPages),
+                ),
+                history = SlackApiHistoryClient(
+                    workspace = workspace,
+                    api = client,
                 ),
                 clock = FixedClock(Instant.parse("2026-12-31T00:00:00Z")),
             )
