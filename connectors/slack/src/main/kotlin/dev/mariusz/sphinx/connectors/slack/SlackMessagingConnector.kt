@@ -1658,6 +1658,18 @@ class SlackMessagingConnector(
                         it.username?.contains(term, ignoreCase = true) == true
                 }
             }
+            if (liveEntries.isNotEmpty()) {
+                // A filtered People page may match the username while rendering a
+                // different display name; trust the captured People rows for this refresh.
+                return toUserDestinations(liveEntries.map { entry ->
+                    UserReference(
+                        workspace = workspace,
+                        id = UserId(entry.userId),
+                        displayName = entry.displayName ?: entry.realName,
+                        username = entry.username,
+                    )
+                })
+            }
             return toUserDestinations(matched)
         }
 
