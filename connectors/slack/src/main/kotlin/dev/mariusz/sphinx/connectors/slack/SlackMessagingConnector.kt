@@ -796,12 +796,34 @@ class SlackMessagingConnector(
         }
 
         val candidates = when (query.kind) {
-            DestinationKind.USER -> resolveUsers(
-                loaded?.snapshots.orEmpty() + targetedUserSnapshots,
-                term,
-                query.refresh,
-                traceId,
-            )
+            DestinationKind.USER -> try {
+                resolveUsers(
+                    loaded?.snapshots.orEmpty() + targetedUserSnapshots,
+                    term,
+                    query.refresh,
+                    traceId,
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val reasonCode = error.message
+                    ?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                    ?: "LIVE_USER_SEARCH_FAILED"
+                diagnosticRead(
+                    traceId = traceId,
+                    operation = operation,
+                    outcome = "FAILED",
+                    reasonCode = reasonCode,
+                    durationMillis = elapsedMillis(startedAt),
+                )
+                return ConnectorResult.Failure(
+                    ConnectorError.Failed(
+                        code = "SLACK_USER_SEARCH_FAILED",
+                        detail = "Slack People search failed before recipient identity could be established. See Slack diagnostics for the underlying reason.",
+                        retryable = true,
+                    ),
+                )
+            }
             DestinationKind.CHANNEL -> resolveChannels(loaded?.snapshots.orEmpty(), term)
             DestinationKind.GROUP_DIRECT_MESSAGE -> resolveGroupDirectMessages(loaded?.snapshots.orEmpty(), term)
         }
@@ -1429,11 +1451,12 @@ class SlackMessagingConnector(
     }
 
     private fun unavailableReadResult(): ConnectorResult.Failure {
-        return if (healthTracker?.snapshot()?.state?.name == "DEGRADED") {
+        val health = healthTracker?.snapshot()
+        return if (health?.state?.name == "DEGRADED") {
             ConnectorResult.Failure(
                 ConnectorError.Failed(
-                    code = "SLACK_DISCONNECTED",
-                    detail = "The Slack browser session is unavailable",
+                    code = "SLACK_READ_DEGRADED",
+                    detail = "The latest Slack watcher scan failed. A degraded scan does not establish that the browser session is disconnected.",
                     retryable = true,
                 ),
             )
@@ -1587,14 +1610,15 @@ class SlackMessagingConnector(
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
+                        val reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                            ?: "LIVE_USER_SEARCH_FAILED"
                         diagnosticRead(
                             traceId = traceId,
                             operation = "sphinx_search_users",
-                            outcome = "DEGRADED",
-                            reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
-                                ?: "LIVE_USER_SEARCH_FAILED",
+                            outcome = "FAILED",
+                            reasonCode = reasonCode,
                         )
-                        emptyList()
+                        throw IllegalStateException(reasonCode, error)
                     }
                 } else {
                     emptyList()
@@ -1634,6 +1658,18 @@ class SlackMessagingConnector(
                         it.username?.contains(term, ignoreCase = true) == true
                 }
             }
+            if (liveEntries.isNotEmpty()) {
+                // A filtered People page may match the username while rendering a
+                // different display name; trust the captured People rows for this refresh.
+                return toUserDestinations(liveEntries.map { entry ->
+                    UserReference(
+                        workspace = workspace,
+                        id = UserId(entry.userId),
+                        displayName = entry.displayName ?: entry.realName,
+                        username = entry.username,
+                    )
+                })
+            }
             return toUserDestinations(matched)
         }
 
@@ -1669,21 +1705,37 @@ class SlackMessagingConnector(
         }
         store.upsert(observed)
         val liveSearch = source as? SlackUserDirectorySearchReader
-        if (refresh && liveSearch?.supportsUserDirectorySearch == true) {
+        val liveEntries = if (refresh && liveSearch?.supportsUserDirectorySearch == true) {
             try {
-                val liveEntries = liveSearch.searchUsersNow(term, traceId)
-                store.upsert(liveEntries)
+                liveSearch.searchUsersNow(term, traceId).also { entries -> store.upsert(entries) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                val reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                    ?: "LIVE_USER_SEARCH_FAILED"
                 diagnosticRead(
                     traceId = traceId,
                     operation = "sphinx_search_users",
-                    outcome = "DEGRADED",
-                    reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
-                        ?: "LIVE_USER_SEARCH_FAILED",
+                    outcome = "FAILED",
+                    reasonCode = reasonCode,
                 )
+                throw IllegalStateException(reasonCode, error)
             }
+        } else {
+            emptyList()
+        }
+        // The freshly filtered People result set is authoritative for this refresh.
+        // Do not re-filter it by a potentially different display name in the local index:
+        // Slack may match the username while rendering a different display name.
+        if (liveEntries.isNotEmpty()) {
+            return toUserDestinations(liveEntries.map { entry ->
+                UserReference(
+                    workspace = workspace,
+                    id = UserId(entry.userId),
+                    displayName = entry.displayName ?: entry.realName,
+                    username = entry.username,
+                )
+            })
         }
         val matches = store.search(workspace.id.value, term, 100)
         return toUserDestinations(matches.map { match ->

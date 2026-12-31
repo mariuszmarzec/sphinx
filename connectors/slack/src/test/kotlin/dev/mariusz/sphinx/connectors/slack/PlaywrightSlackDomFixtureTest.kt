@@ -34,11 +34,34 @@ class PlaywrightSlackDomFixtureTest {
         val peopleSearchMarkup = """
             <button type="button" data-user-search-trigger>Search people</button>
             <input type="text" data-user-search-input />
-            <div data-user-search-result data-member-id="W0123ABCDE">
-              <span class="display-name">MMA WSFF</span>
-              <span class="real-name">M Mawsff</span>
-              <span class="username">mmawsff02</span>
+            <div data-search-autocomplete hidden>
+              <div data-unreads-and-drafts>mmawsff02</div>
             </div>
+            <button type="button" data-people-filter hidden>People</button>
+            <div data-people-results hidden>
+              <div data-user-search-result data-member-id="W0123ABCDE">
+                <span class="display-name">MMA WSFF</span>
+                <span class="real-name">M Mawsff</span>
+                <span class="username">mmawsff02</span>
+              </div>
+            </div>
+            <script>
+              (() => {
+              const searchInput = document.querySelector('[data-user-search-input]');
+              const autocomplete = document.querySelector('[data-search-autocomplete]');
+              const peopleFilter = document.querySelector('[data-people-filter]');
+              const peopleResults = document.querySelector('[data-people-results]');
+              searchInput.addEventListener('input', () => autocomplete.hidden = !searchInput.value.trim());
+              searchInput.addEventListener('keydown', event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  autocomplete.hidden = true;
+                  peopleFilter.hidden = false;
+                }
+              });
+              peopleFilter.addEventListener('click', () => peopleResults.hidden = false);
+              })();
+            </script>
         """.trimIndent()
         Files.writeString(fixture, original.replace("</body>", "$peopleSearchMarkup\n</body>"))
 
@@ -85,7 +108,11 @@ class PlaywrightSlackDomFixtureTest {
         val peopleSearchMarkup = """
             <button type="button" data-user-search-trigger>Search people</button>
             <input type="text" data-user-search-input />
-            <div id="c-search_autocomplete__suggestion_list">
+            <div data-search-autocomplete hidden>
+              <div data-unreads-and-drafts>mmawsff02</div>
+            </div>
+            <button type="button" data-people-filter hidden>People</button>
+            <div id="people-search-results" hidden>
               <div role="option" class="member-suggestion">
                 <div data-member-id="W0123ABCDE">
                   <span data-qa="member-entity__primary-name">
@@ -97,6 +124,23 @@ class PlaywrightSlackDomFixtureTest {
                 <span data-qa="member_name">unresolved-name-without-provider-id</span>
               </div>
             </div>
+            <script>
+              (() => {
+              const searchInput = document.querySelector('[data-user-search-input]');
+              const autocomplete = document.querySelector('[data-search-autocomplete]');
+              const peopleFilter = document.querySelector('[data-people-filter]');
+              const peopleResults = document.querySelector('#people-search-results');
+              searchInput.addEventListener('input', () => autocomplete.hidden = !searchInput.value.trim());
+              searchInput.addEventListener('keydown', event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  autocomplete.hidden = true;
+                  peopleFilter.hidden = false;
+                }
+              });
+              peopleFilter.addEventListener('click', () => peopleResults.hidden = false);
+              })();
+            </script>
         """.trimIndent()
         Files.writeString(fixture, original.replace("</body>", "$peopleSearchMarkup\n</body>"))
 
@@ -104,7 +148,7 @@ class PlaywrightSlackDomFixtureTest {
             userSearch = SlackUserSearchDomSelectors(
                 searchTriggerSelector = "button[data-user-search-trigger]",
                 searchInputSelector = "input[data-user-search-input]",
-                userResultItemsSelector = "#c-search_autocomplete__suggestion_list [data-qa='member_name']",
+                userResultItemsSelector = "#people-search-results [data-qa='member_name']",
                 userIdAttribute = "data-member-id",
                 displayNameSelector = "xpath=.",
             ),

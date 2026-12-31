@@ -60,7 +60,7 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("[data-qa='top_nav_search']", peopleSearch.searchTriggerSelector)
         assertEquals("[data-qa='texty_input']", peopleSearch.searchInputSelector)
         assertEquals(
-            "#c-search_autocomplete__suggestion_list [data-qa='member_name']",
+            "[data-qa='member_name']",
             peopleSearch.userResultItemsSelector,
         )
         assertEquals("data-member-id", peopleSearch.userIdAttribute)

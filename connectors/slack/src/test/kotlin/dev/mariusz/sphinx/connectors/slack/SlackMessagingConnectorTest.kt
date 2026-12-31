@@ -200,8 +200,8 @@ class SlackMessagingConnectorTest {
                     SlackUserDirectoryEntry(
                         workspaceId = "T-TEST",
                         userId = "UMMAWSFF02",
-                        displayName = "mmawsff02",
-                        username = "mmawsff02",
+                        displayName = "Mariusz Marzec",
+                        username = null,
                         firstSeenAt = now,
                         lastSeenAt = now,
                         updatedAt = now,
@@ -231,8 +231,35 @@ class SlackMessagingConnectorTest {
 
         assertEquals("mmawsff02", requestedQuery)
         assertEquals("UMMAWSFF02", resolved.userId.value)
-        assertEquals("mmawsff02", resolved.displayName)
+        assertEquals("Mariusz Marzec", resolved.displayName)
         assertEquals(true, connector.supportsLiveUserSearch)
+    }
+
+    @Test
+    fun `live People search failure returns a typed error instead of an empty user list`() = runBlocking {
+        val source = object : SlackSnapshotReader, SlackUserDirectorySearchReader {
+            override val supportsUserDirectorySearch = true
+            override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = emptyList()
+            override suspend fun searchUsersNow(query: String, traceId: String): List<SlackUserDirectoryEntry> {
+                throw IllegalStateException("SLACK_USER_SEARCH_PEOPLE_FILTER_NOT_FOUND")
+            }
+        }
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "UOPERATOR1",
+        )
+
+        val result = connector.resolveDestination(
+            DestinationQuery(connector.workspaceReference, DestinationKind.USER, "mmawsff02"),
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        val error = assertIs<ConnectorError.Failed>(failure.error)
+        assertEquals("SLACK_USER_SEARCH_FAILED", error.code)
+        assertTrue(error.detail.contains("recipient identity"))
+        assertTrue(!error.detail.contains("PEOPLE_FILTER_NOT_FOUND"))
     }
 
     @Test
@@ -1604,7 +1631,7 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
-    fun `degraded Slack session returns a stable disconnected error code`() = runBlocking {
+    fun `degraded Slack watcher returns a read-degraded error instead of claiming disconnection`() = runBlocking {
         val source = FakeReader(emptyList(), failure = IllegalStateException("sensitive browser detail"))
         val health = dev.mariusz.sphinx.application.ConnectorHealthTracker().apply {
             scanFailed(IllegalStateException("private session URL must not leak"))
@@ -1620,7 +1647,7 @@ class SlackMessagingConnectorTest {
         val result = connector.getRecentMessages(RecentMessagesQuery(workspace = connector.workspaceReference))
         val failure = assertIs<ConnectorResult.Failure>(result)
         val error = assertIs<ConnectorError.Failed>(failure.error)
-        assertEquals("SLACK_DISCONNECTED", error.code)
+        assertEquals("SLACK_READ_DEGRADED", error.code)
         assertTrue(!error.detail.contains("private session URL"))
         assertTrue(!error.detail.contains("sensitive browser detail"))
     }

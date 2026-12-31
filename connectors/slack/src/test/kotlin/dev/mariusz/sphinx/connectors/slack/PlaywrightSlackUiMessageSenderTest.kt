@@ -183,6 +183,30 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `search ignores a matching Unreads and drafts suggestion and resolves the People result`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            userSearchConfigured = true,
+            userSearchNestedResultConfigured = true,
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            // The fixture exposes "mmawsff02" in the mixed autocomplete's
+            // Unreads & drafts section, but the selected People results contain
+            // the actual user row. Only the latter may establish identity.
+            val entries = session.source.searchUsersNow("mmawsff02", "resolve-handle-from-people-results")
+
+            assertEquals(1, entries.size)
+            assertEquals("UTESTER01", entries.single().userId)
+            assertEquals("Sphinx Tester", entries.single().displayName)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `live user search discovers canonical ID from an exact-name DM header when autocomplete omits it`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
@@ -255,6 +279,41 @@ class PlaywrightSlackUiMessageSenderTest {
             val snapshots = session.source.readSnapshotsNow()
             assertEquals(1, snapshots.count { it.conversationId == "DMOCK456" && it.text == body })
             assertFalse(snapshots.any { it.conversationId == "CMOCK123" && it.text == body })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `opens the sole People result for a username even when its visible display name differs`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            userSearchConfigured = true,
+            userSearchNestedResultConfigured = true,
+            userSearchNestedResultHasId = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Username search must verify the canonical peer from the resulting DM header."
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(
+                        workspace,
+                        UserId("UTESTER01"),
+                        "mmawsff02",
+                    ),
+                    body = body,
+                    requestId = "manual-send-username-display-name-mismatch",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "The unique People row must be verified by canonical DM peer ID: $result",
+            )
+            assertEquals(body, sent.value.message.body)
+            assertEquals("DMOCK456", sent.value.message.reference.conversation.id.value)
         } finally {
             session.close()
         }
@@ -1596,6 +1655,10 @@ class PlaywrightSlackUiMessageSenderTest {
         val peopleSearch = if (!userSearchConfigured) "" else if (userSearchNestedResultConfigured) """
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
             <input data-sphinx="people-search-input" hidden>
+            <div data-sphinx="search-autocomplete" hidden>
+              <div data-sphinx="unreads-and-drafts">mmawsff02</div>
+            </div>
+            <button type="button" data-sphinx="people-filter" hidden>People</button>
             <div data-sphinx="people-search-result" hidden>
               <div role="option"${if (userSearchNestedResultHasId) " data-member-id=\"UTESTER01\"" else ""}>
                 <span data-qa="member-entity__primary-name">
@@ -1606,6 +1669,10 @@ class PlaywrightSlackUiMessageSenderTest {
         """.trimIndent() else """
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
             <input data-sphinx="people-search-input" hidden>
+            <div data-sphinx="search-autocomplete" hidden>
+              <div data-sphinx="unreads-and-drafts">mmawsff02</div>
+            </div>
+            <button type="button" data-sphinx="people-filter" hidden>People</button>
             <div data-sphinx="people-search-result" data-user-id="UTESTER01" hidden>
               <span data-sphinx="people-search-name">Sphinx Tester</span>
               <button type="button" data-sphinx="open-dm">Message</button>
@@ -1683,15 +1750,26 @@ class PlaywrightSlackUiMessageSenderTest {
                       const input = document.querySelector('[data-sphinx="people-search-input"]');
                       input.hidden = false;
                       input.addEventListener("input", () => {
-                        const showResult = () => {
-                          document.querySelector('[data-sphinx="people-search-result"]').hidden = input.value.trim().length === 0;
-                        };
-                        if ($userSearchNestedResultConfigured) {
-                          setTimeout(showResult, 800);
-                        } else {
-                          showResult();
+                        document.querySelector('[data-sphinx="search-autocomplete"]').hidden =
+                          input.value.trim().length === 0;
+                      });
+                      input.addEventListener("keydown", event => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          document.querySelector('[data-sphinx="search-autocomplete"]').hidden = true;
+                          document.querySelector('[data-sphinx="people-filter"]').hidden = false;
                         }
                       });
+                    });
+                    document.querySelector('[data-sphinx="people-filter"]')?.addEventListener("click", () => {
+                      const showPeopleResults = () => {
+                        document.querySelector('[data-sphinx="people-search-result"]').hidden = false;
+                      };
+                      if ($userSearchNestedResultConfigured) {
+                        setTimeout(showPeopleResults, 800);
+                      } else {
+                        showPeopleResults();
+                      }
                     });
                     const openDm = () => {
                       const conversationId = "DMOCK456";
