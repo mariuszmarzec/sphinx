@@ -45,8 +45,12 @@ Thread context has explicit completeness:
 - `COMPLETE`: Slack proved the thread has no further pages (including an explicitly empty root
   with `reply_count=0`);
 - `PARTIAL`: the replies page bound was reached and a continuation cursor is available;
-- `UNKNOWN`: the provider denied or failed the reply lookup, so an empty array must not be
-  interpreted as an empty thread.
+- `UNKNOWN`: the provider denied or failed the reply lookup, or the per-page thread inspection
+  bound was reached before this thread could be inspected. An empty array must not be interpreted
+  as an empty thread.
+
+Thread reply records preserve the same provider metadata as top-level history messages:
+attachments/files, edit/delete state, reactions, permalink and mention evidence.
 
 The same history contract works for public/private channels, 1:1 DMs and MPIMs.
 
