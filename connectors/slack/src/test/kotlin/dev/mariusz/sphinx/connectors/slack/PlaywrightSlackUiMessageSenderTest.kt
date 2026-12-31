@@ -1596,6 +1596,10 @@ class PlaywrightSlackUiMessageSenderTest {
         val peopleSearch = if (!userSearchConfigured) "" else if (userSearchNestedResultConfigured) """
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
             <input data-sphinx="people-search-input" hidden>
+            <div data-sphinx="search-autocomplete" hidden>
+              <div data-sphinx="unreads-and-drafts">mmawsff02</div>
+            </div>
+            <button type="button" data-sphinx="people-filter" hidden>People</button>
             <div data-sphinx="people-search-result" hidden>
               <div role="option"${if (userSearchNestedResultHasId) " data-member-id=\"UTESTER01\"" else ""}>
                 <span data-qa="member-entity__primary-name">
@@ -1606,6 +1610,10 @@ class PlaywrightSlackUiMessageSenderTest {
         """.trimIndent() else """
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
             <input data-sphinx="people-search-input" hidden>
+            <div data-sphinx="search-autocomplete" hidden>
+              <div data-sphinx="unreads-and-drafts">mmawsff02</div>
+            </div>
+            <button type="button" data-sphinx="people-filter" hidden>People</button>
             <div data-sphinx="people-search-result" data-user-id="UTESTER01" hidden>
               <span data-sphinx="people-search-name">Sphinx Tester</span>
               <button type="button" data-sphinx="open-dm">Message</button>
@@ -1683,15 +1691,26 @@ class PlaywrightSlackUiMessageSenderTest {
                       const input = document.querySelector('[data-sphinx="people-search-input"]');
                       input.hidden = false;
                       input.addEventListener("input", () => {
-                        const showResult = () => {
-                          document.querySelector('[data-sphinx="people-search-result"]').hidden = input.value.trim().length === 0;
+                        const showAutocomplete = () => {
+                          document.querySelector('[data-sphinx="search-autocomplete"]').hidden =
+                            input.value.trim().length === 0;
                         };
                         if ($userSearchNestedResultConfigured) {
-                          setTimeout(showResult, 800);
+                          setTimeout(showAutocomplete, 800);
                         } else {
-                          showResult();
+                          showAutocomplete();
                         }
                       });
+                      input.addEventListener("keydown", event => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          document.querySelector('[data-sphinx="search-autocomplete"]').hidden = true;
+                          document.querySelector('[data-sphinx="people-filter"]').hidden = false;
+                        }
+                      });
+                    });
+                    document.querySelector('[data-sphinx="people-filter"]')?.addEventListener("click", () => {
+                      document.querySelector('[data-sphinx="people-search-result"]').hidden = false;
                     });
                     const openDm = () => {
                       const conversationId = "DMOCK456";
