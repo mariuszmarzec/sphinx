@@ -124,6 +124,7 @@ class SlackBackendSelectionTest {
                     "sphinx_thread_by_permalink",
                     "sphinx_resolve_destination",
                     "sphinx_search_users",
+                    "sphinx_search_messages",
                     "sphinx_threads_view",
                     "sphinx_navigate_threads_view",
                     "sphinx_prepare_manual_send",
