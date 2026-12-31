@@ -654,7 +654,7 @@ class PlaywrightSlackMessageSource(
                             // suggestion whose rendered label is a username rather than the ID.
                             // The unique row is only a navigation candidate; the DM header must
                             // prove this exact requested ID before it is returned.
-                            visiblePeopleRows.singleOrNull()?.let(::listOf).orEmpty()
+                            visiblePeopleRows.singleOrNull()?.let { listOf(it) }.orEmpty()
                         } else {
                             visiblePeopleRows.filter { (_, label) ->
                                 normalizeSlackSearchLabel(label) == normalizeSlackSearchLabel(query)
