@@ -176,7 +176,7 @@ tasks.register<JavaExec>("captureSlackSidebarReadStateEvidence") {
 
 /**
  * Interactive, read-only capture of the visible global people-search results.
- * Uses a dedicated persistent profile and never clicks a result or sends a message.
+ * Reuses Sphinx's persistent Slack browser profile and never clicks a result or sends a message.
  */
 tasks.register<JavaExec>("captureSlackUserSearch") {
     group = "playwright"
@@ -196,7 +196,7 @@ tasks.register<JavaExec>("captureSlackUserSearch") {
             "--query", project.providers.gradleProperty("slackUserSearchQuery")
                 .orElse("mmawsff02").get(),
             "--profile-dir", project.providers.gradleProperty("slackUserSearchProfile")
-                .orElse("${System.getProperty("user.home")}/.local/share/sphinx/slack-user-search-capture-profile").get(),
+                .orElse("${System.getProperty("user.home")}/.local/share/sphinx/slack-browser-profile").get(),
             "--output", required("slackUserSearchOutput"),
         ))
     }
