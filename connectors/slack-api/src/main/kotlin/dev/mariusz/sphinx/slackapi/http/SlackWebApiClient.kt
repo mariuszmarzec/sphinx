@@ -211,8 +211,16 @@ class SlackWebApiClient(
                     outcomeMayBeUnknown = write,
                 )
             } catch (_: HttpTimeoutException) {
+                if (request.operation == SlackApiOperation.READ && attempts <= retryPolicy.maxReadRetries) {
+                    if (waitBeforeRetry(retryPolicy.delayForRetry(attempts))) continue
+                    return failure(SlackApiErrorCode.REQUEST_INTERRUPTED, "Slack API retry was interrupted.", attempts = attempts)
+                }
                 return transportFailure(request, SlackApiErrorCode.TIMEOUT, attempts)
             } catch (_: IOException) {
+                if (request.operation == SlackApiOperation.READ && attempts <= retryPolicy.maxReadRetries) {
+                    if (waitBeforeRetry(retryPolicy.delayForRetry(attempts))) continue
+                    return failure(SlackApiErrorCode.REQUEST_INTERRUPTED, "Slack API retry was interrupted.", attempts = attempts)
+                }
                 return transportFailure(request, SlackApiErrorCode.NETWORK_ERROR, attempts)
             } catch (_: Exception) {
                 return transportFailure(request, SlackApiErrorCode.NETWORK_ERROR, attempts)
@@ -248,6 +256,8 @@ class SlackWebApiClient(
             }
 
             if (response.statusCode !in 200..299) {
+                val errorBody = runCatching { Json.parseToJsonElement(response.body).jsonObject }.getOrNull()
+                val httpSlackError = errorBody?.string("error")?.takeIf { SAFE_ERROR.matches(it) }
                 if (response.statusCode in 500..599 && request.operation == SlackApiOperation.READ && attempts <= retryPolicy.maxReadRetries) {
                     val delay = retryPolicy.delayForRetry(attempts)
                     if (waitBeforeRetry(delay)) continue
@@ -260,12 +270,25 @@ class SlackWebApiClient(
                     )
                 }
                 val uncertainWrite = request.operation == SlackApiOperation.WRITE && response.statusCode in 500..599
+                val errorCode = when {
+                    uncertainWrite -> SlackApiErrorCode.AMBIGUOUS_WRITE_OUTCOME
+                    httpSlackError == "missing_scope" -> SlackApiErrorCode.MISSING_SCOPE
+                    response.statusCode == 401 -> SlackApiErrorCode.AUTHENTICATION_REQUIRED
+                    else -> SlackApiErrorCode.HTTP_ERROR
+                }
                 return SlackApiResult.Failure(
                     SlackApiError(
-                        code = if (uncertainWrite) SlackApiErrorCode.AMBIGUOUS_WRITE_OUTCOME else SlackApiErrorCode.HTTP_ERROR,
-                        message = if (uncertainWrite) "Slack write outcome is unknown after an HTTP server error. Verify the operation before retrying."
-                        else "Slack Web API returned HTTP §{response.statusCode}.",
+                        code = errorCode,
+                        message = when (errorCode) {
+                            SlackApiErrorCode.AMBIGUOUS_WRITE_OUTCOME -> "Slack write outcome is unknown after an HTTP server error. Verify the operation before retrying."
+                            SlackApiErrorCode.MISSING_SCOPE -> "Slack authorization is missing one or more required scopes. Reconnect with the required permissions."
+                            SlackApiErrorCode.AUTHENTICATION_REQUIRED -> "Slack rejected the access token. Reconnect the Slack account."
+                            else -> "Slack Web API returned HTTP ${response.statusCode}."
+                        },
                         httpStatus = response.statusCode,
+                        slackError = httpSlackError,
+                        neededScopes = errorBody?.scopeSet("needed").orEmpty(),
+                        providedScopes = errorBody?.scopeSet("provided").orEmpty(),
                         retryAfter = retryAfter,
                         requestId = requestId,
                         outcomeMayBeUnknown = uncertainWrite,
