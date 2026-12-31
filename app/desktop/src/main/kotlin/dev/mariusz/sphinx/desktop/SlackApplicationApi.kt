@@ -10,6 +10,7 @@ import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewReadResult
 import dev.mariusz.sphinx.connectors.slack.SlackThreadsViewReadStatus
 import dev.mariusz.sphinx.connectors.slack.SlackConversationReadStateSnapshot
 import dev.mariusz.sphinx.connectors.slack.SlackUserSearchMatch
+import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorDescriptor
 import dev.mariusz.sphinx.domain.ConnectorError
@@ -150,6 +151,7 @@ class SlackApiAuthenticationRequired(
     private val protectedOperationError: ConnectorError = ConnectorError.AuthenticationRequired(
         "Slack API OAuth is not configured. Run 'sphinx api login'; no Slack request was made.",
     ),
+    private val historyClient: SlackApiHistoryClient? = null,
 ) : SlackApplicationApi {
     override val descriptor: ConnectorDescriptor = ConnectorDescriptor(
         provider = workspace.provider,
@@ -171,7 +173,35 @@ class SlackApiAuthenticationRequired(
         authenticationRequired()
 
     override suspend fun getConversationHistory(query: ConversationHistoryQuery): ConnectorResult<MessagePage> =
-        authenticationRequired()
+        historyClient?.let { client ->
+            try {
+                ConnectorResult.Success(client.readConversationHistory(query))
+            } catch (error: dev.mariusz.sphinx.slackapi.http.SlackApiException) {
+                val mapped = when (error.code) {
+                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.AUTHENTICATION_REQUIRED,
+                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.AUTHENTICATION_FAILED ->
+                        ConnectorError.AuthenticationRequired("Slack API authentication is required. Run 'sphinx api login'.")
+                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.MISSING_SCOPE ->
+                        ConnectorError.Failed("SLACK_MISSING_SCOPE", "The selected Slack OAuth account is missing required history scopes.", false)
+                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.RATE_LIMITED ->
+                        ConnectorError.ProviderUnavailable("Slack rate-limited the history request.", true)
+                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.TIMEOUT,
+                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.NETWORK_ERROR,
+                    dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode.REQUEST_INTERRUPTED ->
+                        ConnectorError.ProviderUnavailable("Slack history request could not be completed.", true)
+                    else -> ConnectorError.Failed(
+                        "SLACK_API_${error.code.name}",
+                        error.message ?: "Slack history request failed.",
+                        false,
+                    )
+                }
+                ConnectorResult.Failure(mapped)
+            } catch (_: IllegalArgumentException) {
+                ConnectorResult.Failure(
+                    ConnectorError.Failed("SLACK_API_INVALID_HISTORY_QUERY", "The Slack history query was invalid.", false),
+                )
+            }
+        } ?: authenticationRequired()
 
     override suspend fun resolveDestination(
         query: DestinationQuery,
