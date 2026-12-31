@@ -61,6 +61,13 @@
       "directMessagePeerMemberIdAttribute": "data-member-id",
       "directMessageSidebarPeerSelector": null,
       "directMessageSidebarPeerMemberIdAttribute": null,
+      "userSearch": {
+        "searchTriggerSelector": "[data-qa='top_nav_search']",
+        "searchInputSelector": "[data-qa='texty_input']",
+        "userResultItemsSelector": "#c-search_autocomplete__suggestion_list [data-qa='member_name']",
+        "userIdAttribute": "data-member-id",
+        "displayNameSelector": "xpath=."
+      },
       "groupDmParticipantsContainerSelector": null,
       "groupDmParticipantsConversationIdAttribute": null,
       "groupDmParticipantsCountAttribute": null,
