@@ -13,7 +13,10 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
 import java.nio.charset.StandardCharsets
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 fun interface SlackAccessTokenProvider {
     fun accessToken(): String
@@ -159,7 +162,9 @@ class SlackWebApiClient(
     private val retryPolicy: SlackApiRetryPolicy = SlackApiRetryPolicy(),
     private val sleeper: SlackApiSleeper = ThreadSlackApiSleeper,
     private val cache: SlackApiResponseCache? = null,
+    private val clock: Clock = Clock.systemUTC(),
 ) {
+    private val rateLimitNotBefore = ConcurrentHashMap<String, Instant>()
     init {
         require(baseUri.isAbsolute && baseUri.host != null) { "Slack Web API base URI must be absolute." }
         require(baseUri.scheme.equals("https", ignoreCase = true) || baseUri.host in LOOPBACK_HOSTS) {
@@ -172,6 +177,13 @@ class SlackWebApiClient(
     }
 
     fun execute(request: SlackApiRequest): SlackApiResult {
+        if (!awaitRateLimit(request)) {
+            return failure(
+                SlackApiErrorCode.REQUEST_INTERRUPTED,
+                "Waiting for the Slack rate limit window was interrupted.",
+                attempts = 0,
+            )
+        }
         if (request.operation == SlackApiOperation.READ && request.cacheTtl != null) {
             val cached = cache?.get(request.workspaceKey, request.method, request.parameters)
             if (cached != null) {
@@ -229,9 +241,10 @@ class SlackWebApiClient(
             val requestId = response.header(REQUEST_ID_HEADER)
             val retryAfter = parseRetryAfter(response.header(RETRY_AFTER_HEADER))
             if (response.statusCode == HTTP_TOO_MANY_REQUESTS) {
+                scheduleRateLimit(request, retryAfter ?: if (request.operation == SlackApiOperation.READ) retryPolicy.delayForRetry(attempts) else null)
                 val retry = retryDelay(request, attempts, retryAfter)
                 if (retry != null) {
-                    if (!waitBeforeRetry(retry)) {
+                    if (!awaitRateLimit(request)) {
                         return failure(
                             SlackApiErrorCode.REQUEST_INTERRUPTED,
                             "Slack API retry was interrupted.",
@@ -315,9 +328,10 @@ class SlackWebApiClient(
                 val needed = body.scopeSet("needed")
                 val provided = body.scopeSet("provided")
                 if (slackError == "ratelimited") {
+                    scheduleRateLimit(request, retryAfter ?: if (request.operation == SlackApiOperation.READ) retryPolicy.delayForRetry(attempts) else null)
                     val retry = retryDelay(request, attempts, retryAfter)
                     if (retry != null) {
-                        if (waitBeforeRetry(retry)) continue
+                        if (awaitRateLimit(request)) continue
                         return failure(
                             SlackApiErrorCode.REQUEST_INTERRUPTED,
                             "Slack API retry was interrupted.",
@@ -370,6 +384,36 @@ class SlackWebApiClient(
             return success
         }
     }
+
+    private fun scheduleRateLimit(request: SlackApiRequest, delay: Duration?) {
+        if (delay == null || delay.isNegative || delay.isZero || delay > retryPolicy.maxDelay) return
+        val key = rateLimitKey(request)
+        val candidate = clock.instant().plus(delay)
+        rateLimitNotBefore.merge(key, candidate) { current, next ->
+            if (current.isAfter(next)) current else next
+        }
+    }
+
+    private fun awaitRateLimit(request: SlackApiRequest): Boolean {
+        val key = rateLimitKey(request)
+        val until = rateLimitNotBefore[key] ?: return true
+        val remaining = Duration.between(clock.instant(), until)
+        if (remaining.isNegative || remaining.isZero) {
+            rateLimitNotBefore.remove(key, until)
+            return true
+        }
+        return try {
+            sleeper.sleep(remaining)
+            rateLimitNotBefore.remove(key, until)
+            true
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+    }
+
+    private fun rateLimitKey(request: SlackApiRequest): String =
+        "${request.workspaceKey}\u0000${request.method}"
 
     private fun buildRequest(request: SlackApiRequest, token: String): HttpRequest =
         HttpRequest.newBuilder(baseUri.resolve(request.method))
