@@ -2,6 +2,7 @@ package dev.mariusz.sphinx.desktop
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -23,8 +24,13 @@ internal data class SlackApiMutationSettings(
 
             fun flag(name: String): Boolean {
                 val value = mutations[name] ?: return false
-                return value.jsonPrimitive.booleanOrNull
-                    ?: throw IllegalArgumentException("slackApi.mutations.$name must be a boolean")
+                val primitive = value as? JsonPrimitive
+                    ?: throw IllegalArgumentException("slackApi.mutations.$name must be a JSON boolean")
+                require(!primitive.isString) {
+                    "slackApi.mutations.$name must be a JSON boolean, not a string"
+                }
+                return primitive.booleanOrNull
+                    ?: throw IllegalArgumentException("slackApi.mutations.$name must be a JSON boolean")
             }
 
             return SlackApiMutationSettings(
