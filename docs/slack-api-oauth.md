@@ -90,7 +90,13 @@ non-expiring until Slack rejects it and the account must be reconnected.
 
 ## Current implementation boundary
 
-This change provides OAuth, secure credential storage and CLI account management. The
-Kotlin Web API request/response transport and its MCP backend integration are tracked
-separately in #419 and follow-on API implementation issues. Until that work is merged,
-`sphinx api` does not yet execute live Slack Web API operations.
+OAuth, secure credential storage and CLI account management are implemented in #418.
+The standalone Kotlin Web API transport is implemented in #419: it provides Bearer
+authentication through the selected OAuth account, typed Slack/HTTP failure mapping,
+scope and request-ID metadata, conservative retry handling, cursor pagination and a
+workspace-isolated TTL cache. See [Slack Web API client](slack-api-client.md).
+
+The transport is a connector-level foundation, not yet the complete Slack application
+adapter. Until the follow-up directory, history, search and guarded-mutation adapters are
+wired to it, `sphinx api` must continue to expose the shared MCP catalogue but fail closed
+for operations that are not implemented. It must not fall back to Playwright.

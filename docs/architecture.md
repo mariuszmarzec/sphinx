@@ -60,7 +60,7 @@ The Sphinx runtime hosts one loopback-only Streamable HTTP MCP server and one Sl
 - Both modes register the same MCP Slack tool names and schemas. Backend-specific missing capabilities, authentication and scopes are reported as typed operation errors, not by changing the tool catalogue.
 - Backend selection is fixed for the process lifetime. No request silently falls through from API to Playwright or vice versa. Both modes may run as separate processes at the same time.
 
-The watcher/intake pipeline remains part of the Playwright runtime. API mode does not create a browser source, launch Chromium, or reuse browser cookies/profile state. The API implementation has an independent OAuth/credential lifecycle.
+The watcher/intake pipeline remains part of the Playwright runtime. API mode does not create a browser source, launch Chromium, or reuse browser cookies/profile state. The API implementation has an independent OAuth/credential lifecycle and a standalone Kotlin Web API transport with Bearer authentication, typed errors, scope/request metadata, bounded read-only retries, server-directed rate limiting, cursor pagination and workspace-isolated TTL caching. Until the follow-up application adapters are connected, API-mode MCP operations continue to fail closed; there is no Playwright fallback.
 
 - `sphinx_recent_messages`, `sphinx_conversation_history`, and `sphinx_resolve_destination` perform refresh-capable browser reads by default; `refresh=false` uses cached data.
 - `sphinx_threads_view` is a passive reader for the already-open global Threads view.
