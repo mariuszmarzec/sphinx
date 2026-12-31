@@ -104,7 +104,6 @@ class SlackCursorPaginatorTest {
         })
         return SlackWebApiClient(
             tokenProvider = SlackAccessTokenProvider { "xoxp-test-user-token" },
-            baseUri = URI("https://slack.test/api/"),
             transport = SlackHttpTransport { scripted.removeFirst() },
         )
     }
