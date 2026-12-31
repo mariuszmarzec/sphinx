@@ -241,6 +241,7 @@ enum class ConnectorCapability {
     RESOLVE_GROUP_DIRECT_MESSAGES,
     SEND_MESSAGES,
     MODIFY_EMOJI_REACTIONS,
+    SEARCH_MESSAGES,
 }
 
 data class ConnectorCapabilities(
@@ -310,6 +311,54 @@ data class ConversationHistoryQuery(
         }
     }
 }
+
+/** Provider-neutral query for bounded message search. */
+data class MessageSearchQuery(
+    val text: String,
+    val conversationId: ConversationId? = null,
+    val fromUserId: UserId? = null,
+    val toUserId: UserId? = null,
+    val after: java.time.LocalDate? = null,
+    val before: java.time.LocalDate? = null,
+    val on: java.time.LocalDate? = null,
+    val threadOnly: Boolean = false,
+    val page: Int = 1,
+    val pageSize: Int = 100,
+) {
+    init {
+        require(text.isNotBlank()) { "Message search text is required" }
+        require(text.length <= 1_000) { "Message search text is too long" }
+        require(page >= 1) { "Message search page must be positive" }
+        require(pageSize in 1..100) { "Message search page size must be between 1 and 100" }
+        require(after == null || before == null || !after.isAfter(before)) {
+            "Message search after date cannot be later than before date"
+        }
+    }
+}
+
+/** Provider-neutral single message returned by a search operation. */
+data class MessageSearchMatch(
+    val conversation: ScopedConversationReference,
+    val message: MessageReference,
+    val author: UserReference?,
+    val sentAt: Instant,
+    val body: String,
+    val permalink: String?,
+    val threadRootMessageId: MessageId? = null,
+    val username: String? = null,
+)
+
+/** Bounded provider search result; next page is explicit and never inferred from missing data. */
+data class MessageSearchPage(
+    val matches: List<MessageSearchMatch>,
+    val page: Int,
+    val pageSize: Int,
+    val totalMatches: Int? = null,
+    val totalPages: Int? = null,
+    val hasMore: Boolean = false,
+    val requestId: String? = null,
+    val providerQuery: String? = null,
+)
 
 enum class DestinationKind {
     USER,
