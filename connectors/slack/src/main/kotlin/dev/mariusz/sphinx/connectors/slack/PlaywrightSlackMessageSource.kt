@@ -599,8 +599,35 @@ class PlaywrightSlackMessageSource(
                             .setTimeout(config.navigationTimeoutMillis),
                     )
                     input.first().fill(query)
+                    require(input.first().inputValue().trim() == query.trim()) {
+                        "SLACK_USER_SEARCH_QUERY_NOT_APPLIED"
+                    }
+
+                    // Slack autocomplete contains mixed destinations, drafts and recent places.
+                    // It is not authoritative People search. Commit the query, then explicitly
+                    // select the People result type before reading any member rows.
+                    input.first().press("Enter")
+                    clickUniqueVisibleExactText(
+                        page = activePage,
+                        exactText = "People",
+                        timeoutMillis = config.navigationTimeoutMillis,
+                        failureCode = "SLACK_USER_SEARCH_PEOPLE_FILTER_NOT_FOUND",
+                    )
+
                     val rows = activePage.locator(searchSelectors.userResultItemsSelector)
                     waitForVisiblePeopleSearchResults(rows)
+                    val visibleRowCount = (0 until rows.count().coerceAtMost(100)).count { index ->
+                        runCatching { rows.nth(index).isVisible }.getOrDefault(false)
+                    }
+                    if (visibleRowCount == 0) {
+                        emitDiagnostic(
+                            traceId = traceId,
+                            stage = "USER_SEARCH_PEOPLE_RESULTS",
+                            outcome = "NOT_FOUND",
+                            reasonCode = "NO_MATCHING_PEOPLE_RESULTS",
+                        )
+                        return@withContext emptyList()
+                    }
                     val now = Instant.now()
                     val idBackedEntries = buildList {
                         for (index in 0 until rows.count().coerceAtMost(100)) {
@@ -649,18 +676,23 @@ class PlaywrightSlackMessageSource(
                                 if (label.isNotBlank()) add(row to label)
                             }
                         }
-                        val exactNameRows = if (SlackUserIdFormat.isValid(query)) {
-                            // A canonical U.../W... query can yield a single visible People
-                            // suggestion whose rendered label is a username rather than the ID.
-                            // The unique row is only a navigation candidate; the DM header must
-                            // prove this exact requested ID before it is returned.
-                            visiblePeopleRows.singleOrNull()?.let { listOf(it) }.orEmpty()
-                        } else {
-                            visiblePeopleRows.filter { (_, label) ->
-                                normalizeSlackSearchLabel(label) == normalizeSlackSearchLabel(query)
-                            }
+                        val exactNameRows = visiblePeopleRows.filter { (_, label) ->
+                            normalizeSlackSearchLabel(label) == normalizeSlackSearchLabel(query)
                         }
-                        val (resultRow, label) = exactNameRows.singleOrNull() ?: return@withContext emptyList()
+                        val navigationCandidates = when {
+                            // For a canonical ID query, the sole result is only a navigation
+                            // candidate; the resulting DM header must prove this exact ID.
+                            SlackUserIdFormat.isValid(query) ->
+                                visiblePeopleRows.singleOrNull()?.let(::listOf).orEmpty()
+                            exactNameRows.size == 1 -> exactNameRows
+                            // A People search by username can return one person whose visible
+                            // primary label is their display name. The search page has already
+                            // applied the query; accept only its unique result and still require
+                            // canonical peer-ID proof from the opened DM header.
+                            exactNameRows.isEmpty() && visiblePeopleRows.size == 1 -> visiblePeopleRows
+                            else -> emptyList()
+                        }
+                        val (resultRow, label) = navigationCandidates.singleOrNull() ?: return@withContext emptyList()
                         val openAction = searchSelectors.openDirectMessageSelector
                             ?.let { resultRow.locator(it) } ?: resultRow
                         if (openAction.count() != 1 ||
@@ -762,12 +794,37 @@ class PlaywrightSlackMessageSource(
      * result instead of sampling the DOM after an arbitrary fixed 500 ms delay.
      * A timeout is a legitimate empty search result; identity is still validated below.
      */
+    private fun clickUniqueVisibleExactText(
+        page: Page,
+        exactText: String,
+        timeoutMillis: Double,
+        failureCode: String,
+    ) {
+        val candidates = page.getByText(exactText, Page.GetByTextOptions().setExact(true))
+        val deadline = System.nanoTime() + (timeoutMillis * 1_000_000).toLong()
+        while (System.nanoTime() < deadline) {
+            val visible = buildList {
+                for (index in 0 until candidates.count().coerceAtMost(20)) {
+                    val candidate = candidates.nth(index)
+                    if (runCatching { candidate.isVisible }.getOrDefault(false)) add(candidate)
+                }
+            }
+            if (visible.size == 1) {
+                visible.single().click()
+                return
+            }
+            check(visible.isEmpty()) { "SLACK_USER_SEARCH_PEOPLE_FILTER_AMBIGUOUS" }
+            page.waitForTimeout(50.0)
+        }
+        throw IllegalStateException(failureCode)
+    }
+
     private fun waitForVisiblePeopleSearchResults(rows: Locator) {
         runCatching {
             rows.first().waitFor(
                 Locator.WaitForOptions()
                     .setState(WaitForSelectorState.VISIBLE)
-                    .setTimeout(minOf(config.navigationTimeoutMillis, 3_000.0)),
+                    .setTimeout(minOf(config.navigationTimeoutMillis, 5_000.0)),
             )
         }
     }
