@@ -6,6 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import java.nio.charset.StandardCharsets
 
@@ -31,6 +32,19 @@ class SystemCredentialStoresTest {
         assertTrue(put.command.containsAll(listOf("service", "sphinx-slack-oauth", "account", "slack.oauth.team.user")))
         assertTrue(runner.calls[1].command.contains("lookup"))
         assertTrue(runner.calls[2].command.contains("clear"))
+    }
+
+    @Test
+    fun `fresh Linux keyring treats a missing secret as an empty vault`() {
+        val runner = RecordingRunner(
+            CredentialProcessResult(exitCode = 1, stdout = "", stderr = "No such secret"),
+            CredentialProcessResult(exitCode = 1, stdout = "", stderr = "No such secret"),
+        )
+        val store = LinuxSecretServiceCredentialStore(runner)
+
+        assertNull(store.get("slack.oauth.account-index"))
+        store.delete("slack.oauth.account-index")
+        assertEquals(2, runner.calls.size)
     }
 
     @Test
