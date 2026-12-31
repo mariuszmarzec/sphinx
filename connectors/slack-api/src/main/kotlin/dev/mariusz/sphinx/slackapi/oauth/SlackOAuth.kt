@@ -142,7 +142,7 @@ class SlackOAuthCredentialVault(
         val raw = credentialStore.get(recordKey(accountKey)) ?: return null
         return try {
             val obj = Json.parseToJsonElement(raw).jsonObject
-            SlackOAuthCredentials(
+            val credentials = SlackOAuthCredentials(
                 accountKey = required(obj, "account_key"),
                 workspaceId = required(obj, "workspace_id"),
                 workspaceName = optional(obj, "workspace_name"),
@@ -154,6 +154,8 @@ class SlackOAuthCredentialVault(
                 expiresAt = optional(obj, "expires_at")?.let(Instant::parse),
                 refreshToken = optional(obj, "refresh_token"),
             )
+            require(credentials.accountKey == accountKey) { "Credential record identity does not match its lookup key." }
+            credentials
         } catch (error: Exception) {
             throw SlackOAuthException(
                 "Stored Slack credentials are invalid. Reconnect this Slack account.",
@@ -288,6 +290,7 @@ class SlackOAuthClient(
         return refreshed
     }
 
+    @Synchronized
     fun logout(accountKey: String) {
         val current = vault.load(accountKey) ?: return
         val response = postForm(
@@ -352,8 +355,14 @@ class SlackOAuthClient(
                 ),
             )
         } catch (error: SlackOAuthException) {
-            // A timed-out refresh may already have consumed the single-use token at Slack.
-            // Do not retry it automatically; require an explicit reconnect instead.
+            // A transport failure may happen after Slack consumed the single-use refresh token.
+            // Definite Slack rejections and 429 responses are preserved as their original errors.
+            val outcomeMayBeUnknown = error.errorCode in setOf(
+                "NETWORK_ERROR",
+                "REQUEST_INTERRUPTED",
+                "INVALID_RESPONSE",
+            ) || error.errorCode?.startsWith("HTTP_5") == true
+            if (!outcomeMayBeUnknown) throw error
             throw SlackOAuthException(
                 "Slack token refresh could not be confirmed. Reconnect the account; the refresh token was not retried.",
                 errorCode = "REFRESH_OUTCOME_UNKNOWN",
