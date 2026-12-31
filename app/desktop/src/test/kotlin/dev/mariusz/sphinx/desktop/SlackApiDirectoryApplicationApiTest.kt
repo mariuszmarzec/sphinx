@@ -18,6 +18,7 @@ import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.security.OutboundAllowlistConfig
 import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
+import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.slackapi.http.SlackAccessTokenProvider
 import dev.mariusz.sphinx.slackapi.http.SlackApiEndpoints
 import dev.mariusz.sphinx.slackapi.http.SlackApiPaginator
@@ -140,6 +141,62 @@ class SlackApiDirectoryApplicationApiTest {
     }
 
     @Test
+    fun apiHistoryUsesTheSelectedWorkspaceClientAndAdvertisesHistoryCapabilities() = runBlocking {
+        var requestedOldest: String? = null
+        var requestedLatest: String? = null
+        var repliesCalls = 0
+        FakeSlackServer { exchange ->
+            when (exchange.requestURI.path.substringAfterLast("/")) {
+                "conversations.history" -> {
+                    val query = exchange.query()
+                    requestedOldest = query["oldest"]
+                    requestedLatest = query["latest"]
+                    exchange.respond(200, """{"ok":true,"messages":[
+                        {"ts":"1735689600.000000","thread_ts":"1735689600.000000","reply_count":1,"user":"U111111","text":"root","reactions":[{"name":"smile","count":1,"users":["U111111"],"me":true}]}
+                    ],"response_metadata":{"next_cursor":""},"has_more":false}""")
+                }
+                "conversations.replies" -> {
+                    repliesCalls++
+                    exchange.respond(200, """{"ok":true,"messages":[
+                        {"ts":"1735689600.000000","user":"U111111","text":"root"},
+                        {"ts":"1735689601.000000","thread_ts":"1735689600.000000","user":"U222222","text":"reply","files":[{"id":"F123456","name":"brief.pdf","mimetype":"application/pdf","size":12,"permalink":"https://files.slack.com/brief.pdf"}]}
+                    ],"response_metadata":{"next_cursor":""},"has_more":false}""")
+                }
+                "chat.getPermalink" -> exchange.respond(200, """{"ok":true,"permalink":"https://team.slack.com/archives/C123456/p1735689600000000"}""")
+                else -> exchange.respond(404, """{"ok":false,"error":"unknown_method"}""")
+            }
+        }.use { server ->
+            val api = server.applicationApi(withHistory = true)
+            assertTrue(api.supports(ConnectorCapability.READ_CONVERSATION_HISTORY))
+            assertTrue(api.supports(ConnectorCapability.READ_THREADS))
+            val page = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.MessagePage>>(
+                api.getConversationHistory(
+                    dev.mariusz.sphinx.domain.ConversationHistoryQuery(
+                        conversation = dev.mariusz.sphinx.domain.ScopedConversationReference(
+                            workspace = server.workspace,
+                            id = dev.mariusz.sphinx.domain.ConversationId("C123456"),
+                            kind = dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL,
+                            displayName = "general",
+                        ),
+                        oldest = Instant.parse("2025-01-01T00:00:00Z"),
+                        latest = Instant.parse("2025-01-02T00:00:00Z"),
+                    ),
+                ),
+            ).value
+
+            assertEquals("1735689600.000000", requestedOldest)
+            assertEquals("1735776000.000000", requestedLatest)
+            assertEquals(1, repliesCalls)
+            assertEquals("LIVE_SLACK_WEB_API", page.freshness?.sourceState)
+            assertEquals("COMPLETE", page.metadata["completeness"])
+            assertEquals(1, page.messages.single().reactions.size)
+            val context = page.messages.single().threadContext
+            assertEquals(dev.mariusz.sphinx.domain.ThreadContextCompleteness.COMPLETE, context?.completeness)
+            assertEquals("brief.pdf", context?.replies?.single()?.attachments?.single()?.fileName)
+        }
+    }
+
+    @Test
     fun nonDirectoryApiOperationsStayExplicitlyUnavailableAfterOAuthIsConnected() = runBlocking {
         FakeSlackServer { exchange ->
             exchange.respond(200, """{"ok":true,"members":[],"response_metadata":{"next_cursor":""}}""")
@@ -169,7 +226,7 @@ class SlackApiDirectoryApplicationApiTest {
             displayName = "Slack API test workspace",
         )
 
-        fun applicationApi(maxPages: Int = 100): SlackApiDirectoryApplicationApi {
+        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false): SlackApiDirectoryApplicationApi {
             val client = SlackWebApiClient(
                 workspaceId = workspace.id.value,
                 tokenProvider = SlackAccessTokenProvider { "xoxp-test-token" },
@@ -200,6 +257,7 @@ class SlackApiDirectoryApplicationApiTest {
                     api = client,
                     paginator = SlackApiPaginator(maxPages),
                 ),
+                history = if (withHistory) SlackApiHistoryClient(workspace, client) else null,
                 clock = FixedClock(Instant.parse("2026-12-31T00:00:00Z")),
             )
         }
