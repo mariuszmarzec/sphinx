@@ -52,6 +52,40 @@ class SlackApiMutationClientTest {
         }
     }
 
+
+    @Test
+    fun `mark conversation read sends exact channel and timestamp without retry`() {
+        val hits = AtomicInteger()
+        FakeSlackApi { exchange ->
+            hits.incrementAndGet()
+            assertEquals("conversations.mark", exchange.requestURI.path.substringAfterLast('/'))
+            val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+            assertTrue(body.contains("\\\"channel\\\":\\\"D123456\\\""))
+            assertTrue(body.contains("\\\"ts\\\":\\\"1700000001.000002\\\""))
+            exchange.respond("""{"ok":true}""")
+        }.use { server ->
+            val result = server.client().markConversationRead("D123456", "1700000001.000002")
+            assertEquals("T123456", result.workspaceId)
+            assertEquals("D123456", result.conversationId)
+            assertEquals("1700000001.000002", result.messageTimestamp)
+            assertEquals(1, hits.get())
+        }
+    }
+
+    @Test
+    fun `mark conversation read rejects malformed target before network`() {
+        val hits = AtomicInteger()
+        FakeSlackApi { exchange ->
+            hits.incrementAndGet()
+            exchange.respond("""{"ok":true}""")
+        }.use { server ->
+            val api = server.client()
+            assertFailsWith<IllegalArgumentException> { api.markConversationRead("U123456", "1700000001.000002") }
+            assertFailsWith<IllegalArgumentException> { api.markConversationRead("C123456", "bad") }
+            assertEquals(0, hits.get())
+        }
+    }
+
     @Test
     fun `reaction add and remove use Slack write methods and exact target`() {
         val methods = mutableListOf<String>()
