@@ -6,7 +6,6 @@ import dev.mariusz.sphinx.slackapi.http.SlackAccessTokenProvider
 import dev.mariusz.sphinx.slackapi.http.SlackApiEndpoints
 import dev.mariusz.sphinx.slackapi.http.SlackApiRetryPolicy
 import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
-import java.net.URLDecoder
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -17,6 +16,7 @@ import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.concurrent.Executors
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 class SlackApiMutationClientTest {
@@ -101,7 +101,7 @@ class SlackApiMutationClientTest {
     private class FakeSlackApi(
         handler: (HttpExchange) -> Unit,
     ) : AutoCloseable {
-        private val executor = Executors.newSingleThreadExecutor()
+        private val executor = Executors.newCachedThreadPool()
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             this.executor = this@FakeSlackApi.executor
             createContext("/api/") { exchange -> handler(exchange) }
