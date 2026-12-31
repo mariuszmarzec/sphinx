@@ -70,6 +70,7 @@ class SlackApiDirectoryApplicationApiTest {
             assertTrue(api.supports(ConnectorCapability.RESOLVE_CHANNELS))
             assertTrue(api.supports(ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES))
             assertTrue(!api.supports(ConnectorCapability.SEND_MESSAGES))
+            assertTrue(!api.supportsThreadSend())
         }
     }
 
