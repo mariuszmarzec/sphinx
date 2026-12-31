@@ -142,6 +142,57 @@ class SlackApiHistoryClientTest {
     }
 
     @Test
+    fun directThreadLookupAcceptsAnyReplyTimestampAndExcludesTheActualRoot() {
+        var requestedTimestamp: String? = null
+        FakeSlackServer { exchange ->
+            requestedTimestamp = exchange.query()["ts"]
+            exchange.respond(200, """{"ok":true,"messages":[
+                {"ts":"1735689600.000000","user":"U111111","text":"root"},
+                {"ts":"1735689602.000000","thread_ts":"1735689600.000000","user":"U222222","text":"reply"}
+            ],"response_metadata":{"next_cursor":""},"has_more":false}""")
+        }.use { server ->
+            val context = server.history().readThreadContext(
+                conversationId = "C123456",
+                messageTimestamp = "1735689602.000000",
+            )
+            assertEquals("1735689602.000000", requestedTimestamp)
+            assertEquals(ThreadContextCompleteness.COMPLETE, context.completeness)
+            assertEquals(1, context.replies.size)
+            assertEquals("reply", context.replies.single().body)
+            assertEquals("1735689602.000000", context.replies.single().messageId?.value)
+        }
+    }
+
+    @Test
+    fun historyCursorIsPassedThroughUnchangedAcrossCalls() {
+        val requestedCursors = mutableListOf<String?>()
+        FakeSlackServer { exchange ->
+            requestedCursors += exchange.query()["cursor"]
+            exchange.respond(
+                200,
+                """{"ok":true,"messages":[
+                    {"ts":"1735689600.000000","user":"U111111","text":"page"}
+                ],"response_metadata":{"next_cursor":${
+                    if (requestedCursors.size == 1) "\"cursor-next\"" else "\"\""
+                }},"has_more":${requestedCursors.size == 1}}""",
+            )
+        }.use { server ->
+            val history = server.history()
+            val conversation = server.conversation(ConversationKind.PUBLIC_CHANNEL)
+            val first = history.readConversationHistory(ConversationHistoryQuery(conversation))
+            val second = history.readConversationHistory(
+                ConversationHistoryQuery(
+                    conversation = conversation,
+                    page = MessagePageRequest(limit = 50, cursor = first.nextCursor),
+                ),
+            )
+            assertEquals(listOf(null, "cursor-next"), requestedCursors)
+            assertEquals(null, second.nextCursor)
+            assertEquals("COMPLETE", second.metadata["completeness"])
+        }
+    }
+
+    @Test
     fun explicitlyEmptyThreadIsCompleteAndDoesNotTriggerRepliesRequest() {
         val repliesCalls = AtomicInteger()
         FakeSlackServer { exchange ->
