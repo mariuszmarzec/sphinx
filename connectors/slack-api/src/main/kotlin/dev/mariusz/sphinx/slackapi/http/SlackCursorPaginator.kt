@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.Duration
 
 sealed interface SlackPaginationResult<out T> {
     val items: List<T>
@@ -51,6 +52,7 @@ class SlackCursorPaginator(
         initialParameters: JsonObject = JsonObject(emptyMap()),
         itemsField: String,
         pageSize: Int? = null,
+        cacheTtl: Duration? = null,
         decodeItem: (JsonElement) -> T,
     ): SlackPaginationResult<T> {
         require(workspaceKey.isNotBlank())
@@ -74,6 +76,7 @@ class SlackCursorPaginator(
                     workspaceKey = workspaceKey,
                     parameters = JsonObject(parameters),
                     operation = SlackApiOperation.READ,
+                    cacheTtl = cacheTtl,
                 ),
             )) {
                 is SlackApiResult.Failure -> return SlackPaginationResult.Failed(
