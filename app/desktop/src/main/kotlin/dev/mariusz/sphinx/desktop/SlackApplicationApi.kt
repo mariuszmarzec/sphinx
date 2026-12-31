@@ -31,7 +31,7 @@ import dev.mariusz.sphinx.domain.WorkspaceReference
 import dev.mariusz.sphinx.security.OutboundDecision
 import java.time.temporal.ChronoUnit
 
-private fun parseSlackTimestamp(value: String): Instant {
+internal fun parseSlackTimestamp(value: String): Instant {
     val seconds = value.substringBefore('.').toLongOrNull() ?: return Instant.EPOCH
     val fraction = value.substringAfter('.', "").padEnd(9, '0').take(9).toLongOrNull() ?: 0L
     return Instant.ofEpochSecond(seconds, fraction)
