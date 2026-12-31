@@ -55,7 +55,8 @@ class PlaywrightSlackDomFixtureTest {
         )
         val source = PlaywrightSlackMessageSource(
             fixtureConfig(fixture, 60_000L, temporaryDirectory).copy(
-                workspaceId = "T-MOCK",
+                workspaceUrl = "https://mock.invalid/client/TMOCK123",
+                workspaceId = "TMOCK123",
                 selectors = selectors,
             ),
         )
