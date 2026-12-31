@@ -418,7 +418,7 @@ class SphinxDesktopRuntime private constructor(
                             search = SlackApiSearchClient(directoryContext.api),
                             outboundMessaging = outboundMessaging,
                         )
-                        Triple(api, apiReactionService, outboundMessaging.supports(ConnectorCapability.SEND_MESSAGES))
+                        Triple(api, apiReactionService, outboundConnector.supports(ConnectorCapability.SEND_MESSAGES))
                     }.getOrNull()
                     val directoryApplication = apiSetup?.first
                     val apiReactionProposalService = apiSetup?.second
