@@ -81,6 +81,7 @@ class SlackApiHistoryClient(
         query.page.cursor?.let { parameters["cursor"] = it }
         query.oldest?.let { parameters["oldest"] = it.toSlackTimestamp() }
         query.latest?.let { parameters["latest"] = it.toSlackTimestamp() }
+        if (query.oldest != null || query.latest != null) parameters["inclusive"] = "true"
 
         val response = api.call(
             method = "conversations.history",
@@ -413,7 +414,7 @@ class SlackApiHistoryClient(
     }
 
     private fun Instant.toSlackTimestamp(): String =
-        "$epochSecond.${nano.toString().padStart(9, '0').trimEnd('0').ifEmpty { "0" }}"
+        "$epochSecond.${(nano / 1_000).toString().padStart(6, '0')}"
 
     private fun String.isSlackTimestamp(): Boolean = toInstant() != null
 
