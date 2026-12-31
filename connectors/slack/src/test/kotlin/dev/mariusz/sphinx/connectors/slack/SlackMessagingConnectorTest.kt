@@ -236,6 +236,33 @@ class SlackMessagingConnectorTest {
     }
 
     @Test
+    fun `live People search failure returns a typed error instead of an empty user list`() = runBlocking {
+        val source = object : SlackSnapshotReader, SlackUserDirectorySearchReader {
+            override val supportsUserDirectorySearch = true
+            override suspend fun readSnapshotsNow(): List<SlackMessageSnapshot> = emptyList()
+            override suspend fun searchUsersNow(query: String, traceId: String): List<SlackUserDirectoryEntry> {
+                throw IllegalStateException("SLACK_USER_SEARCH_PEOPLE_FILTER_NOT_FOUND")
+            }
+        }
+        val connector = SlackMessagingConnector(
+            source = source,
+            workspaceName = "Sphinx Test",
+            workspaceUrl = "https://app.slack.com/client/T-TEST",
+            currentUserId = "UOPERATOR1",
+        )
+
+        val result = connector.resolveDestination(
+            DestinationQuery(connector.workspaceReference, DestinationKind.USER, "mmawsff02"),
+        )
+
+        val failure = assertIs<ConnectorResult.Failure>(result)
+        val error = assertIs<ConnectorError.Failed>(failure.error)
+        assertEquals("SLACK_USER_SEARCH_FAILED", error.code)
+        assertTrue(error.detail.contains("recipient identity"))
+        assertTrue(!error.detail.contains("PEOPLE_FILTER_NOT_FOUND"))
+    }
+
+    @Test
     fun `group direct message resolver keeps exact conversation identity distinct from users and channels`() = runBlocking {
         val group = message(
             id = "1798313796.826799",
