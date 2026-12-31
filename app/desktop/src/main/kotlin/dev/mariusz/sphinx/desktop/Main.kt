@@ -68,8 +68,15 @@ import java.net.URI
 fun main(args: Array<String>) {
     DesktopCrashDiagnostics.install()
     val slackBackendMode = SlackBackendMode.fromArguments(args)
-    if (args.firstOrNull() == "api" && args.getOrNull(1) in setOf("login", "accounts", "logout")) {
-        val exitCode = SlackApiOAuthCommand.execute(args.drop(1))
+    if (args.firstOrNull() == "api" && args.getOrNull(1) in setOf(
+            "login", "accounts", "logout", "users", "resolve", "conversations", "open",
+        )
+    ) {
+        val apiCommand = args.drop(1)
+        val exitCode = when (apiCommand.firstOrNull()) {
+            "login", "accounts", "logout" -> SlackApiOAuthCommand.execute(apiCommand)
+            else -> SlackApiDirectoryCommand.execute(apiCommand)
+        }
         DesktopCrashDiagnostics.recordMainReturnedCleanly()
         if (exitCode != 0) kotlin.system.exitProcess(exitCode)
         return
