@@ -1530,6 +1530,11 @@ class PlaywrightSlackUiMessageSenderTest {
               <button type="button" data-sphinx="open-dm">Message</button>
             </div>
         """.trimIndent()
+        val openActionSelector = if (userSearchNestedResultConfigured) {
+            "[role=\"option\"]"
+        } else {
+            "[data-sphinx=\"open-dm\"]"
+        }
         val sendControlBehavior = if (autoEnableSendControl) """
             document.querySelectorAll('button[aria-label="Send"]').forEach(button => {
               const root = button.closest('[role="group"]');
@@ -1616,9 +1621,7 @@ class PlaywrightSlackUiMessageSenderTest {
                       document.querySelector("[data-qa=message_input]").setAttribute("data-channel-id", conversationId);
                       document.querySelector("[data-sphinx=conversation-title]").textContent = "Sphinx Tester";
                     };
-                    const openAction = document.querySelector(
-                      ${userSearchNestedResultConfigured ? '[role="option"]' : '[data-sphinx="open-dm"]'}
-                    );
+                    const openAction = document.querySelector('$openActionSelector');
                     openAction?.addEventListener("click", openDm);
                   }
                   $sidebarDmNavigation
