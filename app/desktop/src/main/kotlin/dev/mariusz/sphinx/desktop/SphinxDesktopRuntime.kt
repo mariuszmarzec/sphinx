@@ -412,7 +412,7 @@ class SphinxDesktopRuntime private constructor(
                         startupMessage = buildString {
                             append("Kotlin Slack API backend selected. No browser session was started. ")
                             if (directoryApplication != null) {
-                                append("The workspace-matched OAuth account is connected; user, channel and MPIM directory resolution is available. History, message sending and reactions remain unavailable until their API adapters are implemented.")
+                                append("The workspace-matched OAuth account is connected; directory, conversation history and thread replies are available. Global recent-message aggregation, message sending and reactions remain unavailable until their API adapters are implemented.")
                             } else {
                                 append("No OAuth account matches workspace.id and workspace.currentUserId. Run 'sphinx api login'; protected Slack operations fail closed with AUTHENTICATION_REQUIRED.")
                             }
