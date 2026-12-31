@@ -476,6 +476,35 @@ class SlackMcpProviderModuleTest {
                         ),
                     ),
                 )
+
+                assertEquals(
+                    "INVALID_AFTER_DATE",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_search_messages",
+                            arguments = mapOf("workspaceId" to "T-TEST", "query" to "deploy", "after" to "yesterday"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "INVALID_CONVERSATION_ID",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_search_messages",
+                            arguments = mapOf("workspaceId" to "T-TEST", "query" to "deploy", "conversationId" to "not-a-conversation"),
+                        ),
+                    ),
+                )
+                assertEquals(
+                    "INVALID_PAGE_SIZE",
+                    errorCode(
+                        client.callTool(
+                            name = "sphinx_search_messages",
+                            arguments = mapOf("workspaceId" to "T-TEST", "query" to "deploy", "pageSize" to 101),
+                        ),
+                    ),
+                )
+
                 assertEquals(
                     "INVALID_SINCE",
                     errorCode(
