@@ -3337,11 +3337,19 @@ class PlaywrightSlackMessageSource(
                 // case, a single exact name match may be clicked as navigation only;
                 // the opened DM header must still prove the requested U... ID below.
                 visibleRows.none { findUserIdOnResultOrAncestors(it, search.userIdAttribute) != null } -> {
-                    visibleRows.filter { result ->
+                    val exactNameRows = visibleRows.filter { result ->
                         normalizeSlackSearchLabel(
                             runCatching { result.innerText().trim() }.getOrDefault(""),
                         ) == queryLabel
-                    }.singleOrNull() ?: return false
+                    }
+                    when {
+                        exactNameRows.size == 1 -> exactNameRows.single()
+                        // The submitted People page has already filtered by the username.
+                        // A sole rendered display-name row is only a navigation candidate;
+                        // the opened 1:1 DM header must still prove the canonical user ID.
+                        exactNameRows.isEmpty() && visibleRows.size == 1 -> visibleRows.single()
+                        else -> return false
+                    }
                 }
                 else -> return false
             }
