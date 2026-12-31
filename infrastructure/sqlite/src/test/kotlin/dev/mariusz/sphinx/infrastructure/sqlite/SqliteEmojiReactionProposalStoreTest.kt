@@ -54,6 +54,85 @@ class SqliteEmojiReactionProposalStoreTest {
     }
 
     @Test
+    fun `migrates an existing proposal database before storing thread root identity`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-reaction-thread-legacy-db")
+        val database = directory.resolve("reactions.db")
+        java.sql.DriverManager.getConnection("jdbc:sqlite:$database").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    """
+                    CREATE TABLE emoji_reaction_proposals (
+                        workspace_id TEXT NOT NULL,
+                        request_id TEXT NOT NULL,
+                        payload_fingerprint TEXT NOT NULL,
+                        provider_id TEXT NOT NULL,
+                        conversation_id TEXT NOT NULL,
+                        conversation_kind TEXT NOT NULL,
+                        message_id TEXT NOT NULL,
+                        canonical_destination TEXT NOT NULL,
+                        emoji TEXT NOT NULL,
+                        action TEXT NOT NULL CHECK(action IN ('ADD', 'REMOVE')),
+                        status TEXT NOT NULL CHECK(status IN ('PENDING_REVIEW', 'CONFIRMING', 'CONSUMED', 'DENIED', 'EXPIRED')),
+                        denial_reason TEXT,
+                        failure_code TEXT,
+                        outcome_changed INTEGER,
+                        outcome_post_state TEXT,
+                        prepared_at_ms INTEGER NOT NULL,
+                        expires_at_ms INTEGER NOT NULL,
+                        terminal_at_ms INTEGER NOT NULL DEFAULT 0,
+                        updated_at_ms INTEGER NOT NULL,
+                        PRIMARY KEY(workspace_id, request_id)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val command = command(threadRootMessageId = "1794935682.674949")
+        val store = SqliteEmojiReactionProposalStore(database, clock)
+        try {
+            store.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
+            assertEquals(
+                "1794935682.674949",
+                store.find("T-TEST", command.requestId)?.message?.threadRootMessageId?.value,
+            )
+        } finally {
+            store.close()
+        }
+    }
+
+    @Test
+    fun `thread root identity persists across store restart and cannot replay for a different thread`() = runBlocking {
+        val directory = Files.createTempDirectory("sphinx-reaction-thread-store-restart")
+        val database = directory.resolve("reactions.db")
+        val command = command(threadRootMessageId = "1794935682.674949")
+        val first = SqliteEmojiReactionProposalStore(database, clock)
+        first.prepare(command, "slack://T-TEST/channel/C-TEST", now.plusSeconds(300))
+        first.close()
+
+        val reopened = SqliteEmojiReactionProposalStore(database, clock)
+        try {
+            val read = reopened.find("T-TEST", command.requestId)
+            assertNotNull(read)
+            assertEquals("1794935682.674949", read.message.threadRootMessageId?.value)
+            assertTrue(read.toCommand().hasSameReactionPayload(command))
+
+            val differentThread = command(threadRootMessageId = "1794935682.674950")
+            assertFailsWith<IllegalStateException> {
+                runBlocking {
+                    reopened.prepare(
+                        differentThread,
+                        "slack://T-TEST/channel/C-TEST",
+                        now.plusSeconds(300),
+                    )
+                }
+            }
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
     fun `same request replays while a different exact message conflicts`() = runBlocking {
         val store = store()
         val command = command()
@@ -261,6 +340,7 @@ class SqliteEmojiReactionProposalStoreTest {
         messageId: String = "1794935736.924989",
         emoji: String = "thumbsup",
         action: EmojiReactionAction = EmojiReactionAction.ADD,
+        threadRootMessageId: String? = null,
     ): EmojiReactionCommand {
         val workspace = WorkspaceReference(
             provider = ProviderReference(ProviderId("slack"), "Slack"),
@@ -272,7 +352,11 @@ class SqliteEmojiReactionProposalStoreTest {
             kind = ConversationKind.PUBLIC_CHANNEL,
         )
         return EmojiReactionCommand(
-            message = MessageReference(conversation, MessageId(messageId)),
+            message = MessageReference(
+                conversation = conversation,
+                id = MessageId(messageId),
+                threadRootMessageId = threadRootMessageId?.let(::MessageId),
+            ),
             emoji = emoji,
             action = action,
             requestId = "same-request-id",

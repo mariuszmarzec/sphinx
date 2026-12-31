@@ -146,8 +146,8 @@ class SlackMcpProviderModuleTest {
                             ),
                             dev.mariusz.sphinx.connectors.slack.SlackThreadMessageSnapshot(
                                 messageId = "1794935737.000002",
-                                senderId = "U-REPLY-2",
-                                senderName = "Second Reply",
+                                senderId = "U-OPERATOR",
+                                senderName = "Operator",
                                 sentAt = "2026-11-19T10:03:00Z",
                                 text = "Second reply available from permalink lookup",
                                 permalink = "https://sphinx-lab.slack.com/archives/C1234567/p1794935737000002",
@@ -524,6 +524,30 @@ class SlackMcpProviderModuleTest {
                 )
 
                 // Exercise the real public MCP tool, not only tools/list or the internal resolver.
+                // History explicitly labels operator-authored root messages and thread replies,
+                // so the caller can select the newest own reply without guessing from display names.
+                val historyResult = client.callTool(
+                    name = "sphinx_conversation_history",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "conversationId" to "C1234567",
+                        "conversationKind" to "PUBLIC_CHANNEL",
+                        "refresh" to true,
+                    ),
+                )
+                assertFalse(historyResult.isError == true)
+                val operatorAuthorshipMessage = Json.parseToJsonElement(
+                    assertIs<TextContent>(historyResult.content.single()).text,
+                ).jsonObject.getValue("messages").jsonArray
+                    .single { it.jsonObject.getValue("messageId").jsonPrimitive.content == "1794935736.924989" }
+                    .jsonObject
+                assertEquals(false, operatorAuthorshipMessage.getValue("operatorAuthored").jsonPrimitive.content.toBoolean())
+                val ownReply = operatorAuthorshipMessage.getValue("threadContext").jsonObject
+                    .getValue("replies").jsonArray
+                    .single { it.jsonObject.getValue("messageId").jsonPrimitive.content == "1794935737.000002" }
+                    .jsonObject
+                assertEquals(true, ownReply.getValue("operatorAuthored").jsonPrimitive.content.toBoolean())
+
                 val byDisplayName = client.callTool(
                     name = "sphinx_search_users",
                     arguments = mapOf("workspaceId" to "T-TEST", "query" to "aLeX", "limit" to 10),
@@ -1049,6 +1073,11 @@ class SlackMcpProviderModuleTest {
                 // The MCP SDK may omit descriptions from listTools metadata. Verify the
                 // actual allowlisted operation below instead of coupling behavior to prose.
                 assertFalse(tools.any { it.name == "sphinx_confirm_emoji_reaction" })
+                val reactionMessageSchema = reactionTool.inputSchema.properties?.get("message")?.jsonObject
+                assertTrue(
+                    reactionMessageSchema?.get("properties")?.jsonObject?.containsKey("thread") == true,
+                    "Reaction MCP schema must expose exact thread-root identity for reply targets",
+                )
 
                 val arguments = mapOf(
                     "workspaceId" to "T-TEST",
@@ -1062,6 +1091,10 @@ class SlackMcpProviderModuleTest {
                             "kind" to "PUBLIC_CHANNEL",
                         ),
                         "id" to "1794935736.924989",
+                        "thread" to mapOf(
+                            "rootMessageId" to "1794935682.674949",
+                            "conversationId" to "C-TEST",
+                        ),
                     ),
                     "emoji" to "thumbsup",
                     "action" to "ADD",
@@ -1105,6 +1138,7 @@ class SlackMcpProviderModuleTest {
                 assertEquals("T-TEST", executedJson.getValue("workspaceId").jsonPrimitive.content)
                 assertEquals("C-TEST", executedJson.getValue("conversationId").jsonPrimitive.content)
                 assertEquals("1794935736.924989", executedJson.getValue("messageId").jsonPrimitive.content)
+                assertEquals("1794935682.674949", executedJson.getValue("threadRootMessageId").jsonPrimitive.content)
                 assertEquals(false, executedJson.getValue("requiresDesktopConfirmation").jsonPrimitive.content.toBoolean())
                 assertEquals(true, executedJson.getValue("providerMutationPerformed").jsonPrimitive.content.toBoolean())
                 assertEquals(true, executedJson.getValue("changed").jsonPrimitive.content.toBoolean())
@@ -1131,7 +1165,11 @@ class SlackMcpProviderModuleTest {
                                 "id" to "C-TEST",
                                 "kind" to "PUBLIC_CHANNEL",
                             ),
-                            "id" to "1794935736.924990",
+                            "id" to "1794935736.924989",
+                            "thread" to mapOf(
+                                "rootMessageId" to "1794935682.674950",
+                                "conversationId" to "C-TEST",
+                            ),
                         )
                     ),
                 )
@@ -1162,6 +1200,7 @@ class SlackMcpProviderModuleTest {
                 assertEquals("added", resultObject.getValue("postActionState").jsonPrimitive.content)
                 val resultMessage = resultObject.getValue("message").jsonObject
                 assertEquals("1794935736.924989", resultMessage.getValue("id").jsonPrimitive.content)
+                assertEquals("1794935682.674949", resultMessage.getValue("threadRootMessageId").jsonPrimitive.content)
                 val resultConversation = resultMessage.getValue("conversation").jsonObject
                 assertEquals("C-TEST", resultConversation.getValue("id").jsonPrimitive.content)
                 assertEquals("PUBLIC_CHANNEL", resultConversation.getValue("kind").jsonPrimitive.content)

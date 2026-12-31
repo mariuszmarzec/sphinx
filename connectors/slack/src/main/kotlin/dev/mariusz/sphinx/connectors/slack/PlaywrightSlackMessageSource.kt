@@ -1903,7 +1903,16 @@ class PlaywrightSlackMessageSource(
                     if (!activeConversationIsRead(activePage, target.conversationId)) {
                         return@withContext null
                     }
-                    if (findVisibleMessageContainer(activePage, target.conversationId, target.messageId) == null) {
+                    if (!ensureReactionThreadPane(activePage, target, command)) {
+                        return@withContext null
+                    }
+                    if (findVisibleMessageContainer(
+                            activePage,
+                            target.conversationId,
+                            target.messageId,
+                            target.threadRootMessageId,
+                        ) == null
+                    ) {
                         return@withContext null
                     }
                     reactionAuthorizationDestinationOnPage(activePage, target, command)
@@ -1964,9 +1973,16 @@ class PlaywrightSlackMessageSource(
                             "SLACK_REACTION_CONVERSATION_NOT_READ",
                         )
                     }
+                    if (!ensureReactionThreadPane(activePage, target, command)) {
+                        return@withContext reactionTargetFailure(command, "SLACK_REACTION_THREAD_NOT_CONFIRMED")
+                    }
 
-                    val initialMessage = findVisibleMessageContainer(activePage, target.conversationId, target.messageId)
-                        ?: return@withContext reactionTargetFailure(command, "SLACK_REACTION_MESSAGE_NOT_VISIBLE")
+                    val initialMessage = findVisibleMessageContainer(
+                        activePage,
+                        target.conversationId,
+                        target.messageId,
+                        target.threadRootMessageId,
+                    ) ?: return@withContext reactionTargetFailure(command, "SLACK_REACTION_MESSAGE_NOT_VISIBLE")
                     val initialState = readOperatorReactionState(initialMessage, command.emoji)
                         ?: return@withContext reactionOutcomeUnknown(command, "SLACK_REACTION_STATE_UNCONFIRMED")
 
@@ -2061,12 +2077,59 @@ class PlaywrightSlackMessageSource(
         val visibleKind = activeConversationKind(page, conversationId) ?: return null
         if (visibleKind != conversation.kind) return null
 
+        val threadRootMessageId = command.message.threadRootMessageId?.value
+        if (threadRootMessageId != null &&
+            (!isValidMessageId(threadRootMessageId) || threadRootMessageId == command.message.id.value)
+        ) return null
+
         return ReactionTarget(
             workspaceId = expectedWorkspaceId,
             conversationId = conversationId,
             conversationKind = conversation.kind,
             messageId = command.message.id.value,
+            threadRootMessageId = threadRootMessageId,
         )
+    }
+
+    /**
+     * Opens or verifies only the exact conversation thread identified by the reply reference.
+     * This never changes the active conversation or falls back to a top-level message.
+     */
+    private fun ensureReactionThreadPane(
+        page: Page,
+        target: ReactionTarget,
+        command: EmojiReactionCommand,
+    ): Boolean {
+        val rootMessageId = target.threadRootMessageId ?: return true
+        val threadSelectors = config.selectors.threads ?: return false
+        val currentPageUrl = if (config.mockFixturePath != null) config.workspaceUrl else page.url()
+        val thread = ThreadReference(
+            rootMessage = MessageReference(
+                conversation = command.message.conversation,
+                id = MessageId(rootMessageId),
+            ),
+        )
+        val observation = SlackConversationThreadPaneResolver.openOrRead(
+            page = page,
+            thread = thread,
+            expectedWorkspace = command.message.conversation.workspace,
+            currentPageUrl = currentPageUrl,
+            configuredWorkspaceUrl = config.workspaceUrl,
+            conversationMessageContainerSelector = config.selectors.messageContainers,
+            conversationMessageIdAttribute = config.selectors.messageIdAttribute,
+            conversationMessageConversationIdAttribute =
+                config.selectors.messageConversationIdAttribute ?: threadSelectors.messageConversationIdAttribute,
+            selectors = threadSelectors,
+            openIfMissing = true,
+            timeoutMillis = config.navigationTimeoutMillis.toLong(),
+        )
+        if (observation.status != SlackConversationThreadPaneStatus.AVAILABLE ||
+            observation.rootObservationCount != 1
+        ) return false
+        val entry = observation.snapshot?.entries?.singleOrNull() ?: return false
+        return entry.conversationId == target.conversationId &&
+            entry.rootMessageTs == rootMessageId &&
+            target.messageId in entry.observedReplyMessageIds
     }
 
     /**
@@ -2239,9 +2302,15 @@ class PlaywrightSlackMessageSource(
         return when (explicitConversationReadState(row, selectors)) {
             SlackConversationReadState.READ -> true
             SlackConversationReadState.UNREAD -> false
-            SlackConversationReadState.UNKNOWN -> runCatching {
-                row.getAttribute("data-qa-channel-sidebar-channel-is-selected") == "true"
-            }.getOrDefault(false)
+            SlackConversationReadState.UNKNOWN ->
+                // The selected-row fallback is valid only when the repository profile
+                // has no read-state selector at all. If Slack exposes the attribute but
+                // its value is missing/unrecognized, that is UNKNOWN evidence and must
+                // remain fail-closed rather than being upgraded to READ by selection.
+                selectors.conversationReadStateAttribute.isNullOrBlank() &&
+                    runCatching {
+                        row.getAttribute("data-qa-channel-sidebar-channel-is-selected") == "true"
+                    }.getOrDefault(false)
         }
     }
 
@@ -2250,7 +2319,47 @@ class PlaywrightSlackMessageSource(
      * The message must carry both the message identity and the conversation scope
      * attribute; a missing scope keeps the target unconfirmed.
      */
-    private fun findVisibleMessageContainer(page: Page, conversationId: String, messageId: String): Locator? {
+    private fun findVisibleMessageContainer(
+        page: Page,
+        conversationId: String,
+        messageId: String,
+        threadRootMessageId: String? = null,
+    ): Locator? {
+        if (threadRootMessageId != null) {
+            val threadSelectors = config.selectors.threads ?: return null
+            val panes = page.locator(threadSelectors.conversationThreadPaneSelector)
+            val matchingMessages = buildList {
+                for (paneIndex in 0 until panes.count()) {
+                    val pane = panes.nth(paneIndex)
+                    if (!runCatching { pane.isVisible }.getOrDefault(false)) continue
+
+                    // The pane is bound by both conversation and exact root timestamp.
+                    val composers = pane.locator(threadSelectors.replyComposerSelector)
+                    val owningComposers = buildList {
+                        for (composerIndex in 0 until composers.count()) {
+                            val composer = composers.nth(composerIndex)
+                            if (!runCatching { composer.isVisible }.getOrDefault(false)) continue
+                            if (composer.getAttribute(threadSelectors.replyComposerChannelIdAttribute) == conversationId &&
+                                composer.getAttribute(threadSelectors.replyComposerRootTimestampAttribute) == threadRootMessageId
+                            ) add(composer)
+                        }
+                    }
+                    if (owningComposers.size != 1) continue
+
+                    val messages = pane.locator(threadSelectors.messageContainer)
+                    for (messageIndex in 0 until messages.count()) {
+                        val message = messages.nth(messageIndex)
+                        if (!runCatching { message.isVisible }.getOrDefault(false)) continue
+                        if (message.getAttribute(threadSelectors.messageConversationIdAttribute) != conversationId) continue
+                        if (message.getAttribute(threadSelectors.messageIdAttribute) != messageId) continue
+                        add(message)
+                    }
+                }
+            }
+            // Never use a similarly numbered top-level message or a different thread pane.
+            return matchingMessages.singleOrNull()
+        }
+
         val conversationAttribute = config.selectors.messageConversationIdAttribute ?: return null
         val messages = page.locator(config.selectors.messageContainers)
         val matchingMessages = buildList {
@@ -2682,7 +2791,12 @@ class PlaywrightSlackMessageSource(
         if (currentConversationIdForSend(page, target.workspaceId, currentPageUrl) != target.conversationId) return null
         if (activeConversationKind(page, target.conversationId) != target.conversationKind) return null
         if (!activeConversationIsRead(page, target.conversationId)) return null
-        return findVisibleMessageContainer(page, target.conversationId, target.messageId)
+        return findVisibleMessageContainer(
+            page,
+            target.conversationId,
+            target.messageId,
+            target.threadRootMessageId,
+        )
     }
 
     /** Return the unique visible navigation-row kind for an exact conversation ID. */
@@ -2744,6 +2858,7 @@ class PlaywrightSlackMessageSource(
         val conversationId: String,
         val conversationKind: ConversationKind,
         val messageId: String,
+        val threadRootMessageId: String? = null,
     )
 
     private data class ReactionPickerBinding(

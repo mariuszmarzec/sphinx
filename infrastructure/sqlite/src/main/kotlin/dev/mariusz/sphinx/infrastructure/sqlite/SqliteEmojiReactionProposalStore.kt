@@ -51,6 +51,9 @@ class SqliteEmojiReactionProposalStore(
             statement.execute("PRAGMA journal_mode=WAL")
             statement.execute("PRAGMA busy_timeout=5000")
             statement.execute(CREATE_TABLE_SQL)
+        }
+        ensureThreadRootMessageColumn()
+        connection.createStatement().use { statement ->
             statement.execute(CREATE_INDEX_SQL)
         }
         restrictFilePermissions(absolutePath)
@@ -91,15 +94,16 @@ class SqliteEmojiReactionProposalStore(
                     statement.setString(5, command.message.conversation.id.value)
                     statement.setString(6, command.message.conversation.kind.name)
                     statement.setString(7, command.message.id.value)
-                    statement.setString(8, canonicalDestination)
-                    statement.setString(9, command.emoji)
-                    statement.setString(10, command.action.name)
-                    statement.setString(11, if (denied) EmojiReactionProposalStatus.DENIED.name else EmojiReactionProposalStatus.PENDING_REVIEW.name)
-                    statement.setString(12, denialReason)
-                    statement.setLong(13, now.toEpochMilli())
-                    statement.setLong(14, expiresAt.toEpochMilli())
-                    statement.setLong(15, if (denied) now.toEpochMilli() else 0L)
-                    statement.setLong(16, now.toEpochMilli())
+                    statement.setString(8, command.message.threadRootMessageId?.value)
+                    statement.setString(9, canonicalDestination)
+                    statement.setString(10, command.emoji)
+                    statement.setString(11, command.action.name)
+                    statement.setString(12, if (denied) EmojiReactionProposalStatus.DENIED.name else EmojiReactionProposalStatus.PENDING_REVIEW.name)
+                    statement.setString(13, denialReason)
+                    statement.setLong(14, now.toEpochMilli())
+                    statement.setLong(15, expiresAt.toEpochMilli())
+                    statement.setLong(16, if (denied) now.toEpochMilli() else 0L)
+                    statement.setLong(17, now.toEpochMilli())
                     statement.executeUpdate()
                 }
             } catch (error: SQLException) {
@@ -241,6 +245,22 @@ class SqliteEmojiReactionProposalStore(
         connection.close()
     }
 
+    /** Existing installations predate thread-root targeting; add the nullable column in place. */
+    private fun ensureThreadRootMessageColumn() {
+        val columns = connection.createStatement().use { statement ->
+            statement.executeQuery("PRAGMA table_info(emoji_reaction_proposals)").use { rows ->
+                buildSet {
+                    while (rows.next()) add(rows.getString("name"))
+                }
+            }
+        }
+        if ("thread_root_message_id" !in columns) {
+            connection.createStatement().use { statement ->
+                statement.execute("ALTER TABLE emoji_reaction_proposals ADD COLUMN thread_root_message_id TEXT")
+            }
+        }
+    }
+
     private fun expireIfNeeded(workspaceId: String, requestId: String, nowMillis: Long) {
         connection.prepareStatement(EXPIRE_ONE_SQL).use { statement ->
             statement.setLong(1, nowMillis)
@@ -271,7 +291,11 @@ class SqliteEmojiReactionProposalStore(
             id = ConversationId(rows.getString("conversation_id")),
             kind = ConversationKind.valueOf(rows.getString("conversation_kind")),
         )
-        val message = MessageReference(conversation, MessageId(rows.getString("message_id")))
+        val message = MessageReference(
+            conversation = conversation,
+            id = MessageId(rows.getString("message_id")),
+            threadRootMessageId = rows.getString("thread_root_message_id")?.let(::MessageId),
+        )
         val status = EmojiReactionProposalStatus.valueOf(rows.getString("status"))
         val changedValue = rows.getInt("outcome_changed").let { if (rows.wasNull() || it < 0) null else it == 1 }
         val postState = rows.getString("outcome_post_state")
@@ -308,6 +332,7 @@ class SqliteEmojiReactionProposalStore(
             command.message.conversation.id.value,
             command.message.conversation.kind.name,
             command.message.id.value,
+            command.message.threadRootMessageId?.value.orEmpty(),
             command.emoji,
             command.action.name,
         )
@@ -329,6 +354,7 @@ class SqliteEmojiReactionProposalStore(
                 conversation_id TEXT NOT NULL,
                 conversation_kind TEXT NOT NULL,
                 message_id TEXT NOT NULL,
+                thread_root_message_id TEXT,
                 canonical_destination TEXT NOT NULL,
                 emoji TEXT NOT NULL,
                 action TEXT NOT NULL CHECK(action IN ('ADD', 'REMOVE')),
@@ -353,9 +379,9 @@ class SqliteEmojiReactionProposalStore(
         const val INSERT_SQL = """
             INSERT INTO emoji_reaction_proposals (
                 workspace_id, request_id, payload_fingerprint, provider_id, conversation_id,
-                conversation_kind, message_id, canonical_destination, emoji, action, status,
+                conversation_kind, message_id, thread_root_message_id, canonical_destination, emoji, action, status,
                 denial_reason, prepared_at_ms, expires_at_ms, terminal_at_ms, updated_at_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
 
         const val SELECT_ONE_SQL = """
