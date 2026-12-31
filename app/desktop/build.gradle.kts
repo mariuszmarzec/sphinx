@@ -10,6 +10,8 @@ dependencies {
     implementation(project(":core:security"))
     implementation(project(":core:automation"))
     implementation(project(":connectors:slack"))
+    implementation(project(":connectors:slack-api"))
+    implementation(project(":infrastructure:credentials"))
     implementation(project(":infrastructure:sqlite"))
     implementation(project(":infrastructure:manul"))
     implementation(project(":infrastructure:logging"))
@@ -77,7 +79,7 @@ compose.desktop {
         nativeDistributions {
             // Runtime configures HeapDumpPath through HotSpotDiagnosticMXBean.
             // The desktop runtime persists Inbox and audit state through JDBC/SQLite.
-            modules("java.sql", "jdk.management")
+            modules("java.sql", "jdk.management", "jdk.httpserver")
         }
     }
 }
