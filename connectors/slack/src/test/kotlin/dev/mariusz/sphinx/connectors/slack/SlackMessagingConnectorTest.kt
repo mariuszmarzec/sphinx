@@ -200,8 +200,8 @@ class SlackMessagingConnectorTest {
                     SlackUserDirectoryEntry(
                         workspaceId = "T-TEST",
                         userId = "UMMAWSFF02",
-                        displayName = "mmawsff02",
-                        username = "mmawsff02",
+                        displayName = "Mariusz Marzec",
+                        username = null,
                         firstSeenAt = now,
                         lastSeenAt = now,
                         updatedAt = now,
@@ -231,7 +231,7 @@ class SlackMessagingConnectorTest {
 
         assertEquals("mmawsff02", requestedQuery)
         assertEquals("UMMAWSFF02", resolved.userId.value)
-        assertEquals("mmawsff02", resolved.displayName)
+        assertEquals("Mariusz Marzec", resolved.displayName)
         assertEquals(true, connector.supportsLiveUserSearch)
     }
 
