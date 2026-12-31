@@ -392,6 +392,9 @@ class SlackMcpProviderModuleTest {
                     permalinkSchema.properties?.get("permalink")?.jsonObject?.get("format")?.jsonPrimitive?.content,
                 )
                 val historySchema = tools.single { it.name == "sphinx_conversation_history" }.inputSchema
+                assertTrue(historySchema.properties?.keys.orEmpty().containsAll(setOf("oldest", "latest")))
+                assertEquals("date-time", historySchema.properties?.get("oldest")?.jsonObject?.get("format")?.jsonPrimitive?.content)
+                assertEquals("date-time", historySchema.properties?.get("latest")?.jsonObject?.get("format")?.jsonPrimitive?.content)
                 val includeThreadContextSchema = historySchema.properties?.get("includeThreadContext")?.jsonObject
                 assertEquals(true, includeThreadContextSchema?.get("default")?.jsonPrimitive?.content?.toBoolean())
                 assertTrue(includeThreadContextSchema?.get("description")?.jsonPrimitive?.content.orEmpty().contains("Always enabled"))
