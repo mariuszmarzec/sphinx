@@ -162,11 +162,13 @@ class SlackApiSearchClient(
     private fun isTrustedSlackPermalink(value: String): Boolean =
         runCatching { URI(value) }.getOrNull()?.let(::isTrustedSlackPermalink) == true
 
-    private fun isTrustedSlackPermalink(uri: URI): Boolean =
-        uri.scheme.equals("https", true) &&
-            (uri.host.equals("slack.com", true) || uri.host.endsWith(".slack.com", true)) &&
+    private fun isTrustedSlackPermalink(uri: URI): Boolean {
+        val host = uri.host ?: return false
+        return uri.scheme.equals("https", true) &&
+            (host.equals("slack.com", true) || host.endsWith(".slack.com", true)) &&
             uri.rawUserInfo == null && uri.port in setOf(-1, 443) &&
             uri.path.startsWith("/archives/") && uri.rawQuery == null && uri.rawFragment == null
+    }
 }
 
 data class SlackPermalinkReference(
