@@ -611,6 +611,7 @@ class SlackMcpProviderModule(
         } ?: return ManualSendCommandResolution(error = toolError("MISSING_DESTINATION_KIND"))
         val destinationId = args.string("destinationId")?.takeIf(String::isNotBlank)
             ?: return ManualSendCommandResolution(error = toolError("MISSING_DESTINATION_ID"))
+        val recipientQuery = args.string("recipientQuery")?.trim()?.takeIf(String::isNotBlank)
         val body = args.string("body")?.takeIf(String::isNotBlank)
             ?: return ManualSendCommandResolution(error = toolError("MISSING_MESSAGE_BODY"))
         val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
@@ -669,7 +670,7 @@ class SlackMcpProviderModule(
                 DestinationKind.USER -> MessagingDestination.User(
                     workspace = workspace,
                     userId = UserId(destinationId),
-                    displayName = destinationId,
+                    displayName = recipientQuery ?: destinationId,
                 )
                 DestinationKind.CHANNEL -> MessagingDestination.Channel(
                     workspace = workspace,
@@ -697,7 +698,12 @@ class SlackMcpProviderModule(
             )
         }
 
-        val resolution = resolveExactSendDestination(connector, kind, destinationId)
+        val resolution = resolveExactSendDestination(
+            connector = connector,
+            kind = kind,
+            destinationId = destinationId,
+            recipientQuery = recipientQuery,
+        )
         val destination = resolution.destination
             ?: return ManualSendCommandResolution(error = resolution.error ?: toolError("DESTINATION_NOT_FOUND"))
         return ManualSendCommandResolution(
@@ -714,12 +720,14 @@ class SlackMcpProviderModule(
         connector: SlackApplicationApi,
         kind: DestinationKind,
         destinationId: String,
+        recipientQuery: String? = null,
     ): ExactDestinationResolution {
+        val lookupTerm = if (kind == DestinationKind.USER) recipientQuery ?: destinationId else destinationId
         val resolution = connector.resolveDestination(
             DestinationQuery(
                 workspace = connector.workspace,
                 kind = kind,
-                searchTerm = destinationId,
+                searchTerm = lookupTerm,
                 limit = 100,
                 refresh = true,
             ),
@@ -742,7 +750,24 @@ class SlackMcpProviderModule(
             }
         }
         return when (exact.size) {
-            0 -> ExactDestinationResolution(error = toolError("DESTINATION_NOT_FOUND"))
+            0 -> {
+                // A canonical USER ID supplied by the operator is sufficient to begin
+                // UI discovery. The Playwright sender must open a People result and prove
+                // that the active 1:1 DM header has this exact peer ID before any send.
+                // This avoids making a stale/local user directory a prerequisite for
+                // messaging a known Slack identity.
+                if (kind == DestinationKind.USER && SlackUserIdFormat.isValid(destinationId)) {
+                    ExactDestinationResolution(
+                        destination = MessagingDestination.User(
+                            workspace = connector.workspace,
+                            userId = UserId(destinationId),
+                            displayName = recipientQuery,
+                        ),
+                    )
+                } else {
+                    ExactDestinationResolution(error = toolError("DESTINATION_NOT_FOUND"))
+                }
+            }
             1 -> ExactDestinationResolution(destination = exact.single())
             else -> ExactDestinationResolution(error = toolError("AMBIGUOUS_DESTINATION"))
         }
@@ -1454,7 +1479,8 @@ class SlackMcpProviderModule(
             put("providerId", stringSchema("Provider ID; currently slack"))
             put("workspaceId", stringSchema("Configured workspace ID"))
             put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER, CHANNEL or GROUP_DIRECT_MESSAGE"))
-            put("destinationId", stringSchema("Exact Slack user ID, channel ID or group-DM conversation ID; display-name resolution is not accepted for sending"))
+            put("destinationId", stringSchema("Exact Slack user ID, channel ID or group-DM conversation ID. For USER, a canonical U... ID can be used even when the user directory has not indexed the person yet; Sphinx still verifies the exact DM peer before sending."))
+            put("recipientQuery", stringSchema("Optional exact Slack username/display name used by global People search when destinationKind=USER and the local directory does not yet know the user. This is a search hint only; destinationId remains authoritative and the opened DM peer ID must match it."))
             put("body", stringSchema("Exact message text to be reviewed by the operator"))
             put("requestId", stringSchema("Caller-generated idempotency key; a key cannot be reused for different content or after cancellation/confirmation"))
             put("threadRootTimestamp", stringSchema("Exact Slack root-message timestamp for a thread reply; required together with threadConversationId and threadConversationKind"))
