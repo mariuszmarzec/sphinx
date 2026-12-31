@@ -98,7 +98,7 @@ internal class SlackApiDirectoryApplicationApi(
                     }
                     ConnectorResult.Success(
                         DestinationResolution(
-                            candidates = result.conversations.map(SlackApiConversation::toChannelDestination),
+                            candidates = result.conversations.map { it.toChannelDestination() },
                         ),
                     )
                 }
@@ -115,7 +115,7 @@ internal class SlackApiDirectoryApplicationApi(
                     }
                     ConnectorResult.Success(
                         DestinationResolution(
-                            candidates = result.conversations.map(SlackApiConversation::toGroupDestination),
+                            candidates = result.conversations.map { it.toGroupDestination() },
                         ),
                     )
                 }
