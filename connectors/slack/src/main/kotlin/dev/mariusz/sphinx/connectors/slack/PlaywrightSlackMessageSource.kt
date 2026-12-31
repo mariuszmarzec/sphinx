@@ -580,7 +580,11 @@ class PlaywrightSlackMessageSource(
                 require(workspaceMatches) {
                     "SLACK_USER_SEARCH_WRONG_WORKSPACE"
                 }
-                val originalUrl = activePage.url()
+                val originalConversationId = currentConversationIdForSend(
+                    activePage,
+                    workspaceId,
+                    if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
+                )
                 val results = try {
                     val trigger = activePage.locator(searchSelectors.searchTriggerSelector)
                     require(trigger.count() == 1 && trigger.first().isVisible) {
@@ -598,13 +602,13 @@ class PlaywrightSlackMessageSource(
                     val rows = activePage.locator(searchSelectors.userResultItemsSelector)
                     waitForVisiblePeopleSearchResults(rows)
                     val now = Instant.now()
-                    buildList {
+                    val idBackedEntries = buildList {
                         for (index in 0 until rows.count().coerceAtMost(100)) {
                             val row = rows.nth(index)
                             if (!runCatching { row.isVisible }.getOrDefault(false)) continue
-                            // Slack's global people search renders the name in a nested
-                            // [data-qa='member_name'] node. The opaque member ID belongs to
-                            // its containing suggestion row, not necessarily the name node.
+                            // Slack may put data-member-id on the result, an ancestor, or
+                            // a nested identity node. Only a single canonical ID in the
+                            // smallest matching result subtree is accepted.
                             val userId = findUserIdOnResultOrAncestors(row, searchSelectors.userIdAttribute)
                                 ?: continue
                             fun readField(selector: String?): String? {
@@ -628,16 +632,130 @@ class PlaywrightSlackMessageSource(
                             )
                         }
                     }.distinctBy { it.userId }
+
+                    if (idBackedEntries.isNotEmpty()) {
+                        idBackedEntries
+                    } else {
+                        // Some Slack autocomplete builds expose the exact People name but
+                        // omit data-member-id from the search DOM. Resolve the ID from the
+                        // opened 1:1 DM header instead of treating the person as absent.
+                        // This only clicks one exact visible name match; the canonical ID is
+                        // accepted only after the resulting DM proves its peer in the DOM.
+                        val visiblePeopleRows = buildList {
+                            for (index in 0 until rows.count().coerceAtMost(100)) {
+                                val row = rows.nth(index)
+                                if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                                val label = runCatching { row.innerText().trim() }.getOrDefault("")
+                                if (label.isNotBlank()) add(row to label)
+                            }
+                        }
+                        val exactNameRows = if (SlackUserIdFormat.isValid(query)) {
+                            // A canonical U.../W... query can yield a single visible People
+                            // suggestion whose rendered label is a username rather than the ID.
+                            // The unique row is only a navigation candidate; the DM header must
+                            // prove this exact requested ID before it is returned.
+                            visiblePeopleRows.singleOrNull()?.let { listOf(it) }.orEmpty()
+                        } else {
+                            visiblePeopleRows.filter { (_, label) ->
+                                normalizeSlackSearchLabel(label) == normalizeSlackSearchLabel(query)
+                            }
+                        }
+                        val (resultRow, label) = exactNameRows.singleOrNull() ?: return@withContext emptyList()
+                        val openAction = searchSelectors.openDirectMessageSelector
+                            ?.let { resultRow.locator(it) } ?: resultRow
+                        if (openAction.count() != 1 ||
+                            !runCatching { openAction.first().isVisible && openAction.first().isEnabled }
+                                .getOrDefault(false)
+                        ) {
+                            return@withContext emptyList()
+                        }
+                        // A single navigation click; no message is sent by this discovery path.
+                        openAction.first().click()
+                        val deadline = System.nanoTime() +
+                            (config.navigationTimeoutMillis * 1_000_000).toLong()
+                        var resolvedPeer: Pair<String, String?>? = null
+                        var resolvedConversationId: String? = null
+                        while (System.nanoTime() < deadline) {
+                            val route = currentConversationIdForSend(
+                                activePage,
+                                workspaceId,
+                                if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
+                            )
+                            if (route != null && route != originalConversationId &&
+                                route.startsWith("D") &&
+                                activeConversationKind(activePage, route) == ConversationKind.DIRECT_MESSAGE &&
+                                activeConversationIsRead(activePage, route)
+                            ) {
+                                val peer = activeDirectMessagePeer(activePage, route)
+                                if (peer != null && SlackUserIdFormat.isValid(peer.first)) {
+                                    resolvedPeer = peer
+                                    resolvedConversationId = route
+                                    break
+                                }
+                            }
+                            activePage.waitForTimeout(50.0)
+                        }
+                        val peer = resolvedPeer
+                        val conversationId = resolvedConversationId
+                        val expectedUserId = query.takeIf(SlackUserIdFormat::isValid)
+                        if (peer == null || conversationId == null ||
+                            (expectedUserId != null && peer.first != expectedUserId) ||
+                            (config.mockFixturePath == null && !isConfiguredWorkspacePage(activePage.url()))
+                        ) {
+                            emitDiagnostic(
+                                traceId = traceId,
+                                stage = "USER_SEARCH_IDENTITY_DISCOVERY",
+                                outcome = "FAILED",
+                                reasonCode = "EXACT_NAME_RESULT_DID_NOT_OPEN_VERIFIED_DM",
+                            )
+                            emptyList()
+                        } else {
+                            emitDiagnostic(
+                                traceId = traceId,
+                                stage = "USER_SEARCH_IDENTITY_DISCOVERY",
+                                outcome = "SUCCEEDED",
+                                conversationId = conversationId,
+                            )
+                            listOf(
+                                SlackUserDirectoryEntry(
+                                    workspaceId = workspaceId,
+                                    userId = peer.first,
+                                    displayName = label,
+                                    username = query.trim().removePrefix("@").takeIf { query.trim().startsWith("@") },
+                                    firstSeenAt = now,
+                                    lastSeenAt = now,
+                                    updatedAt = now,
+                                ),
+                            )
+                        }
+                    }
                 } finally {
-                    runCatching { activePage.keyboard().press("Escape") }
+                    val currentConversationId = currentConversationIdForSend(
+                        activePage,
+                        workspaceId,
+                        if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
+                    )
+                    // Keep a successfully resolved DM open for the subsequent send. Escape
+                    // only dismisses the search UI when discovery did not navigate.
+                    if (currentConversationId == originalConversationId) {
+                        runCatching { activePage.keyboard().press("Escape") }
+                    }
                 }
-                require(activePage.url() == originalUrl) {
-                    "SLACK_USER_SEARCH_CHANGED_CONVERSATION_ROUTE"
+                val currentConversationId = currentConversationIdForSend(
+                    activePage,
+                    workspaceId,
+                    if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
+                )
+                if (currentConversationId != originalConversationId && results.isEmpty()) {
+                    throw IllegalStateException("SLACK_USER_SEARCH_NAVIGATION_UNVERIFIED")
                 }
                 results
             }
         }
     }
+
+    private fun normalizeSlackSearchLabel(value: String): String =
+        value.trim().removePrefix("@").lowercase().replace(Regex("\\s+"), " ")
 
     /**
      * Slack autocomplete is asynchronous. Wait briefly for the first visible People
@@ -660,12 +778,24 @@ class PlaywrightSlackMessageSource(
      * the stable data-member-id is attached to an ancestor. Never derive identity from text.
      */
     private fun findUserIdOnResultOrAncestors(result: Locator, attribute: String): String? {
+        if (!attribute.matches(Regex("^[A-Za-z_:][A-Za-z0-9_.:-]*$"))) return null
         var current = result
         for (depth in 0..10) {
-            val id = runCatching { current.getAttribute(attribute) }
+            val directId = runCatching { current.getAttribute(attribute) }
                 .getOrNull()
                 ?.takeIf(SlackUserIdFormat::isValid)
-            if (id != null) return id
+            if (directId != null) return directId
+
+            val descendants = current.locator("[$attribute]")
+            val descendantIds = buildList {
+                for (index in 0 until descendants.count().coerceAtMost(20)) {
+                    descendants.nth(index).getAttribute(attribute)
+                        ?.takeIf(SlackUserIdFormat::isValid)
+                        ?.let(::add)
+                }
+            }.distinct()
+            if (descendantIds.size == 1) return descendantIds.single()
+            if (descendantIds.size > 1) return null
 
             val parent = current.locator("xpath=..")
             if (runCatching { parent.count() }.getOrDefault(0) == 0) return null
@@ -3118,16 +3248,29 @@ class PlaywrightSlackMessageSource(
 
             val rows = page.locator(search.userResultItemsSelector)
             waitForVisiblePeopleSearchResults(rows)
-            val exactMatches = buildList {
-                for (index in 0 until rows.count().coerceAtMost(100)) {
-                    val result = rows.nth(index)
-                    if (!runCatching { result.isVisible }.getOrDefault(false)) continue
-                    if (findUserIdOnResultOrAncestors(result, search.userIdAttribute) == destination.userId.value) {
-                        add(result)
-                    }
-                }
+            val visibleRows = (0 until rows.count().coerceAtMost(100))
+                .map { rows.nth(it) }
+                .filter { runCatching { it.isVisible }.getOrDefault(false) }
+            val exactMatches = visibleRows.filter { result ->
+                findUserIdOnResultOrAncestors(result, search.userIdAttribute) == destination.userId.value
             }
-            val resultRow = exactMatches.singleOrNull() ?: return false
+            val queryLabel = normalizeSlackSearchLabel(query)
+            val resultRow = when {
+                exactMatches.size == 1 -> exactMatches.single()
+                exactMatches.isNotEmpty() -> return false
+                // Some Slack global-search surfaces expose only a member_name node and
+                // do not render any canonical member ID in the suggestion DOM. In that
+                // case, a single exact name match may be clicked as navigation only;
+                // the opened DM header must still prove the requested U... ID below.
+                visibleRows.none { findUserIdOnResultOrAncestors(it, search.userIdAttribute) != null } -> {
+                    visibleRows.filter { result ->
+                        normalizeSlackSearchLabel(
+                            runCatching { result.innerText().trim() }.getOrDefault(""),
+                        ) == queryLabel
+                    }.singleOrNull() ?: return false
+                }
+                else -> return false
+            }
             val openAction = openActionSelector?.let { resultRow.locator(it) } ?: resultRow
             if (openAction.count() != 1 ||
                 !runCatching { openAction.first().isVisible && openAction.first().isEnabled }.getOrDefault(false)

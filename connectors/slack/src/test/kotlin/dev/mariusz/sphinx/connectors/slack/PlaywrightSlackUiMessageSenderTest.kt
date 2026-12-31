@@ -183,6 +183,84 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
+    fun `live user search discovers canonical ID from an exact-name DM header when autocomplete omits it`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            userSearchConfigured = true,
+            userSearchNestedResultConfigured = true,
+            userSearchNestedResultHasId = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            val entries = session.source.searchUsersNow("Sphinx Tester", "resolve-user-without-dom-id")
+
+            assertEquals(1, entries.size)
+            assertEquals("UTESTER01", entries.single().userId)
+            assertEquals("Sphinx Tester", entries.single().displayName)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `live user search by canonical ID verifies the sole People result against the DM header when DOM omits the ID`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            userSearchConfigured = true,
+            userSearchNestedResultConfigured = true,
+            userSearchNestedResultHasId = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+
+            val entries = session.source.searchUsersNow("UTESTER01", "resolve-user-by-canonical-id")
+
+            assertEquals(1, entries.size)
+            assertEquals("UTESTER01", entries.single().userId)
+            assertEquals("Sphinx Tester", entries.single().displayName)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `opens exact-name People result without a member ID and verifies the DM header before sending`() = runBlocking {
+        val session = session(
+            conversationId = "CMOCK123",
+            conversationKind = "channel",
+            userSearchConfigured = true,
+            userSearchNestedResultConfigured = true,
+            userSearchNestedResultHasId = false,
+        )
+        try {
+            session.source.readSnapshotsNow()
+            val body = "Send only after the DM header confirms the canonical peer ID."
+            val result = session.source.sendFromActiveConversation(
+                SendMessageCommand(
+                    destination = MessagingDestination.User(workspace, UserId("UTESTER01"), "Sphinx Tester"),
+                    body = body,
+                    requestId = "manual-send-name-result-without-member-id",
+                ),
+            ) { null }
+
+            val sent = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SentMessage>>(
+                result,
+                "The exact-name People result should navigate first, then verify the DM peer: $result",
+            )
+            assertEquals(body, sent.value.message.body)
+            assertEquals("DMOCK456", sent.value.message.reference.conversation.id.value)
+            val snapshots = session.source.readSnapshotsNow()
+            assertEquals(1, snapshots.count { it.conversationId == "DMOCK456" && it.text == body })
+            assertFalse(snapshots.any { it.conversationId == "CMOCK123" && it.text == body })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun `finds and opens an unopened DM by exact Slack user ID`() = runBlocking {
         val session = session(conversationId = "CMOCK123", conversationKind = "channel", userSearchConfigured = true)
         try {
@@ -1318,6 +1396,7 @@ class PlaywrightSlackUiMessageSenderTest {
         groupDmParticipantIds: List<String> = listOf("UMARIUSZ", "UPEER001", "UPEER002"),
         userSearchConfigured: Boolean = false,
         userSearchNestedResultConfigured: Boolean = false,
+        userSearchNestedResultHasId: Boolean = true,
         sidebarDmCandidateConfigured: Boolean = false,
         sidebarPeerIdentitySelectorsConfigured: Boolean = false,
         sidebarDmCandidatePeerId: String = "UTESTER01",
@@ -1342,6 +1421,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 groupDmParticipantIds = groupDmParticipantIds,
                 userSearchConfigured = userSearchConfigured,
                 userSearchNestedResultConfigured = userSearchNestedResultConfigured,
+                userSearchNestedResultHasId = userSearchNestedResultHasId,
                 sidebarDmCandidateConfigured = sidebarDmCandidateConfigured,
                 sidebarPeerIdentitySelectorsConfigured = sidebarPeerIdentitySelectorsConfigured,
                 sidebarDmCandidatePeerId = sidebarDmCandidatePeerId,
@@ -1453,6 +1533,7 @@ class PlaywrightSlackUiMessageSenderTest {
         groupDmParticipantIds: List<String>,
         userSearchConfigured: Boolean,
         userSearchNestedResultConfigured: Boolean,
+        userSearchNestedResultHasId: Boolean,
         sidebarDmCandidateConfigured: Boolean,
         sidebarPeerIdentitySelectorsConfigured: Boolean,
         sidebarDmCandidatePeerId: String,
@@ -1516,7 +1597,7 @@ class PlaywrightSlackUiMessageSenderTest {
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
             <input data-sphinx="people-search-input" hidden>
             <div data-sphinx="people-search-result" hidden>
-              <div role="option" data-member-id="UTESTER01">
+              <div role="option"${if (userSearchNestedResultHasId) " data-member-id=\"UTESTER01\"" else ""}>
                 <span data-qa="member-entity__primary-name">
                   <span data-qa="member_name">Sphinx Tester</span>
                 </span>

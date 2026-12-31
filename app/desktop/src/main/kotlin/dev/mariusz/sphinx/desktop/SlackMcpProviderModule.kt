@@ -166,7 +166,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = SEND_MESSAGE_TOOL,
                     title = "Send a Slack message or request one-time Desktop approval",
-                    description = "Send the exact message immediately when the resolved user, channel or group-DM destination matches outbound.allowlistRegex or the applicable outbound.slackNameAllowlist rule. Group DMs use canonical group conversation IDs only and require the exact active route, READ/selected gate and composer bound to that conversation; a configured participant-ID profile is an optional exact-membership check when the destination supplies participants. When a supported destination does not match but the allowlist is valid and non-empty, create a short-lived proposal in the Sphinx Desktop review panel; it is not sent until the operator explicitly confirms it. Empty or invalid allowlists always block sending. 1:1 DM sends are verified against the exact peer USER ID; a configured sidebar peer-ID selector is preferred, and if absent the sidebar name is only a candidate that must be confirmed against the active DM's introduction row or, when that evidence is unavailable, unique non-operator message-author ID. Ambiguous peer identity fails closed. Ordinary messages resolve the exact destination through Slack. For a thread reply, pass threadRootTimestamp, threadConversationId and threadConversationKind together. This supports CHANNEL (destinationId and threadConversationId are the same C... ID), USER (destinationId is the exact peer U... ID and threadConversationId is the exact D... conversation ID), and GROUP_DIRECT_MESSAGE (both IDs are the same exact G... conversation ID). Sphinx never falls back to a top-level message when thread metadata is missing or invalid. The Playwright sender verifies the exact active conversation, peer/member identity, positive READ state, root message and thread composer before one Send click; it also verifies the exact reply afterward. It does not silently replace a failed thread send with a normal DM. Ambiguous click or verification outcomes are not retried. The same workspace-scoped allowlist and durable audit gates apply.",
+                    description = "Send the exact message immediately when the resolved user, channel or group-DM destination matches outbound.allowlistRegex or the applicable outbound.slackNameAllowlist rule. Group DMs use canonical group conversation IDs only and require the exact active route, READ/selected gate and composer bound to that conversation; a configured participant-ID profile is an optional exact-membership check when the destination supplies participants. When a supported destination does not match but the allowlist is valid and non-empty, create a short-lived proposal in the Sphinx Desktop review panel; it is not sent until the operator explicitly confirms it. Empty or invalid allowlists always block sending. 1:1 DM sends are verified against the exact peer USER ID; a configured sidebar peer-ID selector is preferred, and if absent the sidebar name is only a candidate that must be confirmed against the active DM's introduction row or, when that evidence is unavailable, unique non-operator message-author ID. Ambiguous peer identity fails closed. Ordinary messages resolve the exact destination through Slack. For a thread reply, pass threadRootTimestamp, threadConversationId and threadConversationKind together. This supports CHANNEL (destinationId and threadConversationId are the same C... ID), USER (destinationId is the exact peer U... ID and threadConversationId is the exact D... conversation ID), and GROUP_DIRECT_MESSAGE (both IDs are the same exact G... conversation ID). Sphinx never falls back to a top-level message when thread metadata is missing or invalid. The Playwright sender verifies the exact active conversation, peer/member identity, positive READ state, root message and thread composer before one Send click; it also verifies the exact reply afterward. It does not silently replace a failed thread send with a normal DM.  Ambiguous click or verification outcomes are not retried. The same workspace-scoped allowlist and durable audit gates apply. For a USER send with a canonical destinationId that is not yet in the local directory, also pass recipientQuery with the exact Slack username/display name (for example the handle visible in global Search). Sphinx runs the global People search itself, opens the unique exact-name result when the autocomplete omits member IDs, reads the canonical ID from the resulting DM header and proceeds only when it equals destinationId; the operator never has to open the DM manually.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
@@ -174,7 +174,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = "send_message",
                     title = "Send a Slack message",
-                    description = "Compatibility alias for sphinx_send_message. Supports exact channel, 1:1 DM and Group DM thread replies using threadRootTimestamp, threadConversationId and threadConversationKind together; a DM destination uses the peer USER ID separately from its D... thread conversation ID. Missing/invalid thread metadata is rejected and never sent as a top-level message. All identity, READ, allowlist, audit and exact post-send checks are shared.",
+                    description = "Compatibility alias for sphinx_send_message. Supports exact channel, 1:1 DM and Group DM thread replies using threadRootTimestamp, threadConversationId and threadConversationKind together; a DM destination uses the peer USER ID separately from its D... thread conversation ID. Missing/invalid thread metadata is rejected and never sent as a top-level message. For a cold USER directory, pass recipientQuery with the exact Slack handle/display name alongside the canonical destinationId; Sphinx searches People, opens the result and verifies the DM header ID before sending. All identity, READ, allowlist, audit and exact post-send checks are shared.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
@@ -185,7 +185,7 @@ class SlackMcpProviderModule(
                 server.addTool(
                     name = "sphinx.send_message",
                     title = "Send a Slack message",
-                    description = "Compatibility alias for clients that call the Sphinx server tool as sphinx.send_message. Uses the exact same channel, 1:1 DM and Group DM thread contract as sphinx_send_message: threadRootTimestamp, threadConversationId and threadConversationKind must be supplied together. Missing/invalid thread metadata is rejected, never downgraded to a normal message.",
+                    description = "Compatibility alias for clients that call the Sphinx server tool as sphinx.send_message. Uses the exact same channel, 1:1 DM and Group DM thread contract as sphinx_send_message: threadRootTimestamp, threadConversationId and threadConversationKind must be supplied together. Missing/invalid thread metadata is rejected, never downgraded to a normal message. For a cold USER directory, recipientQuery may carry the exact Slack handle/display name while destinationId remains the canonical U... ID; Sphinx performs People search and DM peer verification itself.",
                     inputSchema = prepareManualSendSchema(),
                     toolAnnotations = LIVE_SCAN_ANNOTATIONS,
                 ) { request -> callSendMessage(applicationApi, confirmationService, request) }
@@ -209,14 +209,14 @@ class SlackMcpProviderModule(
         server.addTool(
             name = RESOLVE_DESTINATION_TOOL,
             title = "Resolve a Slack recipient, channel or group DM",
-            description = "Resolve a workspace-scoped user, channel or group direct-message destination by exact provider ID or name to zero, one or multiple candidate destinations. Group DMs are distinct conversation destinations and are never mapped to one participant. Ambiguous matches are returned as candidates and are never selected automatically. USER lookups also include messages from previously targeted conversation-history reads cached in this Sphinx process. The default refresh scans Slack through the browser and may navigate between conversations, which can affect read state. Navigation is fail-closed unless a conversation is positively READ and slack.leaveUnseenMessagesUnreadPreferenceConfirmed=true; Slack's preference is best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
+            description = "Resolve a workspace-scoped user, channel or group direct-message destination by exact provider ID or name to zero, one or multiple candidate destinations. Group DMs are distinct conversation destinations and are never mapped to one participant. Ambiguous matches are returned as candidates and are never selected automatically. USER lookups include messages from previously targeted conversation-history reads cached in this Sphinx process and, on refresh, use Slack's global People search through the configured Playwright profile. When the exact People suggestion omits its canonical member ID, Sphinx may open only one exact-name result (or the sole result for a canonical U.../W... query), then reads and verifies the peer ID from the resulting 1:1 DM header; the verified DM is left open for subsequent sends. Names never authorize a destination. This navigation may change the DM's read state; Sphinx checks the resulting conversation's READ evidence before returning a candidate or sending, while Slack's leave-unseen-messages-unread preference remains best-effort. Set refresh=false to use cached data without a new scan; it may be stale or unavailable.",
             inputSchema = resolveDestinationSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callResolveDestination(applicationApi, request) }
         server.addTool(
             name = SEARCH_USERS_TOOL,
             title = "Search Slack users",
-            description = "Search Slack users by exact user ID, display name, real name or username. Sphinx first indexes identities from message authors and mention IDs, plus exact one-to-one DM peer IDs from visible sidebar rows when the corresponding captured sidebar peer selectors are configured; entries persist across restarts. When the capture-backed people-search selector profile is configured, refresh also searches Slack's visible people-search UI through Playwright and merges results into the directory. Without that selector profile, search is limited to previously observed users; the response reports liveSearchAvailable=false. Ambiguous results are returned without selecting one.",
+            description = "Search Slack users by exact user ID, display name, real name or username. Sphinx first indexes identities from message authors and mention IDs, plus exact one-to-one DM peer IDs from visible sidebar rows when the corresponding captured sidebar peer selectors are configured; entries persist across restarts. When the capture-backed people-search selector profile is configured, refresh searches Slack's global People UI through Playwright and merges canonical IDs into the directory. If Slack omits the member ID from a unique exact-name People suggestion (or a sole result for a canonical U.../W... query), Sphinx opens that result and reads the canonical ID from the resulting 1:1 DM header; the verified DM is left open for a subsequent send. Names are search/navigation hints only, never identity proof. Ambiguous results or an unverified DM peer are not returned. Without the selector profile, search is limited to previously observed users; the response reports liveSearchAvailable=false.",
             inputSchema = searchUsersSchema(),
             toolAnnotations = LIVE_SCAN_ANNOTATIONS,
         ) { request -> callSearchUsers(applicationApi, request) }
@@ -622,6 +622,7 @@ class SlackMcpProviderModule(
         } ?: return ManualSendCommandResolution(error = toolError("MISSING_DESTINATION_KIND"))
         val destinationId = args.string("destinationId")?.takeIf(String::isNotBlank)
             ?: return ManualSendCommandResolution(error = toolError("MISSING_DESTINATION_ID"))
+        val recipientQuery = args.string("recipientQuery")?.trim()?.takeIf(String::isNotBlank)
         val body = args.string("body")?.takeIf(String::isNotBlank)
             ?: return ManualSendCommandResolution(error = toolError("MISSING_MESSAGE_BODY"))
         val requestId = args.string("requestId")?.takeIf(String::isNotBlank)
@@ -680,7 +681,7 @@ class SlackMcpProviderModule(
                 DestinationKind.USER -> MessagingDestination.User(
                     workspace = workspace,
                     userId = UserId(destinationId),
-                    displayName = destinationId,
+                    displayName = recipientQuery ?: destinationId,
                 )
                 DestinationKind.CHANNEL -> MessagingDestination.Channel(
                     workspace = workspace,
@@ -708,7 +709,12 @@ class SlackMcpProviderModule(
             )
         }
 
-        val resolution = resolveExactSendDestination(connector, kind, destinationId)
+        val resolution = resolveExactSendDestination(
+            connector = connector,
+            kind = kind,
+            destinationId = destinationId,
+            recipientQuery = recipientQuery,
+        )
         val destination = resolution.destination
             ?: return ManualSendCommandResolution(error = resolution.error ?: toolError("DESTINATION_NOT_FOUND"))
         return ManualSendCommandResolution(
@@ -725,12 +731,14 @@ class SlackMcpProviderModule(
         connector: SlackApplicationApi,
         kind: DestinationKind,
         destinationId: String,
+        recipientQuery: String? = null,
     ): ExactDestinationResolution {
+        val lookupTerm = if (kind == DestinationKind.USER) recipientQuery ?: destinationId else destinationId
         val resolution = connector.resolveDestination(
             DestinationQuery(
                 workspace = connector.workspace,
                 kind = kind,
-                searchTerm = destinationId,
+                searchTerm = lookupTerm,
                 limit = 100,
                 refresh = true,
             ),
@@ -753,7 +761,24 @@ class SlackMcpProviderModule(
             }
         }
         return when (exact.size) {
-            0 -> ExactDestinationResolution(error = toolError("DESTINATION_NOT_FOUND"))
+            0 -> {
+                // A canonical USER ID supplied by the operator is sufficient to begin
+                // UI discovery. The Playwright sender must open a People result and prove
+                // that the active 1:1 DM header has this exact peer ID before any send.
+                // This avoids making a stale/local user directory a prerequisite for
+                // messaging a known Slack identity.
+                if (kind == DestinationKind.USER && SlackUserIdFormat.isValid(destinationId)) {
+                    ExactDestinationResolution(
+                        destination = MessagingDestination.User(
+                            workspace = connector.workspace,
+                            userId = UserId(destinationId),
+                            displayName = recipientQuery,
+                        ),
+                    )
+                } else {
+                    ExactDestinationResolution(error = toolError("DESTINATION_NOT_FOUND"))
+                }
+            }
             1 -> ExactDestinationResolution(destination = exact.single())
             else -> ExactDestinationResolution(error = toolError("AMBIGUOUS_DESTINATION"))
         }
@@ -868,28 +893,41 @@ class SlackMcpProviderModule(
                 ) {
                     return toolError("USER_SEARCH_NOT_CONFIGURED")
                 }
+                val matchJson = if (matches.isNotEmpty()) {
+                    matches.map { match ->
+                        buildJsonObject {
+                            put("userId", match.user.userId)
+                            match.user.displayName?.let { put("displayName", it) }
+                            match.user.realName?.let { put("realName", it) }
+                            match.user.username?.let { put("username", it) }
+                            put("matchType", match.matchType)
+                            put("matchedFields", JsonArray(match.matchedFields.sortedBy { it.name }.map { JsonPrimitive(it.name) }))
+                            match.user.isBot?.let { put("isBot", it) }
+                            match.user.isDeleted?.let { put("isDeleted", it) }
+                            match.user.isRestricted?.let { put("isRestricted", it) }
+                        }
+                    }
+                } else {
+                    // When no persistent directory store is installed, live People search
+                    // still returns canonical destinations. Do not report matches=[] beside
+                    // a non-empty candidate list: the candidate identity is the result.
+                    result.value.candidates.filterIsInstance<MessagingDestination.User>().map { user ->
+                        buildJsonObject {
+                            put("userId", user.userId.value)
+                            user.displayName?.let { put("displayName", it) }
+                            user.username?.let { put("username", it) }
+                            put("matchType", "RESOLVED_DESTINATION")
+                            put("matchedFields", JsonArray(emptyList()))
+                        }
+                    }
+                }
                 success(
                     buildJsonObject {
                         put("query", term)
                         put("workspaceId", connector.workspace.id.value)
                         put("liveSearchAvailable", connector.supportsLiveUserSearch)
                         put("candidates", JsonArray(result.value.candidates.map(::destinationJson)))
-                        put(
-                            "matches",
-                            JsonArray(matches.map { match ->
-                                buildJsonObject {
-                                    put("userId", match.user.userId)
-                                    match.user.displayName?.let { put("displayName", it) }
-                                    match.user.realName?.let { put("realName", it) }
-                                    match.user.username?.let { put("username", it) }
-                                    put("matchType", match.matchType)
-                                    put("matchedFields", JsonArray(match.matchedFields.sortedBy { it.name }.map { JsonPrimitive(it.name) }))
-                                    match.user.isBot?.let { put("isBot", it) }
-                                    match.user.isDeleted?.let { put("isDeleted", it) }
-                                    match.user.isRestricted?.let { put("isRestricted", it) }
-                                }
-                            }),
-                        )
+                        put("matches", JsonArray(matchJson))
                     },
                 )
             }
@@ -1502,7 +1540,8 @@ class SlackMcpProviderModule(
             put("providerId", stringSchema("Provider ID; currently slack"))
             put("workspaceId", stringSchema("Configured workspace ID"))
             put("destinationKind", enumSchema(DestinationKind.entries.map { it.name }, "USER, CHANNEL or GROUP_DIRECT_MESSAGE"))
-            put("destinationId", stringSchema("Exact Slack user ID, channel ID or group-DM conversation ID; display-name resolution is not accepted for sending"))
+            put("destinationId", stringSchema("Exact Slack user ID, channel ID or group-DM conversation ID. For USER, a canonical U... ID can be used even when the user directory has not indexed the person yet; Sphinx still verifies the exact DM peer before sending."))
+            put("recipientQuery", stringSchema("Optional exact Slack username/display name used by global People search when destinationKind=USER and the local directory does not yet know the user. This is a search hint only; destinationId remains authoritative and the opened DM peer ID must match it."))
             put("body", stringSchema("Exact message text to be reviewed by the operator"))
             put("requestId", stringSchema("Caller-generated idempotency key; a key cannot be reused for different content or after cancellation/confirmation"))
             put("threadRootTimestamp", stringSchema("Exact Slack root-message timestamp for a thread reply; required together with threadConversationId and threadConversationKind"))

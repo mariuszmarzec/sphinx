@@ -29,6 +29,7 @@ import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.SentMessage
@@ -370,7 +371,7 @@ class SlackMcpProviderModuleTest {
                 assertSchema(
                     "sphinx_prepare_manual_send",
                     setOf(
-                        "providerId", "workspaceId", "destinationKind", "destinationId", "body", "requestId",
+                        "providerId", "workspaceId", "destinationKind", "destinationId", "recipientQuery", "body", "requestId",
                         "threadRootTimestamp", "threadConversationKind", "threadConversationId",
                     ),
                     setOf("destinationKind", "destinationId", "body", "requestId"),
@@ -1313,7 +1314,10 @@ class SlackMcpProviderModuleTest {
         )
         val auditRecords = mutableListOf<OutboundAuditRecord>()
         val policy = OutboundAuthorizationPolicy(
-            OutboundAllowlistConfig(rules = listOf("^slack://T-TEST/user/U1234567$")),
+            OutboundAllowlistConfig(rules = listOf(
+                "^slack://T-TEST/user/U1234567$",
+                "^slack://T-TEST/user/UCOLD123$",
+            )),
         )
         val connector = SlackMessagingConnector(
             source = source,
@@ -1378,6 +1382,7 @@ class SlackMcpProviderModuleTest {
                         "workspaceId" to "T-TEST",
                         "destinationKind" to "USER",
                         "destinationId" to "U1234567",
+                        "recipientQuery" to "mmawsff02",
                         "body" to "Allowed without review",
                         "requestId" to "allowlisted-direct-send",
                     ),
@@ -1386,8 +1391,40 @@ class SlackMcpProviderModuleTest {
                 val sentJson = Json.parseToJsonElement(assertIs<TextContent>(sent.content.single()).text).jsonObject
                 assertEquals("SENT", sentJson.getValue("status").jsonPrimitive.content)
                 assertEquals(1, source.sentCommands.size)
+                assertEquals(
+                    "mmawsff02",
+                    (source.sentCommands.single().destination as MessagingDestination.User).displayName,
+                )
                 assertTrue(manualSendService.pendingProposals().isEmpty())
-                assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT), auditRecords.map { it.outcome })
+
+                // The exact canonical USER ID is absent from both observed messages and
+                // the local directory. A recipientQuery lets Sphinx discover the person
+                // itself instead of failing DESTINATION_NOT_FOUND before the UI sender.
+                val coldDirectorySend = client.callTool(
+                    name = "sphinx_send_message",
+                    arguments = mapOf(
+                        "workspaceId" to "T-TEST",
+                        "destinationKind" to "USER",
+                        "destinationId" to "UCOLD123",
+                        "recipientQuery" to "mmawsff02",
+                        "body" to "Send after autonomous People discovery",
+                        "requestId" to "allowlisted-cold-user-send",
+                    ),
+                )
+                assertFalse(coldDirectorySend.isError == true)
+                val coldDirectoryJson = Json.parseToJsonElement(
+                    assertIs<TextContent>(coldDirectorySend.content.single()).text,
+                ).jsonObject
+                assertEquals("SENT", coldDirectoryJson.getValue("status").jsonPrimitive.content)
+                assertEquals(2, source.sentCommands.size)
+                val coldDestination = source.sentCommands.last().destination as MessagingDestination.User
+                assertEquals("UCOLD123", coldDestination.userId.value)
+                assertEquals("mmawsff02", coldDestination.displayName)
+                assertTrue(manualSendService.pendingProposals().isEmpty())
+                assertEquals(
+                    listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT, OutboundOutcome.ALLOWED, OutboundOutcome.SENT),
+                    auditRecords.map { it.outcome },
+                )
 
                 val unmatched = client.callTool(
                     name = "sphinx_send_message",
@@ -1404,7 +1441,7 @@ class SlackMcpProviderModuleTest {
                     assertIs<TextContent>(unmatched.content.single()).text,
                 ).jsonObject
                 assertEquals("PENDING_REVIEW", unmatchedJson.getValue("status").jsonPrimitive.content)
-                assertEquals(1, source.sentCommands.size, "Unmatched destination must not invoke Slack before Desktop confirmation")
+                assertEquals(2, source.sentCommands.size, "Unmatched destination must not invoke Slack before Desktop confirmation")
                 assertEquals(1, manualSendService.pendingProposals().size)
             } finally {
                 (client.transport as StreamableHttpClientTransport).terminateSession()
@@ -1574,7 +1611,7 @@ class SlackMcpProviderModuleTest {
                 val tool = client.listTools().tools.single { it.name == "sphinx_send_message" }
                 assertEquals(
                     setOf(
-                        "providerId", "workspaceId", "destinationKind", "destinationId",
+                        "providerId", "workspaceId", "destinationKind", "destinationId", "recipientQuery",
                         "body", "requestId", "threadRootTimestamp", "threadConversationKind", "threadConversationId",
                     ),
                     tool.inputSchema.properties?.keys.orEmpty(),
