@@ -3,7 +3,6 @@ package dev.mariusz.sphinx.desktop
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
 import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
 import dev.mariusz.sphinx.slackapi.http.OAuthSlackAccessTokenProvider
-import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
 import dev.mariusz.sphinx.slackapi.oauth.SlackOAuthClient
 import dev.mariusz.sphinx.slackapi.oauth.SlackOAuthException
 import kotlinx.serialization.json.Json
