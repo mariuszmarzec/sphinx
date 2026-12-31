@@ -67,7 +67,7 @@ data class SlackApiEndpoints(
     }
 
     private companion object {
-        val METHOD_NAME = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")
+        val METHOD_NAME = Regex("^[a-z][a-zA-Z0-9_]*(\\.[a-z][a-zA-Z0-9_]*)+$")
     }
 }
 
@@ -478,7 +478,7 @@ class SlackWebApiClient(
     }
 
     private fun parseRetryAfter(raw: String): Duration? =
-        raw.trim().toLongOrNull()?.takeIf { it >= 0L && it <= 86_400L }?.let(Duration::ofSeconds)
+        raw.trim().toLongOrNull()?.takeIf { it >= 0L }?.let(Duration::ofSeconds)
 
     private fun parseScopes(raw: String?): Set<String> =
         raw.orEmpty().split(',', ' ', ';').map(String::trim)

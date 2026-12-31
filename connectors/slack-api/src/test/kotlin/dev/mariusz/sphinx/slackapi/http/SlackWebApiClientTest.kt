@@ -120,6 +120,33 @@ class SlackWebApiClientTest {
     }
 
     @Test
+    fun preservesRetryAfterLongerThanOneDayAndDoesNotRetryEarly() {
+        val calls = AtomicInteger()
+        FakeSlackServer { exchange ->
+            calls.incrementAndGet()
+            exchange.responseHeaders.add("Retry-After", "86401")
+            exchange.respond(429, """{"ok":false,"error":"ratelimited"}""")
+        }.use { server ->
+            val client = server.client(
+                retryPolicy = SlackApiRetryPolicy(
+                    maxAttempts = 3,
+                    initialBackoff = Duration.ZERO,
+                    maxBackoff = Duration.ZERO,
+                    maxServerRetryDelay = Duration.ofSeconds(30),
+                ),
+            )
+
+            val error = assertFailsWith<SlackApiException> {
+                client.call("conversations.list", safety = SlackRequestSafety.READ_ONLY)
+            }
+
+            assertEquals(1, calls.get())
+            assertEquals(SlackApiErrorCode.RATE_LIMITED, error.code)
+            assertEquals(Duration.ofSeconds(86_401), error.retryAfter)
+        }
+    }
+
+    @Test
     fun neverRetriesMutationAfterServerError() {
         val calls = AtomicInteger()
         FakeSlackServer { exchange ->
