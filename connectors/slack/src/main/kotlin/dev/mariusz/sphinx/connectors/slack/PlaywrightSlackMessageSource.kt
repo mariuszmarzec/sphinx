@@ -3113,7 +3113,7 @@ class PlaywrightSlackMessageSource(
                 }
             }
             val resultRow = exactMatches.singleOrNull() ?: return false
-            val openAction = openActionSelector?.let(resultRow::locator) ?: resultRow
+            val openAction = openActionSelector?.let { resultRow.locator(it) } ?: resultRow
             if (openAction.count() != 1 ||
                 !runCatching { openAction.first().isVisible && openAction.first().isEnabled }.getOrDefault(false)
             ) return false
