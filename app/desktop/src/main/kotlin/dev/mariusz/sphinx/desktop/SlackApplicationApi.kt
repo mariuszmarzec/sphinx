@@ -147,6 +147,9 @@ class SlackApiAuthenticationRequired(
     override val workspace: WorkspaceReference,
     override val currentUser: UserReference,
     private val outboundPolicy: dev.mariusz.sphinx.security.OutboundAuthorizationPolicy,
+    private val protectedOperationError: ConnectorError = ConnectorError.AuthenticationRequired(
+        "Slack API OAuth is not configured. Run 'sphinx api login'; no Slack request was made.",
+    ),
 ) : SlackApplicationApi {
     override val descriptor: ConnectorDescriptor = ConnectorDescriptor(
         provider = workspace.provider,
@@ -156,11 +159,13 @@ class SlackApiAuthenticationRequired(
     override fun supportsThreadSend(): Boolean = true
 
     private fun <T> authenticationRequired(): ConnectorResult<T> =
-        ConnectorResult.Failure(
-            ConnectorError.AuthenticationRequired(
-                "Slack API OAuth is not implemented in this build. No Slack request was made.",
-            ),
-        )
+        ConnectorResult.Failure(protectedOperationError)
+
+    private fun protectedOperationFailureCode(): String = when (val error = protectedOperationError) {
+        is ConnectorError.AuthenticationRequired -> "AUTHENTICATION_REQUIRED"
+        is ConnectorError.Failed -> error.code
+        else -> "SLACK_API_UNAVAILABLE"
+    }
 
     override suspend fun getRecentMessages(query: RecentMessagesQuery): ConnectorResult<MessagePage> =
         authenticationRequired()
@@ -189,8 +194,8 @@ class SlackApiAuthenticationRequired(
             action = command.action,
             preparedAt = now,
             expiresAt = now.plus(5, ChronoUnit.MINUTES),
-            denialReason = "AUTHENTICATION_REQUIRED",
-            failureCode = "AUTHENTICATION_REQUIRED",
+            denialReason = protectedOperationFailureCode(),
+            failureCode = protectedOperationFailureCode(),
             terminalAt = now,
         )
     }
