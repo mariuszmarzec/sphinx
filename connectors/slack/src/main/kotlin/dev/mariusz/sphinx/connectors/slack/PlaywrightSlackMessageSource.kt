@@ -3237,16 +3237,29 @@ class PlaywrightSlackMessageSource(
 
             val rows = page.locator(search.userResultItemsSelector)
             waitForVisiblePeopleSearchResults(rows)
-            val exactMatches = buildList {
-                for (index in 0 until rows.count().coerceAtMost(100)) {
-                    val result = rows.nth(index)
-                    if (!runCatching { result.isVisible }.getOrDefault(false)) continue
-                    if (findUserIdOnResultOrAncestors(result, search.userIdAttribute) == destination.userId.value) {
-                        add(result)
-                    }
-                }
+            val visibleRows = (0 until rows.count().coerceAtMost(100))
+                .map { rows.nth(it) }
+                .filter { runCatching { it.isVisible }.getOrDefault(false) }
+            val exactMatches = visibleRows.filter { result ->
+                findUserIdOnResultOrAncestors(result, search.userIdAttribute) == destination.userId.value
             }
-            val resultRow = exactMatches.singleOrNull() ?: return false
+            val queryLabel = normalizeSlackSearchLabel(query)
+            val resultRow = when {
+                exactMatches.size == 1 -> exactMatches.single()
+                exactMatches.isNotEmpty() -> return false
+                // Some Slack global-search surfaces expose only a member_name node and
+                // do not render any canonical member ID in the suggestion DOM. In that
+                // case, a single exact name match may be clicked as navigation only;
+                // the opened DM header must still prove the requested U... ID below.
+                visibleRows.none { findUserIdOnResultOrAncestors(it, search.userIdAttribute) != null } -> {
+                    visibleRows.filter { result ->
+                        normalizeSlackSearchLabel(
+                            runCatching { result.innerText().trim() }.getOrDefault(""),
+                        ) == queryLabel
+                    }.singleOrNull() ?: return false
+                }
+                else -> return false
+            }
             val openAction = openActionSelector?.let { resultRow.locator(it) } ?: resultRow
             if (openAction.count() != 1 ||
                 !runCatching { openAction.first().isVisible && openAction.first().isEnabled }.getOrDefault(false)
