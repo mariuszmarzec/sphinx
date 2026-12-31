@@ -111,7 +111,7 @@ class LinuxSecretServiceCredentialStore internal constructor(
     override fun get(key: String): String? {
         CredentialStoreKeys.validate(key)
         val result = runner.run(listOf(executable, "lookup", "service", SERVICE, "account", key))
-        if (result.exitCode == NOT_FOUND_EXIT && result.stdout.isBlank() && result.stderr.isBlank()) return null
+        if (result.exitCode == NOT_FOUND_EXIT) return null
         if (result.exitCode != 0) {
             throw CredentialStoreException(
                 "Linux Secret Service could not read the Slack credential. Ensure the keyring is available and unlocked.",
@@ -123,7 +123,7 @@ class LinuxSecretServiceCredentialStore internal constructor(
     override fun delete(key: String) {
         CredentialStoreKeys.validate(key)
         val result = runner.run(listOf(executable, "clear", "service", SERVICE, "account", key))
-        if (result.exitCode != 0 && !(result.exitCode == NOT_FOUND_EXIT && result.stderr.isBlank())) {
+        if (result.exitCode != 0 && result.exitCode != NOT_FOUND_EXIT) {
             throw CredentialStoreException("Linux Secret Service could not delete the Slack credential.")
         }
     }
