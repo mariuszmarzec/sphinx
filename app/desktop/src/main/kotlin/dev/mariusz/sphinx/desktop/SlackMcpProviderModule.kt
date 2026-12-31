@@ -334,6 +334,15 @@ class SlackMcpProviderModule(
         val direction = args.string("direction")?.let {
             enumValueOrNull<PageDirection>(it) ?: return toolError("INVALID_DIRECTION")
         } ?: PageDirection.OLDER
+        val oldest = args.string("oldest")?.let {
+            runCatching { Instant.parse(it) }.getOrNull() ?: return toolError("INVALID_OLDEST")
+        }
+        val latest = args.string("latest")?.let {
+            runCatching { Instant.parse(it) }.getOrNull() ?: return toolError("INVALID_LATEST")
+        }
+        if (oldest != null && latest != null && oldest.isAfter(latest)) {
+            return toolError("INVALID_TIME_RANGE")
+        }
         val conversation = ScopedConversationReference(
             workspace = connector.workspace,
             id = ConversationId(conversationId),
@@ -347,6 +356,8 @@ class SlackMcpProviderModule(
             refresh = args.bool("refresh") ?: (args.string("cursor") == null),
             // Retained for schema compatibility; the feature is forced on for every request.
             includeThreadContext = true,
+            oldest = oldest,
+            latest = latest,
         )
         return when (val result = connector.getConversationHistory(query)) {
             is ConnectorResult.Success -> conversationHistoryPageResult(result.value, connector.currentUser.id.value)
@@ -1400,6 +1411,8 @@ class SlackMcpProviderModule(
             put("since", stringSchema("Only messages at or after this ISO-8601 instant", "date-time"))
             put("limit", integerSchema("Page size from 1 to 100", 1, 100, 20))
             put("cursor", stringSchema("Opaque cursor returned by the previous page"))
+            put("oldest", stringSchema("Optional inclusive oldest timestamp (ISO-8601)"))
+            put("latest", stringSchema("Optional inclusive latest timestamp (ISO-8601)"))
             put("unreadOnly", booleanSchema("Return only messages in conversations with explicit UNREAD state. Never opens unread conversations; only returns messages already available in a passive scan/cache.", false))
             put("conversationId", stringSchema("Optional exact conversation ID filter"))
             put("conversationKind", enumSchema(ConversationKind.entries.map { it.name }, "Optional conversation kind filter"))
