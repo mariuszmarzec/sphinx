@@ -1578,11 +1578,43 @@ class SlackMessagingConnector(
     ): List<MessagingDestination> {
         val store = userDirectoryStore
         if (store == null) {
+            val now = clock.instant()
+            val liveEntries = if (refresh) {
+                val liveSearch = source as? SlackUserDirectorySearchReader
+                if (liveSearch?.supportsUserDirectorySearch == true) {
+                    try {
+                        liveSearch.searchUsersNow(term, traceId)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        diagnosticRead(
+                            traceId = traceId,
+                            operation = "sphinx_search_users",
+                            outcome = "DEGRADED",
+                            reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                                ?: "LIVE_USER_SEARCH_FAILED",
+                        )
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
             val users = buildList {
                 add(operator)
                 snapshots.forEach { snapshot ->
                     add(UserReference(workspace, UserId(snapshot.senderId), snapshot.senderDisplayName, snapshot.senderUsername))
                     snapshot.mentionedUserIds.forEach { id -> add(UserReference(workspace, UserId(id))) }
+                }
+                liveEntries.forEach { entry ->
+                    add(UserReference(
+                        workspace,
+                        UserId(entry.userId),
+                        entry.displayName ?: entry.realName,
+                        entry.username,
+                    ))
                 }
             }.groupBy { it.id }.values.map { references ->
                 references.firstOrNull { !it.username.isNullOrBlank() }
