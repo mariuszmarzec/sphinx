@@ -3,6 +3,8 @@ package dev.mariusz.sphinx.slackapi.http
 import com.sun.net.httpserver.HttpServer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.URI
@@ -172,11 +174,6 @@ class SlackWebApiClientTest {
 
     @Test
     fun oauthAuthenticationFailureMapsToTypedAuthenticationResult() {
-        val client = SlackWebApiClient(
-            tokenProvider = SlackAccessTokenProvider { error("token should not be requested") },
-            baseUri = URI("https://slack.test/api/"),
-            transport = ScriptedTransport(),
-        )
         val noTokenClient = SlackWebApiClient(
             tokenProvider = SlackAccessTokenProvider { throw dev.mariusz.sphinx.slackapi.oauth.SlackOAuthException(
                 "private detail must not leak xoxp-token", "AUTHENTICATION_REQUIRED",
@@ -234,13 +231,13 @@ class SlackWebApiClientTest {
         try {
             val client = SlackWebApiClient(
                 tokenProvider = SlackAccessTokenProvider { "xoxp-loopback" },
-                baseUri = URI("http://127.0.0.1:§{server.address.port}/api/"),
+                baseUri = URI("http://127.0.0.1:${server.address.port}/api/"),
             )
             val success = assertIs<SlackApiResult.Success>(client.execute(readRequest()))
             assertEquals("loopback-req", success.requestId)
             assertEquals("Bearer xoxp-loopback", authorization)
             assertEquals("POST", method)
-            assertTrue(requestBody.orEmpty().contains("conversations.list"))
+            assertTrue(requestBody.orEmpty().contains("\"limit\":100"))
         } finally {
             server.stop(0)
         }
