@@ -62,6 +62,8 @@ class PlaywrightSlackDomFixtureTest {
         )
 
         val entries = try {
+            // Load the HTML fixture into the browser-owned mock page before querying its people UI.
+            source.readSnapshotsNow()
             source.searchUsersNow("mmawsff02", "w-prefixed-user-search")
         } finally {
             source.close()
