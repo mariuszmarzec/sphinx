@@ -37,8 +37,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.content
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.charset.StandardCharsets
@@ -192,7 +191,7 @@ class SlackApiOutboundMessagingConnectorTest {
                     """{"ok":true,"channels":[{"id":"C123456","name":"engineering","is_channel":true,"is_private":false,"is_archived":false,"is_member":true}],"response_metadata":{"next_cursor":""}}""",
                 )
                 "reactions.add" -> {
-                    reactionBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8).form()
+                    reactionBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8).jsonFields()
                     exchange.respond("""{"ok":true}""")
                 }
                 else -> exchange.respond("""{"ok":false,"error":"unknown_method"}""")
@@ -239,8 +238,8 @@ class SlackApiOutboundMessagingConnectorTest {
                 sendEnabled = false,
                 reactionsEnabled = false,
             )
-            assertTrue(!connector.supports(dev.mariusz.sphinx.domain.ConnectorCapability.SEND_MESSAGES))
-            assertTrue(!connector.supports(dev.mariusz.sphinx.domain.ConnectorCapability.MODIFY_EMOJI_REACTIONS))
+            assertTrue(!connector.descriptor.capabilities.supports(dev.mariusz.sphinx.domain.ConnectorCapability.SEND_MESSAGES))
+            assertTrue(!connector.descriptor.capabilities.supports(dev.mariusz.sphinx.domain.ConnectorCapability.MODIFY_EMOJI_REACTIONS))
         }
     }
 
@@ -313,7 +312,7 @@ class SlackApiOutboundMessagingConnectorTest {
 
     private fun String.jsonFields(): Map<String, String> =
         Json.parseToJsonElement(this).jsonObject.mapNotNull { (key, value) ->
-            runCatching { key to value.jsonPrimitive.content }.getOrNull()
+            runCatching { key to value.jsonPrimitive.contentOrNull.orEmpty() }.getOrNull()
         }.toMap()
 
     private fun HttpExchange.respond(body: String) {
