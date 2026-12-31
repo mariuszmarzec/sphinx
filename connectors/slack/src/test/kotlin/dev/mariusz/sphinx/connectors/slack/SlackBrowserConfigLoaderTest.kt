@@ -222,7 +222,7 @@ class SlackBrowserConfigLoaderTest {
     }
 
     @Test
-    fun `people search remains advertised even when a captured selector profile is absent`() {
+    fun `live people search availability reflects the captured selector profile` {
         val settings = loadSettings(
             null,
             userSearchProperties = """{
@@ -240,7 +240,7 @@ class SlackBrowserConfigLoaderTest {
         assertEquals("data-member-id", search.userIdAttribute)
         search.validate()
         assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
-        assertTrue(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
+        assertFalse(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
     }
 
     @Test

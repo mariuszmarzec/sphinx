@@ -547,7 +547,9 @@ class PlaywrightSlackMessageSource(
     }
 
     override val supportsUserDirectorySearch: Boolean
-        get() = true
+        get() = config.selectors.userSearch?.let { selectors ->
+            runCatching { selectors.validate() }.isSuccess
+        } == true
 
     /**
      * Search the captured Slack people-search UI without opening a conversation.
