@@ -41,10 +41,11 @@ class SlackBrowserConfigLoaderTest {
             """.trimIndent(),
         )
 
-        val selectors = SlackBrowserConfigLoader.load(
+        val settings = SlackBrowserConfigLoader.load(
             workspaceFile,
             directory.resolve("profile"),
-        ).browser.selectors
+        )
+        val selectors = settings.browser.selectors
 
         assertEquals(
             "[data-qa='virtual-list-item'][data-item-key='0000000000.000001']",
@@ -63,12 +64,7 @@ class SlackBrowserConfigLoaderTest {
             peopleSearch.userResultItemsSelector,
         )
         assertEquals("data-member-id", peopleSearch.userIdAttribute)
-        assertTrue(PlaywrightSlackMessageSource(
-            SlackBrowserConfigLoader.load(
-                workspaceFile,
-                directory.resolve("profile"),
-            ).browser,
-        ).supportsUserDirectorySearch)
+        assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
         selectors.validate()
     }
 
