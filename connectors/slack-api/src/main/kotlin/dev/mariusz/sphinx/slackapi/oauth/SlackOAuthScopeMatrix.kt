@@ -14,6 +14,9 @@ object SlackOAuthScopeMatrix {
         "groups:read",
         "im:read",
         "mpim:read",
+        // Open canonical channel/DM/MPIM conversations from resolved user identities.
+        "channels:write",
+        "groups:write",
         "channels:history",
         "groups:history",
         "im:history",
