@@ -1324,6 +1324,7 @@ class SlackMcpProviderModuleTest {
                         "workspaceId" to "T-TEST",
                         "destinationKind" to "USER",
                         "destinationId" to "U1234567",
+                        "recipientQuery" to "mmawsff02",
                         "body" to "Allowed without review",
                         "requestId" to "allowlisted-direct-send",
                     ),
@@ -1353,6 +1354,10 @@ class SlackMcpProviderModuleTest {
                 val sentJson = Json.parseToJsonElement(assertIs<TextContent>(sent.content.single()).text).jsonObject
                 assertEquals("SENT", sentJson.getValue("status").jsonPrimitive.content)
                 assertEquals(1, source.sentCommands.size)
+                assertEquals(
+                    "mmawsff02",
+                    (source.sentCommands.single().destination as MessagingDestination.User).displayName,
+                )
                 assertTrue(manualSendService.pendingProposals().isEmpty())
                 assertEquals(listOf(OutboundOutcome.ALLOWED, OutboundOutcome.SENT), auditRecords.map { it.outcome })
 
