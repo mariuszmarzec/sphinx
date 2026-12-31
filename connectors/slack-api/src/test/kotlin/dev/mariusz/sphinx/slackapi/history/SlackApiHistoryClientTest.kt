@@ -168,6 +168,33 @@ class SlackApiHistoryClientTest {
     }
 
     @Test
+    fun rootWithExplicitZeroRepliesIsCompleteEvenWithoutThreadTs() {
+        val repliesCalls = AtomicInteger()
+        FakeSlackServer { exchange ->
+            when (exchange.requestURI.path.substringAfterLast("/")) {
+                "conversations.history" -> exchange.respond(200, """{"ok":true,"messages":[{
+                    "ts":"1735689600.000000","reply_count":0,"user":"U111111","text":"no replies"
+                }],"response_metadata":{"next_cursor":""}}""")
+                "conversations.replies" -> {
+                    repliesCalls.incrementAndGet()
+                    exchange.respond(200, """{"ok":true,"messages":[]}""")
+                }
+                "chat.getPermalink" -> exchange.respond(200, """{"ok":true,"permalink":"https://team.slack.com/archives/C123456/p1735689600000000"}""")
+                else -> exchange.respond(404, """{"ok":false,"error":"unknown_method"}""")
+            }
+        }.use { server ->
+            val message = server.history().readConversationHistory(
+                ConversationHistoryQuery(server.conversation(ConversationKind.PUBLIC_CHANNEL)),
+            ).messages.single()
+
+            assertEquals(ThreadContextCompleteness.COMPLETE, message.threadContext?.completeness)
+            assertTrue(message.threadContext?.replies.orEmpty().isEmpty())
+            assertEquals("https://team.slack.com/archives/C123456/p1735689600000000", message.permalink)
+            assertEquals(0, repliesCalls.get())
+        }
+    }
+
+    @Test
     fun inaccessibleThreadContextIsUnknownRatherThanCompleteEmpty() {
         FakeSlackServer { exchange ->
             when (exchange.requestURI.path.substringAfterLast("/")) {
