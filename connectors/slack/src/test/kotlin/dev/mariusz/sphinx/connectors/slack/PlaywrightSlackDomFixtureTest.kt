@@ -46,6 +46,7 @@ class PlaywrightSlackDomFixtureTest {
               </div>
             </div>
             <script>
+              (() => {
               const searchInput = document.querySelector('[data-user-search-input]');
               const autocomplete = document.querySelector('[data-search-autocomplete]');
               const peopleFilter = document.querySelector('[data-people-filter]');
@@ -59,6 +60,7 @@ class PlaywrightSlackDomFixtureTest {
                 }
               });
               peopleFilter.addEventListener('click', () => peopleResults.hidden = false);
+              })();
             </script>
         """.trimIndent()
         Files.writeString(fixture, original.replace("</body>", "$peopleSearchMarkup\n</body>"))
@@ -123,6 +125,7 @@ class PlaywrightSlackDomFixtureTest {
               </div>
             </div>
             <script>
+              (() => {
               const searchInput = document.querySelector('[data-user-search-input]');
               const autocomplete = document.querySelector('[data-search-autocomplete]');
               const peopleFilter = document.querySelector('[data-people-filter]');
@@ -136,6 +139,7 @@ class PlaywrightSlackDomFixtureTest {
                 }
               });
               peopleFilter.addEventListener('click', () => peopleResults.hidden = false);
+              })();
             </script>
         """.trimIndent()
         Files.writeString(fixture, original.replace("</body>", "$peopleSearchMarkup\n</body>"))
