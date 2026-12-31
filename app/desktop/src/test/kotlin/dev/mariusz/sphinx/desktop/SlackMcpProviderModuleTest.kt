@@ -29,6 +29,7 @@ import dev.mariusz.sphinx.domain.EmojiReactionCommand
 import dev.mariusz.sphinx.domain.EmojiReactionResult
 import dev.mariusz.sphinx.domain.MessageId
 import dev.mariusz.sphinx.domain.MessageReference
+import dev.mariusz.sphinx.domain.MessagingDestination
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.NormalizedMessage
 import dev.mariusz.sphinx.domain.SentMessage
