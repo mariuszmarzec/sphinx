@@ -7,6 +7,10 @@
     "oauth": {
       "clientId": "YOUR_SLACK_APP_CLIENT_ID",
       "redirectPort": 8765
+    },
+    "mutations": {
+      "sendEnabled": false,
+      "reactionsEnabled": false
     }
   },
   "mcp": {
