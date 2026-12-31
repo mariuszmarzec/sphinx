@@ -301,7 +301,15 @@ data class ConversationHistoryQuery(
     val direction: PageDirection = PageDirection.OLDER,
     val refresh: Boolean = true,
     val includeThreadContext: Boolean = true,
-)
+    val oldest: Instant? = null,
+    val latest: Instant? = null,
+) {
+    init {
+        require(oldest == null || latest == null || !oldest.isAfter(latest)) {
+            "Conversation history oldest bound must not be after latest bound"
+        }
+    }
+}
 
 enum class DestinationKind {
     USER,
