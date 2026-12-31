@@ -286,7 +286,7 @@ class SlackWebApiClient(
                 val errorCode = when {
                     uncertainWrite -> SlackApiErrorCode.AMBIGUOUS_WRITE_OUTCOME
                     httpSlackError == "missing_scope" -> SlackApiErrorCode.MISSING_SCOPE
-                    response.statusCode == 401 -> SlackApiErrorCode.AUTHENTICATION_REQUIRED
+                    response.statusCode == 401 || httpSlackError in AUTH_ERRORS -> SlackApiErrorCode.AUTHENTICATION_REQUIRED
                     else -> SlackApiErrorCode.HTTP_ERROR
                 }
                 return SlackApiResult.Failure(
