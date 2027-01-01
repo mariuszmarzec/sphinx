@@ -93,8 +93,28 @@ rate-limit and cursor machinery. All create/update/membership operations are mar
 `MUTATING`; the transport never retries them after an ambiguous response. Error response
 bodies, tokens and raw request payloads are not copied into logs or exception text.
 
+## Common MCP read facade (#426)
+
+The shared `SlackApplicationApi` contract exposes these read-only MCP tools in the same
+catalogue for both backend modes:
+
+- `sphinx_list_todos` — list the authenticated user's items with status, sort, page size
+  and an opaque continuation cursor.
+- `sphinx_list_user_groups` — list workspace groups with optional member IDs/counts.
+- `sphinx_list_user_group_members` — read the member IDs for one exact group.
+
+API mode delegates to the Kotlin Web API client. Playwright mode returns an explicit
+`UNSUPPORTED_CAPABILITY` result for these API-only reads; it never falls back to HTTP or
+changes the selected backend. The MCP tools are annotated read-only.
+
+Todo creation/updates and user-group create/update/membership replacement remain low-level
+client capabilities only. They are intentionally not exposed through MCP until a shared
+workspace-mutation authorization and durable-audit policy is integrated. The low-level
+membership replacement still requires an explicit confirmation phrase, a current-member
+snapshot match and post-write read-back.
+
 ## Acceptance boundary
 
-The Kotlin client and offline HTTP contract tests cover the supported operations. This is
-not evidence of live Slack workspace acceptance. Shared MCP tool wiring, common policy
-integration, exact-head CI and live opt-in acceptance remain separate parent-plan gates.
+The Kotlin client, offline HTTP contract tests, application adapter and shared read-tool
+catalogue cover the supported operations. This is not evidence of live Slack workspace
+acceptance. Exact-head CI and live opt-in acceptance remain separate parent-plan gates.
