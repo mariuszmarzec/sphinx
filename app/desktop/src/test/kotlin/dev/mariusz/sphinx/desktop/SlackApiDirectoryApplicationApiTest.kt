@@ -5,6 +5,8 @@ import com.sun.net.httpserver.HttpServer
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.PersonalTodoListQuery
+import dev.mariusz.sphinx.domain.SlackUserGroupListQuery
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.MessagingDestination
@@ -20,6 +22,7 @@ import dev.mariusz.sphinx.security.OutboundAuthorizationPolicy
 import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
 import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.slackapi.search.SlackApiSearchClient
+import dev.mariusz.sphinx.slackapi.features.SlackApiWorkspaceFeaturesClient
 import dev.mariusz.sphinx.slackapi.http.SlackAccessTokenProvider
 import dev.mariusz.sphinx.slackapi.http.SlackApiEndpoints
 import dev.mariusz.sphinx.slackapi.http.SlackApiPaginator
@@ -256,6 +259,39 @@ class SlackApiDirectoryApplicationApiTest {
     }
 
     @Test
+    fun workspaceFeaturesAreAvailableThroughTheSharedApplicationContract() = runBlocking {
+        val methods = mutableListOf<String>()
+        FakeSlackServer { exchange ->
+            val method = exchange.requestURI.path.substringAfterLast("/")
+            methods += method
+            when (method) {
+                "todos.list" -> exchange.respond(200, """{"ok":true,"todos":[{"id":"manual:123","title":"Review plan","status":"pending","source_type":"manual","date_created":1700000000}],"response_metadata":{"next_cursor":""}}""")
+                "usergroups.list" -> exchange.respond(200, """{"ok":true,"usergroups":[{"id":"S123456","team_id":"T123456","name":"Developers","handle":"devs","description":"Engineering","date_delete":0,"user_count":"2","users":["U123456","U234567"]}]}""")
+                "usergroups.users.list" -> exchange.respond(200, """{"ok":true,"users":["U123456","U234567"]}""")
+                else -> error("Unexpected Slack API method $method")
+            }
+        }.use { server ->
+            val api = server.applicationApi(withWorkspaceFeatures = true)
+            assertTrue(api.supports(ConnectorCapability.READ_SAVED_ITEMS))
+            assertTrue(api.supports(ConnectorCapability.READ_USER_GROUPS))
+            val todos = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.PersonalTodoPage>>(
+                api.listPersonalTodos(PersonalTodoListQuery()),
+            ).value
+            assertEquals("manual:123", todos.todos.single().id)
+            assertEquals("Review plan", todos.todos.single().title)
+            val groups = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SlackUserGroupPage>>(
+                api.listUserGroups(SlackUserGroupListQuery(includeUsers = true)),
+            ).value
+            assertEquals("S123456", groups.groups.single().id)
+            assertEquals(setOf("U123456", "U234567"), groups.groups.single().memberIds)
+            val members = assertIs<ConnectorResult.Success<List<String>>>(
+                api.listUserGroupMembers("S123456"),
+            ).value
+            assertEquals(listOf("U123456", "U234567"), members)
+            assertEquals(listOf("todos.list", "usergroups.list", "usergroups.users.list"), methods)
+        }
+    }
+    @Test
     fun nonDirectoryApiOperationsStayExplicitlyUnavailableAfterOAuthIsConnected() = runBlocking {
         FakeSlackServer { exchange ->
             exchange.respond(200, """{"ok":true,"members":[],"response_metadata":{"next_cursor":""}}""")
@@ -285,7 +321,7 @@ class SlackApiDirectoryApplicationApiTest {
             displayName = "Slack API test workspace",
         )
 
-        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false, withSearch: Boolean = false): SlackApiDirectoryApplicationApi {
+        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false, withSearch: Boolean = false, withWorkspaceFeatures: Boolean = false): SlackApiDirectoryApplicationApi {
             val client = SlackWebApiClient(
                 workspaceId = workspace.id.value,
                 tokenProvider = SlackAccessTokenProvider { "xoxp-test-token" },
@@ -318,6 +354,7 @@ class SlackApiDirectoryApplicationApiTest {
                 ),
                 history = if (withHistory) SlackApiHistoryClient(workspace, client) else null,
                 search = if (withSearch) SlackApiSearchClient(client) else null,
+                workspaceFeatures = if (withWorkspaceFeatures) SlackApiWorkspaceFeaturesClient(workspace.id.value, client) else null,
                 clock = FixedClock(Instant.parse("2026-12-31T00:00:00Z")),
             )
         }
