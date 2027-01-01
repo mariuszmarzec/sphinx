@@ -83,6 +83,22 @@ class SlackApiWorkspaceFeaturesClientTest {
         }
     }
     @Test
+    fun todoPaginationCanResumeFromAnOpaqueCallerCursor() {
+        var cursorSeen: String? = null
+        FakeApi { exchange ->
+            cursorSeen = exchange.parameters()["cursor"]
+            exchange.respond(
+                """{"ok":true,"todos":[{"id":"manual:next","title":"Next page","status":"pending","source_type":"manual"}],"response_metadata":{"next_cursor":""}}"""
+            )
+        }.use { fake ->
+            val page = fake.client().listTodos(cursor = "opaque-resume-token")
+            assertEquals("opaque-resume-token", cursorSeen)
+            assertEquals("manual:next", page.todos.single().id)
+            assertTrue(page.isComplete)
+            assertEquals(1, page.pagesFetched)
+        }
+    }
+    @Test
     fun todoUpdateCanCompleteAndClearDueDateWithUnixZero() {
         var requestMethod: String? = null
         var requestParameters = emptyMap<String, String>()
