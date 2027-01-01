@@ -100,6 +100,26 @@ class SlackApiUnreadClientTest {
     }
 
     @Test
+    fun inaccessibleConversationIsReturnedAsUnknownAndPartial() {
+        FakeApi { exchange ->
+            when (exchange.requestURI.path.substringAfterLast("/")) {
+                "users.conversations" -> exchange.respond(
+                    """{"ok":true,"channels":[{"id":"C123456","name":"restricted","is_channel":true}],"response_metadata":{"next_cursor":""}}"""
+                )
+                "conversations.info" -> exchange.respond(
+                    """{"ok":false,"error":"missing_scope","needed":"channels:read","provided":"users:read"}"""
+                )
+                else -> error("History should not be requested when conversations.info fails")
+            }
+        }.use { api ->
+            val result = api.client().readUnreadInventory()
+            assertFalse(result.isComplete)
+            assertEquals(1, result.failedConversations.size)
+            assertEquals(dev.mariusz.sphinx.domain.MessageReadState.UNKNOWN, result.conversations.single().readState)
+            assertFalse(result.conversations.single().isComplete)
+        }
+    }
+    @Test
     fun historyPageBoundIsExplicitlyIncomplete() {
         FakeApi { exchange ->
             when (exchange.requestURI.path.substringAfterLast("/")) {
