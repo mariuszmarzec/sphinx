@@ -31,6 +31,7 @@ class SlackApiPaginator(
         baseParameters: Map<String, String> = emptyMap(),
         pageSize: Int = 200,
         cursorParameter: String = "cursor",
+        initialCursor: String? = null,
     ): SlackApiPaginationResult<T> {
         require(pageSize in 1..1_000) { "Slack API page size must be between 1 and 1000." }
         require(cursorParameter.matches(Regex("^[a-z][a-z0-9_]{0,80}$"))) {
@@ -42,7 +43,8 @@ class SlackApiPaginator(
 
         val items = mutableListOf<T>()
         val seenCursors = mutableSetOf<String>()
-        var cursor: String? = null
+        var cursor: String? = initialCursor?.takeIf(String::isNotBlank)
+        cursor?.let(seenCursors::add)
         var pagesFetched = 0
 
         while (pagesFetched < maxPages) {
