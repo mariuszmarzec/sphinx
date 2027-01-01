@@ -28,9 +28,15 @@ class SlackApiMutationClientTest {
             val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             assertTrue(body.contains("\"channel\":\"C123456\""))
             assertTrue(body.contains("\"thread_ts\":\"1700000000.000001\""))
+            assertTrue(body.contains("\"client_msg_id\":\"123e4567-e89b-12d3-a456-426614174000\""))
             exchange.respond("""{"ok":true,"channel":"C123456","message":{"ts":"1700000001.000002","thread_ts":"1700000000.000001","user":"U999999","text":"reply"}}""")
         }.use { server ->
-            val result = server.client().postMessage("C123456", "reply", "1700000000.000001")
+            val result = server.client().postMessage(
+                "C123456",
+                "reply",
+                "1700000000.000001",
+                "123e4567-e89b-12d3-a456-426614174000",
+            )
             assertEquals("T123456", result.workspaceId)
             assertEquals("C123456", result.conversationId)
             assertEquals("1700000001.000002", result.messageTimestamp)
@@ -114,6 +120,9 @@ class SlackApiMutationClientTest {
             val api = server.client()
             assertFailsWith<IllegalArgumentException> { api.postMessage("U123456", "hello") }
             assertFailsWith<IllegalArgumentException> { api.postMessage("C123456", "  ") }
+            assertFailsWith<IllegalArgumentException> {
+                api.postMessage("C123456", "hello", clientMessageId = "not-a-uuid")
+            }
             assertFailsWith<IllegalArgumentException> { api.addReaction("C123456", "bad", "smile") }
             assertFailsWith<IllegalArgumentException> { api.addReaction("C123456", "1700000001.000002", "bad emoji") }
             assertEquals(0, hits.get())
