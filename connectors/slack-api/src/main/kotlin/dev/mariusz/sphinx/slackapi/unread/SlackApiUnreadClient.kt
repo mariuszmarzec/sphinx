@@ -1,15 +1,12 @@
 package dev.mariusz.sphinx.slackapi.unread
 
-import dev.mariusz.sphinx.slackapi.directory.SlackApiConversation
 import dev.mariusz.sphinx.slackapi.directory.SlackApiConversationKind
 import dev.mariusz.sphinx.slackapi.http.SlackApiHttpMethod
 import dev.mariusz.sphinx.slackapi.http.SlackApiPaginator
 import dev.mariusz.sphinx.slackapi.http.SlackRequestSafety
 import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
 import dev.mariusz.sphinx.slackapi.http.SlackApiException
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -79,10 +76,6 @@ class SlackApiUnreadClient(
                 val conversation = info.payload["channel"]?.jsonObject
                     ?: throw IllegalStateException("Conversation info response omitted channel.")
                 val lastRead = conversation.string("last_read")?.toSlackInstant()
-                if (lastRead == null) {
-                    failures += SlackApiUnreadFailure(id, "LAST_READ_UNAVAILABLE", info.requestId)
-                    return@forEach
-                }
                 if (lastRead == null) {
                     failures += SlackApiUnreadFailure(id, "LAST_READ_UNAVAILABLE", info.requestId)
                     return@forEach
