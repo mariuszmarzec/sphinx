@@ -4,6 +4,8 @@ import dev.mariusz.sphinx.application.MessagingApplicationApi
 import dev.mariusz.sphinx.connectors.slack.SlackUserDirectoryEntry
 import dev.mariusz.sphinx.connectors.slack.SlackUserMatchField
 import dev.mariusz.sphinx.connectors.slack.SlackUserSearchMatch
+import dev.mariusz.sphinx.connectors.slack.SlackConversationReadState
+import dev.mariusz.sphinx.connectors.slack.SlackConversationReadStateSnapshot
 import dev.mariusz.sphinx.domain.ConnectorCapabilities
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorError
@@ -27,6 +29,7 @@ import dev.mariusz.sphinx.slackapi.directory.SlackApiDirectoryClient
 import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.slackapi.search.SlackApiSearchClient
 import dev.mariusz.sphinx.slackapi.search.SlackMessageSearchQuery
+import dev.mariusz.sphinx.slackapi.unread.SlackApiUnreadClient
 import dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode
 import dev.mariusz.sphinx.slackapi.http.SlackApiException
 import java.time.Clock
@@ -46,6 +49,7 @@ internal class SlackApiDirectoryApplicationApi(
     private val history: SlackApiHistoryClient? = null,
     private val search: SlackApiSearchClient? = null,
     private val outboundMessaging: MessagingApplicationApi? = null,
+    private val unread: SlackApiUnreadClient? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : SlackApplicationApi by unavailableApi {
     private data class CachedUserSearch(
@@ -67,6 +71,7 @@ internal class SlackApiDirectoryApplicationApi(
                 }
                 if (search != null) add(ConnectorCapability.SEARCH_MESSAGES)
                 outboundMessaging?.descriptor?.capabilities?.supported?.let(::addAll)
+                if (unread != null) add(ConnectorCapability.READ_UNREAD_STATE)
             },
         ),
     )
@@ -142,6 +147,36 @@ internal class SlackApiDirectoryApplicationApi(
         }
     }
 
+    override suspend fun readConversationReadStatesNow(): ConnectorResult<List<SlackConversationReadStateSnapshot>> {
+        val client = unread ?: return unavailableApi.readConversationReadStatesNow()
+        return try {
+            val inventory = client.readUnreadInventory()
+            ConnectorResult.Success(inventory.conversations.map { item ->
+                SlackConversationReadStateSnapshot(
+                    conversationId = item.conversationId,
+                    conversationName = item.name,
+                    conversationKind = when (item.kind) {
+                        SlackApiConversationKind.DIRECT_MESSAGE -> dev.mariusz.sphinx.domain.ConversationKind.DIRECT_MESSAGE
+                        SlackApiConversationKind.GROUP_DIRECT_MESSAGE -> dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE
+                        SlackApiConversationKind.CHANNEL -> if (item.conversationId.startsWith("G")) {
+                            dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL
+                        } else {
+                            dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL
+                        }
+                    },
+                    readState = when (item.readState) {
+                        dev.mariusz.sphinx.domain.MessageReadState.READ -> SlackConversationReadState.READ
+                        dev.mariusz.sphinx.domain.MessageReadState.UNREAD -> SlackConversationReadState.UNREAD
+                        dev.mariusz.sphinx.domain.MessageReadState.UNKNOWN -> SlackConversationReadState.UNKNOWN
+                    },
+                )
+            })
+        } catch (error: SlackApiException) {
+            ConnectorResult.Failure(error.toConnectorError())
+        } catch (_: IllegalArgumentException) {
+            failure("SLACK_API_INVALID_UNREAD_QUERY", "The Slack unread-state query was invalid.")
+        }
+    }
     override fun supports(capability: ConnectorCapability): Boolean =
         descriptor.capabilities.supports(capability)
 
