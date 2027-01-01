@@ -5,6 +5,7 @@ import dev.mariusz.sphinx.slackapi.http.SlackRequestSafety
 import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.UUID
 
 /**
  * Workspace-bound Slack message and reaction mutations.
@@ -26,6 +27,7 @@ class SlackApiMutationClient(
         channelId: String,
         text: String,
         threadRootTimestamp: String? = null,
+        clientMessageId: String? = null,
     ): SlackApiPostedMessage {
         require(channelId.matches(CONVERSATION_ID)) { "A Slack conversation ID is required." }
         require(text.isNotBlank() && text.length <= MAX_MESSAGE_LENGTH) {
@@ -34,12 +36,19 @@ class SlackApiMutationClient(
         threadRootTimestamp?.let {
             require(it.matches(SLACK_TIMESTAMP)) { "Slack thread root timestamp is invalid." }
         }
+        clientMessageId?.let {
+            val parsed = runCatching { UUID.fromString(it) }.getOrNull()
+            require(parsed != null && parsed.toString().equals(it, ignoreCase = true)) {
+                "Slack client message ID must be a UUID."
+            }
+        }
 
         val parameters = linkedMapOf(
             "channel" to channelId,
             "text" to text,
         )
         threadRootTimestamp?.let { parameters["thread_ts"] = it }
+        clientMessageId?.let { parameters["client_msg_id"] = it }
         val response = api.call(
             method = "chat.postMessage",
             parameters = parameters,

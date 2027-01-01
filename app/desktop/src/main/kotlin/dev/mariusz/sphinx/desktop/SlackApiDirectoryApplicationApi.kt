@@ -1,5 +1,6 @@
 package dev.mariusz.sphinx.desktop
 
+import dev.mariusz.sphinx.application.MessagingApplicationApi
 import dev.mariusz.sphinx.connectors.slack.SlackUserDirectoryEntry
 import dev.mariusz.sphinx.connectors.slack.SlackUserMatchField
 import dev.mariusz.sphinx.connectors.slack.SlackUserSearchMatch
@@ -34,16 +35,17 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * API-mode directory adapter over the same SlackApplicationApi contract used by Playwright.
- * Only directory capabilities are advertised. Other API operations remain explicitly
- * unavailable until their dedicated adapters are implemented; this class never falls back
- * to Playwright.
+ * API-mode directory and optional outbound adapter over the same SlackApplicationApi contract
+ * used by Playwright. Mutations are exposed only when their explicit API-mode flags are enabled;
+ * every enabled mutation is delegated to MessagingApplicationApi and its shared authorization,
+ * audit and durable reaction-proposal services. This class never falls back to Playwright.
  */
 internal class SlackApiDirectoryApplicationApi(
     private val unavailableApi: SlackApiAuthenticationRequired,
     private val directory: SlackApiDirectoryClient,
     private val history: SlackApiHistoryClient? = null,
     private val search: SlackApiSearchClient? = null,
+    private val outboundMessaging: MessagingApplicationApi? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : SlackApplicationApi by unavailableApi {
     private data class CachedUserSearch(
@@ -64,11 +66,15 @@ internal class SlackApiDirectoryApplicationApi(
                     add(ConnectorCapability.READ_THREADS)
                 }
                 if (search != null) add(ConnectorCapability.SEARCH_MESSAGES)
+                outboundMessaging?.descriptor?.capabilities?.supported?.let(::addAll)
             },
         ),
     )
 
     override val supportsLiveUserSearch: Boolean = true
+
+    override fun supportsThreadSend(): Boolean =
+        outboundMessaging?.descriptor?.capabilities?.supports(ConnectorCapability.SEND_MESSAGES) == true
 
     override suspend fun getConversationHistory(
         query: dev.mariusz.sphinx.domain.ConversationHistoryQuery,
@@ -83,6 +89,25 @@ internal class SlackApiDirectoryApplicationApi(
             ConnectorResult.Failure(error.toConnectorError())
         } catch (_: IllegalArgumentException) {
             failure("SLACK_API_INVALID_HISTORY_QUERY", "The Slack history query was invalid.")
+        }
+    }
+
+    override suspend fun sendMessage(
+        command: dev.mariusz.sphinx.domain.SendMessageCommand,
+    ): ConnectorResult<dev.mariusz.sphinx.domain.SentMessage> =
+        outboundMessaging?.sendMessage(command)
+            ?: ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.SEND_MESSAGES))
+
+    override suspend fun modifyReaction(
+        command: dev.mariusz.sphinx.domain.EmojiReactionCommand,
+    ): dev.mariusz.sphinx.application.EmojiReactionProposal {
+        val messaging = outboundMessaging
+        return if (messaging != null &&
+            messaging.descriptor.capabilities.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS)
+        ) {
+            messaging.modifyReaction(command)
+        } else {
+            unavailableApi.modifyReaction(command)
         }
     }
 

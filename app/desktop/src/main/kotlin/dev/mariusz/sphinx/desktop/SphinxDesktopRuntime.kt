@@ -27,6 +27,7 @@ import dev.mariusz.sphinx.connectors.slack.SlackIntakeService
 import dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector
 import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.slackapi.search.SlackApiSearchClient
+import dev.mariusz.sphinx.slackapi.mutations.SlackApiMutationClient
 import dev.mariusz.sphinx.infrastructure.logging.DiagnosticSupportBundleExporter
 import dev.mariusz.sphinx.infrastructure.logging.JsonlIntakeEventLogger
 import dev.mariusz.sphinx.infrastructure.logging.JsonlSlackDiagnosticLogger
@@ -358,7 +359,8 @@ class SphinxDesktopRuntime private constructor(
                     val allowlistConfig = runCatching { loadOutboundAllowlist(workspaceRoot) }
                         .getOrElse { OutboundAllowlistConfig.missing() }
                     val outboundPolicy = OutboundAuthorizationPolicy(allowlistConfig)
-                    val directoryApplication = runCatching {
+                    val apiMutationSettings = SlackApiMutationSettings.from(root)
+                    val apiSetup: Triple<SlackApiDirectoryApplicationApi, EmojiReactionProposalService?, Boolean>? = runCatching {
                         val oauthClient = SlackApiOAuthClientFactory.create()
                         val directoryContext = SlackApiDirectoryClientFactory.create(
                             oauthClient = oauthClient,
@@ -377,7 +379,36 @@ class SphinxDesktopRuntime private constructor(
                                 retryable = false,
                             ),
                         )
-                        SlackApiDirectoryApplicationApi(
+                        val outboundConnector = SlackApiOutboundMessagingConnector(
+                            workspace = workspaceReference,
+                            currentUser = currentUser,
+                            directory = directoryContext.directory,
+                            mutations = SlackApiMutationClient(directoryContext.workspaceId, directoryContext.api),
+                            outboundPolicy = outboundPolicy,
+                            auditRecorder = outboundAuditStore,
+                            denialNotifier = outboundAuditStore,
+                            sendEnabled = apiMutationSettings.sendEnabled,
+                            reactionsEnabled = apiMutationSettings.reactionsEnabled,
+                        )
+                        val apiReactionService = if (apiMutationSettings.reactionsEnabled) {
+                            EmojiReactionProposalService(
+                                store = SqliteEmojiReactionProposalStore(appDirectory.resolve("emoji_reactions_api.db")),
+                                policy = outboundPolicy,
+                                auditRecorder = outboundAuditStore,
+                                denialNotifier = outboundAuditStore,
+                                connector = outboundConnector,
+                                clock = Clock.systemUTC(),
+                            )
+                        } else {
+                            null
+                        }
+                        val outboundMessaging = MessagingApplicationApi(
+                            connector = outboundConnector,
+                            workspace = workspaceReference,
+                            currentUser = currentUser,
+                            reactionProposalService = apiReactionService,
+                        )
+                        val api = SlackApiDirectoryApplicationApi(
                             unavailableApi = unavailableOperations,
                             directory = directoryContext.directory,
                             history = SlackApiHistoryClient(
@@ -385,8 +416,14 @@ class SphinxDesktopRuntime private constructor(
                                 api = directoryContext.api,
                             ),
                             search = SlackApiSearchClient(directoryContext.api),
+                            outboundMessaging = outboundMessaging,
                         )
+                        Triple(api, apiReactionService, outboundConnector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
                     }.getOrNull()
+                    val directoryApplication = apiSetup?.first
+                    val apiReactionProposalService = apiSetup?.second
+                    val sendApiMutationSupported = apiSetup?.third == true
+                    emojiReactionProposalServiceRef.set(apiReactionProposalService)
                     val apiApplication: SlackApplicationApi = directoryApplication
                         ?: SlackApiAuthenticationRequired(
                             workspace = workspaceReference,
@@ -413,12 +450,22 @@ class SphinxDesktopRuntime private constructor(
                         healthTracker = healthTracker,
                         mcpHost = mcpHost,
                         manualSendConfirmationService = manualSendConfirmationService,
-                        emojiReactionProposalService = null,
-                        sendMessagesSupported = false,
+                        emojiReactionProposalService = apiReactionProposalService,
+                        sendMessagesSupported = sendApiMutationSupported,
                         startupMessage = buildString {
                             append("Kotlin Slack API backend selected. No browser session was started. ")
                             if (directoryApplication != null) {
-                                append("The workspace-matched OAuth account is connected; user/channel/MPIM directory resolution, conversation history/threads and message search are available through the official Slack API. Sending and reactions remain unavailable until their guarded API adapters are implemented.")
+                                append("The workspace-matched OAuth account is connected; user/channel/MPIM directory resolution, conversation history/threads and message search are available through the official Slack API. ")
+                                if (apiMutationSettings.sendEnabled) {
+                                    append("Guarded message sending is enabled at the capability layer; the shared outbound allowlist and durable audit remain mandatory.")
+                                } else {
+                                    append("API message sending is disabled; set slackApi.mutations.sendEnabled=true to opt in.")
+                                }
+                                if (apiMutationSettings.reactionsEnabled) {
+                                    append(" Guarded reactions are enabled at the capability layer; the shared outbound allowlist, durable audit and single-use proposal store remain mandatory.")
+                                } else {
+                                    append(" API reactions are disabled; set slackApi.mutations.reactionsEnabled=true to opt in.")
+                                }
                             } else {
                                 append("No OAuth account matches workspace.id and workspace.currentUserId. Run 'sphinx api login'; protected Slack operations fail closed with AUTHENTICATION_REQUIRED.")
                             }
