@@ -163,7 +163,9 @@ class SlackApiUnreadClient(
     private fun JsonObject.conversationKind(): SlackApiConversationKind = when {
         this["is_im"]?.jsonPrimitive?.contentOrNull == "true" -> SlackApiConversationKind.DIRECT_MESSAGE
         this["is_mpim"]?.jsonPrimitive?.contentOrNull == "true" -> SlackApiConversationKind.GROUP_DIRECT_MESSAGE
-        else -> SlackApiConversationKind.CHANNEL
+        this["is_channel"]?.jsonPrimitive?.contentOrNull == "true" ||
+            this["is_group"]?.jsonPrimitive?.contentOrNull == "true" -> SlackApiConversationKind.CHANNEL
+        else -> throw IllegalArgumentException("Slack did not provide an explicit conversation kind.")
     }
 
     private fun String.toSlackInstant(): Instant? = runCatching {
