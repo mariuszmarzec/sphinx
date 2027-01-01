@@ -99,8 +99,9 @@ class SlackApiUnreadClient(
                     unreadMessages = unreadMessages,
                     readState = when {
                         lastRead == null -> dev.mariusz.sphinx.domain.MessageReadState.UNKNOWN
-                        unreadMessages.isNotEmpty() || (uiUnreadCount ?: 0) > 0 -> dev.mariusz.sphinx.domain.MessageReadState.UNREAD
+                        (uiUnreadCount ?: 0) > 0 -> dev.mariusz.sphinx.domain.MessageReadState.UNREAD
                         !messages.isComplete -> dev.mariusz.sphinx.domain.MessageReadState.UNKNOWN
+                        unreadMessages.isNotEmpty() -> dev.mariusz.sphinx.domain.MessageReadState.UNREAD
                         else -> dev.mariusz.sphinx.domain.MessageReadState.READ
                     },
                     isComplete = messages.isComplete && lastRead != null,
