@@ -123,7 +123,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = LIST_PERSONAL_TODOS_TOOL,
             title = "List personal Slack to-dos and saved items",
-            description = "List to-dos belonging to the authenticated Slack user, including saved messages/files and manually created items. The result is bounded and reports completeness and continuation state. This operation is read-only and never opens conversations or changes a to-do.",
+            description = "List to-dos belonging only to the authenticated Slack user, including saved messages/files and manual tasks. API mode requires the user scope todos:read. The result is bounded and reports completeness plus an opaque continuation cursor. This is read-only and never opens conversations or changes a to-do. The tool remains in the common catalogue; Playwright returns UNSUPPORTED_CAPABILITY rather than falling back to the API.",
             inputSchema = personalTodoListSchema(),
             toolAnnotations = READ_ONLY_ANNOTATIONS,
         ) { request -> callListPersonalTodos(applicationApi, request) }
@@ -131,7 +131,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = LIST_USER_GROUPS_TOOL,
             title = "List Slack user groups",
-            description = "List user groups in the selected workspace. Optional flags include disabled groups, member IDs and counts. Slack's usergroups.list response is not cursor-paginated.",
+            description = "List user groups in the selected workspace. API mode requires the user scope usergroups:read. Optional flags include disabled groups, member IDs and counts. Slack usergroups.list does not expose cursor pagination. The tool remains in the common catalogue; Playwright returns UNSUPPORTED_CAPABILITY rather than falling back to the API.",
             inputSchema = userGroupListSchema(),
             toolAnnotations = READ_ONLY_ANNOTATIONS,
         ) { request -> callListUserGroups(applicationApi, request) }
@@ -139,7 +139,7 @@ class SlackMcpProviderModule(
         server.addTool(
             name = LIST_USER_GROUP_MEMBERS_TOOL,
             title = "List members of a Slack user group",
-            description = "Read the current member IDs for one exact Slack user group. It does not infer members from message history or make any changes.",
+            description = "Read the current member IDs for one exact Slack user group (usergroups:read in API mode). Member IDs are taken only from the official membership endpoint; none are inferred from message history. The operation never changes membership. Playwright returns UNSUPPORTED_CAPABILITY rather than falling back to API.",
             inputSchema = userGroupMembersSchema(),
             toolAnnotations = READ_ONLY_ANNOTATIONS,
         ) { request -> callListUserGroupMembers(applicationApi, request) }
