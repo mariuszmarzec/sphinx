@@ -60,6 +60,29 @@ class SlackApiWorkspaceFeaturesClientTest {
     }
 
     @Test
+    fun createsManualAndMessageSourcedTodosUsingDocumentedArguments() {
+        val requests = mutableListOf<Map<String, String>>()
+        FakeApi { exchange ->
+            val params = exchange.parameters()
+            requests += params
+            val id = if (params.containsKey("channel_id")) "message:abc" else "manual:abc"
+            exchange.respond(
+                """{"ok":true,"todo":{"id":"$id","title":"Review docs","status":"pending","date_created":1700000000,"date_due":1700001000,"source_type":"${if (params.containsKey("channel_id")) "message" else "manual"}"}}"""
+            )
+        }.use { fake ->
+            val client = fake.client()
+            val manual = client.createTodo(title = "Review docs", dateDueEpochSeconds = 1700001000)
+            val savedMessage = client.createTodo(channelId = "C123456", messageTimestamp = "1700000000.000001")
+            assertEquals("manual:abc", manual.id)
+            assertEquals("message:abc", savedMessage.id)
+            assertEquals("Review docs", requests[0]["title"])
+            assertEquals("1700001000", requests[0]["date_due"])
+            assertEquals("C123456", requests[1]["channel_id"])
+            assertEquals("1700000000.000001", requests[1]["message_ts"])
+            assertFalse("title" in requests[1])
+        }
+    }
+    @Test
     fun todoUpdateCanCompleteAndClearDueDateWithUnixZero() {
         var requestMethod: String? = null
         var requestParameters = emptyMap<String, String>()
