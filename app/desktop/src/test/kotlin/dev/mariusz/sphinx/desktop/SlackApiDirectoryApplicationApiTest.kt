@@ -256,6 +256,38 @@ class SlackApiDirectoryApplicationApiTest {
     }
 
     @Test
+    fun apiUnreadInventoryMapsReadUnreadAndUnknownToSharedCapability() = runBlocking {
+        FakeSlackServer { exchange ->
+            when (exchange.requestURI.path.substringAfterLast("/")) {
+                "users.conversations" -> exchange.respond(200, """{"ok":true,"channels":[
+                    {"id":"C123456","name":"engineering","is_channel":true},
+                    {"id":"D123456","is_im":true,"user":"U111111"},
+                    {"id":"C654321","name":"no-marker","is_channel":true}
+                ],"response_metadata":{"next_cursor":""}}""")
+                "conversations.info" -> {
+                    val id = exchange.query()["channel"]
+                    when (id) {
+                        "C123456" -> exchange.respond(200, """{"ok":true,"channel":{"id":"C123456","last_read":"1700000000.000000"}}""")
+                        "D123456" -> exchange.respond(200, """{"ok":true,"channel":{"id":"D123456","last_read":"1700000000.000000","unread_count":2}}""")
+                        else -> exchange.respond(200, """{"ok":true,"channel":{"id":"C654321"}}""")
+                    }
+                }
+                "conversations.history" -> exchange.respond(200, """{"ok":true,"messages":[], "has_more":false,"response_metadata":{"next_cursor":""}}""")
+                else -> error("Unexpected API method: ${exchange.requestURI}")
+            }
+        }.use { server ->
+            val api = server.applicationApi(withUnread = true)
+            assertTrue(api.supports(ConnectorCapability.READ_UNREAD_STATE))
+            val result = assertIs<ConnectorResult.Success<List<SlackConversationReadStateSnapshot>>>(
+                api.readConversationReadStatesNow(),
+            ).value
+            val states = result.associate { it.conversationId to it.readState }
+            assertEquals(SlackConversationReadState.READ, states["C123456"])
+            assertEquals(SlackConversationReadState.UNREAD, states["D123456"])
+            assertEquals(SlackConversationReadState.UNKNOWN, states["C654321"])
+        }
+    }
+    @Test
     fun nonDirectoryApiOperationsStayExplicitlyUnavailableAfterOAuthIsConnected() = runBlocking {
         FakeSlackServer { exchange ->
             exchange.respond(200, """{"ok":true,"members":[],"response_metadata":{"next_cursor":""}}""")
@@ -285,7 +317,7 @@ class SlackApiDirectoryApplicationApiTest {
             displayName = "Slack API test workspace",
         )
 
-        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false, withSearch: Boolean = false): SlackApiDirectoryApplicationApi {
+        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false, withSearch: Boolean = false, withUnread: Boolean = false): SlackApiDirectoryApplicationApi {
             val client = SlackWebApiClient(
                 workspaceId = workspace.id.value,
                 tokenProvider = SlackAccessTokenProvider { "xoxp-test-token" },
@@ -318,6 +350,7 @@ class SlackApiDirectoryApplicationApiTest {
                 ),
                 history = if (withHistory) SlackApiHistoryClient(workspace, client) else null,
                 search = if (withSearch) SlackApiSearchClient(client) else null,
+                unread = if (withUnread) dev.mariusz.sphinx.slackapi.unread.SlackApiUnreadClient(workspace.id.value, client) else null,
                 clock = FixedClock(Instant.parse("2026-12-31T00:00:00Z")),
             )
         }
