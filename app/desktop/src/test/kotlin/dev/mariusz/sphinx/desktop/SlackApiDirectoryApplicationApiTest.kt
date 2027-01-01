@@ -2,6 +2,8 @@ package dev.mariusz.sphinx.desktop
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import dev.mariusz.sphinx.connectors.slack.SlackConversationReadState
+import dev.mariusz.sphinx.connectors.slack.SlackConversationReadStateSnapshot
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
