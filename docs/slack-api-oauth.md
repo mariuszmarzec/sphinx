@@ -96,7 +96,20 @@ authentication through the selected OAuth account, typed Slack/HTTP failure mapp
 scope and request-ID metadata, conservative retry handling, cursor pagination and a
 workspace-isolated TTL cache. See [Slack Web API client](slack-api-client.md).
 
-The transport is a connector-level foundation, not yet the complete Slack application
-adapter. Until the follow-up directory, history, search and guarded-mutation adapters are
-wired to it, `sphinx api` must continue to expose the shared MCP catalogue but fail closed
-for operations that are not implemented. It must not fall back to Playwright.
+The API backend is wired into the shared MCP application contract for directory/user and
+conversation resolution (#420), conversation history and thread replies (#421), message
+search and permalink resolution (#422), and opt-in guarded message sends, thread replies
+and reactions (#423). The MCP facade and public tool catalogue remain shared with the
+Playwright backend; backend selection is fixed at process startup and there is no implicit
+fallback between implementations.
+
+API send and reaction capabilities remain disabled by default and require explicit local
+configuration opt-in. Enabling them does not bypass the shared outbound allowlist,
+authorization, durable audit and denial handling. Mutating Web API requests are not
+automatically retried after ambiguous outcomes.
+
+Recent-message intake, unread-state retrieval and the public guarded mark-as-read operation
+remain unavailable in API mode. A low-level `conversations.mark` transport call is not a
+public application/MCP capability. Saved items and user-group operations are also not
+implemented. Unsupported operations remain visible through the common MCP catalogue and
+return typed capability/scope errors; API mode never falls back to Playwright.
