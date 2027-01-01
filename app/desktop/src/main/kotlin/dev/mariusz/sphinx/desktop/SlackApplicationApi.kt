@@ -153,6 +153,14 @@ class PlaywrightSlackApplicationApi internal constructor(
     override suspend fun searchUserDirectory(query: String, limit: Int): List<SlackUserSearchMatch> =
         connector.searchUserDirectory(query, limit)
 
+    override suspend fun listPersonalTodos(query: PersonalTodoListQuery): ConnectorResult<PersonalTodoPage> =
+        authenticationRequired()
+
+    override suspend fun listUserGroups(query: SlackUserGroupListQuery): ConnectorResult<SlackUserGroupPage> =
+        authenticationRequired()
+
+    override suspend fun listUserGroupMembers(userGroupId: String): ConnectorResult<List<String>> =
+        authenticationRequired()
     override fun outboundDecision(command: SendMessageCommand): OutboundDecision =
         connector.outboundDecision(command)
 
