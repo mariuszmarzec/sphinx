@@ -135,6 +135,8 @@ internal class SlackApiDirectoryApplicationApi(
                         SlackApiConversationKind.GROUP_DIRECT_MESSAGE -> dev.mariusz.sphinx.domain.ConversationKind.GROUP_DIRECT_MESSAGE
                         SlackApiConversationKind.CHANNEL -> if (item.conversationId.startsWith("G")) {
                             dev.mariusz.sphinx.domain.ConversationKind.PRIVATE_CHANNEL
+                        } else if (item.conversationId.startsWith("C")) {
+                            dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL
                         } else {
                             dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL
                         }
