@@ -338,14 +338,17 @@ class SlackApiWorkspaceFeaturesClientTest {
     }
 
     private fun HttpExchange.parameters(): Map<String, String> {
-        val raw = if (requestMethod == "GET") requestURI.rawQuery.orEmpty()
-        else requestBody.use { String(it.readBytes(), StandardCharsets.UTF_8) }
-        return raw.split("&")
-            .filter(String::isNotBlank)
-            .associate { item ->
-                URLDecoder.decode(item.substringBefore("="), StandardCharsets.UTF_8) to
-                    URLDecoder.decode(item.substringAfter("=", ""), StandardCharsets.UTF_8)
-            }
+        if (requestMethod == "GET") {
+            return requestURI.rawQuery.orEmpty().split("&")
+                .filter(String::isNotBlank)
+                .associate { item ->
+                    URLDecoder.decode(item.substringBefore("="), StandardCharsets.UTF_8) to
+                        URLDecoder.decode(item.substringAfter("=", ""), StandardCharsets.UTF_8)
+                }
+        }
+        val body = requestBody.use { String(it.readBytes(), StandardCharsets.UTF_8) }
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject
+        return json.mapValues { (_, value) -> value.jsonPrimitive.content }
     }
 
     private fun HttpExchange.respond(body: String) = respond(200, body)
