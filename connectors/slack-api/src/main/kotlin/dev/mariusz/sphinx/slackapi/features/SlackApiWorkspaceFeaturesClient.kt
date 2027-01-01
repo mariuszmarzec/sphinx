@@ -125,6 +125,42 @@ class SlackApiWorkspaceFeaturesClient(
     }
 
     /**
+     * Creates a personal manual to-do, or a to-do sourced from an accessible Slack message.
+     * A message-sourced todo requires both channelId and messageTimestamp; title is not sent.
+     * Slack rejects creating a second todo for a message that is already saved.
+     */
+    fun createTodo(
+        title: String? = null,
+        channelId: String? = null,
+        messageTimestamp: String? = null,
+        dateDueEpochSeconds: Long? = null,
+    ): SlackApiTodo {
+        val messageSource = channelId != null || messageTimestamp != null
+        require(if (messageSource) {
+            channelId != null && messageTimestamp != null && CHANNEL_ID.matches(channelId) &&
+                SLACK_TIMESTAMP.matches(messageTimestamp) && title == null
+        } else {
+            title != null && title.isNotBlank() && title.length <= MAX_TODO_TITLE_LENGTH
+        }) { "Create a manual todo with a title, or a message todo with both channelId and messageTimestamp (not both forms)." }
+        require(dateDueEpochSeconds == null || dateDueEpochSeconds in MIN_SLACK_EPOCH_SECONDS..MAX_SLACK_EPOCH_SECONDS) {
+            "Slack todo due date must be a Unix timestamp in seconds."
+        }
+        val parameters = linkedMapOf<String, String>()
+        title?.let { parameters["title"] = it }
+        channelId?.let { parameters["channel_id"] = it }
+        messageTimestamp?.let { parameters["message_ts"] = it }
+        dateDueEpochSeconds?.let { parameters["date_due"] = it.toString() }
+        val response = api.call(
+            method = "todos.create",
+            parameters = parameters,
+            httpMethod = SlackApiHttpMethod.POST,
+            safety = SlackRequestSafety.MUTATING,
+        )
+        val todo = response.payload.objectValue("todo")
+            ?: invalidResponse("Slack todos.create response omitted todo.")
+        return decodeTodo(todo)
+    }
+    /**
      * Updates one to-do. A due date of 0 clears the due date; null leaves it unchanged.
      * Slack has no delete operation for to-dos, and completed items remain in the list.
      */
@@ -137,12 +173,14 @@ class SlackApiWorkspaceFeaturesClient(
     ): SlackApiTodo {
         require(todoId.isNotBlank() && todoId.length <= 512) { "A Slack todo ID is required." }
         require(status != SlackApiTodoStatus.ALL) { "The ALL status is a list filter, not an update status." }
-        require(dateDueEpochSeconds == null || dateDueEpochSeconds in 0..MAX_SLACK_EPOCH_SECONDS) {
-            "Slack todo due date must be a Unix timestamp in seconds, or 0 to clear it."
+        require(dateDueEpochSeconds == null || dateDueEpochSeconds == 0L ||
+            dateDueEpochSeconds in MIN_SLACK_EPOCH_SECONDS..MAX_SLACK_EPOCH_SECONDS
+        ) {
+            "Slack todo due date must be 0 to clear it, or a Unix timestamp in seconds."
         }
         require(dateSnoozedUntilEpochSeconds == null ||
-            dateSnoozedUntilEpochSeconds in 1..MAX_SLACK_EPOCH_SECONDS
-        ) { "Slack snooze time must be a positive Unix timestamp in seconds." }
+            dateSnoozedUntilEpochSeconds in MIN_SLACK_EPOCH_SECONDS..MAX_SLACK_EPOCH_SECONDS
+        ) { "Slack snooze time must be a valid Unix timestamp in seconds." }
         require(title == null || title.isNotBlank() && title.length <= MAX_TODO_TITLE_LENGTH) {
             "Slack manual todo title must contain 1..$MAX_TODO_TITLE_LENGTH characters."
         }
@@ -375,6 +413,7 @@ class SlackApiWorkspaceFeaturesClient(
         throw SlackApiException(SlackApiErrorCode.INVALID_RESPONSE, message)
 
     private companion object {
+        const val MIN_SLACK_EPOCH_SECONDS = 2L
         const val MAX_SLACK_EPOCH_SECONDS = 4_294_967_295L
         const val MAX_TODO_TITLE_LENGTH = 500
         const val MAX_USER_GROUP_NAME_LENGTH = 80
