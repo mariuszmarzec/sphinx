@@ -417,6 +417,7 @@ class SphinxDesktopRuntime private constructor(
                             ),
                             search = SlackApiSearchClient(directoryContext.api),
                             outboundMessaging = outboundMessaging,
+                            unread = directoryContext.unread,
                         )
                         Triple(api, apiReactionService, outboundConnector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES))
                     }.getOrNull()
