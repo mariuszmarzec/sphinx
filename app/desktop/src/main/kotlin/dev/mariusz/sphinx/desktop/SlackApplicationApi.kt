@@ -25,6 +25,12 @@ import dev.mariusz.sphinx.domain.MessageSearchPage
 import java.time.Instant
 import dev.mariusz.sphinx.domain.RecentMessagesQuery
 import dev.mariusz.sphinx.domain.SendMessageCommand
+import dev.mariusz.sphinx.domain.PersonalTodoListQuery
+import dev.mariusz.sphinx.domain.PersonalTodoPage
+import dev.mariusz.sphinx.domain.SlackUserGroupListQuery
+import dev.mariusz.sphinx.domain.SlackUserGroupPage
+import dev.mariusz.sphinx.domain.PersonalTodo
+import dev.mariusz.sphinx.domain.SlackUserGroup
 import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.UserReference
 import dev.mariusz.sphinx.domain.WorkspaceReference
@@ -65,6 +71,14 @@ interface SlackApplicationApi {
     suspend fun readConversationReadStatesNow(): ConnectorResult<List<SlackConversationReadStateSnapshot>>
     suspend fun inspectGlobalThreadsViewNow(): SlackThreadsViewReadResult
     suspend fun navigateGlobalThreadsViewNow(): SlackThreadsNavigationResult?
+    suspend fun listPersonalTodos(query: PersonalTodoListQuery): ConnectorResult<PersonalTodoPage> =
+        ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_SAVED_ITEMS))
+
+    suspend fun listUserGroups(query: SlackUserGroupListQuery): ConnectorResult<SlackUserGroupPage> =
+        ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_USER_GROUPS))
+
+    suspend fun listUserGroupMembers(userGroupId: String): ConnectorResult<List<String>> =
+        ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_USER_GROUPS))
     suspend fun searchUserDirectory(query: String, limit: Int): List<SlackUserSearchMatch>
     fun outboundDecision(command: SendMessageCommand): OutboundDecision
     fun canPrepareManualApproval(command: SendMessageCommand): Boolean
