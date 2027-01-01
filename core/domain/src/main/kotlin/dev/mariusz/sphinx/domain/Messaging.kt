@@ -242,6 +242,10 @@ enum class ConnectorCapability {
     SEND_MESSAGES,
     MODIFY_EMOJI_REACTIONS,
     SEARCH_MESSAGES,
+    READ_SAVED_ITEMS,
+    WRITE_SAVED_ITEMS,
+    READ_USER_GROUPS,
+    WRITE_USER_GROUPS,
 }
 
 data class ConnectorCapabilities(
