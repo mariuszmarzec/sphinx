@@ -352,7 +352,7 @@ class SlackMcpProviderModuleTest {
                     "sphinx_unread_conversations",
                     setOf("providerId", "workspaceId"),
                 )
-                assertSchema("sphinx_list_todos", setOf("providerId", "workspaceId", "status", "sortBy", "sortDirection", "pageSize"))
+                assertSchema("sphinx_list_todos", setOf("providerId", "workspaceId", "status", "sortBy", "sortDirection", "pageSize", "cursor"))
                 assertSchema("sphinx_list_user_groups", setOf("providerId", "workspaceId", "includeDisabled", "includeUsers", "includeCount"))
                 assertSchema("sphinx_list_user_group_members", setOf("providerId", "workspaceId", "userGroupId"), setOf("userGroupId"))
                 assertSchema(
