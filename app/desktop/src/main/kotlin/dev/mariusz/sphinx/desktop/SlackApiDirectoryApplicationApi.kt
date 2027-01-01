@@ -104,6 +104,7 @@ internal class SlackApiDirectoryApplicationApi(
                     SlackSortDirection.DESC -> dev.mariusz.sphinx.slackapi.features.SlackApiSortDirection.DESC
                 },
                 pageSize = query.pageSize,
+                cursor = query.cursor,
             )
             ConnectorResult.Success(
                 PersonalTodoPage(
