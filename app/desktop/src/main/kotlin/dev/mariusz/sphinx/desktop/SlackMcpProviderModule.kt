@@ -12,6 +12,11 @@ import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.PersonalTodoListQuery
+import dev.mariusz.sphinx.domain.PersonalTodoStatus
+import dev.mariusz.sphinx.domain.PersonalTodoSort
+import dev.mariusz.sphinx.domain.SlackSortDirection
+import dev.mariusz.sphinx.domain.SlackUserGroupListQuery
 import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
@@ -114,6 +119,30 @@ class SlackMcpProviderModule(
             inputSchema = globalThreadsViewSchema(),
             toolAnnotations = READ_ONLY_ANNOTATIONS,
         ) { request -> callUnreadConversations(applicationApi, request) }
+
+        server.addTool(
+            name = LIST_PERSONAL_TODOS_TOOL,
+            title = "List personal Slack to-dos and saved items",
+            description = "List to-dos belonging to the authenticated Slack user, including saved messages/files and manually created items. The result is bounded and reports completeness and continuation state. This operation is read-only and never opens conversations or changes a to-do.",
+            inputSchema = personalTodoListSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callListPersonalTodos(applicationApi, request) }
+
+        server.addTool(
+            name = LIST_USER_GROUPS_TOOL,
+            title = "List Slack user groups",
+            description = "List user groups in the selected workspace. Optional flags include disabled groups, member IDs and counts. Slack's usergroups.list response is not cursor-paginated.",
+            inputSchema = userGroupListSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callListUserGroups(applicationApi, request) }
+
+        server.addTool(
+            name = LIST_USER_GROUP_MEMBERS_TOOL,
+            title = "List members of a Slack user group",
+            description = "Read the current member IDs for one exact Slack user group. It does not infer members from message history or make any changes.",
+            inputSchema = userGroupMembersSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callListUserGroupMembers(applicationApi, request) }
 
         server.addTool(
             name = RECENT_MESSAGES_TOOL,
@@ -1807,6 +1836,9 @@ class SlackMcpProviderModule(
     private companion object {
         const val RECENT_MESSAGES_TOOL = "sphinx_recent_messages"
         const val UNREAD_CONVERSATIONS_TOOL = "sphinx_unread_conversations"
+        const val LIST_PERSONAL_TODOS_TOOL = "sphinx_list_todos"
+        const val LIST_USER_GROUPS_TOOL = "sphinx_list_user_groups"
+        const val LIST_USER_GROUP_MEMBERS_TOOL = "sphinx_list_user_group_members"
         const val CONVERSATION_HISTORY_TOOL = "sphinx_conversation_history"
         const val MESSAGE_BY_PERMALINK_TOOL = "sphinx_message_by_permalink"
         const val THREAD_BY_PERMALINK_TOOL = "sphinx_thread_by_permalink"
