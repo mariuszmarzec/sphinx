@@ -112,9 +112,11 @@ automatically retried after ambiguous outcomes.
 
 Recent-message intake and the public guarded mark-as-read operation remain unavailable in
 API mode. A low-level `conversations.mark` transport call is not a public application/MCP
-capability. Personal to-dos and user-group Web API adapters are implemented in #425, but
-their shared MCP facade integration and exact-head CI/live acceptance remain separate
-gates. Slack does not expose a todo-delete or clear-completed endpoint; completed items
+capability. Personal to-dos and user-group Web API adapters are implemented in #425. Shared read-only
+tools (`sphinx_list_todos`, `sphinx_list_user_groups`, `sphinx_list_user_group_members`)
+are wired through the common `SlackApplicationApi` facade in #426. Write operations remain
+outside the public MCP catalogue until they use the common authorization and durable audit
+policy; exact-head CI and live workspace acceptance remain separate gates. Slack does not expose a todo-delete or clear-completed endpoint; completed items
 must be filtered or retained. The deprecated `stars.list` endpoint is not used.
 Unsupported operations remain visible through the common MCP catalogue and return typed
 capability/scope errors; API mode never falls back to Playwright.
