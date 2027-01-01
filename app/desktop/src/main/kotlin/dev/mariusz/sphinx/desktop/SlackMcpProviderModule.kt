@@ -283,6 +283,111 @@ class SlackMcpProviderModule(
                 ) { request -> callModifyEmojiReaction(applicationApi, request) }
     }
 
+    private suspend fun callListPersonalTodos(
+        connector: SlackApplicationApi,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val status = enumValueOrNull<PersonalTodoStatus>(args.string("status")?.uppercase() ?: "ALL")
+            ?: return toolError("INVALID_TODO_STATUS")
+        val sortBy = enumValueOrNull<PersonalTodoSort>(args.string("sortBy")?.uppercase() ?: "DATE_DUE")
+            ?: return toolError("INVALID_TODO_SORT")
+        val sortDirection = enumValueOrNull<SlackSortDirection>(args.string("sortDirection")?.uppercase() ?: "ASC")
+            ?: return toolError("INVALID_TODO_SORT_DIRECTION")
+        val pageSize = args.int("pageSize") ?: 50
+        return when (val result = connector.listPersonalTodos(
+            PersonalTodoListQuery(status, sortBy, sortDirection, pageSize),
+        )) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("todos", JsonArray(result.value.todos.map { todo ->
+                        buildJsonObject {
+                            put("id", todo.id)
+                            put("title", todo.title?.let(::JsonPrimitive) ?: JsonNull)
+                            put("status", todo.status)
+                            put("dateCreated", todo.dateCreated?.let(::JsonPrimitive) ?: JsonNull)
+                            put("dateDue", todo.dateDue?.let(::JsonPrimitive) ?: JsonNull)
+                            put("dateCompleted", todo.dateCompleted?.let(::JsonPrimitive) ?: JsonNull)
+                            put("dateSnoozedUntil", todo.dateSnoozedUntil?.let(::JsonPrimitive) ?: JsonNull)
+                            put("sourceType", todo.sourceType?.let(::JsonPrimitive) ?: JsonNull)
+                            put("channelId", todo.channelId?.let(::JsonPrimitive) ?: JsonNull)
+                            put("messageTimestamp", todo.messageTimestamp?.let(::JsonPrimitive) ?: JsonNull)
+                            put("fileId", todo.fileId?.let(::JsonPrimitive) ?: JsonNull)
+                            put("permalink", todo.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                        }
+                    }))
+                    put("isComplete", result.value.isComplete)
+                    put("nextCursor", result.value.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
+                    put("pagesFetched", result.value.pagesFetched)
+                    put("scope", "AUTHENTICATED_USER_ONLY")
+                },
+            )
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
+    private suspend fun callListUserGroups(
+        connector: SlackApplicationApi,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        return when (val result = connector.listUserGroups(
+            SlackUserGroupListQuery(
+                includeDisabled = args.bool("includeDisabled") ?: false,
+                includeUsers = args.bool("includeUsers") ?: false,
+                includeCount = args.bool("includeCount") ?: true,
+            ),
+        )) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("userGroups", JsonArray(result.value.groups.map { group ->
+                        buildJsonObject {
+                            put("id", group.id)
+                            put("teamId", group.teamId?.let(::JsonPrimitive) ?: JsonNull)
+                            put("name", group.name)
+                            put("description", group.description?.let(::JsonPrimitive) ?: JsonNull)
+                            put("handle", group.handle?.let(::JsonPrimitive) ?: JsonNull)
+                            put("isDisabled", group.isDisabled)
+                            put("isExternal", group.isExternal?.let(::JsonPrimitive) ?: JsonNull)
+                            put("userCount", group.userCount?.let(::JsonPrimitive) ?: JsonNull)
+                            put("memberIds", group.memberIds?.let { ids -> JsonArray(ids.sorted().map(::JsonPrimitive)) } ?: JsonNull)
+                            put("createdAt", group.createdAt?.let(::JsonPrimitive) ?: JsonNull)
+                            put("updatedAt", group.updatedAt?.let(::JsonPrimitive) ?: JsonNull)
+                        }
+                    }))
+                    put("isComplete", result.value.isComplete)
+                    put("nextCursor", result.value.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
+                    put("pagesFetched", result.value.pagesFetched)
+                },
+            )
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
+    private suspend fun callListUserGroupMembers(
+        connector: SlackApplicationApi,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val groupId = args.string("userGroupId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_USER_GROUP_ID")
+        return when (val result = connector.listUserGroupMembers(groupId)) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("userGroupId", groupId)
+                    put("memberIds", JsonArray(result.value.map(::JsonPrimitive)))
+                    put("memberCount", result.value.size)
+                },
+            )
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
     private suspend fun callUnreadConversations(
         connector: SlackApplicationApi,
         request: CallToolRequest,
