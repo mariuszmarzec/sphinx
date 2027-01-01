@@ -83,6 +83,10 @@ class SlackApiUnreadClient(
                     failures += SlackApiUnreadFailure(id, "LAST_READ_UNAVAILABLE", info.requestId)
                     return@forEach
                 }
+                if (lastRead == null) {
+                    failures += SlackApiUnreadFailure(id, "LAST_READ_UNAVAILABLE", info.requestId)
+                    return@forEach
+                }
                 val uiUnreadCount = conversation["unread_count"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                 val latest = conversation["latest"]?.jsonObject?.string("ts")?.toSlackInstant()
                 val messages = readMessagesAfter(id, lastRead)
