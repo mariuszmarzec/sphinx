@@ -1762,6 +1762,35 @@ class SlackMcpProviderModule(
         required = listOf("permalink"),
     )
 
+    private fun personalTodoListSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("status", enumSchema(PersonalTodoStatus.entries.map { it.name }, "PENDING, COMPLETED, SNOOZED or ALL; defaults to ALL"))
+            put("sortBy", enumSchema(PersonalTodoSort.entries.map { it.name }, "DATE_DUE or DATE_CREATED"))
+            put("sortDirection", enumSchema(SlackSortDirection.entries.map { it.name }, "ASC or DESC"))
+            put("pageSize", integerSchema("Slack todo page size, from 1 to 50", 1, 50, 50))
+        },
+    )
+
+    private fun userGroupListSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("includeDisabled", booleanSchema("Include disabled user groups", false))
+            put("includeUsers", booleanSchema("Include complete member ID lists in each group", false))
+            put("includeCount", booleanSchema("Include member count", true))
+        },
+    )
+
+    private fun userGroupMembersSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("userGroupId", stringSchema("Exact Slack user-group ID, S..."))
+        },
+        required = listOf("userGroupId"),
+    )
     private fun globalThreadsViewSchema() = ToolSchema(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
