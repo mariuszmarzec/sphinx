@@ -56,10 +56,12 @@ The versioned scope matrix is in
 - Sending messages and opening direct/group conversations.
 - Reading and writing reactions.
 - User message search.
+- Personal Slack to-dos, including saved messages/files (`todos:read`, `todos:write`).
+- Workspace user groups and membership (`usergroups:read`, `usergroups:write`).
 
-These are user scopes; no `scope=` bot permissions are requested. Additional API features
-must add their exact documented scope through a reviewed change rather than silently
-expanding the consent list.
+These are user scopes; no `scope=` bot permissions are requested. The complete feature
+matrix, endpoint restrictions and unsupported operations are documented in
+[Slack API workspace features](slack-api-workspace-features-425.md).
 
 ## Credential handling
 
@@ -108,8 +110,11 @@ configuration opt-in. Enabling them does not bypass the shared outbound allowlis
 authorization, durable audit and denial handling. Mutating Web API requests are not
 automatically retried after ambiguous outcomes.
 
-Recent-message intake, unread-state retrieval and the public guarded mark-as-read operation
-remain unavailable in API mode. A low-level `conversations.mark` transport call is not a
-public application/MCP capability. Saved items and user-group operations are also not
-implemented. Unsupported operations remain visible through the common MCP catalogue and
-return typed capability/scope errors; API mode never falls back to Playwright.
+Recent-message intake and the public guarded mark-as-read operation remain unavailable in
+API mode. A low-level `conversations.mark` transport call is not a public application/MCP
+capability. Personal to-dos and user-group Web API adapters are implemented in #425, but
+their shared MCP facade integration and exact-head CI/live acceptance remain separate
+gates. Slack does not expose a todo-delete or clear-completed endpoint; completed items
+must be filtered or retained. The deprecated `stars.list` endpoint is not used.
+Unsupported operations remain visible through the common MCP catalogue and return typed
+capability/scope errors; API mode never falls back to Playwright.
