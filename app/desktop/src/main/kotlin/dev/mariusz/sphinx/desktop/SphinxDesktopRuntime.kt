@@ -385,6 +385,7 @@ class SphinxDesktopRuntime private constructor(
                                 api = directoryContext.api,
                             ),
                             search = SlackApiSearchClient(directoryContext.api),
+                            unread = directoryContext.unread,
                         )
                     }.getOrNull()
                     val apiApplication: SlackApplicationApi = directoryApplication
