@@ -49,6 +49,7 @@ class SlackApiUnreadClientTest {
             assertEquals(1, result.scannedConversations)
             val conversation = result.conversations.single()
             assertEquals("C123456", conversation.conversationId)
+            assertEquals(dev.mariusz.sphinx.domain.MessageReadState.UNREAD, conversation.readState)
             assertEquals(2, conversation.unreadMessages.size)
             assertEquals(listOf("unread one", "unread two"), conversation.unreadMessages.map { it.text })
             assertEquals(listOf("users.conversations", "conversations.info", "conversations.history"), calls)
@@ -72,6 +73,7 @@ class SlackApiUnreadClientTest {
             }
         }.use { api ->
             val conversation = api.client().readUnreadInventory().conversations.single()
+            assertEquals(dev.mariusz.sphinx.domain.MessageReadState.UNREAD, conversation.readState)
             assertEquals(3, conversation.dmUnreadCount)
             assertTrue(conversation.unreadMessages.isEmpty())
             assertTrue(conversation.isComplete)
@@ -93,7 +95,7 @@ class SlackApiUnreadClientTest {
         }.use { api ->
             val result = api.client().readUnreadInventory()
             assertFalse(result.isComplete)
-            assertTrue(result.conversations.isEmpty())
+            assertEquals(dev.mariusz.sphinx.domain.MessageReadState.UNKNOWN, result.conversations.single().readState)
         }
     }
 
@@ -116,6 +118,7 @@ class SlackApiUnreadClientTest {
             val result = api.client(maxPages = 1).readUnreadInventory()
             assertFalse(result.isComplete)
             val conversation = result.conversations.single()
+            assertEquals(dev.mariusz.sphinx.domain.MessageReadState.UNKNOWN, conversation.readState)
             assertFalse(conversation.isComplete)
             assertEquals("history-next", conversation.nextCursor)
         }
