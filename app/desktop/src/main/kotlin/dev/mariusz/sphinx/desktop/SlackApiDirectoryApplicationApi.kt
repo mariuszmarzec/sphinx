@@ -139,10 +139,10 @@ internal class SlackApiDirectoryApplicationApi(
                             dev.mariusz.sphinx.domain.ConversationKind.PUBLIC_CHANNEL
                         }
                     },
-                    readState = when {
-                        !item.isComplete -> SlackConversationReadState.UNKNOWN
-                        item.unreadMessages.isNotEmpty() || (item.dmUnreadCount ?: 0) > 0 -> SlackConversationReadState.UNREAD
-                        else -> SlackConversationReadState.READ
+                    readState = when (item.readState) {
+                        dev.mariusz.sphinx.domain.MessageReadState.READ -> SlackConversationReadState.READ
+                        dev.mariusz.sphinx.domain.MessageReadState.UNREAD -> SlackConversationReadState.UNREAD
+                        dev.mariusz.sphinx.domain.MessageReadState.UNKNOWN -> SlackConversationReadState.UNKNOWN
                     },
                 )
             })
