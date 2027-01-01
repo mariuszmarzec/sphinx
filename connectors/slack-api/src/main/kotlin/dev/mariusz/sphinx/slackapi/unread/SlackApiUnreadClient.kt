@@ -110,6 +110,23 @@ class SlackApiUnreadClient(
                 )
             } catch (error: Exception) {
                 failures += SlackApiUnreadFailure(id, classify(error), (error as? SlackApiException)?.requestId)
+                val kind = runCatching { raw.conversationKind() }.getOrNull()
+                if (kind != null) {
+                    entries += SlackApiUnreadConversation(
+                        conversationId = id,
+                        kind = kind,
+                        name = raw.string("name"),
+                        userId = raw.string("user"),
+                        lastRead = null,
+                        latestMessageAt = null,
+                        dmUnreadCount = null,
+                        unreadMessages = emptyList(),
+                        readState = MessageReadState.UNKNOWN,
+                        isComplete = false,
+                        nextCursor = null,
+                        slackRequestId = (error as? SlackApiException)?.requestId,
+                    )
+                }
             }
         }
         val complete = listed.isComplete && !capApplied && failures.isEmpty() &&
