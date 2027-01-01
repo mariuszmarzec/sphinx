@@ -173,33 +173,24 @@ class SlackApiWorkspaceFeaturesClient(
         includeDisabled: Boolean = false,
         includeUsers: Boolean = false,
         includeCount: Boolean = true,
-        pageSize: Int = 200,
     ): SlackApiUserGroupPage {
-        require(pageSize in 1..200) { "Slack user-group page size must be between 1 and 200." }
-        val result = paginator.collect(
-            request = { params ->
-                api.call(
-                    method = "usergroups.list",
-                    parameters = params + mapOf(
-                        "include_disabled" to includeDisabled.toString(),
-                        "include_users" to includeUsers.toString(),
-                        "include_count" to includeCount.toString(),
-                    ),
-                    httpMethod = SlackApiHttpMethod.GET,
-                    safety = SlackRequestSafety.READ_ONLY,
-                )
-            },
-            decodeItems = { payload -> payload.arrayObjects("usergroups") },
-            pageSize = pageSize,
+        val response = api.call(
+            method = "usergroups.list",
+            parameters = mapOf(
+                "include_disabled" to includeDisabled.toString(),
+                "include_users" to includeUsers.toString(),
+                "include_count" to includeCount.toString(),
+            ),
+            httpMethod = SlackApiHttpMethod.GET,
+            safety = SlackRequestSafety.READ_ONLY,
         )
         return SlackApiUserGroupPage(
-            groups = result.items.map(::decodeUserGroup),
-            isComplete = result.isComplete,
-            nextCursor = result.nextCursor,
-            pagesFetched = result.pagesFetched,
+            groups = response.payload.arrayObjects("usergroups").map(::decodeUserGroup),
+            isComplete = true,
+            nextCursor = null,
+            pagesFetched = 1,
         )
     }
-
     fun createUserGroup(
         name: String,
         handle: String? = null,
