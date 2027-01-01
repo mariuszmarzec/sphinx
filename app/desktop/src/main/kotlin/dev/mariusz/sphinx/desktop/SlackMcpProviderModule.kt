@@ -287,7 +287,7 @@ class SlackMcpProviderModule(
                         put("conversationKind", item.kind.name)
                         put("readState", item.readState.name)
                         put("lastRead", item.lastRead?.toString()?.let(::JsonPrimitive) ?: JsonNull)
-                        put("dmUnreadCount", item.dmUnreadCount ?: JsonNull)
+                        put("dmUnreadCount", item.dmUnreadCount?.let(::JsonPrimitive) ?: JsonNull)
                         put("isComplete", item.isComplete)
                     }
                 }))
