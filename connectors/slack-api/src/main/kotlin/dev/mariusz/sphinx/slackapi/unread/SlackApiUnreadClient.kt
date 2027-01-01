@@ -6,6 +6,7 @@ import dev.mariusz.sphinx.slackapi.http.SlackApiHttpMethod
 import dev.mariusz.sphinx.slackapi.http.SlackApiPaginator
 import dev.mariusz.sphinx.slackapi.http.SlackRequestSafety
 import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
+import dev.mariusz.sphinx.slackapi.http.SlackApiException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -105,7 +106,7 @@ class SlackApiUnreadClient(
                     )
                 }
             } catch (error: Exception) {
-                failures += SlackApiUnreadFailure(id, classify(error), (error as? dev.mariusz.sphinx.slackapi.http.SlackApiException)?.requestId)
+                failures += SlackApiUnreadFailure(id, classify(error), (error as? SlackApiException)?.requestId)
             }
         }
         val complete = listed.isComplete && !capApplied && failures.isEmpty() &&
@@ -152,7 +153,7 @@ class SlackApiUnreadClient(
     }
 
     private fun classify(error: Exception): String =
-        (error as? dev.mariusz.sphinx.slackapi.http.SlackApiException)?.code?.name ?: "READ_FAILED"
+        (error as? SlackApiException)?.code?.name ?: "READ_FAILED"
 
     private fun JsonObject.string(key: String): String? =
         this[key]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
