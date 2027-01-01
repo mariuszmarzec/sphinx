@@ -420,6 +420,7 @@ class SlackApiWorkspaceFeaturesClient(
         const val MAX_TODO_TITLE_LENGTH = 500
         const val MAX_USER_GROUP_NAME_LENGTH = 80
         val USER_GROUP_ID = Regex("^S[A-Z0-9]{2,30}$")
+        val SLACK_TIMESTAMP = Regex("^\\d{10}\\.\\d{6}$")
         val USER_ID = Regex("^U[A-Z0-9]{2,30}$")
         val CHANNEL_ID = Regex("^[CG][A-Z0-9]{2,30}$")
         val HANDLE = Regex("^[a-z0-9_-]{1,21}$")
