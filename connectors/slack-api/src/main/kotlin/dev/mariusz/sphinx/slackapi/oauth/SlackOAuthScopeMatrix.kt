@@ -19,6 +19,9 @@ object SlackOAuthScopeMatrix {
         "im:history",
         "mpim:history",
 
+        // User-scoped conversation inventory and per-conversation read-state inspection.
+        // These scopes are already required for listing and inspecting channel/DM conversations.
+
         // Resolve people by ID/display name and support exact profile/email matching.
         "users:read",
         "users:read.email",
