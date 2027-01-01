@@ -14,7 +14,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import java.time.Clock
 import java.time.Instant
 
 /**
@@ -36,7 +35,6 @@ class SlackApiUnreadClient(
     private val pageSize: Int = 100,
     private val maxConversations: Int = 250,
     private val maxMessagesPerConversation: Int = 100,
-    private val clock: Clock = Clock.systemUTC(),
 ) {
     init {
         require(workspaceId.isNotBlank())
@@ -81,30 +79,27 @@ class SlackApiUnreadClient(
                 val conversation = info.payload["channel"]?.jsonObject
                     ?: throw IllegalStateException("Conversation info response omitted channel.")
                 val lastRead = conversation.string("last_read")?.toSlackInstant()
+                if (lastRead == null) {
+                    failures += SlackApiUnreadFailure(id, "LAST_READ_UNAVAILABLE", info.requestId)
+                    return@forEach
+                }
                 val uiUnreadCount = conversation["unread_count"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                 val latest = conversation["latest"]?.jsonObject?.string("ts")?.toSlackInstant()
-                val messages = if (lastRead != null) {
-                    readMessagesAfter(id, lastRead)
-                } else {
-                    SlackApiUnreadMessagePage(emptyList(), false, null)
-                }
-                val allMessagesComplete = messages.isComplete && lastRead != null
-                val unreadMessages = messages.messages.filter { it.timestamp > lastRead!! }
-                if (unreadMessages.isNotEmpty() || (uiUnreadCount ?: 0) > 0) {
-                    entries += SlackApiUnreadConversation(
-                        conversationId = id,
-                        kind = raw.conversationKind(),
-                        name = raw.string("name"),
-                        userId = raw.string("user"),
-                        lastRead = lastRead,
-                        latestMessageAt = latest,
-                        dmUnreadCount = uiUnreadCount,
-                        unreadMessages = unreadMessages,
-                        isComplete = allMessagesComplete,
-                        nextCursor = messages.nextCursor,
-                        slackRequestId = info.requestId,
-                    )
-                }
+                val messages = readMessagesAfter(id, lastRead)
+                val unreadMessages = messages.messages.filter { it.timestamp > lastRead }
+                entries += SlackApiUnreadConversation(
+                    conversationId = id,
+                    kind = raw.conversationKind(),
+                    name = raw.string("name"),
+                    userId = raw.string("user"),
+                    lastRead = lastRead,
+                    latestMessageAt = latest,
+                    dmUnreadCount = uiUnreadCount,
+                    unreadMessages = unreadMessages,
+                    isComplete = messages.isComplete,
+                    nextCursor = messages.nextCursor,
+                    slackRequestId = info.requestId,
+                )
             } catch (error: Exception) {
                 failures += SlackApiUnreadFailure(id, classify(error), (error as? SlackApiException)?.requestId)
             }
@@ -118,7 +113,7 @@ class SlackApiUnreadClient(
             nextConversationCursor = listed.nextCursor,
             scannedConversations = candidates.size,
             failedConversations = failures,
-            observedAt = clock.instant(),
+            observedAt = Instant.now(),
         )
     }
 
