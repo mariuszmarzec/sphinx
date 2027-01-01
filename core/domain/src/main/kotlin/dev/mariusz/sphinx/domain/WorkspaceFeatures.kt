@@ -22,9 +22,11 @@ data class PersonalTodoListQuery(
     val sortBy: PersonalTodoSort = PersonalTodoSort.DATE_DUE,
     val sortDirection: SlackSortDirection = SlackSortDirection.ASC,
     val pageSize: Int = 50,
+    val cursor: String? = null,
 ) {
     init {
         require(pageSize in 1..50)
+        require(cursor == null || cursor.isNotBlank())
     }
 }
 
