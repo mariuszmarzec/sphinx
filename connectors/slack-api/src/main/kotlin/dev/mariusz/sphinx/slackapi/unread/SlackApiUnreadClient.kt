@@ -76,14 +76,17 @@ class SlackApiUnreadClient(
                 val conversation = info.payload["channel"]?.jsonObject
                     ?: throw IllegalStateException("Conversation info response omitted channel.")
                 val lastRead = conversation.string("last_read")?.toSlackInstant()
-                if (lastRead == null) {
-                    failures += SlackApiUnreadFailure(id, "LAST_READ_UNAVAILABLE", info.requestId)
-                    return@forEach
-                }
                 val uiUnreadCount = conversation["unread_count"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                 val latest = conversation["latest"]?.jsonObject?.string("ts")?.toSlackInstant()
-                val messages = readMessagesAfter(id, lastRead)
-                val unreadMessages = messages.messages.filter { it.timestamp > lastRead }
+                val messages = if (lastRead != null) {
+                    readMessagesAfter(id, lastRead)
+                } else {
+                    failures += SlackApiUnreadFailure(id, "LAST_READ_UNAVAILABLE", info.requestId)
+                    SlackApiUnreadMessagePage(emptyList(), false, null)
+                }
+                val unreadMessages = lastRead?.let { marker ->
+                    messages.messages.filter { it.timestamp > marker }
+                }.orEmpty()
                 entries += SlackApiUnreadConversation(
                     conversationId = id,
                     kind = raw.conversationKind(),
@@ -93,7 +96,7 @@ class SlackApiUnreadClient(
                     latestMessageAt = latest,
                     dmUnreadCount = uiUnreadCount,
                     unreadMessages = unreadMessages,
-                    isComplete = messages.isComplete,
+                    isComplete = messages.isComplete && lastRead != null,
                     nextCursor = messages.nextCursor,
                     slackRequestId = info.requestId,
                 )
