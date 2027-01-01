@@ -12,6 +12,7 @@ import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.slackapi.unread.SlackApiUnreadInventory
 import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
@@ -65,6 +66,7 @@ class SlackMcpProviderModule(
     private val manualSendConfirmationServiceProvider: () -> ManualSendConfirmationService? = { null },
     private val emojiReactionProposalServiceProvider: () -> EmojiReactionProposalService? = { null },
     private val applicationApiProvider: (() -> SlackApplicationApi?)? = null,
+    private val slackApiUnreadInventoryProvider: (() -> SlackApiUnreadInventory?)? = null,
 ) : McpProviderModule {
     override val providerId: String = "slack"
 
@@ -113,7 +115,11 @@ class SlackMcpProviderModule(
             description = "Passively inspect the already-visible Slack sidebar and return conversations whose explicitly configured read-state attribute is UNREAD. Also report how many conversations remain UNKNOWN. This never opens a channel or DM, clicks, scrolls, marks read, navigates, or advances the watcher cursor. It is always exposed and attempts a read-state scan. When explicit read-state selectors and exact values are absent or ambiguous, affected conversations are returned as UNKNOWN; generic badges, typography and color are never used.",
             inputSchema = globalThreadsViewSchema(),
             toolAnnotations = READ_ONLY_ANNOTATIONS,
-        ) { request -> callUnreadConversations(applicationApi, request) }
+        ) { request ->
+            val apiInventory = slackApiUnreadInventoryProvider?.invoke()
+            if (apiInventory != null) callApiUnreadInventory(apiInventory, applicationApi, request)
+            else callUnreadConversations(applicationApi, request)
+        }
 
         server.addTool(
             name = RECENT_MESSAGES_TOOL,
@@ -254,6 +260,52 @@ class SlackMcpProviderModule(
                 ) { request -> callModifyEmojiReaction(applicationApi, request) }
     }
 
+    private suspend fun callApiUnreadInventory(
+        inventory: SlackApiUnreadInventory,
+        connector: SlackApplicationApi,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val workspaceError = checkWorkspace(connector, request.arguments)
+        if (workspaceError != null) return workspaceError
+        if (!connector.supports(ConnectorCapability.READ_UNREAD_STATE)) {
+            return toolError("UNSUPPORTED_CAPABILITY", ConnectorCapability.READ_UNREAD_STATE.name)
+        }
+        if (inventory.workspaceId != connector.workspace.id.value) {
+            return toolError("WORKSPACE_MISMATCH", "Unread inventory belongs to a different Slack workspace.")
+        }
+        return success(
+            buildJsonObject {
+                put("capturedAt", inventory.observedAt.toString())
+                put("isComplete", inventory.isComplete)
+                put("scannedConversationCount", inventory.scannedConversations)
+                put("nextConversationCursor", inventory.nextConversationCursor?.let(::JsonPrimitive) ?: JsonNull)
+                put("failedConversationCount", inventory.failedConversations.size)
+                put("unreadConversations", JsonArray(inventory.conversations.filter { it.readState == dev.mariusz.sphinx.domain.MessageReadState.UNREAD }.map { item ->
+                    buildJsonObject {
+                        put("conversationId", item.conversationId)
+                        put("conversationName", item.name?.let(::JsonPrimitive) ?: JsonNull)
+                        put("conversationKind", item.kind.name)
+                        put("readState", item.readState.name)
+                        put("lastRead", item.lastRead?.toString()?.let(::JsonPrimitive) ?: JsonNull)
+                        put("dmUnreadCount", item.dmUnreadCount ?: JsonNull)
+                        put("isComplete", item.isComplete)
+                    }
+                }))
+                put("readConversationCount", inventory.conversations.count { it.readState == dev.mariusz.sphinx.domain.MessageReadState.READ })
+                put("unknownConversationCount", inventory.conversations.count { it.readState == dev.mariusz.sphinx.domain.MessageReadState.UNKNOWN })
+                put("failedConversations", JsonArray(inventory.failedConversations.map { failure ->
+                    buildJsonObject {
+                        put("conversationId", failure.conversationId?.let(::JsonPrimitive) ?: JsonNull)
+                        put("code", failure.code)
+                        put("slackRequestId", failure.slackRequestId?.let(::JsonPrimitive) ?: JsonNull)
+                    }
+                }))
+                put("openedAnyConversation", false)
+                put("markedRead", false)
+                put("cursorPersisted", false)
+            },
+        )
+    }
     private suspend fun callUnreadConversations(
         connector: SlackApplicationApi,
         request: CallToolRequest,
