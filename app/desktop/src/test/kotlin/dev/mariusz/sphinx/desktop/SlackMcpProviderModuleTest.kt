@@ -355,6 +355,18 @@ class SlackMcpProviderModuleTest {
                 assertSchema("sphinx_list_todos", setOf("providerId", "workspaceId", "status", "sortBy", "sortDirection", "pageSize", "cursor"))
                 assertSchema("sphinx_list_user_groups", setOf("providerId", "workspaceId", "includeDisabled", "includeUsers", "includeCount"))
                 assertSchema("sphinx_list_user_group_members", setOf("providerId", "workspaceId", "userGroupId"), setOf("userGroupId"))
+                assertEquals(
+                    "UNSUPPORTED_CAPABILITY",
+                    errorCode(client.callTool(name = "sphinx_list_todos", arguments = mapOf("workspaceId" to "T-TEST"))),
+                )
+                assertEquals(
+                    "UNSUPPORTED_CAPABILITY",
+                    errorCode(client.callTool(name = "sphinx_list_user_groups", arguments = mapOf("workspaceId" to "T-TEST"))),
+                )
+                assertEquals(
+                    "UNSUPPORTED_CAPABILITY",
+                    errorCode(client.callTool(name = "sphinx_list_user_group_members", arguments = mapOf("workspaceId" to "T-TEST", "userGroupId" to "S123456"))),
+                )
                 assertSchema(
                     "sphinx_conversation_history",
                     setOf(
