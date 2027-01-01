@@ -58,7 +58,7 @@ class SlackApiUnreadClient(
             pageSize = pageSize,
         )
         val candidates = listed.items.take(maxConversations)
-        val capApplied = listed.items.size > maxConversations
+        val capApplied = listed.items.size > maxConversations || !listed.isComplete
         val entries = mutableListOf<SlackApiUnreadConversation>()
         val failures = mutableListOf<SlackApiUnreadFailure>()
         candidates.forEach { raw ->
