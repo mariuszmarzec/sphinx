@@ -297,8 +297,11 @@ class SlackMcpProviderModule(
         val sortDirection = enumValueOrNull<SlackSortDirection>(args.string("sortDirection")?.uppercase() ?: "ASC")
             ?: return toolError("INVALID_TODO_SORT_DIRECTION")
         val pageSize = args.int("pageSize") ?: 50
+        if (pageSize !in 1..50) return toolError("INVALID_PAGE_SIZE", "pageSize must be between 1 and 50.")
+        val cursor = args.string("cursor")
+        if (cursor != null && cursor.isBlank()) return toolError("INVALID_CURSOR")
         return when (val result = connector.listPersonalTodos(
-            PersonalTodoListQuery(status, sortBy, sortDirection, pageSize, args.string("cursor")),
+            PersonalTodoListQuery(status, sortBy, sortDirection, pageSize, cursor),
         )) {
             is ConnectorResult.Success -> success(
                 buildJsonObject {
