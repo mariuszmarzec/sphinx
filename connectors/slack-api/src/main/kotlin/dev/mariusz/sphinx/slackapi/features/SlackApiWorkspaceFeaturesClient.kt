@@ -283,6 +283,7 @@ class SlackApiWorkspaceFeaturesClient(
         require(USER_GROUP_ID.matches(userGroupId)) { "A Slack user-group ID is required." }
         validateUsers(expectedCurrentMemberIds)
         validateUsers(newMemberIds)
+        require(newMemberIds.isNotEmpty()) { "Replacing a user group with an empty membership is not supported by this client." }
         require(confirmationPhrase == "REPLACE_MEMBERS:$userGroupId") {
             "Replacing user-group members requires confirmation phrase REPLACE_MEMBERS:$userGroupId."
         }
