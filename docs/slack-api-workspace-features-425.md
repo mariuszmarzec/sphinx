@@ -12,6 +12,7 @@ or a Playwright fallback.
 | Capability | Slack method | HTTP | User scope | Result / restriction |
 |---|---|---:|---|---|
 | List personal to-dos | `todos.list` | POST | `todos:read` | Lists the authenticated user's to-dos, including saved messages/files and manual tasks. Supports status filter, sort and cursor pagination; API limit is at most 50 per page. |
+| Create personal or message to-do | `todos.create` | POST | `todos:write` | Creates a free-text task or a to-do sourced from an accessible message using both channel ID and message timestamp. |
 | Update one to-do | `todos.update` | POST | `todos:write` | Updates supported fields such as status, due date, snooze time and manual-task title. Due date `0` clears the date. |
 | List workspace user groups | `usergroups.list` | GET | `usergroups:read` | Returns workspace groups; optional flags control disabled groups, member IDs and counts. This method does not expose cursor pagination or a limit parameter. |
 | List group members | `usergroups.users.list` | GET | `usergroups:read` | Returns the current member IDs for one group. Sphinx derives current-user membership from this list. |
@@ -35,6 +36,10 @@ Supported list statuses are `pending`, `completed`, `snoozed` and `all`. Sphinx 
 to `all` so completed records are not silently hidden. Slack cursor values are opaque;
 the shared paginator preserves them unchanged and reports incomplete results when its
 configured page bound is reached.
+
+The adapter uses `todos.create` for a free-text personal task or a message-sourced saved
+item. Message-sourced creation requires both `channel_id` and `message_ts`; it is not
+combined with a manual title. Slack rejects a duplicate save of the same message.
 
 The adapter uses `todos.update` for one-item changes. It validates status and timestamp
 inputs before sending a mutation. A due date of Unix timestamp `0` clears the due date;
