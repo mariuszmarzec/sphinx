@@ -3353,6 +3353,109 @@ class PlaywrightSlackMessageSource(
     }
 
     /**
+     * Primary recipient navigation flow: click "+" beside Direct messages, type in
+     * the New message "To" field, then select the exact canonical user suggestion.
+     * This is Slack's workspace people-recipient search and does not submit a global search.
+     */
+    private fun openDirectMessageFromNewMessageComposer(
+        page: Page,
+        destination: MessagingDestination.User,
+        expectedWorkspaceId: String,
+        traceId: String,
+    ): Boolean {
+        val search = config.selectors.userSearch ?: return false
+        val buttonSelector = search.newMessageButtonSelector ?: return false
+        val inputSelector = search.newMessageRecipientInputSelector ?: return false
+        val resultSelector = search.newMessageRecipientResultItemsSelector ?: return false
+        val idAttribute = search.newMessageRecipientUserIdAttribute ?: return false
+        if (!SlackUserIdFormat.isValid(destination.userId.value)) return false
+
+        val originalConversationId = currentConversationIdForSend(
+            page,
+            expectedWorkspaceId,
+            if (config.mockFixturePath != null) config.workspaceUrl else page.url(),
+        )
+        return try {
+            val buttons = page.locator(buttonSelector)
+            val button = (0 until buttons.count().coerceAtMost(10))
+                .map { buttons.nth(it) }
+                .filter { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
+                .singleOrNull() ?: return false
+            button.click()
+
+            val input = page.locator(inputSelector)
+            if (input.count() != 1) return false
+            input.first().waitFor(
+                Locator.WaitForOptions()
+                    .setState(WaitForSelectorState.VISIBLE)
+                    .setTimeout(config.navigationTimeoutMillis),
+            )
+            val query = sequenceOf(destination.username, destination.displayName)
+                .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
+                .firstOrNull()
+                ?: destination.userId.value
+            input.first().fill(query)
+            val appliedQuery = runCatching { input.first().inputValue() }
+                .getOrElse { runCatching { input.first().innerText() }.getOrDefault("") }
+            if (appliedQuery.trim() != query.trim()) return false
+
+            val rows = page.locator(resultSelector)
+            waitForVisiblePeopleSearchResults(rows)
+            val visibleRows = (0 until rows.count().coerceAtMost(100))
+                .map { rows.nth(it) }
+                .filter { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
+            val exactRows = visibleRows.filter { row ->
+                findUserIdOnResultOrAncestors(row, idAttribute) == destination.userId.value
+            }
+            val row = exactRows.singleOrNull() ?: return false
+
+            // Selection is a navigation-only click. It is never followed by Enter or Send
+            // here; the route and DM peer must independently prove the selected identity.
+            row.click()
+            val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000).toLong()
+            var openedConversationId: String? = null
+            while (System.nanoTime() < deadline) {
+                val route = currentConversationIdForSend(
+                    page,
+                    expectedWorkspaceId,
+                    if (config.mockFixturePath != null) config.workspaceUrl else page.url(),
+                )
+                if (route != null && route != originalConversationId &&
+                    route.startsWith("D") &&
+                    activeConversationKind(page, route) == ConversationKind.DIRECT_MESSAGE &&
+                    activeDirectMessagePeer(page, route)?.first == destination.userId.value &&
+                    activeConversationIsRead(page, route)
+                ) {
+                    openedConversationId = route
+                    break
+                }
+                page.waitForTimeout(50.0)
+            }
+            val confirmed = openedConversationId != null &&
+                (config.mockFixturePath != null || isConfiguredWorkspacePage(page.url()))
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "DM_NEW_MESSAGE_RECIPIENT_OPEN",
+                outcome = if (confirmed) "SUCCEEDED" else "NOT_CONFIRMED",
+                conversationId = openedConversationId,
+                reasonCode = if (confirmed) null else "NEW_MESSAGE_SELECTION_DID_NOT_OPEN_VERIFIED_DM",
+            )
+            confirmed
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "DM_NEW_MESSAGE_RECIPIENT_OPEN",
+                outcome = "FAILED",
+                reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                    ?: error::class.simpleName ?: "NEW_MESSAGE_RECIPIENT_OPEN_FAILED",
+            )
+            false
+        }
+    }
+
+    /**
      * Opens a 1:1 DM from the capture-backed people search when the exact peer is not
      * already represented in the visible sidebar. The result row is selected by canonical
      * Slack USER ID, never by display-name ordering. A captured per-result action opens the
@@ -3373,6 +3476,18 @@ class PlaywrightSlackMessageSource(
         if (!runCatching { search.validate() }.isSuccess) return false
         if (!SlackUserIdFormat.isValid(destination.userId.value)) return false
         if (config.mockFixturePath == null && !isConfiguredWorkspacePage(page.url())) return false
+
+        // Preferred navigation route: Direct messages "+" -> New message -> To.
+        // Slack resolves the recipient from the contextual To menu without Enter.
+        if (openDirectMessageFromNewMessageComposer(
+                page = page,
+                destination = destination,
+                expectedWorkspaceId = expectedWorkspaceId,
+                traceId = traceId,
+            )
+        ) {
+            return true
+        }
 
         val originalConversationId = currentConversationIdForSend(
             page,
