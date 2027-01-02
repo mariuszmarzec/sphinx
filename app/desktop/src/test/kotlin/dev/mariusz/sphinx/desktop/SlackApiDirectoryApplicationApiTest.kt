@@ -559,6 +559,79 @@ class SlackApiDirectoryApplicationApiTest {
     }
 
     @Test
+    fun unauthenticatedApiKeepsWorkspaceToolsVisibleAndReturnsAuthenticationRequired() = runBlocking {
+        val workspace = WorkspaceReference(
+            provider = ProviderReference(ProviderId("slack"), "Slack"),
+            id = WorkspaceId("T123456"),
+            displayName = "Slack API test workspace",
+        )
+        val api = SlackApiAuthenticationRequired(
+            workspace = workspace,
+            currentUser = UserReference(workspace, UserId("U999999")),
+            outboundPolicy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing()),
+        )
+        val module = SlackMcpProviderModule(applicationApiProvider = { api })
+        val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0),
+            providerLifecycle = registry,
+            serverFactory = registry::create,
+        )
+        val httpClient = HttpClient(CIO)
+        try {
+            val diagnostics = host.start()
+            val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+            try {
+                val expectedTools = setOf(
+                    "sphinx_list_todos",
+                    "sphinx_list_user_groups",
+                    "sphinx_list_user_group_members",
+                )
+                assertTrue(client.listTools().tools.map { it.name }.toSet().containsAll(expectedTools))
+                val calls = listOf(
+                    "sphinx_list_todos" to mapOf("workspaceId" to workspace.id.value),
+                    "sphinx_list_user_groups" to mapOf("workspaceId" to workspace.id.value),
+                    "sphinx_list_user_group_members" to mapOf(
+                        "workspaceId" to workspace.id.value,
+                        "userGroupId" to "S123456",
+                    ),
+                )
+                calls.forEach { (name, arguments) ->
+                    val result = client.callTool(name = name, arguments = arguments)
+                    assertTrue(result.isError == true, name)
+                    val error = Json.parseToJsonElement(
+                        assertIs<TextContent>(result.content.single()).text,
+                    ).jsonObject.getValue("error").jsonPrimitive.content
+                    assertEquals("AUTHENTICATION_REQUIRED", error, name)
+                }
+            } finally {
+                (client.transport as StreamableHttpClientTransport).terminateSession()
+                client.close()
+            }
+        } finally {
+            httpClient.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun workspaceFeatureMissingScopeRemainsAnActionableTypedError() = runBlocking {
+        FakeSlackServer { exchange ->
+            exchange.respond(
+                200,
+                """{"ok":false,"error":"missing_scope","needed":"todos:read","provided":"users:read"}""",
+            )
+        }.use { server ->
+            val api = server.applicationApi(withWorkspaceFeatures = true)
+            val failure = assertIs<ConnectorResult.Failure>(api.listPersonalTodos(PersonalTodoListQuery()))
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_MISSING_SCOPE", error.code)
+            assertTrue(error.detail.contains("todos:read"))
+            assertTrue(error.detail.contains("sphinx api login"))
+        }
+    }
+
+    @Test
     fun nonDirectoryApiOperationsStayExplicitlyUnavailableAfterOAuthIsConnected() = runBlocking {
         FakeSlackServer { exchange ->
             exchange.respond(200, """{"ok":true,"members":[],"response_metadata":{"next_cursor":""}}""")
