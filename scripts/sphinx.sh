@@ -33,10 +33,22 @@ case "$OS_NAME" in
   MINGW*|MSYS*|CYGWIN*)
     [[ -n "${LOCALAPPDATA:-}" ]] || fail "LOCALAPPDATA is not set. Use Windows Git Bash."
     command -v cygpath >/dev/null 2>&1 || fail "cygpath is required in Windows Git Bash."
-    CONFIG_DIR="$(cygpath -u "$LOCALAPPDATA")/Sphinx"
+    DEFAULT_SPHINX_DIR="$(cygpath -u "$LOCALAPPDATA")/Sphinx"
+    CONFIG_DIR="${SPHINX_CONFIG_DIR:-$DEFAULT_SPHINX_DIR}"
+    DATA_DIR="${SPHINX_DATA_DIR:-$CONFIG_DIR}"
+    CONFIG_DIR="$(mkdir -p "$CONFIG_DIR" && cd -- "$CONFIG_DIR" && pwd -P)"
+    DATA_DIR="$(mkdir -p "$DATA_DIR" && cd -- "$DATA_DIR" && pwd -P)"
+    export SPHINX_CONFIG_DIR="$(cygpath -w "$CONFIG_DIR")"
+    export SPHINX_DATA_DIR="$(cygpath -w "$DATA_DIR")"
     ;;
   *)
-    CONFIG_DIR="$HOME/.config/sphinx"
+    CONFIG_DIR="${SPHINX_CONFIG_DIR:-$HOME/.config/sphinx}"
+    DATA_DIR="${SPHINX_DATA_DIR:-$HOME/.local/share/sphinx}"
+    mkdir -p "$CONFIG_DIR" "$DATA_DIR"
+    CONFIG_DIR="$(cd -- "$CONFIG_DIR" && pwd -P)"
+    DATA_DIR="$(cd -- "$DATA_DIR" && pwd -P)"
+    export SPHINX_CONFIG_DIR="$CONFIG_DIR"
+    export SPHINX_DATA_DIR="$DATA_DIR"
     ;;
 esac
 
