@@ -180,6 +180,63 @@ RUN_LOG="$TEST_ROOT/run.log"
 PATH="$FAKE_BIN:$PATH" HOME="$FRESH_HOME" SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$RUN_LOG" "$FRESH_HOME/.local/bin/sphinx"
 grep -Fq ':app:desktop:run' "$RUN_LOG" || fail "sphinx command did not start Desktop."
 
+# Side-by-side Playwright/API installs use independent config, SQLite, logs and MCP ports.
+SIDE_HOME="$TEST_ROOT/side-by-side-home"
+PLAY_CONFIG="$TEST_ROOT/playwright-instance/config"
+PLAY_DATA="$TEST_ROOT/playwright-instance/data"
+API_CONFIG="$TEST_ROOT/api-instance/config"
+API_DATA="$TEST_ROOT/api-instance/data"
+mkdir -p "$SIDE_HOME"
+HOME="$SIDE_HOME" SHELL=/bin/bash SPHINX_CONFIG_DIR="$PLAY_CONFIG" SPHINX_DATA_DIR="$PLAY_DATA" \
+  "$INSTALLER" --skip-browser >/dev/null
+HOME="$SIDE_HOME" SHELL=/bin/bash SPHINX_CONFIG_DIR="$API_CONFIG" SPHINX_DATA_DIR="$API_DATA" \
+  "$INSTALLER" --skip-browser >/dev/null
+
+python3 - "$PLAY_CONFIG" "$API_CONFIG" <<'PY'
+import json, sys
+for directory, port, name in ((sys.argv[1], 38710, "Playwright instance"), (sys.argv[2], 38711, "API instance")):
+    with open(directory + "/sphinx.json", encoding="utf-8") as f:
+        app=json.load(f)
+    app.setdefault("mcp", {})["port"]=port
+    with open(directory + "/sphinx.json", "w", encoding="utf-8") as f:
+        json.dump(app, f)
+    with open(directory + "/workspace.json", encoding="utf-8") as f:
+        workspace=json.load(f)
+    workspace["workspace"].update({
+        "provider": "slack",
+        "name": name,
+        "id": "T0123456789",
+        "url": "https://app.slack.com/client/T0123456789",
+        "currentUserId": "U0123456789"
+    })
+    with open(directory + "/workspace.json", "w", encoding="utf-8") as f:
+        json.dump(workspace, f)
+PY
+
+[[ -f "$PLAY_CONFIG/sphinx.json" && -f "$PLAY_CONFIG/workspace.json" ]] || fail "Playwright config instance was not created."
+[[ -f "$API_CONFIG/sphinx.json" && -f "$API_CONFIG/workspace.json" ]] || fail "API config instance was not created."
+[[ -d "$PLAY_DATA" && -d "$API_DATA" && "$PLAY_DATA" != "$API_DATA" ]] || fail "Side-by-side data directories are not isolated."
+[[ "$PLAY_CONFIG" != "$API_CONFIG" ]] || fail "Side-by-side config directories are not isolated."
+
+SIDE_LOG="$TEST_ROOT/side-by-side-gradle.log"
+SPHINX_BIN="$SIDE_HOME/.local/bin/sphinx"
+PATH="$FAKE_BIN:$PATH" HOME="$SIDE_HOME" SPHINX_CONFIG_DIR="$PLAY_CONFIG" SPHINX_DATA_DIR="$PLAY_DATA" \
+  SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$SIDE_LOG" "$SPHINX_BIN" >/dev/null
+PATH="$FAKE_BIN:$PATH" HOME="$SIDE_HOME" SPHINX_CONFIG_DIR="$API_CONFIG" SPHINX_DATA_DIR="$API_DATA" \
+  SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$SIDE_LOG" "$SPHINX_BIN" api >/dev/null
+PATH="$FAKE_BIN:$PATH" HOME="$SIDE_HOME" SPHINX_CONFIG_DIR="$API_CONFIG" SPHINX_DATA_DIR="$API_DATA" \
+  SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$SIDE_LOG" "$SPHINX_BIN" api login >/dev/null
+PATH="$FAKE_BIN:$PATH" HOME="$SIDE_HOME" SPHINX_CONFIG_DIR="$API_CONFIG" SPHINX_DATA_DIR="$API_DATA" \
+  SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$SIDE_LOG" "$SPHINX_BIN" api accounts >/dev/null
+PATH="$FAKE_BIN:$PATH" HOME="$SIDE_HOME" SPHINX_CONFIG_DIR="$API_CONFIG" SPHINX_DATA_DIR="$API_DATA" \
+  SPHINX_GRADLEW="$FAKE_BIN/gradlew" SPHINX_GRADLE_LOG="$SIDE_LOG" "$SPHINX_BIN" api logout T0123456789:U0123456789 >/dev/null
+grep -Fxq ':app:desktop:run --no-daemon --console=plain' "$SIDE_LOG" || fail "Default sphinx did not preserve Playwright startup."
+grep -Fxq ':app:desktop:run --no-daemon --console=plain --args=api' "$SIDE_LOG" || fail "sphinx api did not select the API backend."
+grep -Fxq ':app:desktop:run --no-daemon --console=plain --args=api login' "$SIDE_LOG" || fail "sphinx api login dispatch is incorrect."
+grep -Fxq ':app:desktop:run --no-daemon --console=plain --args=api accounts' "$SIDE_LOG" || fail "sphinx api accounts dispatch is incorrect."
+grep -Fxq ':app:desktop:run --no-daemon --console=plain --args=api logout T0123456789:U0123456789' "$SIDE_LOG" || fail "sphinx api logout dispatch is incorrect."
+[[ "$(grep -Fc ':connectors:slack:installSlackBrowser' "$SIDE_LOG" || true)" == "0" ]] || fail "API side-by-side launch unexpectedly installed or invoked Playwright Chromium."
+
 # Default install uses the Gradle Wrapper to install Chromium (no system Gradle).
 BROWSER_HOME="$TEST_ROOT/browser-home"
 mkdir -p "$BROWSER_HOME"

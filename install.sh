@@ -46,14 +46,26 @@ case "$OS_NAME" in
     IS_WINDOWS=true
     [[ -n "${LOCALAPPDATA:-}" ]] || fail "LOCALAPPDATA is not set. Run the installer from Windows Git Bash."
     command -v cygpath >/dev/null 2>&1 || fail "cygpath is required when installing from Windows Git Bash."
-    CONFIG_DIR="$(cygpath -u "$LOCALAPPDATA")/Sphinx"
-    APP_DATA_DIR="$CONFIG_DIR"
+    DEFAULT_SPHINX_DIR="$(cygpath -u "$LOCALAPPDATA")/Sphinx"
+    CONFIG_DIR="$(cygpath -u "${SPHINX_CONFIG_DIR:-$DEFAULT_SPHINX_DIR}")"
+    APP_DATA_DIR="$(cygpath -u "${SPHINX_DATA_DIR:-$CONFIG_DIR}")"
     LEGACY_CONFIG_FILE=""
+    CONFIG_DIR="$(mkdir -p "$CONFIG_DIR" && cd -- "$CONFIG_DIR" && pwd -P)"
+    APP_DATA_DIR="$(mkdir -p "$APP_DATA_DIR" && cd -- "$APP_DATA_DIR" && pwd -P)"
+    export SPHINX_CONFIG_DIR="$(cygpath -w "$CONFIG_DIR")"
+    export SPHINX_DATA_DIR="$(cygpath -w "$APP_DATA_DIR")"
     ;;
   *)
-    CONFIG_DIR="$HOME/.config/sphinx"
-    APP_DATA_DIR="$HOME/.local/share/sphinx"
-    LEGACY_CONFIG_FILE="$APP_DATA_DIR/sphinx.json"
+    DEFAULT_SPHINX_CONFIG_DIR="$HOME/.config/sphinx"
+    DEFAULT_SPHINX_DATA_DIR="$HOME/.local/share/sphinx"
+    CONFIG_DIR="${SPHINX_CONFIG_DIR:-$DEFAULT_SPHINX_CONFIG_DIR}"
+    APP_DATA_DIR="${SPHINX_DATA_DIR:-$DEFAULT_SPHINX_DATA_DIR}"
+    if [[ -n "${SPHINX_CONFIG_DIR:-}" ]]; then LEGACY_CONFIG_FILE=""; else LEGACY_CONFIG_FILE="$APP_DATA_DIR/sphinx.json"; fi
+    mkdir -p "$CONFIG_DIR" "$APP_DATA_DIR"
+    CONFIG_DIR="$(cd -- "$CONFIG_DIR" && pwd -P)"
+    APP_DATA_DIR="$(cd -- "$APP_DATA_DIR" && pwd -P)"
+    export SPHINX_CONFIG_DIR="$CONFIG_DIR"
+    export SPHINX_DATA_DIR="$APP_DATA_DIR"
     ;;
 esac
 
