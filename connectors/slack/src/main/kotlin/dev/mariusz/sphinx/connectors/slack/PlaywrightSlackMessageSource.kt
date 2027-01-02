@@ -585,6 +585,28 @@ class PlaywrightSlackMessageSource(
                     workspaceId,
                     if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
                 )
+
+                // Preferred route: Direct messages "+" -> New message -> To recipient menu.
+                // This search queries workspace people while typing and never submits a
+                // general Slack search. The global top-bar contextual suggestions remain a
+                // secondary route below.
+                val recipientResults = searchUsersInNewMessageComposer(
+                    page = activePage,
+                    selectors = searchSelectors,
+                    workspaceId = workspaceId,
+                    query = query,
+                    traceId = traceId,
+                )
+                if (recipientResults.isNotEmpty()) {
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "USER_SEARCH_NEW_MESSAGE_RECIPIENTS",
+                        outcome = "SUCCEEDED",
+                        reasonCode = null,
+                    )
+                    return@withContext recipientResults
+                }
+
                 val results = try {
                     val trigger = activePage.locator(searchSelectors.searchTriggerSelector)
                     require(trigger.count() == 1 && trigger.first().isVisible) {
@@ -813,6 +835,83 @@ class PlaywrightSlackMessageSource(
             page.waitForTimeout(50.0)
         }
         throw IllegalStateException(failureCode)
+    }
+
+    private fun searchUsersInNewMessageComposer(
+        page: Page,
+        selectors: SlackUserSearchDomSelectors,
+        workspaceId: String,
+        query: String,
+        traceId: String,
+    ): List<SlackUserDirectoryEntry> {
+        val buttonSelector = selectors.newMessageButtonSelector ?: return emptyList()
+        val inputSelector = selectors.newMessageRecipientInputSelector ?: return emptyList()
+        val resultSelector = selectors.newMessageRecipientResultItemsSelector ?: return emptyList()
+        val idAttribute = selectors.newMessageRecipientUserIdAttribute ?: return emptyList()
+
+        return try {
+            val buttons = page.locator(buttonSelector)
+            val button = (0 until buttons.count().coerceAtMost(10))
+                .map { buttons.nth(it) }
+                .filter { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
+                .singleOrNull() ?: return emptyList()
+            button.click()
+
+            val input = page.locator(inputSelector)
+            require(input.count() == 1) { "SLACK_NEW_MESSAGE_RECIPIENT_INPUT_NOT_UNIQUE" }
+            input.first().waitFor(
+                Locator.WaitForOptions()
+                    .setState(WaitForSelectorState.VISIBLE)
+                    .setTimeout(config.navigationTimeoutMillis),
+            )
+            input.first().fill(query)
+            val appliedQuery = runCatching { input.first().inputValue() }
+                .getOrElse { runCatching { input.first().innerText() }.getOrDefault("") }
+            require(appliedQuery.trim() == query.trim()) {
+                "SLACK_NEW_MESSAGE_RECIPIENT_QUERY_NOT_APPLIED"
+            }
+
+            val rows = page.locator(resultSelector)
+            waitForVisiblePeopleSearchResults(rows)
+            val now = Instant.now()
+            buildList {
+                for (index in 0 until rows.count().coerceAtMost(100)) {
+                    val row = rows.nth(index)
+                    if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                    val userId = findUserIdOnResultOrAncestors(row, idAttribute) ?: continue
+                    fun field(selector: String?): String? {
+                        if (selector == null) return null
+                        val match = row.locator(selector)
+                        if (match.count() != 1) return null
+                        return runCatching { match.first().innerText().trim() }
+                            .getOrNull()?.takeIf(String::isNotBlank)
+                    }
+                    add(
+                        SlackUserDirectoryEntry(
+                            workspaceId = workspaceId,
+                            userId = userId,
+                            displayName = field(selectors.displayNameSelector),
+                            realName = field(selectors.realNameSelector),
+                            username = field(selectors.usernameSelector)?.removePrefix("@"),
+                            firstSeenAt = now,
+                            lastSeenAt = now,
+                            updatedAt = now,
+                        ),
+                    )
+                }
+            }.distinctBy { it.userId }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "USER_SEARCH_NEW_MESSAGE_RECIPIENTS",
+                outcome = "FAILED",
+                reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                    ?: "NEW_MESSAGE_RECIPIENT_SEARCH_FAILED",
+            )
+            emptyList()
+        }
     }
 
     private fun waitForVisiblePeopleSearchResults(rows: Locator) {
