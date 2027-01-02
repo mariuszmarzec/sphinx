@@ -1545,6 +1545,10 @@ class PlaywrightSlackUiMessageSenderTest {
                 userIdAttribute = if (userSearchNestedResultConfigured) "data-member-id" else "data-user-id",
                 displayNameSelector = if (userSearchNestedResultConfigured) "xpath=." else "[data-sphinx='people-search-name']",
                 openDirectMessageSelector = if (userSearchNestedResultConfigured) null else "[data-sphinx='open-dm']",
+                newMessageButtonSelector = "[data-sphinx='new-message-trigger']",
+                newMessageRecipientInputSelector = "[data-sphinx='new-message-recipient-input']",
+                newMessageRecipientResultItemsSelector = "[data-sphinx='new-message-recipient-result']",
+                newMessageRecipientUserIdAttribute = "data-member-id",
             ) else null,
         )
         val source = PlaywrightSlackMessageSource(
@@ -1652,7 +1656,12 @@ class PlaywrightSlackUiMessageSenderTest {
               document.querySelector("[data-sphinx=conversation-title]").textContent = "Sphinx Tester";
             });
         """.trimIndent() else ""
-        val peopleSearch = if (!userSearchConfigured) "" else if (userSearchNestedResultConfigured) """
+        val peopleSearch = if (!userSearchConfigured) "" else """
+            <button type="button" data-sphinx="new-message-trigger">+</button>
+            <input data-sphinx="new-message-recipient-input" hidden>
+            <div data-sphinx="new-message-recipient-result" data-member-id="UTESTER01" hidden>
+              <span data-qa="member_name">Sphinx Tester</span>
+            </div>
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
             <input data-sphinx="people-search-input" hidden>
             <div data-sphinx="search-autocomplete" hidden>
@@ -1789,6 +1798,16 @@ class PlaywrightSlackUiMessageSenderTest {
                     };
                     const openAction = document.querySelector('$openActionSelector');
                     openAction?.addEventListener("click", openDm);
+
+                    // Model Slack's Direct messages "+" -> New message -> To menu.
+                    const newMessageTrigger = document.querySelector('[data-sphinx="new-message-trigger"]');
+                    const recipientInput = document.querySelector('[data-sphinx="new-message-recipient-input"]');
+                    const recipientResult = document.querySelector('[data-sphinx="new-message-recipient-result"]');
+                    newMessageTrigger?.addEventListener("click", () => { recipientInput.hidden = false; });
+                    recipientInput?.addEventListener("input", () => {
+                      recipientResult.hidden = recipientInput.value.trim().length === 0;
+                    });
+                    recipientResult?.addEventListener("click", openDm);
                   }
                   $sidebarDmNavigation
                   $sendControlBehavior
