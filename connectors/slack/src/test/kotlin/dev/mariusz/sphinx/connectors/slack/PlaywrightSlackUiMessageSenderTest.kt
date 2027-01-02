@@ -1538,7 +1538,7 @@ class PlaywrightSlackUiMessageSenderTest {
                 searchTriggerSelector = "[data-sphinx='people-search-trigger']",
                 searchInputSelector = "[data-sphinx='people-search-input']",
                 userResultItemsSelector = if (userSearchNestedResultConfigured) {
-                    "[data-qa='member_name']"
+                    "#c-search_autocomplete__suggestion_list [data-qa='member_name']"
                 } else {
                     "[data-sphinx='people-search-result']"
                 },
