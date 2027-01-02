@@ -891,14 +891,16 @@ class PlaywrightSlackMessageSource(
         val idAttribute = selectors.newMessageRecipientUserIdAttribute ?: return emptyList()
 
         return try {
-            val button = uniqueVisibleEnabledAction(
-                page = page,
-                preferredSelector = buttonSelector,
-            ) ?: return emptyList()
-            button.click()
-
             val input = uniqueVisibleRecipientInput(page, inputSelector)
-                ?: throw IllegalStateException("SLACK_NEW_MESSAGE_RECIPIENT_INPUT_NOT_UNIQUE")
+                ?: run {
+                    val button = uniqueVisibleEnabledAction(
+                        page = page,
+                        preferredSelector = buttonSelector,
+                    ) ?: return emptyList()
+                    button.click()
+                    uniqueVisibleRecipientInput(page, inputSelector)
+                        ?: throw IllegalStateException("SLACK_NEW_MESSAGE_RECIPIENT_INPUT_NOT_UNIQUE")
+                }
             input.waitFor(
                 Locator.WaitForOptions()
                     .setState(WaitForSelectorState.VISIBLE)
@@ -3416,13 +3418,15 @@ class PlaywrightSlackMessageSource(
             if (config.mockFixturePath != null) config.workspaceUrl else page.url(),
         )
         return try {
-            val button = uniqueVisibleEnabledAction(
-                page = page,
-                preferredSelector = buttonSelector,
-            ) ?: return false
-            button.click()
-
-            val input = uniqueVisibleRecipientInput(page, inputSelector) ?: return false
+            val input = uniqueVisibleRecipientInput(page, inputSelector)
+                ?: run {
+                    val button = uniqueVisibleEnabledAction(
+                        page = page,
+                        preferredSelector = buttonSelector,
+                    ) ?: return false
+                    button.click()
+                    uniqueVisibleRecipientInput(page, inputSelector) ?: return false
+                }
             input.waitFor(
                 Locator.WaitForOptions()
                     .setState(WaitForSelectorState.VISIBLE)
