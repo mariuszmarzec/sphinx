@@ -380,11 +380,17 @@ class SlackApiDirectoryApplicationApiTest {
     @Test
     fun apiSelectedBackendUsesTheSharedMcpToolsAndExecutesWorkspaceReads() = runBlocking {
         val calls = mutableListOf<String>()
+        var todoParameters = emptyMap<String, String>()
         FakeSlackServer { exchange ->
             val method = exchange.requestURI.path.substringAfterLast("/")
             calls += method
             when (method) {
-                "todos.list" -> exchange.respond(200, """{"ok":true,"todos":[{"id":"manual:123","title":"Review deployment","status":"pending","source_type":"manual","date_created":1700000000}],"response_metadata":{"next_cursor":""}}""")
+                "todos.list" -> {
+                    todoParameters = Json.parseToJsonElement(
+                        exchange.requestBody.use { String(it.readBytes(), StandardCharsets.UTF_8) },
+                    ).jsonObject.mapValues { (_, value) -> value.jsonPrimitive.content }
+                    exchange.respond(200, """{"ok":true,"todos":[{"id":"manual:123","title":"Review deployment","status":"pending","source_type":"manual","date_created":1700000000}],"response_metadata":{"next_cursor":""}}""")
+                }
                 "usergroups.list" -> exchange.respond(200, """{"ok":true,"usergroups":[{"id":"S123456","team_id":"T123456","name":"Developers","handle":"devs","date_delete":0,"user_count":"2"}]}""")
                 "usergroups.users.list" -> exchange.respond(200, """{"ok":true,"users":["U123456","U234567"]}""")
                 else -> error("Unexpected Slack API method $method")
@@ -415,7 +421,12 @@ class SlackApiDirectoryApplicationApiTest {
 
                     val todosResult = client.callTool(
                         name = "sphinx_list_todos",
-                        arguments = mapOf("workspaceId" to server.workspace.id.value, "status" to "ALL"),
+                        arguments = mapOf(
+                            "workspaceId" to server.workspace.id.value,
+                            "status" to "ALL",
+                            "pageSize" to 25,
+                            "cursor" to "opaque-resume-token",
+                        ),
                     )
                     assertFalse(todosResult.isError == true)
                     val todosJson = Json.parseToJsonElement(assertIs<TextContent>(todosResult.content.single()).text).jsonObject
@@ -423,6 +434,9 @@ class SlackApiDirectoryApplicationApiTest {
                     assertEquals("manual:123", todo.getValue("id").jsonPrimitive.content)
                     assertEquals("Review deployment", todo.getValue("title").jsonPrimitive.content)
                     assertEquals("AUTHENTICATED_USER_ONLY", todosJson.getValue("scope").jsonPrimitive.content)
+                    assertEquals("opaque-resume-token", todoParameters["cursor"])
+                    assertEquals("25", todoParameters["limit"])
+                    assertEquals("all", todoParameters["status"])
 
                     val groupsResult = client.callTool(
                         name = "sphinx_list_user_groups",
