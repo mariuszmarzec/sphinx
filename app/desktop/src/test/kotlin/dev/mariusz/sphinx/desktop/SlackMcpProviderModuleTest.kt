@@ -228,6 +228,9 @@ class SlackMcpProviderModuleTest {
                         "sphinx_providers_health",
                         "sphinx_recent_messages",
                         "sphinx_unread_conversations",
+                        "sphinx_list_todos",
+                        "sphinx_list_user_groups",
+                        "sphinx_list_user_group_members",
                         "sphinx_conversation_history",
                         "sphinx_message_by_permalink",
                         "sphinx_thread_by_permalink",
@@ -264,6 +267,13 @@ class SlackMcpProviderModuleTest {
                 assertEquals(true, unreadConversationsTool.annotations?.readOnlyHint)
                 assertEquals(false, unreadConversationsTool.annotations?.destructiveHint)
                 assertEquals(true, unreadConversationsTool.annotations?.idempotentHint)
+
+                listOf("sphinx_list_todos", "sphinx_list_user_groups", "sphinx_list_user_group_members").forEach { name ->
+                    val tool = tools.single { it.name == name }
+                    assertEquals(true, tool.annotations?.readOnlyHint, name)
+                    assertEquals(false, tool.annotations?.destructiveHint, name)
+                    assertEquals(true, tool.annotations?.idempotentHint, name)
+                }
 
                 val passiveThreadsTool = tools.single { it.name == "sphinx_threads_view" }
                 assertEquals(true, passiveThreadsTool.annotations?.readOnlyHint)
@@ -342,6 +352,9 @@ class SlackMcpProviderModuleTest {
                     "sphinx_unread_conversations",
                     setOf("providerId", "workspaceId"),
                 )
+                assertSchema("sphinx_list_todos", setOf("providerId", "workspaceId", "status", "sortBy", "sortDirection", "pageSize", "cursor"))
+                assertSchema("sphinx_list_user_groups", setOf("providerId", "workspaceId", "includeDisabled", "includeUsers", "includeCount"))
+                assertSchema("sphinx_list_user_group_members", setOf("providerId", "workspaceId", "userGroupId"), setOf("userGroupId"))
                 assertSchema(
                     "sphinx_conversation_history",
                     setOf(
@@ -429,6 +442,19 @@ class SlackMcpProviderModuleTest {
                         assertIs<TextContent>(result.content.single()).text,
                     ).jsonObject.getValue("error").jsonPrimitive.content
                 }
+
+                assertEquals(
+                    "UNSUPPORTED_CAPABILITY",
+                    errorCode(client.callTool(name = "sphinx_list_todos", arguments = mapOf("workspaceId" to "T-TEST"))),
+                )
+                assertEquals(
+                    "UNSUPPORTED_CAPABILITY",
+                    errorCode(client.callTool(name = "sphinx_list_user_groups", arguments = mapOf("workspaceId" to "T-TEST"))),
+                )
+                assertEquals(
+                    "UNSUPPORTED_CAPABILITY",
+                    errorCode(client.callTool(name = "sphinx_list_user_group_members", arguments = mapOf("workspaceId" to "T-TEST", "userGroupId" to "S123456"))),
+                )
                 assertEquals(
                     "WORKSPACE_MISMATCH",
                     errorCode(
