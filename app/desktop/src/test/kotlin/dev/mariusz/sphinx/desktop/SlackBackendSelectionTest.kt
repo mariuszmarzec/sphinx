@@ -40,11 +40,12 @@ class SlackBackendSelectionTest {
 
     @Test
     fun `config and data directory overrides isolate independent instances and preserve defaults`() {
-        val home = Path.of("/tmp/sphinx-test-home")
-        val playwrightConfig = Path.of("/tmp/sphinx-playwright-config")
-        val playwrightData = Path.of("/tmp/sphinx-playwright-data")
-        val apiConfig = Path.of("/tmp/sphinx-api-config")
-        val apiData = Path.of("/tmp/sphinx-api-data")
+        val root = Path.of(System.getProperty("java.io.tmpdir")).resolve("sphinx-side-by-side-test")
+        val home = root.resolve("home")
+        val playwrightConfig = root.resolve("playwright/config")
+        val playwrightData = root.resolve("playwright/data")
+        val apiConfig = root.resolve("api/config")
+        val apiData = root.resolve("api/data")
 
         assertEquals(
             playwrightConfig.resolve("sphinx.json"),
