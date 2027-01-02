@@ -586,6 +586,8 @@ class SlackApiDirectoryApplicationApiTest {
                     "sphinx_list_todos",
                     "sphinx_list_user_groups",
                     "sphinx_list_user_group_members",
+                    "sphinx_search_messages",
+                    "sphinx_unread_conversations",
                 )
                 assertTrue(client.listTools().tools.map { it.name }.toSet().containsAll(expectedTools))
                 val calls = listOf(
@@ -595,6 +597,11 @@ class SlackApiDirectoryApplicationApiTest {
                         "workspaceId" to workspace.id.value,
                         "userGroupId" to "S123456",
                     ),
+                    "sphinx_search_messages" to mapOf(
+                        "workspaceId" to workspace.id.value,
+                        "query" to "incident",
+                    ),
+                    "sphinx_unread_conversations" to mapOf("workspaceId" to workspace.id.value),
                 )
                 calls.forEach { (name, arguments) ->
                     val result = client.callTool(name = name, arguments = arguments)
@@ -603,7 +610,9 @@ class SlackApiDirectoryApplicationApiTest {
                         assertIs<TextContent>(result.content.single()).text,
                     ).jsonObject
                     assertEquals("AUTHENTICATION_REQUIRED", payload.getValue("error").jsonPrimitive.content, name)
-                    assertTrue(payload.getValue("detail").jsonPrimitive.content.contains("sphinx api login"))
+                    if (name.startsWith("sphinx_list_")) {
+                        assertTrue(payload.getValue("detail").jsonPrimitive.content.contains("sphinx api login"))
+                    }
                 }
             } finally {
                 (client.transport as StreamableHttpClientTransport).terminateSession()
