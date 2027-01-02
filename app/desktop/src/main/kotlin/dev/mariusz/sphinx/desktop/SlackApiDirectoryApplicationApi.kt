@@ -30,6 +30,19 @@ import dev.mariusz.sphinx.slackapi.history.SlackApiHistoryClient
 import dev.mariusz.sphinx.slackapi.search.SlackApiSearchClient
 import dev.mariusz.sphinx.slackapi.search.SlackMessageSearchQuery
 import dev.mariusz.sphinx.slackapi.unread.SlackApiUnreadClient
+import dev.mariusz.sphinx.slackapi.features.SlackApiWorkspaceFeaturesClient
+import dev.mariusz.sphinx.slackapi.features.SlackApiTodoStatus
+import dev.mariusz.sphinx.slackapi.features.SlackApiTodoSort
+import dev.mariusz.sphinx.slackapi.features.SlackApiSortDirection
+import dev.mariusz.sphinx.domain.PersonalTodo
+import dev.mariusz.sphinx.domain.PersonalTodoListQuery
+import dev.mariusz.sphinx.domain.PersonalTodoPage
+import dev.mariusz.sphinx.domain.PersonalTodoSort
+import dev.mariusz.sphinx.domain.PersonalTodoStatus
+import dev.mariusz.sphinx.domain.SlackSortDirection
+import dev.mariusz.sphinx.domain.SlackUserGroup
+import dev.mariusz.sphinx.domain.SlackUserGroupListQuery
+import dev.mariusz.sphinx.domain.SlackUserGroupPage
 import dev.mariusz.sphinx.slackapi.http.SlackApiErrorCode
 import dev.mariusz.sphinx.slackapi.http.SlackApiException
 import java.time.Clock
@@ -50,6 +63,7 @@ internal class SlackApiDirectoryApplicationApi(
     private val search: SlackApiSearchClient? = null,
     private val outboundMessaging: MessagingApplicationApi? = null,
     private val unread: SlackApiUnreadClient? = null,
+    private val workspaceFeatures: SlackApiWorkspaceFeaturesClient? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : SlackApplicationApi by unavailableApi {
     private data class CachedUserSearch(
@@ -72,6 +86,10 @@ internal class SlackApiDirectoryApplicationApi(
                 if (search != null) add(ConnectorCapability.SEARCH_MESSAGES)
                 outboundMessaging?.descriptor?.capabilities?.supported?.let(::addAll)
                 if (unread != null) add(ConnectorCapability.READ_UNREAD_STATE)
+                if (workspaceFeatures != null) {
+                    add(ConnectorCapability.READ_SAVED_ITEMS)
+                    add(ConnectorCapability.READ_USER_GROUPS)
+                }
             },
         ),
     )
@@ -177,6 +195,105 @@ internal class SlackApiDirectoryApplicationApi(
             failure("SLACK_API_INVALID_UNREAD_QUERY", "The Slack unread-state query was invalid.")
         }
     }
+    override suspend fun listPersonalTodos(query: PersonalTodoListQuery): ConnectorResult<PersonalTodoPage> {
+        val client = workspaceFeatures ?: return unavailableApi.listPersonalTodos(query)
+        return try {
+            val page = client.listTodos(
+                status = when (query.status) {
+                    PersonalTodoStatus.PENDING -> SlackApiTodoStatus.PENDING
+                    PersonalTodoStatus.COMPLETED -> SlackApiTodoStatus.COMPLETED
+                    PersonalTodoStatus.SNOOZED -> SlackApiTodoStatus.SNOOZED
+                    PersonalTodoStatus.ALL -> SlackApiTodoStatus.ALL
+                },
+                sortBy = when (query.sortBy) {
+                    PersonalTodoSort.DATE_DUE -> SlackApiTodoSort.DATE_DUE
+                    PersonalTodoSort.DATE_CREATED -> SlackApiTodoSort.DATE_CREATED
+                },
+                sortDirection = when (query.sortDirection) {
+                    SlackSortDirection.ASC -> SlackApiSortDirection.ASC
+                    SlackSortDirection.DESC -> SlackApiSortDirection.DESC
+                },
+                pageSize = query.pageSize,
+                cursor = query.cursor,
+            )
+            ConnectorResult.Success(
+                PersonalTodoPage(
+                    todos = page.todos.map { todo ->
+                        PersonalTodo(
+                            id = todo.id,
+                            title = todo.title,
+                            status = todo.status,
+                            dateCreated = todo.dateCreated,
+                            dateDue = todo.dateDue,
+                            dateCompleted = todo.dateCompleted,
+                            dateSnoozedUntil = todo.dateSnoozedUntil,
+                            sourceType = todo.sourceType,
+                            channelId = todo.channelId,
+                            messageTimestamp = todo.messageTimestamp,
+                            fileId = todo.fileId,
+                            permalink = todo.permalink,
+                        )
+                    },
+                    isComplete = page.isComplete,
+                    nextCursor = page.nextCursor,
+                    pagesFetched = page.pagesFetched,
+                ),
+            )
+        } catch (error: SlackApiException) {
+            ConnectorResult.Failure(error.toConnectorError())
+        } catch (_: IllegalArgumentException) {
+            failure("SLACK_API_INVALID_TODO_QUERY", "The Slack personal to-do query was invalid.")
+        }
+    }
+
+    override suspend fun listUserGroups(query: SlackUserGroupListQuery): ConnectorResult<SlackUserGroupPage> {
+        val client = workspaceFeatures ?: return unavailableApi.listUserGroups(query)
+        return try {
+            val page = client.listUserGroups(
+                includeDisabled = query.includeDisabled,
+                includeUsers = query.includeUsers,
+                includeCount = query.includeCount,
+            )
+            ConnectorResult.Success(
+                SlackUserGroupPage(
+                    groups = page.groups.map { group ->
+                        SlackUserGroup(
+                            id = group.id,
+                            teamId = group.teamId,
+                            name = group.name,
+                            description = group.description,
+                            handle = group.handle,
+                            isDisabled = group.isDisabled,
+                            isExternal = group.isExternal,
+                            userCount = group.userCount,
+                            memberIds = group.memberIds,
+                            createdAt = group.createdAt,
+                            updatedAt = group.updatedAt,
+                        )
+                    },
+                    isComplete = page.isComplete,
+                    nextCursor = page.nextCursor,
+                    pagesFetched = page.pagesFetched,
+                ),
+            )
+        } catch (error: SlackApiException) {
+            ConnectorResult.Failure(error.toConnectorError())
+        } catch (_: IllegalArgumentException) {
+            failure("SLACK_API_INVALID_USER_GROUP_QUERY", "The Slack user-group query was invalid.")
+        }
+    }
+
+    override suspend fun listUserGroupMembers(userGroupId: String): ConnectorResult<List<String>> {
+        val client = workspaceFeatures ?: return unavailableApi.listUserGroupMembers(userGroupId)
+        return try {
+            ConnectorResult.Success(client.listUserGroupMembers(userGroupId).sorted())
+        } catch (error: SlackApiException) {
+            ConnectorResult.Failure(error.toConnectorError())
+        } catch (_: IllegalArgumentException) {
+            failure("SLACK_API_INVALID_USER_GROUP_ID", "A valid Slack user-group ID is required.")
+        }
+    }
+
     override fun supports(capability: ConnectorCapability): Boolean =
         descriptor.capabilities.supports(capability)
 
