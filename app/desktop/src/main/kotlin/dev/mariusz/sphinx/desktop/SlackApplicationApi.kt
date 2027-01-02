@@ -282,6 +282,14 @@ class SlackApiAuthenticationRequired(
     override suspend fun searchUserDirectory(query: String, limit: Int): List<SlackUserSearchMatch> =
         emptyList()
 
+    override suspend fun listPersonalTodos(query: PersonalTodoListQuery): ConnectorResult<PersonalTodoPage> =
+        authenticationRequired()
+
+    override suspend fun listUserGroups(query: SlackUserGroupListQuery): ConnectorResult<SlackUserGroupPage> =
+        authenticationRequired()
+
+    override suspend fun listUserGroupMembers(userGroupId: String): ConnectorResult<List<String>> =
+        authenticationRequired()
     override fun outboundDecision(command: SendMessageCommand): OutboundDecision =
         outboundPolicy.evaluate(command)
 
