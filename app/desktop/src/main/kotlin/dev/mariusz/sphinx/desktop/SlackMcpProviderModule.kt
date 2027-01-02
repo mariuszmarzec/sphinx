@@ -12,6 +12,11 @@ import dev.mariusz.sphinx.domain.SentMessage
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.PersonalTodoListQuery
+import dev.mariusz.sphinx.domain.PersonalTodoStatus
+import dev.mariusz.sphinx.domain.PersonalTodoSort
+import dev.mariusz.sphinx.domain.SlackSortDirection
+import dev.mariusz.sphinx.domain.SlackUserGroupListQuery
 import dev.mariusz.sphinx.domain.ConversationHistoryQuery
 import dev.mariusz.sphinx.domain.ConversationId
 import dev.mariusz.sphinx.domain.ConversationKind
@@ -114,6 +119,30 @@ class SlackMcpProviderModule(
             inputSchema = globalThreadsViewSchema(),
             toolAnnotations = READ_ONLY_ANNOTATIONS,
         ) { request -> callUnreadConversations(applicationApi, request) }
+
+        server.addTool(
+            name = LIST_PERSONAL_TODOS_TOOL,
+            title = "List personal Slack to-dos and saved items",
+            description = "List to-dos belonging only to the authenticated Slack user, including saved messages/files and manual tasks. API mode requires the user scope todos:read. The result is bounded and reports completeness plus an opaque continuation cursor. This is read-only and never opens conversations or changes a to-do. The tool remains in the common catalogue; Playwright returns UNSUPPORTED_CAPABILITY rather than falling back to the API.",
+            inputSchema = personalTodoListSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callListPersonalTodos(applicationApi, request) }
+
+        server.addTool(
+            name = LIST_USER_GROUPS_TOOL,
+            title = "List Slack user groups",
+            description = "List user groups in the selected workspace. API mode requires the user scope usergroups:read. Optional flags include disabled groups, member IDs and counts. Slack usergroups.list does not expose cursor pagination. The tool remains in the common catalogue; Playwright returns UNSUPPORTED_CAPABILITY rather than falling back to the API.",
+            inputSchema = userGroupListSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callListUserGroups(applicationApi, request) }
+
+        server.addTool(
+            name = LIST_USER_GROUP_MEMBERS_TOOL,
+            title = "List members of a Slack user group",
+            description = "Read the current member IDs for one exact Slack user group (usergroups:read in API mode). Member IDs are taken only from the official membership endpoint; none are inferred from message history. The operation never changes membership. Playwright returns UNSUPPORTED_CAPABILITY rather than falling back to API.",
+            inputSchema = userGroupMembersSchema(),
+            toolAnnotations = READ_ONLY_ANNOTATIONS,
+        ) { request -> callListUserGroupMembers(applicationApi, request) }
 
         server.addTool(
             name = RECENT_MESSAGES_TOOL,
@@ -254,6 +283,114 @@ class SlackMcpProviderModule(
                 ) { request -> callModifyEmojiReaction(applicationApi, request) }
     }
 
+    private suspend fun callListPersonalTodos(
+        connector: SlackApplicationApi,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val status = enumValueOrNull<PersonalTodoStatus>(args.string("status")?.uppercase() ?: "ALL")
+            ?: return toolError("INVALID_TODO_STATUS")
+        val sortBy = enumValueOrNull<PersonalTodoSort>(args.string("sortBy")?.uppercase() ?: "DATE_DUE")
+            ?: return toolError("INVALID_TODO_SORT")
+        val sortDirection = enumValueOrNull<SlackSortDirection>(args.string("sortDirection")?.uppercase() ?: "ASC")
+            ?: return toolError("INVALID_TODO_SORT_DIRECTION")
+        val pageSize = args.int("pageSize") ?: 50
+        if (pageSize !in 1..50) return toolError("INVALID_PAGE_SIZE", "pageSize must be between 1 and 50.")
+        val cursor = args.string("cursor")
+        if (cursor != null && cursor.isBlank()) return toolError("INVALID_CURSOR")
+        return when (val result = connector.listPersonalTodos(
+            PersonalTodoListQuery(status, sortBy, sortDirection, pageSize, cursor),
+        )) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("todos", JsonArray(result.value.todos.map { todo ->
+                        buildJsonObject {
+                            put("id", todo.id)
+                            put("title", todo.title?.let(::JsonPrimitive) ?: JsonNull)
+                            put("status", todo.status)
+                            put("dateCreated", todo.dateCreated?.let(::JsonPrimitive) ?: JsonNull)
+                            put("dateDue", todo.dateDue?.let(::JsonPrimitive) ?: JsonNull)
+                            put("dateCompleted", todo.dateCompleted?.let(::JsonPrimitive) ?: JsonNull)
+                            put("dateSnoozedUntil", todo.dateSnoozedUntil?.let(::JsonPrimitive) ?: JsonNull)
+                            put("sourceType", todo.sourceType?.let(::JsonPrimitive) ?: JsonNull)
+                            put("channelId", todo.channelId?.let(::JsonPrimitive) ?: JsonNull)
+                            put("messageTimestamp", todo.messageTimestamp?.let(::JsonPrimitive) ?: JsonNull)
+                            put("fileId", todo.fileId?.let(::JsonPrimitive) ?: JsonNull)
+                            put("permalink", todo.permalink?.let(::JsonPrimitive) ?: JsonNull)
+                        }
+                    }))
+                    put("isComplete", result.value.isComplete)
+                    put("nextCursor", result.value.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
+                    put("pagesFetched", result.value.pagesFetched)
+                    put("scope", "AUTHENTICATED_USER_ONLY")
+                },
+            )
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
+    private suspend fun callListUserGroups(
+        connector: SlackApplicationApi,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        return when (val result = connector.listUserGroups(
+            SlackUserGroupListQuery(
+                includeDisabled = args.bool("includeDisabled") ?: false,
+                includeUsers = args.bool("includeUsers") ?: false,
+                includeCount = args.bool("includeCount") ?: true,
+            ),
+        )) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("userGroups", JsonArray(result.value.groups.map { group ->
+                        buildJsonObject {
+                            put("id", group.id)
+                            put("teamId", group.teamId?.let(::JsonPrimitive) ?: JsonNull)
+                            put("name", group.name)
+                            put("description", group.description?.let(::JsonPrimitive) ?: JsonNull)
+                            put("handle", group.handle?.let(::JsonPrimitive) ?: JsonNull)
+                            put("isDisabled", group.isDisabled)
+                            put("isExternal", group.isExternal?.let(::JsonPrimitive) ?: JsonNull)
+                            put("userCount", group.userCount?.let(::JsonPrimitive) ?: JsonNull)
+                            put("memberIds", group.memberIds?.let { ids -> JsonArray(ids.sorted().map(::JsonPrimitive)) } ?: JsonNull)
+                            put("createdAt", group.createdAt?.let(::JsonPrimitive) ?: JsonNull)
+                            put("updatedAt", group.updatedAt?.let(::JsonPrimitive) ?: JsonNull)
+                        }
+                    }))
+                    put("isComplete", result.value.isComplete)
+                    put("nextCursor", result.value.nextCursor?.let(::JsonPrimitive) ?: JsonNull)
+                    put("pagesFetched", result.value.pagesFetched)
+                },
+            )
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
+
+    private suspend fun callListUserGroupMembers(
+        connector: SlackApplicationApi,
+        request: CallToolRequest,
+    ): CallToolResult {
+        val args = request.arguments
+        val workspaceError = checkWorkspace(connector, args)
+        if (workspaceError != null) return workspaceError
+        val groupId = args.string("userGroupId")?.takeIf(String::isNotBlank)
+            ?: return toolError("MISSING_USER_GROUP_ID")
+        return when (val result = connector.listUserGroupMembers(groupId)) {
+            is ConnectorResult.Success -> success(
+                buildJsonObject {
+                    put("userGroupId", groupId)
+                    put("memberIds", JsonArray(result.value.map(::JsonPrimitive)))
+                    put("memberCount", result.value.size)
+                },
+            )
+            is ConnectorResult.Failure -> connectorError(result.error)
+        }
+    }
     private suspend fun callUnreadConversations(
         connector: SlackApplicationApi,
         request: CallToolRequest,
@@ -1628,6 +1765,36 @@ class SlackMcpProviderModule(
         required = listOf("permalink"),
     )
 
+    private fun personalTodoListSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("status", enumSchema(PersonalTodoStatus.entries.map { it.name }, "PENDING, COMPLETED, SNOOZED or ALL; defaults to ALL"))
+            put("sortBy", enumSchema(PersonalTodoSort.entries.map { it.name }, "DATE_DUE or DATE_CREATED"))
+            put("sortDirection", enumSchema(SlackSortDirection.entries.map { it.name }, "ASC or DESC"))
+            put("pageSize", integerSchema("Slack todo page size, from 1 to 50", 1, 50, 50))
+            put("cursor", stringSchema("Opaque cursor returned by the previous page; leave unchanged"))
+        },
+    )
+
+    private fun userGroupListSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("includeDisabled", booleanSchema("Include disabled user groups", false))
+            put("includeUsers", booleanSchema("Include complete member ID lists in each group", false))
+            put("includeCount", booleanSchema("Include member count", true))
+        },
+    )
+
+    private fun userGroupMembersSchema() = ToolSchema(
+        properties = buildJsonObject {
+            put("providerId", stringSchema("Provider ID; currently slack"))
+            put("workspaceId", stringSchema("Configured workspace ID"))
+            put("userGroupId", stringSchema("Exact Slack user-group ID, S..."))
+        },
+        required = listOf("userGroupId"),
+    )
     private fun globalThreadsViewSchema() = ToolSchema(
         properties = buildJsonObject {
             put("providerId", stringSchema("Provider ID; currently slack"))
@@ -1807,6 +1974,9 @@ class SlackMcpProviderModule(
     private companion object {
         const val RECENT_MESSAGES_TOOL = "sphinx_recent_messages"
         const val UNREAD_CONVERSATIONS_TOOL = "sphinx_unread_conversations"
+        const val LIST_PERSONAL_TODOS_TOOL = "sphinx_list_todos"
+        const val LIST_USER_GROUPS_TOOL = "sphinx_list_user_groups"
+        const val LIST_USER_GROUP_MEMBERS_TOOL = "sphinx_list_user_group_members"
         const val CONVERSATION_HISTORY_TOOL = "sphinx_conversation_history"
         const val MESSAGE_BY_PERMALINK_TOOL = "sphinx_message_by_permalink"
         const val THREAD_BY_PERMALINK_TOOL = "sphinx_thread_by_permalink"
