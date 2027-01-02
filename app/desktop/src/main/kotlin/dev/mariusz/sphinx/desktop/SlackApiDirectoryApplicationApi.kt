@@ -73,31 +73,17 @@ internal class SlackApiDirectoryApplicationApi(
 
     private val recentUserSearches = ConcurrentHashMap<String, CachedUserSearch>()
 
+    // Capability discovery is deliberately optimistic, matching the Playwright adapter.
+    // Missing implementations/scopes are reported as typed invocation errors, never hidden
+    // by shrinking tools/list or silently falling back to the browser backend.
     override val descriptor = unavailableApi.descriptor.copy(
-        capabilities = ConnectorCapabilities(
-            supported = buildSet {
-                add(ConnectorCapability.RESOLVE_USERS)
-                add(ConnectorCapability.RESOLVE_CHANNELS)
-                add(ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES)
-                if (history != null) {
-                    add(ConnectorCapability.READ_CONVERSATION_HISTORY)
-                    add(ConnectorCapability.READ_THREADS)
-                }
-                if (search != null) add(ConnectorCapability.SEARCH_MESSAGES)
-                outboundMessaging?.descriptor?.capabilities?.supported?.let(::addAll)
-                if (unread != null) add(ConnectorCapability.READ_UNREAD_STATE)
-                if (workspaceFeatures != null) {
-                    add(ConnectorCapability.READ_SAVED_ITEMS)
-                    add(ConnectorCapability.READ_USER_GROUPS)
-                }
-            },
-        ),
+        capabilities = ConnectorCapabilities(supported = ConnectorCapability.entries.toSet()),
     )
 
     override val supportsLiveUserSearch: Boolean = true
 
-    override fun supportsThreadSend(): Boolean =
-        outboundMessaging?.descriptor?.capabilities?.supports(ConnectorCapability.SEND_MESSAGES) == true
+    // Advertise the common operation; a missing API mutation path fails explicitly at call time.
+    override fun supportsThreadSend(): Boolean = true
 
     override suspend fun getConversationHistory(
         query: dev.mariusz.sphinx.domain.ConversationHistoryQuery,
