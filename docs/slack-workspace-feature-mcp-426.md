@@ -14,6 +14,12 @@ The same tool names, input schemas and read-only annotations are registered for 
 
 All tools accept optional `providerId` and `workspaceId` guards. A supplied workspace or provider that does not match the selected runtime is rejected.
 
+## Capability advertisement
+
+Capability advertisement is optimistic and identical in both implementations: every `ConnectorCapability` remains advertised, including operations that one backend or the current OAuth account cannot yet execute. The no-OAuth API bootstrap also keeps the complete capability set so the MCP tools do not disappear before login.
+
+A capability flag is not an authorization grant and does not claim that a provider operation is implemented. Unsupported operations and missing scopes are reported at invocation time as typed errors (`UNSUPPORTED_CAPABILITY`, `AUTHENTICATION_REQUIRED`, `SLACK_MISSING_SCOPE`, or a provider-specific unavailable result). There is no hidden backend switch or fallback.
+
 ## Backend behavior
 
 The runtime selects one implementation at process startup. The default `sphinx` command selects Playwright; `sphinx api` selects the official Slack Web API adapter.
