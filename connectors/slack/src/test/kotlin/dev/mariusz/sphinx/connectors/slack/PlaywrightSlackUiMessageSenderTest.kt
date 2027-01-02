@@ -1752,6 +1752,12 @@ class PlaywrightSlackUiMessageSenderTest {
                         document.querySelector('[data-sphinx="people-search-result"]').hidden =
                           input.value.trim().length === 0;
                       });
+                      input.addEventListener("keydown", event => {
+                        if (event.key === "Enter") {
+                          document.querySelector('[data-sphinx="search-autocomplete"]').hidden = true;
+                          document.querySelector('[data-sphinx="people-search-result"]').hidden = true;
+                        }
+                      });
                     });
                     const openDm = () => {
                       const conversationId = "DMOCK456";
@@ -1779,6 +1785,9 @@ class PlaywrightSlackUiMessageSenderTest {
                     newMessageTrigger?.addEventListener("click", () => { recipientInput.hidden = false; });
                     recipientInput?.addEventListener("input", () => {
                       recipientResult.hidden = recipientInput.value.trim().length === 0;
+                    });
+                    recipientInput?.addEventListener("keydown", event => {
+                      if (event.key === "Enter") recipientResult.hidden = true;
                     });
                     recipientResult?.addEventListener("click", openDm);
                   }
