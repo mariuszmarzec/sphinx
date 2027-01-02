@@ -29,6 +29,18 @@ import dev.mariusz.sphinx.slackapi.http.SlackApiPaginator
 import dev.mariusz.sphinx.slackapi.http.SlackApiRetryPolicy
 import dev.mariusz.sphinx.slackapi.http.SlackWebApiClient
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import dev.mariusz.sphinx.mcp.LocalMcpHost
+import dev.mariusz.sphinx.mcp.McpHostConfig
+import dev.mariusz.sphinx.mcp.ProviderNeutralMcpServerFactory
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
+import io.modelcontextprotocol.kotlin.sdk.client.mcpStreamableHttp
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLDecoder
@@ -42,6 +54,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -289,6 +303,81 @@ class SlackApiDirectoryApplicationApiTest {
             ).value
             assertEquals(listOf("U123456", "U234567"), members)
             assertEquals(listOf("todos.list", "usergroups.list", "usergroups.users.list"), methods)
+        }
+    }
+    @Test
+    fun apiSelectedBackendUsesTheSharedMcpToolsAndExecutesWorkspaceReads() = runBlocking {
+        val calls = mutableListOf<String>()
+        FakeSlackServer { exchange ->
+            val method = exchange.requestURI.path.substringAfterLast("/")
+            calls += method
+            when (method) {
+                "todos.list" -> exchange.respond(200, """{"ok":true,"todos":[{"id":"manual:123","title":"Review deployment","status":"pending","source_type":"manual","date_created":1700000000}],"response_metadata":{"next_cursor":""}}""")
+                "usergroups.list" -> exchange.respond(200, """{"ok":true,"usergroups":[{"id":"S123456","team_id":"T123456","name":"Developers","handle":"devs","date_delete":0,"user_count":"2"}]}""")
+                "usergroups.users.list" -> exchange.respond(200, """{"ok":true,"users":["U123456","U234567"]}""")
+                else -> error("Unexpected Slack API method $method")
+            }
+        }.use { server ->
+            val api = server.applicationApi(withWorkspaceFeatures = true)
+            val module = SlackMcpProviderModule(applicationApiProvider = { api })
+            val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+            val host = LocalMcpHost(
+                config = McpHostConfig(port = 0),
+                providerLifecycle = registry,
+                serverFactory = registry::create,
+            )
+            val httpClient = HttpClient(CIO)
+            try {
+                val diagnostics = host.start()
+                assertEquals("READY", diagnostics.providers.single().state.name)
+                val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+                try {
+                    val tools = client.listTools().tools
+                    val expected = setOf("sphinx_list_todos", "sphinx_list_user_groups", "sphinx_list_user_group_members")
+                    assertTrue(tools.map { it.name }.toSet().containsAll(expected))
+                    expected.forEach { name ->
+                        val tool = tools.single { it.name == name }
+                        assertEquals(true, tool.annotations?.readOnlyHint, name)
+                        assertEquals(false, tool.annotations?.destructiveHint, name)
+                    }
+
+                    val todosResult = client.callTool(
+                        name = "sphinx_list_todos",
+                        arguments = mapOf("workspaceId" to server.workspace.id.value, "status" to "ALL"),
+                    )
+                    assertFalse(todosResult.isError == true)
+                    val todosJson = Json.parseToJsonElement(assertIs<TextContent>(todosResult.content.single()).text).jsonObject
+                    val todo = todosJson.getValue("todos").jsonArray.single().jsonObject
+                    assertEquals("manual:123", todo.getValue("id").jsonPrimitive.content)
+                    assertEquals("Review deployment", todo.getValue("title").jsonPrimitive.content)
+                    assertEquals("AUTHENTICATED_USER_ONLY", todosJson.getValue("scope").jsonPrimitive.content)
+
+                    val groupsResult = client.callTool(
+                        name = "sphinx_list_user_groups",
+                        arguments = mapOf("workspaceId" to server.workspace.id.value, "includeCount" to true),
+                    )
+                    assertFalse(groupsResult.isError == true)
+                    val groupsJson = Json.parseToJsonElement(assertIs<TextContent>(groupsResult.content.single()).text).jsonObject
+                    val group = groupsJson.getValue("userGroups").jsonArray.single().jsonObject
+                    assertEquals("S123456", group.getValue("id").jsonPrimitive.content)
+
+                    val membersResult = client.callTool(
+                        name = "sphinx_list_user_group_members",
+                        arguments = mapOf("workspaceId" to server.workspace.id.value, "userGroupId" to "S123456"),
+                    )
+                    assertFalse(membersResult.isError == true)
+                    val membersJson = Json.parseToJsonElement(assertIs<TextContent>(membersResult.content.single()).text).jsonObject
+                    assertEquals(2, membersJson.getValue("memberCount").jsonPrimitive.content.toInt())
+                    assertEquals(listOf("U123456", "U234567"), membersJson.getValue("memberIds").jsonArray.map { it.jsonPrimitive.content })
+                    assertEquals(listOf("todos.list", "usergroups.list", "usergroups.users.list"), calls)
+                } finally {
+                    (client.transport as StreamableHttpClientTransport).terminateSession()
+                    client.close()
+                }
+            } finally {
+                httpClient.close()
+                host.close()
+            }
         }
     }
     @Test
