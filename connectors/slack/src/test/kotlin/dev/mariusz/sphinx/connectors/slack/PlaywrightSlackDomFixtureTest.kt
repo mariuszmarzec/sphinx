@@ -56,6 +56,12 @@ class PlaywrightSlackDomFixtureTest {
                 autocomplete.hidden = !hasQuery;
                 peopleResults.hidden = !hasQuery;
               });
+              searchInput.addEventListener('keydown', event => {
+                if (event.key === 'Enter') {
+                  autocomplete.hidden = true;
+                  peopleResults.hidden = true;
+                }
+              });
               })();
             </script>
         """.trimIndent()
@@ -130,6 +136,12 @@ class PlaywrightSlackDomFixtureTest {
                 const hasQuery = searchInput.value.trim().length > 0;
                 autocomplete.hidden = !hasQuery;
                 peopleResults.hidden = !hasQuery;
+              });
+              searchInput.addEventListener('keydown', event => {
+                if (event.key === 'Enter') {
+                  autocomplete.hidden = true;
+                  peopleResults.hidden = true;
+                }
               });
               })();
             </script>
