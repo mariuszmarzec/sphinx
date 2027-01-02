@@ -861,6 +861,23 @@ class PlaywrightSlackMessageSource(
         return uniqueVisible("[data-qa='compose_button'], button[aria-label*='New message']")
     }
 
+    private fun uniqueVisibleRecipientInput(
+        page: Page,
+        preferredSelector: String,
+    ): Locator? {
+        fun find(selector: String): Locator? {
+            val matches = page.locator(selector)
+            val visible = (0 until matches.count().coerceAtMost(10))
+                .map { matches.nth(it) }
+                .filter { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
+            return visible.singleOrNull()
+        }
+
+        val configured = find(preferredSelector)
+        if (configured != null) return configured
+        return find("input[placeholder*='@somebody'], [role='combobox']")
+    }
+
     private fun searchUsersInNewMessageComposer(
         page: Page,
         selectors: SlackUserSearchDomSelectors,
@@ -880,16 +897,16 @@ class PlaywrightSlackMessageSource(
             ) ?: return emptyList()
             button.click()
 
-            val input = page.locator(inputSelector)
-            require(input.count() == 1) { "SLACK_NEW_MESSAGE_RECIPIENT_INPUT_NOT_UNIQUE" }
-            input.first().waitFor(
+            val input = uniqueVisibleRecipientInput(page, inputSelector)
+                ?: throw IllegalStateException("SLACK_NEW_MESSAGE_RECIPIENT_INPUT_NOT_UNIQUE")
+            input.waitFor(
                 Locator.WaitForOptions()
                     .setState(WaitForSelectorState.VISIBLE)
                     .setTimeout(config.navigationTimeoutMillis),
             )
-            input.first().fill(query)
-            val appliedQuery = runCatching { input.first().inputValue() }
-                .getOrElse { runCatching { input.first().innerText() }.getOrDefault("") }
+            input.fill(query)
+            val appliedQuery = runCatching { input.inputValue() }
+                .getOrElse { runCatching { input.innerText() }.getOrDefault("") }
             require(appliedQuery.trim() == query.trim()) {
                 "SLACK_NEW_MESSAGE_RECIPIENT_QUERY_NOT_APPLIED"
             }
@@ -3405,9 +3422,8 @@ class PlaywrightSlackMessageSource(
             ) ?: return false
             button.click()
 
-            val input = page.locator(inputSelector)
-            if (input.count() != 1) return false
-            input.first().waitFor(
+            val input = uniqueVisibleRecipientInput(page, inputSelector) ?: return false
+            input.waitFor(
                 Locator.WaitForOptions()
                     .setState(WaitForSelectorState.VISIBLE)
                     .setTimeout(config.navigationTimeoutMillis),
@@ -3416,9 +3432,9 @@ class PlaywrightSlackMessageSource(
                 .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
                 .firstOrNull()
                 ?: destination.userId.value
-            input.first().fill(query)
-            val appliedQuery = runCatching { input.first().inputValue() }
-                .getOrElse { runCatching { input.first().innerText() }.getOrDefault("") }
+            input.fill(query)
+            val appliedQuery = runCatching { input.inputValue() }
+                .getOrElse { runCatching { input.innerText() }.getOrDefault("") }
             if (appliedQuery.trim() != query.trim()) return false
 
             val rows = page.locator(resultSelector)
