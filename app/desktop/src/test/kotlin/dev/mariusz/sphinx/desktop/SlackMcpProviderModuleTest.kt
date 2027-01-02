@@ -455,6 +455,19 @@ class SlackMcpProviderModuleTest {
                     "UNSUPPORTED_CAPABILITY",
                     errorCode(client.callTool(name = "sphinx_list_user_group_members", arguments = mapOf("workspaceId" to "T-TEST", "userGroupId" to "S123456"))),
                 )
+
+                assertEquals(
+                    "INVALID_TODO_STATUS",
+                    errorCode(client.callTool(name = "sphinx_list_todos", arguments = mapOf("workspaceId" to "T-TEST", "status" to "ARCHIVED"))),
+                )
+                assertEquals(
+                    "INVALID_PAGE_SIZE",
+                    errorCode(client.callTool(name = "sphinx_list_todos", arguments = mapOf("workspaceId" to "T-TEST", "pageSize" to 51))),
+                )
+                assertEquals(
+                    "INVALID_CURSOR",
+                    errorCode(client.callTool(name = "sphinx_list_todos", arguments = mapOf("workspaceId" to "T-TEST", "cursor" to " "))),
+                )
                 assertEquals(
                     "WORKSPACE_MISMATCH",
                     errorCode(
