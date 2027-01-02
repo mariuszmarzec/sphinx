@@ -1667,24 +1667,12 @@ class PlaywrightSlackUiMessageSenderTest {
             <div data-sphinx="search-autocomplete" hidden>
               <div data-sphinx="unreads-and-drafts">mmawsff02</div>
             </div>
-            <button type="button" data-sphinx="people-filter" hidden>People</button>
             <div data-sphinx="people-search-result" hidden>
               <div role="option"${if (userSearchNestedResultHasId) " data-member-id=\"UTESTER01\"" else ""}>
                 <span data-qa="member-entity__primary-name">
                   <span data-qa="member_name">Sphinx Tester</span>
                 </span>
               </div>
-            </div>
-        """.trimIndent() else """
-            <button type="button" data-sphinx="people-search-trigger">Find people</button>
-            <input data-sphinx="people-search-input" hidden>
-            <div data-sphinx="search-autocomplete" hidden>
-              <div data-sphinx="unreads-and-drafts">mmawsff02</div>
-            </div>
-            <button type="button" data-sphinx="people-filter" hidden>People</button>
-            <div data-sphinx="people-search-result" data-user-id="UTESTER01" hidden>
-              <span data-sphinx="people-search-name">Sphinx Tester</span>
-              <button type="button" data-sphinx="open-dm">Message</button>
             </div>
         """.trimIndent()
         val openActionSelector = if (userSearchNestedResultConfigured) {
