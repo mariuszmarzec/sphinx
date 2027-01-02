@@ -8,6 +8,21 @@ import com.sun.net.httpserver.HttpServer
 import dev.mariusz.sphinx.domain.ConnectorCapability
 import dev.mariusz.sphinx.domain.ConnectorError
 import dev.mariusz.sphinx.domain.ConnectorResult
+import dev.mariusz.sphinx.domain.PersonalTodoListQuery
+import dev.mariusz.sphinx.domain.SlackUserGroupListQuery
+import dev.mariusz.sphinx.slackapi.features.SlackApiWorkspaceFeaturesClient
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import dev.mariusz.sphinx.mcp.LocalMcpHost
+import dev.mariusz.sphinx.mcp.McpHostConfig
+import dev.mariusz.sphinx.mcp.ProviderNeutralMcpServerFactory
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
+import io.modelcontextprotocol.kotlin.sdk.client.mcpStreamableHttp
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import dev.mariusz.sphinx.domain.DestinationKind
 import dev.mariusz.sphinx.domain.DestinationQuery
 import dev.mariusz.sphinx.domain.MessagingDestination
@@ -45,6 +60,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -78,7 +95,7 @@ class SlackApiDirectoryApplicationApiTest {
 
             assertTrue(api.supports(ConnectorCapability.SEND_MESSAGES))
             assertTrue(api.supportsThreadSend())
-            assertTrue(!api.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
+            assertTrue(ConnectorCapability.entries.all(api::supports))
         }
     }
 
@@ -108,8 +125,8 @@ class SlackApiDirectoryApplicationApiTest {
             assertTrue(api.supports(ConnectorCapability.RESOLVE_USERS))
             assertTrue(api.supports(ConnectorCapability.RESOLVE_CHANNELS))
             assertTrue(api.supports(ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES))
-            assertTrue(!api.supports(ConnectorCapability.SEND_MESSAGES))
-            assertTrue(!api.supportsThreadSend())
+            assertTrue(ConnectorCapability.entries.all(api::supports))
+            assertTrue(api.supportsThreadSend())
         }
     }
 
@@ -296,6 +313,53 @@ class SlackApiDirectoryApplicationApiTest {
     }
 
     @Test
+    fun searchMissingScopeIsPreservedByTheMcpErrorEnvelope() = runBlocking {
+        FakeSlackServer { exchange ->
+            exchange.respond(
+                200,
+                """{"ok":false,"error":"missing_scope","needed":"search:read","provided":"users:read"}""",
+            )
+        }.use { server ->
+            val api = server.applicationApi(withSearch = true)
+            val module = SlackMcpProviderModule(applicationApiProvider = { api })
+            val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+            val host = LocalMcpHost(
+                config = McpHostConfig(port = 0),
+                providerLifecycle = registry,
+                serverFactory = registry::create,
+            )
+            val httpClient = HttpClient(CIO)
+            try {
+                val diagnostics = host.start()
+                val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+                try {
+                    val result = client.callTool(
+                        name = "sphinx_search_messages",
+                        arguments = mapOf(
+                            "workspaceId" to server.workspace.id.value,
+                            "query" to "incident",
+                        ),
+                    )
+                    assertTrue(result.isError == true)
+                    val payload = Json.parseToJsonElement(
+                        assertIs<TextContent>(result.content.single()).text,
+                    ).jsonObject
+                    assertEquals("SLACK_MISSING_SCOPE", payload.getValue("error").jsonPrimitive.content)
+                    val detail = payload.getValue("detail").jsonPrimitive.content
+                    assertTrue(detail.contains("search:read"))
+                    assertTrue(detail.contains("sphinx api login"))
+                } finally {
+                    (client.transport as StreamableHttpClientTransport).terminateSession()
+                    client.close()
+                }
+            } finally {
+                httpClient.close()
+                host.close()
+            }
+        }
+    }
+
+    @Test
     fun apiUnreadInventoryMapsReadUnreadAndUnknownToSharedCapability() = runBlocking {
         FakeSlackServer { exchange ->
             when (exchange.requestURI.path.substringAfterLast("/")) {
@@ -327,6 +391,360 @@ class SlackApiDirectoryApplicationApiTest {
             assertEquals(SlackConversationReadState.UNKNOWN, states["C654321"])
         }
     }
+    @Test
+    fun workspaceFeaturesAreAvailableThroughTheSharedApplicationContract() = runBlocking {
+        val methods = mutableListOf<String>()
+        FakeSlackServer { exchange ->
+            val method = exchange.requestURI.path.substringAfterLast("/")
+            methods += method
+            when (method) {
+                "todos.list" -> exchange.respond(200, """{"ok":true,"todos":[{"id":"manual:123","title":"Review plan","status":"pending","source_type":"manual","date_created":1700000000}],"response_metadata":{"next_cursor":""}}""")
+                "usergroups.list" -> exchange.respond(200, """{"ok":true,"usergroups":[{"id":"S123456","team_id":"T123456","name":"Developers","handle":"devs","description":"Engineering","date_delete":0,"user_count":"2","users":["U123456","U234567"]}]}""")
+                "usergroups.users.list" -> exchange.respond(200, """{"ok":true,"users":["U123456","U234567"]}""")
+                else -> error("Unexpected Slack API method $method")
+            }
+        }.use { server ->
+            val api = server.applicationApi(withWorkspaceFeatures = true)
+            assertTrue(api.supports(ConnectorCapability.READ_SAVED_ITEMS))
+            assertTrue(api.supports(ConnectorCapability.READ_USER_GROUPS))
+            val todos = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.PersonalTodoPage>>(
+                api.listPersonalTodos(PersonalTodoListQuery()),
+            ).value
+            assertEquals("manual:123", todos.todos.single().id)
+            assertEquals("Review plan", todos.todos.single().title)
+            val groups = assertIs<ConnectorResult.Success<dev.mariusz.sphinx.domain.SlackUserGroupPage>>(
+                api.listUserGroups(SlackUserGroupListQuery(includeUsers = true)),
+            ).value
+            assertEquals("S123456", groups.groups.single().id)
+            assertEquals(setOf("U123456", "U234567"), groups.groups.single().memberIds)
+            val members = assertIs<ConnectorResult.Success<List<String>>>(
+                api.listUserGroupMembers("S123456"),
+            ).value
+            assertEquals(listOf("U123456", "U234567"), members)
+            assertEquals(listOf("todos.list", "usergroups.list", "usergroups.users.list"), methods)
+        }
+    }
+    @Test
+    fun apiSelectedBackendUsesTheSharedMcpToolsAndExecutesWorkspaceReads() = runBlocking {
+        val calls = mutableListOf<String>()
+        var todoParameters = emptyMap<String, String>()
+        FakeSlackServer { exchange ->
+            val method = exchange.requestURI.path.substringAfterLast("/")
+            calls += method
+            when (method) {
+                "todos.list" -> {
+                    todoParameters = Json.parseToJsonElement(
+                        exchange.requestBody.use { String(it.readBytes(), StandardCharsets.UTF_8) },
+                    ).jsonObject.mapValues { (_, value) -> value.jsonPrimitive.content }
+                    exchange.respond(200, """{"ok":true,"todos":[{"id":"manual:123","title":"Review deployment","status":"pending","source_type":"manual","date_created":1700000000}],"response_metadata":{"next_cursor":""}}""")
+                }
+                "usergroups.list" -> exchange.respond(200, """{"ok":true,"usergroups":[{"id":"S123456","team_id":"T123456","name":"Developers","handle":"devs","date_delete":0,"user_count":"2"}]}""")
+                "usergroups.users.list" -> exchange.respond(200, """{"ok":true,"users":["U123456","U234567"]}""")
+                else -> error("Unexpected Slack API method $method")
+            }
+        }.use { server ->
+            val api = server.applicationApi(withWorkspaceFeatures = true)
+            val module = SlackMcpProviderModule(applicationApiProvider = { api })
+            val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+            val host = LocalMcpHost(
+                config = McpHostConfig(port = 0),
+                providerLifecycle = registry,
+                serverFactory = registry::create,
+            )
+            val httpClient = HttpClient(CIO)
+            try {
+                val diagnostics = host.start()
+                assertEquals("READY", diagnostics.providers.single().state.name)
+                val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+                try {
+                    val tools = client.listTools().tools
+                    val expected = setOf("sphinx_list_todos", "sphinx_list_user_groups", "sphinx_list_user_group_members")
+                    assertTrue(tools.map { it.name }.toSet().containsAll(expected))
+                    expected.forEach { name ->
+                        val tool = tools.single { it.name == name }
+                        assertEquals(true, tool.annotations?.readOnlyHint, name)
+                        assertEquals(false, tool.annotations?.destructiveHint, name)
+                    }
+
+                    val todosResult = client.callTool(
+                        name = "sphinx_list_todos",
+                        arguments = mapOf(
+                            "workspaceId" to server.workspace.id.value,
+                            "status" to "ALL",
+                            "pageSize" to 25,
+                            "cursor" to "opaque-resume-token",
+                        ),
+                    )
+                    assertFalse(todosResult.isError == true)
+                    val todosJson = Json.parseToJsonElement(assertIs<TextContent>(todosResult.content.single()).text).jsonObject
+                    val todo = todosJson.getValue("todos").jsonArray.single().jsonObject
+                    assertEquals("manual:123", todo.getValue("id").jsonPrimitive.content)
+                    assertEquals("Review deployment", todo.getValue("title").jsonPrimitive.content)
+                    assertEquals("AUTHENTICATED_USER_ONLY", todosJson.getValue("scope").jsonPrimitive.content)
+                    assertEquals("opaque-resume-token", todoParameters["cursor"])
+                    assertEquals("25", todoParameters["limit"])
+                    assertEquals("all", todoParameters["status"])
+
+                    val groupsResult = client.callTool(
+                        name = "sphinx_list_user_groups",
+                        arguments = mapOf("workspaceId" to server.workspace.id.value, "includeCount" to true),
+                    )
+                    assertFalse(groupsResult.isError == true)
+                    val groupsJson = Json.parseToJsonElement(assertIs<TextContent>(groupsResult.content.single()).text).jsonObject
+                    val group = groupsJson.getValue("userGroups").jsonArray.single().jsonObject
+                    assertEquals("S123456", group.getValue("id").jsonPrimitive.content)
+
+                    val membersResult = client.callTool(
+                        name = "sphinx_list_user_group_members",
+                        arguments = mapOf("workspaceId" to server.workspace.id.value, "userGroupId" to "S123456"),
+                    )
+                    assertFalse(membersResult.isError == true)
+                    val membersJson = Json.parseToJsonElement(assertIs<TextContent>(membersResult.content.single()).text).jsonObject
+                    assertEquals(2, membersJson.getValue("memberCount").jsonPrimitive.content.toInt())
+                    assertEquals(listOf("U123456", "U234567"), membersJson.getValue("memberIds").jsonArray.map { it.jsonPrimitive.content })
+                    assertEquals(listOf("todos.list", "usergroups.list", "usergroups.users.list"), calls)
+                } finally {
+                    (client.transport as StreamableHttpClientTransport).terminateSession()
+                    client.close()
+                }
+            } finally {
+                httpClient.close()
+                host.close()
+            }
+        }
+    }
+    @Test
+    fun apiAndPlaywrightBackendsExposeIdenticalMcpToolNamesSchemasAndAnnotations() = runBlocking {
+        FakeSlackServer { exchange ->
+            exchange.respond(200, """{"ok":true,"todos":[],"usergroups":[],"users":[],"response_metadata":{"next_cursor":""}}""")
+        }.use { server ->
+            val apiApplication = server.applicationApi(withWorkspaceFeatures = true)
+            val playwrightConnector = dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector(
+                source = dev.mariusz.sphinx.connectors.slack.SlackSnapshotReader { emptyList() },
+                workspaceName = server.workspace.displayName ?: "Slack parity test workspace",
+                workspaceUrl = "https://team.slack.com/client/${server.workspace.id.value}",
+                currentUserId = "U999999",
+            )
+            val playwrightApplication = PlaywrightSlackApplicationApi(
+                messaging = dev.mariusz.sphinx.application.MessagingApplicationApi(
+                    connector = playwrightConnector,
+                    workspace = playwrightConnector.workspaceReference,
+                    currentUser = playwrightConnector.operatorReference,
+                ),
+                connector = playwrightConnector,
+            )
+            val apiModule = SlackMcpProviderModule(applicationApiProvider = { apiApplication })
+            val playwrightModule = SlackMcpProviderModule(applicationApiProvider = { playwrightApplication })
+            val apiRegistry = ProviderNeutralMcpServerFactory(providerModules = listOf(apiModule))
+            val playwrightRegistry = ProviderNeutralMcpServerFactory(providerModules = listOf(playwrightModule))
+            val apiHost = LocalMcpHost(
+                config = McpHostConfig(port = 0),
+                providerLifecycle = apiRegistry,
+                serverFactory = apiRegistry::create,
+            )
+            val playwrightHost = LocalMcpHost(
+                config = McpHostConfig(port = 0),
+                providerLifecycle = playwrightRegistry,
+                serverFactory = playwrightRegistry::create,
+            )
+            val httpClient = HttpClient(CIO)
+            var apiClient: io.modelcontextprotocol.kotlin.sdk.client.Client? = null
+            var playwrightClient: io.modelcontextprotocol.kotlin.sdk.client.Client? = null
+            try {
+                val apiDiagnostics = apiHost.start()
+                val playwrightDiagnostics = playwrightHost.start()
+                apiClient = httpClient.mcpStreamableHttp(url = requireNotNull(apiDiagnostics.endpointUrl))
+                playwrightClient = httpClient.mcpStreamableHttp(url = requireNotNull(playwrightDiagnostics.endpointUrl))
+                val apiTools = apiClient.listTools().tools.associateBy { it.name }
+                val playwrightTools = playwrightClient.listTools().tools.associateBy { it.name }
+                assertEquals(apiTools.keys, playwrightTools.keys)
+                apiTools.forEach { (name, tool) ->
+                    val browserTool = requireNotNull(playwrightTools[name])
+                    assertEquals(tool.inputSchema, browserTool.inputSchema, "input schema for $name")
+                    assertEquals(tool.annotations, browserTool.annotations, "annotations for $name")
+                }
+                val expectedWorkspaceReads = setOf(
+                    "sphinx_list_todos",
+                    "sphinx_list_user_groups",
+                    "sphinx_list_user_group_members",
+                )
+                assertTrue(apiTools.keys.containsAll(expectedWorkspaceReads))
+                assertTrue(playwrightTools.keys.containsAll(expectedWorkspaceReads))
+            } finally {
+                apiClient?.let {
+                    (it.transport as StreamableHttpClientTransport).terminateSession()
+                    it.close()
+                }
+                playwrightClient?.let {
+                    (it.transport as StreamableHttpClientTransport).terminateSession()
+                    it.close()
+                }
+                httpClient.close()
+                apiHost.close()
+                playwrightHost.close()
+            }
+        }
+    }
+    @Test
+    fun unauthenticatedApiWorkspaceReadsRequireOAuthRatherThanReturningUnsupported() {
+        val workspace = WorkspaceReference(
+            provider = ProviderReference(ProviderId("slack"), "Slack"),
+            id = WorkspaceId("T123456"),
+            displayName = "Slack API test workspace",
+        )
+        val api = SlackApiAuthenticationRequired(
+            workspace = workspace,
+            currentUser = UserReference(workspace, UserId("U999999")),
+            outboundPolicy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing()),
+        )
+        val todos = assertIs<ConnectorResult.Failure>(api.listPersonalTodos(PersonalTodoListQuery()))
+        val groups = assertIs<ConnectorResult.Failure>(api.listUserGroups(SlackUserGroupListQuery()))
+        val members = assertIs<ConnectorResult.Failure>(api.listUserGroupMembers("S123456"))
+        assertIs<ConnectorError.AuthenticationRequired>(todos.error)
+        assertIs<ConnectorError.AuthenticationRequired>(groups.error)
+        assertIs<ConnectorError.AuthenticationRequired>(members.error)
+    }
+
+    @Test
+    fun unauthenticatedApiKeepsWorkspaceToolsVisibleAndReturnsAuthenticationRequired() = runBlocking {
+        val workspace = WorkspaceReference(
+            provider = ProviderReference(ProviderId("slack"), "Slack"),
+            id = WorkspaceId("T123456"),
+            displayName = "Slack API test workspace",
+        )
+        val api = SlackApiAuthenticationRequired(
+            workspace = workspace,
+            currentUser = UserReference(workspace, UserId("U999999")),
+            outboundPolicy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing()),
+        )
+        val module = SlackMcpProviderModule(applicationApiProvider = { api })
+        val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+        val host = LocalMcpHost(
+            config = McpHostConfig(port = 0),
+            providerLifecycle = registry,
+            serverFactory = registry::create,
+        )
+        val httpClient = HttpClient(CIO)
+        try {
+            val diagnostics = host.start()
+            val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+            try {
+                val expectedTools = setOf(
+                    "sphinx_list_todos",
+                    "sphinx_list_user_groups",
+                    "sphinx_list_user_group_members",
+                    "sphinx_search_messages",
+                    "sphinx_unread_conversations",
+                )
+                assertTrue(client.listTools().tools.map { it.name }.toSet().containsAll(expectedTools))
+                val calls = listOf(
+                    "sphinx_list_todos" to mapOf("workspaceId" to workspace.id.value),
+                    "sphinx_list_user_groups" to mapOf("workspaceId" to workspace.id.value),
+                    "sphinx_list_user_group_members" to mapOf(
+                        "workspaceId" to workspace.id.value,
+                        "userGroupId" to "S123456",
+                    ),
+                    "sphinx_search_messages" to mapOf(
+                        "workspaceId" to workspace.id.value,
+                        "query" to "incident",
+                    ),
+                    "sphinx_unread_conversations" to mapOf("workspaceId" to workspace.id.value),
+                )
+                calls.forEach { (name, arguments) ->
+                    val result = client.callTool(name = name, arguments = arguments)
+                    assertTrue(result.isError == true, name)
+                    val payload = Json.parseToJsonElement(
+                        assertIs<TextContent>(result.content.single()).text,
+                    ).jsonObject
+                    assertEquals("AUTHENTICATION_REQUIRED", payload.getValue("error").jsonPrimitive.content, name)
+                    assertTrue(payload.getValue("detail").jsonPrimitive.content.contains("sphinx api login"), name)
+                }
+            } finally {
+                (client.transport as StreamableHttpClientTransport).terminateSession()
+                client.close()
+            }
+        } finally {
+            httpClient.close()
+            host.close()
+        }
+    }
+
+    @Test
+    fun workspaceFeatureMissingScopeRemainsAnActionableTypedError() = runBlocking {
+        FakeSlackServer { exchange ->
+            exchange.respond(
+                200,
+                """{"ok":false,"error":"missing_scope","needed":"todos:read","provided":"users:read"}""",
+            )
+        }.use { server ->
+            val api = server.applicationApi(withWorkspaceFeatures = true)
+            val failure = assertIs<ConnectorResult.Failure>(api.listPersonalTodos(PersonalTodoListQuery()))
+            val error = assertIs<ConnectorError.Failed>(failure.error)
+            assertEquals("SLACK_MISSING_SCOPE", error.code)
+            assertTrue(error.detail.contains("todos:read"))
+            assertTrue(error.detail.contains("sphinx api login"))
+
+            val module = SlackMcpProviderModule(applicationApiProvider = { api })
+            val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+            val host = LocalMcpHost(
+                config = McpHostConfig(port = 0),
+                providerLifecycle = registry,
+                serverFactory = registry::create,
+            )
+            val httpClient = HttpClient(CIO)
+            try {
+                val diagnostics = host.start()
+                val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+                try {
+                    val result = client.callTool(
+                        name = "sphinx_list_todos",
+                        arguments = mapOf("workspaceId" to server.workspace.id.value),
+                    )
+                    assertTrue(result.isError == true)
+                    val payload = Json.parseToJsonElement(
+                        assertIs<TextContent>(result.content.single()).text,
+                    ).jsonObject
+                    assertEquals("SLACK_MISSING_SCOPE", payload.getValue("error").jsonPrimitive.content)
+                    assertTrue(payload.getValue("detail").jsonPrimitive.content.contains("todos:read"))
+                    assertTrue(payload.getValue("detail").jsonPrimitive.content.contains("sphinx api login"))
+                } finally {
+                    (client.transport as StreamableHttpClientTransport).terminateSession()
+                    client.close()
+                }
+            } finally {
+                httpClient.close()
+                host.close()
+            }
+        }
+    }
+
+    @Test
+    fun unauthenticatedApiPlaceholderAdvertisesEveryCapabilityButOperationsRequireOAuth() = runBlocking {
+        val workspace = WorkspaceReference(
+            provider = ProviderReference(ProviderId("slack"), "Slack"),
+            id = WorkspaceId("T123456"),
+            displayName = "Slack API test workspace",
+        )
+        val api = SlackApiAuthenticationRequired(
+            workspace = workspace,
+            currentUser = UserReference(workspace, UserId("U999999")),
+            outboundPolicy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing()),
+        )
+
+        assertTrue(ConnectorCapability.entries.all(api::supports))
+        assertTrue(api.supportsThreadSend())
+        val recent = assertIs<ConnectorResult.Failure>(
+            api.getRecentMessages(RecentMessagesQuery(workspace = workspace)),
+        )
+        assertIs<ConnectorError.AuthenticationRequired>(recent.error)
+        val unread = assertIs<ConnectorResult.Failure>(api.readConversationReadStatesNow())
+        assertIs<ConnectorError.AuthenticationRequired>(unread.error)
+        val search = assertIs<ConnectorResult.Failure>(
+            api.searchMessages(dev.mariusz.sphinx.domain.MessageSearchQuery(text = "hello")),
+        )
+        assertIs<ConnectorError.AuthenticationRequired>(search.error)
+    }
+
     @Test
     fun nonDirectoryApiOperationsStayExplicitlyUnavailableAfterOAuthIsConnected() = runBlocking {
         FakeSlackServer { exchange ->
@@ -370,7 +788,7 @@ class SlackApiDirectoryApplicationApiTest {
             requestTimeout = Duration.ofSeconds(2),
         )
 
-        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false, withSearch: Boolean = false, outboundMessaging: MessagingApplicationApi? = null, withUnread: Boolean = false): SlackApiDirectoryApplicationApi {
+        fun applicationApi(maxPages: Int = 100, withHistory: Boolean = false, withSearch: Boolean = false, outboundMessaging: MessagingApplicationApi? = null, withUnread: Boolean = false, withWorkspaceFeatures: Boolean = false): SlackApiDirectoryApplicationApi {
             val client = client()
             val user = UserReference(workspace, UserId("U999999"))
             val unavailable = SlackApiAuthenticationRequired(
@@ -394,6 +812,7 @@ class SlackApiDirectoryApplicationApiTest {
                 search = if (withSearch) SlackApiSearchClient(client) else null,
                 outboundMessaging = outboundMessaging,
                 unread = if (withUnread) SlackApiUnreadClient(workspace.id.value, client) else null,
+                workspaceFeatures = if (withWorkspaceFeatures) SlackApiWorkspaceFeaturesClient(workspace.id.value, client) else null,
                 clock = FixedClock(Instant.parse("2026-12-31T00:00:00Z")),
             )
         }
