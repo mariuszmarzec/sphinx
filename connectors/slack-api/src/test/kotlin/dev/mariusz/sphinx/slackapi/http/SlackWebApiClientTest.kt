@@ -207,6 +207,30 @@ class SlackWebApiClientTest {
     }
 
     @Test
+    fun paginationCanResumeFromAnOpaqueInitialCursor() {
+        val requests = mutableListOf<Map<String, String>>()
+        val result = SlackApiPaginator(maxPages = 2).collect(
+            request = { parameters ->
+                requests += parameters
+                SlackApiResponse(
+                    Json.parseToJsonElement(
+                        """{"ok":true,"items":[2],"response_metadata":{"next_cursor":""}}""",
+                    ).jsonObject,
+                    httpStatus = 200,
+                )
+            },
+            decodeItems = { payload -> payload["items"]!!.jsonArray.map { it.jsonPrimitive.content.toInt() } },
+            pageSize = 25,
+            initialCursor = "opaque-resume-token",
+        )
+
+        assertEquals(listOf(2), result.items)
+        assertTrue(result.isComplete)
+        assertEquals(1, result.pagesFetched)
+        assertEquals("opaque-resume-token", requests.single()["cursor"])
+        assertEquals("25", requests.single()["limit"])
+    }
+    @Test
     fun paginationReturnsExplicitContinuationWhenPageBoundIsReached() {
         val result = SlackApiPaginator(maxPages = 1).collect(
             request = {
