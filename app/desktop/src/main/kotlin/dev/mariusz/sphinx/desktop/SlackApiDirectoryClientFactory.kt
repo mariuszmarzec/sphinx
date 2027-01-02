@@ -6,6 +6,7 @@ import dev.mariusz.sphinx.slackapi.http.OAuthSlackAccessTokenProvider
 import dev.mariusz.sphinx.slackapi.oauth.SlackOAuthClient
 import dev.mariusz.sphinx.slackapi.oauth.SlackOAuthException
 import dev.mariusz.sphinx.slackapi.unread.SlackApiUnreadClient
+import dev.mariusz.sphinx.slackapi.features.SlackApiWorkspaceFeaturesClient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -23,6 +24,7 @@ internal data class SlackApiDirectoryContext(
     val accountKey: String,
     val directory: SlackApiDirectoryClient,
     val unread: SlackApiUnreadClient,
+    val features: SlackApiWorkspaceFeaturesClient,
     val api: SlackWebApiClient,
 )
 
@@ -63,6 +65,7 @@ internal object SlackApiDirectoryClientFactory {
             accountKey = accountKey,
             directory = SlackApiDirectoryClient(workspaceId, client),
             unread = SlackApiUnreadClient(workspaceId, client),
+            features = SlackApiWorkspaceFeaturesClient(workspaceId, client),
             api = client,
         )
     }
