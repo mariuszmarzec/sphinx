@@ -828,6 +828,8 @@ class SphinxDesktopRuntime private constructor(
             userHome: Path = Path.of(System.getProperty("user.home")),
             isWindows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
         ): Path {
+            val configDirectory = explicitDirectory(environment, "SPHINX_CONFIG_DIR")
+            if (configDirectory != null) return configDirectory.resolve("workspace.json")
             val localAppData = environment["LOCALAPPDATA"]
             return if (isWindows && !localAppData.isNullOrBlank()) {
                 Path.of(localAppData, "Sphinx", "workspace.json")
@@ -841,6 +843,8 @@ class SphinxDesktopRuntime private constructor(
             userHome: Path = Path.of(System.getProperty("user.home")),
             isWindows: Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true),
         ): Path {
+            val configDirectory = explicitDirectory(environment, "SPHINX_CONFIG_DIR")
+            if (configDirectory != null) return configDirectory.resolve("sphinx.json")
             val localAppData = environment["LOCALAPPDATA"]
             return if (isWindows && !localAppData.isNullOrBlank()) {
                 Path.of(localAppData, "Sphinx", "sphinx.json")
@@ -855,12 +859,25 @@ class SphinxDesktopRuntime private constructor(
             isWindows: Boolean = System.getProperty("os.name").orEmpty()
                 .startsWith("Windows", ignoreCase = true),
         ): Path {
+            val dataDirectory = explicitDirectory(environment, "SPHINX_DATA_DIR")
+            if (dataDirectory != null) return dataDirectory
             val localAppData = environment["LOCALAPPDATA"]
             return if (isWindows && !localAppData.isNullOrBlank()) {
                 Path.of(localAppData, "Sphinx")
             } else {
                 userHome.resolve(".local").resolve("share").resolve("sphinx")
             }
+        }
+
+        /**
+         * Optional absolute directory overrides allow independent Playwright/API instances.
+         * Defaults remain the existing per-user locations for backward compatibility.
+         */
+        private fun explicitDirectory(environment: Map<String, String>, key: String): Path? {
+            val raw = environment[key]?.takeIf(String::isNotBlank) ?: return null
+            val path = Path.of(raw)
+            require(path.isAbsolute) { "$key must be an absolute path." }
+            return path.normalize()
         }
     }
 }
