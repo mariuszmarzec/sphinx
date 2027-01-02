@@ -1667,7 +1667,7 @@ class PlaywrightSlackUiMessageSenderTest {
             <div data-sphinx="search-autocomplete" hidden>
               <div data-sphinx="unreads-and-drafts">mmawsff02</div>
             </div>
-            <div data-sphinx="people-search-result" hidden>
+            <div id="c-search_autocomplete__suggestion_list" data-sphinx="people-search-result" hidden>
               <div role="option"${if (userSearchNestedResultHasId) " data-member-id=\"UTESTER01\"" else ""}>
                 <span data-qa="member-entity__primary-name">
                   <span data-qa="member_name">Sphinx Tester</span>
