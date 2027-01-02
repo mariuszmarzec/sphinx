@@ -313,6 +313,53 @@ class SlackApiDirectoryApplicationApiTest {
     }
 
     @Test
+    fun searchMissingScopeIsPreservedByTheMcpErrorEnvelope() = runBlocking {
+        FakeSlackServer { exchange ->
+            exchange.respond(
+                200,
+                """{"ok":false,"error":"missing_scope","needed":"search:read","provided":"users:read"}""",
+            )
+        }.use { server ->
+            val api = server.applicationApi(withSearch = true)
+            val module = SlackMcpProviderModule(applicationApiProvider = { api })
+            val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+            val host = LocalMcpHost(
+                config = McpHostConfig(port = 0),
+                providerLifecycle = registry,
+                serverFactory = registry::create,
+            )
+            val httpClient = HttpClient(CIO)
+            try {
+                val diagnostics = host.start()
+                val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+                try {
+                    val result = client.callTool(
+                        name = "sphinx_search_messages",
+                        arguments = mapOf(
+                            "workspaceId" to server.workspace.id.value,
+                            "query" to "incident",
+                        ),
+                    )
+                    assertTrue(result.isError == true)
+                    val payload = Json.parseToJsonElement(
+                        assertIs<TextContent>(result.content.single()).text,
+                    ).jsonObject
+                    assertEquals("SLACK_MISSING_SCOPE", payload.getValue("error").jsonPrimitive.content)
+                    val detail = payload.getValue("detail").jsonPrimitive.content
+                    assertTrue(detail.contains("search:read"))
+                    assertTrue(detail.contains("sphinx api login"))
+                } finally {
+                    (client.transport as StreamableHttpClientTransport).terminateSession()
+                    client.close()
+                }
+            } finally {
+                httpClient.close()
+                host.close()
+            }
+        }
+    }
+
+    @Test
     fun apiUnreadInventoryMapsReadUnreadAndUnknownToSharedCapability() = runBlocking {
         FakeSlackServer { exchange ->
             when (exchange.requestURI.path.substringAfterLast("/")) {
@@ -610,9 +657,7 @@ class SlackApiDirectoryApplicationApiTest {
                         assertIs<TextContent>(result.content.single()).text,
                     ).jsonObject
                     assertEquals("AUTHENTICATION_REQUIRED", payload.getValue("error").jsonPrimitive.content, name)
-                    if (name.startsWith("sphinx_list_")) {
-                        assertTrue(payload.getValue("detail").jsonPrimitive.content.contains("sphinx api login"))
-                    }
+                    assertTrue(payload.getValue("detail").jsonPrimitive.content.contains("sphinx api login"), name)
                 }
             } finally {
                 (client.transport as StreamableHttpClientTransport).terminateSession()
