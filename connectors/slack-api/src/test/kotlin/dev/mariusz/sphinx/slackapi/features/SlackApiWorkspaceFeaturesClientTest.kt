@@ -62,6 +62,25 @@ class SlackApiWorkspaceFeaturesClientTest {
     }
 
     @Test
+    fun todosListResumesFromAnOpaqueInitialCursor() {
+        val requests = mutableListOf<Map<String, String>>()
+        FakeApi { exchange ->
+            requests += exchange.parameters()
+            exchange.respond(
+                """{"ok":true,"todos":[{"id":"manual:page-two","title":"Second page","status":"pending","date_created":1700000001}],"response_metadata":{"next_cursor":""}}""",
+            )
+        }.use { fake ->
+            val page = fake.client().listTodos(cursor = "opaque-resume-token")
+            assertEquals(1, page.todos.size)
+            assertEquals("manual:page-two", page.todos.single().id)
+            assertTrue(page.isComplete)
+            assertEquals(1, page.pagesFetched)
+            assertEquals("opaque-resume-token", requests.single()["cursor"])
+            assertEquals("50", requests.single()["limit"])
+        }
+    }
+
+    @Test
     fun createsManualAndMessageSourcedTodosUsingDocumentedArguments() {
         val requests = mutableListOf<Map<String, String>>()
         FakeApi { exchange ->
