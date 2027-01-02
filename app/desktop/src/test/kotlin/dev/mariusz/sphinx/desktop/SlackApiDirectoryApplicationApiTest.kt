@@ -381,6 +381,26 @@ class SlackApiDirectoryApplicationApiTest {
         }
     }
     @Test
+    fun unauthenticatedApiWorkspaceReadsRequireOAuthRatherThanReturningUnsupported() {
+        val workspace = WorkspaceReference(
+            provider = ProviderReference(ProviderId("slack"), "Slack"),
+            id = WorkspaceId("T123456"),
+            displayName = "Slack API test workspace",
+        )
+        val api = SlackApiAuthenticationRequired(
+            workspace = workspace,
+            currentUser = UserReference(workspace, UserId("U999999")),
+            outboundPolicy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing()),
+        )
+        val todos = assertIs<ConnectorResult.Failure>(api.listPersonalTodos(PersonalTodoListQuery()))
+        val groups = assertIs<ConnectorResult.Failure>(api.listUserGroups(SlackUserGroupListQuery()))
+        val members = assertIs<ConnectorResult.Failure>(api.listUserGroupMembers("S123456"))
+        assertIs<ConnectorError.AuthenticationRequired>(todos.error)
+        assertIs<ConnectorError.AuthenticationRequired>(groups.error)
+        assertIs<ConnectorError.AuthenticationRequired>(members.error)
+    }
+
+    @Test
     fun nonDirectoryApiOperationsStayExplicitlyUnavailableAfterOAuthIsConnected() = runBlocking {
         FakeSlackServer { exchange ->
             exchange.respond(200, """{"ok":true,"members":[],"response_metadata":{"next_cursor":""}}""")
