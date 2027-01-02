@@ -185,7 +185,11 @@ class SlackApiAuthenticationRequired(
 ) : SlackApplicationApi {
     override val descriptor: ConnectorDescriptor = ConnectorDescriptor(
         provider = workspace.provider,
-        capabilities = dev.mariusz.sphinx.domain.ConnectorCapabilities(),
+        // Keep the shared MCP catalogue optimistic before login. Each operation still
+        // returns AUTHENTICATION_REQUIRED until this process has an OAuth account.
+        capabilities = dev.mariusz.sphinx.domain.ConnectorCapabilities(
+            supported = ConnectorCapability.entries.toSet(),
+        ),
     )
 
     override fun supportsThreadSend(): Boolean = true
