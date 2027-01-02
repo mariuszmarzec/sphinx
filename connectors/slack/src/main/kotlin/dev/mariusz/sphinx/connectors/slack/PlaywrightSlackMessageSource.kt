@@ -837,6 +837,30 @@ class PlaywrightSlackMessageSource(
         throw IllegalStateException(failureCode)
     }
 
+    private fun uniqueVisibleEnabledAction(
+        page: Page,
+        preferredSelector: String,
+    ): Locator? {
+        fun uniqueVisible(selector: String): Locator? {
+            val matches = page.locator(selector)
+            val visible = (0 until matches.count().coerceAtMost(10))
+                .map { matches.nth(it) }
+                .filter { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
+            return visible.singleOrNull()
+        }
+
+        val configured = page.locator(preferredSelector)
+        val configuredCount = (0 until configured.count().coerceAtMost(10))
+            .map { configured.nth(it) }
+            .count { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
+        if (configuredCount == 1) return uniqueVisible(preferredSelector)
+        if (configuredCount > 1) return null
+
+        // Some Slack builds surface the same action as the upper-left compose button
+        // instead of the plus next to the Direct messages section.
+        return uniqueVisible("[data-qa='compose_button'], button[aria-label*='New message']")
+    }
+
     private fun searchUsersInNewMessageComposer(
         page: Page,
         selectors: SlackUserSearchDomSelectors,
@@ -850,11 +874,10 @@ class PlaywrightSlackMessageSource(
         val idAttribute = selectors.newMessageRecipientUserIdAttribute ?: return emptyList()
 
         return try {
-            val buttons = page.locator(buttonSelector)
-            val button = (0 until buttons.count().coerceAtMost(10))
-                .map { buttons.nth(it) }
-                .filter { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
-                .singleOrNull() ?: return emptyList()
+            val button = uniqueVisibleEnabledAction(
+                page = page,
+                preferredSelector = buttonSelector,
+            ) ?: return emptyList()
             button.click()
 
             val input = page.locator(inputSelector)
@@ -3376,11 +3399,10 @@ class PlaywrightSlackMessageSource(
             if (config.mockFixturePath != null) config.workspaceUrl else page.url(),
         )
         return try {
-            val buttons = page.locator(buttonSelector)
-            val button = (0 until buttons.count().coerceAtMost(10))
-                .map { buttons.nth(it) }
-                .filter { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
-                .singleOrNull() ?: return false
+            val button = uniqueVisibleEnabledAction(
+                page = page,
+                preferredSelector = buttonSelector,
+            ) ?: return false
             button.click()
 
             val input = page.locator(inputSelector)
