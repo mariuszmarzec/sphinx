@@ -607,17 +607,9 @@ class PlaywrightSlackMessageSource(
                         "SLACK_USER_SEARCH_QUERY_NOT_APPLIED"
                     }
 
-                    // Slack autocomplete contains mixed destinations, drafts and recent places.
-                    // It is not authoritative People search. Commit the query, then explicitly
-                    // select the People result type before reading any member rows.
-                    input.first().press("Enter")
-                    clickUniqueVisibleExactText(
-                        page = activePage,
-                        exactText = "People",
-                        timeoutMillis = config.navigationTimeoutMillis,
-                        failureCode = "SLACK_USER_SEARCH_PEOPLE_FILTER_NOT_FOUND",
-                    )
-
+                    // Read the live contextual suggestions while typing. Pressing Enter
+                    // submits a global search for messages/files/channels and can omit people
+                    // who have never interacted with the workspace operator.
                     val rows = activePage.locator(searchSelectors.userResultItemsSelector)
                     waitForVisiblePeopleSearchResults(rows)
                     val visibleRowCount = (0 until rows.count().coerceAtMost(100)).count { index ->
@@ -3310,16 +3302,9 @@ class PlaywrightSlackMessageSource(
                 .getOrElse { runCatching { input.first().innerText() }.getOrDefault("") }
             if (appliedQuery.trim() != query.trim()) return false
 
-            // Sending must use the same submitted People result set as directory
-            // resolution. Never select a mixed autocomplete draft/recent-place row.
-            input.first().press("Enter")
-            clickUniqueVisibleExactText(
-                page = page,
-                exactText = "People",
-                timeoutMillis = config.navigationTimeoutMillis,
-                failureCode = "SLACK_USER_SEARCH_PEOPLE_FILTER_NOT_FOUND",
-            )
-
+            // Select from the contextual user suggestions while the query is still
+            // in the global search dropdown. Do not submit Enter: that opens general Slack
+            // search (messages/files/channels), not the all-users recipient directory.
             val rows = page.locator(search.userResultItemsSelector)
             waitForVisiblePeopleSearchResults(rows)
             val visibleRows = (0 until rows.count().coerceAtMost(100))
