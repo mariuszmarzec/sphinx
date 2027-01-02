@@ -1660,7 +1660,7 @@ class PlaywrightSlackUiMessageSenderTest {
             <button type="button" data-sphinx="new-message-trigger">+</button>
             <input data-sphinx="new-message-recipient-input" hidden>
             <div data-sphinx="new-message-recipient-result"${if (userSearchNestedResultHasId) " data-member-id=\"UTESTER01\"" else ""} hidden>
-              <span data-qa="member_name">Sphinx Tester</span>
+              <span data-qa="member_name" data-sphinx="people-search-name">Sphinx Tester</span>
             </div>
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
             <input data-sphinx="people-search-input" hidden>
