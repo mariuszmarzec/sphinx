@@ -17,7 +17,7 @@ This note supplements `.specification/implementation-status.md`. It distinguishe
 ## Shared MCP surface
 
 - **Acceptance map — #462.** Documents offline and live acceptance coverage and makes the distinction between mocked API success and real-workspace evidence explicit.
-- **Shared todo/group reads — #467 (open).** Adds `sphinx_list_todos`, `sphinx_list_user_groups` and `sphinx_list_user_group_members` to the same catalogue for both backends. API mode uses the OAuth Web API client; Playwright returns an explicit `UNSUPPORTED_CAPABILITY`. API bootstrap preserves the catalogue before OAuth login and operations return typed authentication/scope errors. The API/Playwright names, schemas and safety annotations are tested for parity.
+- **Shared todo/group reads — #468 (open).** Adds `sphinx_list_todos`, `sphinx_list_user_groups` and `sphinx_list_user_group_members` to the same catalogue for both backends. API mode uses the OAuth Web API client; Playwright returns an explicit `UNSUPPORTED_CAPABILITY`. API bootstrap preserves the catalogue before OAuth login and operations return typed authentication/scope errors. The API/Playwright names, schemas and safety annotations are tested for parity.
 
 History/thread and message-search API adapters are present in the shared application layer. Their issue-level acceptance remains open until the complete fixture, parity and opt-in live gates below are met.
 
