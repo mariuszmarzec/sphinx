@@ -154,13 +154,13 @@ class PlaywrightSlackApplicationApi internal constructor(
         connector.searchUserDirectory(query, limit)
 
     override suspend fun listPersonalTodos(query: PersonalTodoListQuery): ConnectorResult<PersonalTodoPage> =
-        authenticationRequired()
+        ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_SAVED_ITEMS))
 
     override suspend fun listUserGroups(query: SlackUserGroupListQuery): ConnectorResult<SlackUserGroupPage> =
-        authenticationRequired()
+        ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_USER_GROUPS))
 
     override suspend fun listUserGroupMembers(userGroupId: String): ConnectorResult<List<String>> =
-        authenticationRequired()
+        ConnectorResult.Failure(ConnectorError.UnsupportedCapability(ConnectorCapability.READ_USER_GROUPS))
     override fun outboundDecision(command: SendMessageCommand): OutboundDecision =
         connector.outboundDecision(command)
 
