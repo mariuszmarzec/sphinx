@@ -599,10 +599,11 @@ class SlackApiDirectoryApplicationApiTest {
                 calls.forEach { (name, arguments) ->
                     val result = client.callTool(name = name, arguments = arguments)
                     assertTrue(result.isError == true, name)
-                    val error = Json.parseToJsonElement(
+                    val payload = Json.parseToJsonElement(
                         assertIs<TextContent>(result.content.single()).text,
-                    ).jsonObject.getValue("error").jsonPrimitive.content
-                    assertEquals("AUTHENTICATION_REQUIRED", error, name)
+                    ).jsonObject
+                    assertEquals("AUTHENTICATION_REQUIRED", payload.getValue("error").jsonPrimitive.content, name)
+                    assertTrue(payload.getValue("detail").jsonPrimitive.content.contains("sphinx api login"))
                 }
             } finally {
                 (client.transport as StreamableHttpClientTransport).terminateSession()
@@ -628,6 +629,38 @@ class SlackApiDirectoryApplicationApiTest {
             assertEquals("SLACK_MISSING_SCOPE", error.code)
             assertTrue(error.detail.contains("todos:read"))
             assertTrue(error.detail.contains("sphinx api login"))
+
+            val module = SlackMcpProviderModule(applicationApiProvider = { api })
+            val registry = ProviderNeutralMcpServerFactory(providerModules = listOf(module))
+            val host = LocalMcpHost(
+                config = McpHostConfig(port = 0),
+                providerLifecycle = registry,
+                serverFactory = registry::create,
+            )
+            val httpClient = HttpClient(CIO)
+            try {
+                val diagnostics = host.start()
+                val client = httpClient.mcpStreamableHttp(url = requireNotNull(diagnostics.endpointUrl))
+                try {
+                    val result = client.callTool(
+                        name = "sphinx_list_todos",
+                        arguments = mapOf("workspaceId" to server.workspace.id.value),
+                    )
+                    assertTrue(result.isError == true)
+                    val payload = Json.parseToJsonElement(
+                        assertIs<TextContent>(result.content.single()).text,
+                    ).jsonObject
+                    assertEquals("SLACK_MISSING_SCOPE", payload.getValue("error").jsonPrimitive.content)
+                    assertTrue(payload.getValue("detail").jsonPrimitive.content.contains("todos:read"))
+                    assertTrue(payload.getValue("detail").jsonPrimitive.content.contains("sphinx api login"))
+                } finally {
+                    (client.transport as StreamableHttpClientTransport).terminateSession()
+                    client.close()
+                }
+            } finally {
+                httpClient.close()
+                host.close()
+            }
         }
     }
 
