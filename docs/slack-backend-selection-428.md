@@ -54,7 +54,7 @@ SPHINX_DATA_DIR="$HOME/.local/share/sphinx-api" \
 sphinx api
 ```
 
-Set `mcp.port` to `38700` in the Playwright `sphinx.json` and `38701` in the API `sphinx.json` (or any two free ports). The two `workspace.json` files must identify the intended Slack workspace and current user. Do not copy one instance's SQLite database, logs or Playwright profile into the other instance's data directory.
+Set `mcp.port` to `38700` in the Playwright `sphinx.json` and `38701` in the API `sphinx.json` (or any two free ports). The two `workspace.json` files must identify the intended Slack workspace and current user. If `browserProfileDirectory` is set explicitly in a Playwright workspace file, it must be an absolute path unique to that instance; otherwise the profile defaults below that instance's `SPHINX_DATA_DIR`. API mode does not start or use a browser profile. Do not copy one instance's SQLite database, logs or Playwright profile into the other instance's data directory.
 
 The environment overrides are honored consistently by the installer, `scripts/sphinx.sh`, runtime config lookup and diagnostics paths:
 
