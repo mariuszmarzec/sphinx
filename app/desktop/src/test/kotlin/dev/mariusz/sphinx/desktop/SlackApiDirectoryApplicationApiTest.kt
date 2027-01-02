@@ -95,7 +95,7 @@ class SlackApiDirectoryApplicationApiTest {
 
             assertTrue(api.supports(ConnectorCapability.SEND_MESSAGES))
             assertTrue(api.supportsThreadSend())
-            assertTrue(!api.supports(ConnectorCapability.MODIFY_EMOJI_REACTIONS))
+            assertTrue(ConnectorCapability.entries.all(api::supports))
         }
     }
 
@@ -125,8 +125,8 @@ class SlackApiDirectoryApplicationApiTest {
             assertTrue(api.supports(ConnectorCapability.RESOLVE_USERS))
             assertTrue(api.supports(ConnectorCapability.RESOLVE_CHANNELS))
             assertTrue(api.supports(ConnectorCapability.RESOLVE_GROUP_DIRECT_MESSAGES))
-            assertTrue(!api.supports(ConnectorCapability.SEND_MESSAGES))
-            assertTrue(!api.supportsThreadSend())
+            assertTrue(ConnectorCapability.entries.all(api::supports))
+            assertTrue(api.supportsThreadSend())
         }
     }
 
@@ -662,6 +662,33 @@ class SlackApiDirectoryApplicationApiTest {
                 host.close()
             }
         }
+    }
+
+    @Test
+    fun unauthenticatedApiPlaceholderAdvertisesEveryCapabilityButOperationsRequireOAuth() = runBlocking {
+        val workspace = WorkspaceReference(
+            provider = ProviderReference(ProviderId("slack"), "Slack"),
+            id = WorkspaceId("T123456"),
+            displayName = "Slack API test workspace",
+        )
+        val api = SlackApiAuthenticationRequired(
+            workspace = workspace,
+            currentUser = UserReference(workspace, UserId("U999999")),
+            outboundPolicy = OutboundAuthorizationPolicy(OutboundAllowlistConfig.missing()),
+        )
+
+        assertTrue(ConnectorCapability.entries.all(api::supports))
+        assertTrue(api.supportsThreadSend())
+        val recent = assertIs<ConnectorResult.Failure>(
+            api.getRecentMessages(RecentMessagesQuery(workspace = workspace)),
+        )
+        assertIs<ConnectorError.AuthenticationRequired>(recent.error)
+        val unread = assertIs<ConnectorResult.Failure>(api.readConversationReadStatesNow())
+        assertIs<ConnectorError.AuthenticationRequired>(unread.error)
+        val search = assertIs<ConnectorResult.Failure>(
+            api.searchMessages(dev.mariusz.sphinx.domain.MessageSearchQuery(text = "hello")),
+        )
+        assertIs<ConnectorError.AuthenticationRequired>(search.error)
     }
 
     @Test
