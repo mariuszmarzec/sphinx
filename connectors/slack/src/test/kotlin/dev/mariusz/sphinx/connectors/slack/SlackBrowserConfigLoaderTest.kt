@@ -64,6 +64,13 @@ class SlackBrowserConfigLoaderTest {
             peopleSearch.userResultItemsSelector,
         )
         assertEquals("data-member-id", peopleSearch.userIdAttribute)
+        assertEquals(
+            "button[aria-label*='Add a direct message'], button[aria-label*='Add direct message'], [data-qa='add_dm_button']",
+            peopleSearch.newMessageButtonSelector,
+        )
+        assertEquals("[data-qa='message_recipient_input']", peopleSearch.newMessageRecipientInputSelector)
+        assertEquals("[data-qa='member_name']", peopleSearch.newMessageRecipientResultItemsSelector)
+        assertEquals("data-member-id", peopleSearch.newMessageRecipientUserIdAttribute)
         assertTrue(PlaywrightSlackMessageSource(settings.browser).supportsUserDirectorySearch)
         selectors.validate()
     }
@@ -259,6 +266,25 @@ class SlackBrowserConfigLoaderTest {
         // loadSettings() intentionally builds an isolated legacy test config that does
         // not load the bundled production implementation resource.
         assertFalse(PlaywrightSlackMessageSource(loadSettings(null).browser).supportsUserDirectorySearch)
+    }
+
+    @Test
+    fun `new message recipient selector group must be complete`() {
+        assertFailsWith<IllegalArgumentException> {
+            loadSettings(
+                null,
+                userSearchProperties = """
+                    {
+                      "searchTriggerSelector": "button[data-search]",
+                      "searchInputSelector": "input[data-search]",
+                      "userResultItemsSelector": "[data-user-result]",
+                      "userIdAttribute": "data-member-id",
+                      "displayNameSelector": ".display-name",
+                      "newMessageButtonSelector": "button[data-compose]"
+                    }
+                """.trimIndent(),
+            )
+        }
     }
 
     @Test
