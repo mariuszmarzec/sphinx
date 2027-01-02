@@ -327,7 +327,7 @@ class SlackMcpProviderModule(
                     put("scope", "AUTHENTICATED_USER_ONLY")
                 },
             )
-            is ConnectorResult.Failure -> workspaceFeatureError(result.error)
+            is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
 
@@ -367,7 +367,7 @@ class SlackMcpProviderModule(
                     put("pagesFetched", result.value.pagesFetched)
                 },
             )
-            is ConnectorResult.Failure -> workspaceFeatureError(result.error)
+            is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
 
@@ -388,7 +388,7 @@ class SlackMcpProviderModule(
                     put("memberCount", result.value.size)
                 },
             )
-            is ConnectorResult.Failure -> workspaceFeatureError(result.error)
+            is ConnectorResult.Failure -> connectorError(result.error)
         }
     }
     private suspend fun callUnreadConversations(
@@ -1684,19 +1684,11 @@ class SlackMcpProviderModule(
         put("canonicalDestination", "${destination.workspace.provider.id.value}://${destination.workspace.id.value}/$kind/$id")
     }
 
-    private fun workspaceFeatureError(error: ConnectorError): CallToolResult = when (error) {
-        is ConnectorError.UnsupportedCapability -> toolError("UNSUPPORTED_CAPABILITY", error.capability.name)
-        is ConnectorError.AuthenticationRequired -> toolError("AUTHENTICATION_REQUIRED", error.detail)
-        is ConnectorError.ProviderUnavailable -> toolError("PROVIDER_UNAVAILABLE", error.detail)
-        is ConnectorError.Failed -> toolError(error.code, error.detail)
-        else -> connectorError(error)
-    }
-
     private fun connectorError(error: ConnectorError): CallToolResult = when (error) {
         is ConnectorError.UnsupportedCapability -> toolError("UNSUPPORTED_CAPABILITY", error.capability.name)
-        is ConnectorError.ProviderUnavailable -> toolError(error.detail ?: "PROVIDER_UNAVAILABLE")
-        is ConnectorError.AuthenticationRequired -> toolError("AUTHENTICATION_REQUIRED")
-        is ConnectorError.Failed -> toolError(error.code)
+        is ConnectorError.ProviderUnavailable -> toolError("PROVIDER_UNAVAILABLE", error.detail)
+        is ConnectorError.AuthenticationRequired -> toolError("AUTHENTICATION_REQUIRED", error.detail)
+        is ConnectorError.Failed -> toolError(error.code, error.detail)
         is ConnectorError.OutboundDenied -> toolError("OUTBOUND_DENIED", error.reason)
         is ConnectorError.SlackReactionTargetNotConfirmed ->
             toolError("SLACK_REACTION_TARGET_NOT_CONFIRMED", error.reason)
