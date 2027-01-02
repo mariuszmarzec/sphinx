@@ -32,5 +32,11 @@ object SlackOAuthScopeMatrix {
 
         // Search is available only through user tokens.
         "search:read",
+
+        // Personal Slack to-dos (including saved messages/files) and user groups.
+        "todos:read",
+        "todos:write",
+        "usergroups:read",
+        "usergroups:write",
     )
 }
