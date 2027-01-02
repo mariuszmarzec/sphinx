@@ -98,6 +98,7 @@ class SlackApiWorkspaceFeaturesClient(
         sortBy: SlackApiTodoSort = SlackApiTodoSort.DATE_DUE,
         sortDirection: SlackApiSortDirection = SlackApiSortDirection.ASC,
         pageSize: Int = 50,
+        cursor: String? = null,
     ): SlackApiTodoPage {
         require(pageSize in 1..50) { "Slack todos page size must be between 1 and 50." }
         val result = paginator.collect(
@@ -115,6 +116,7 @@ class SlackApiWorkspaceFeaturesClient(
             },
             decodeItems = { payload -> payload.arrayObjects("todos") },
             pageSize = pageSize,
+            initialCursor = cursor,
         )
         return SlackApiTodoPage(
             todos = result.items.map(::decodeTodo),
