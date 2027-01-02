@@ -658,7 +658,7 @@ class SphinxDesktopRuntime private constructor(
                     emojiReactionProposalService = emojiReactionProposalService,
                     sendMessagesSupported = slackConnector.descriptor.capabilities.supports(ConnectorCapability.SEND_MESSAGES),
                     startupMessage = buildString {
-                        append("Slack Playwright watcher configured.")
+                        append("Playwright Slack backend selected. Browser session and existing workspace profile remain in use.")
                         if (mcpHost != null) append(" Local MCP host is enabled and will bind to 127.0.0.1 when started.")
                         if (mcpConfigFailure != null) append(" Local MCP config rejected (${mcpConfigFailure}); host remains disabled.")
                         if (sendMessagesEnabled) {
