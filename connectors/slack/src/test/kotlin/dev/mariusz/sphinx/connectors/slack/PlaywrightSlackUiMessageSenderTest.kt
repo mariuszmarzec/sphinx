@@ -1659,7 +1659,7 @@ class PlaywrightSlackUiMessageSenderTest {
         val peopleSearch = if (!userSearchConfigured) "" else """
             <button type="button" data-sphinx="new-message-trigger">+</button>
             <input data-sphinx="new-message-recipient-input" hidden>
-            <div data-sphinx="new-message-recipient-result" data-member-id="UTESTER01" hidden>
+            <div data-sphinx="new-message-recipient-result"${if (userSearchNestedResultHasId) " data-member-id=\"UTESTER01\"" else ""} hidden>
               <span data-qa="member_name">Sphinx Tester</span>
             </div>
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
@@ -1749,24 +1749,9 @@ class PlaywrightSlackUiMessageSenderTest {
                       input.addEventListener("input", () => {
                         document.querySelector('[data-sphinx="search-autocomplete"]').hidden =
                           input.value.trim().length === 0;
+                        document.querySelector('[data-sphinx="people-search-result"]').hidden =
+                          input.value.trim().length === 0;
                       });
-                      input.addEventListener("keydown", event => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          document.querySelector('[data-sphinx="search-autocomplete"]').hidden = true;
-                          document.querySelector('[data-sphinx="people-filter"]').hidden = false;
-                        }
-                      });
-                    });
-                    document.querySelector('[data-sphinx="people-filter"]')?.addEventListener("click", () => {
-                      const showPeopleResults = () => {
-                        document.querySelector('[data-sphinx="people-search-result"]').hidden = false;
-                      };
-                      if ($userSearchNestedResultConfigured) {
-                        setTimeout(showPeopleResults, 800);
-                      } else {
-                        showPeopleResults();
-                      }
                     });
                     const openDm = () => {
                       const conversationId = "DMOCK456";
