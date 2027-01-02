@@ -3,6 +3,11 @@
 Sphinx API mode authenticates as the signed-in Slack user. It does not request bot scopes,
 does not reuse the Playwright browser profile, and does not scrape browser storage.
 
+Sphinx keeps Playwright as the default backend. The explicit `sphinx api` mode and
+side-by-side config/data directory overrides are described in [Slack backend selection and
+coexistence](slack-backend-selection-428.md). API mode does not read the Playwright browser
+profile; credentials are stored in the OS credential vault.
+
 ## One-time Slack app setup
 
 1. Create or select the Slack app used by this Sphinx installation.
