@@ -807,36 +807,6 @@ class PlaywrightSlackMessageSource(
     private fun normalizeSlackSearchLabel(value: String): String =
         value.trim().removePrefix("@").lowercase().replace(Regex("\\s+"), " ")
 
-    /**
-     * Slack autocomplete is asynchronous. Wait briefly for the first visible People
-     * result instead of sampling the DOM after an arbitrary fixed 500 ms delay.
-     * A timeout is a legitimate empty search result; identity is still validated below.
-     */
-    private fun clickUniqueVisibleExactText(
-        page: Page,
-        exactText: String,
-        timeoutMillis: Double,
-        failureCode: String,
-    ) {
-        val candidates = page.getByText(exactText, Page.GetByTextOptions().setExact(true))
-        val deadline = System.nanoTime() + (timeoutMillis * 1_000_000).toLong()
-        while (System.nanoTime() < deadline) {
-            val visible = buildList {
-                for (index in 0 until candidates.count().coerceAtMost(20)) {
-                    val candidate = candidates.nth(index)
-                    if (runCatching { candidate.isVisible }.getOrDefault(false)) add(candidate)
-                }
-            }
-            if (visible.size == 1) {
-                visible.single().click()
-                return
-            }
-            check(visible.isEmpty()) { "SLACK_USER_SEARCH_PEOPLE_FILTER_AMBIGUOUS" }
-            page.waitForTimeout(50.0)
-        }
-        throw IllegalStateException(failureCode)
-    }
-
     private fun uniqueVisibleEnabledAction(
         page: Page,
         preferredSelector: String,
