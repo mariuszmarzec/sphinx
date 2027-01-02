@@ -51,15 +51,11 @@ class PlaywrightSlackDomFixtureTest {
               const autocomplete = document.querySelector('[data-search-autocomplete]');
               const peopleFilter = document.querySelector('[data-people-filter]');
               const peopleResults = document.querySelector('[data-people-results]');
-              searchInput.addEventListener('input', () => autocomplete.hidden = !searchInput.value.trim());
-              searchInput.addEventListener('keydown', event => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  autocomplete.hidden = true;
-                  peopleFilter.hidden = false;
-                }
+              searchInput.addEventListener('input', () => {
+                const hasQuery = searchInput.value.trim().length > 0;
+                autocomplete.hidden = !hasQuery;
+                peopleResults.hidden = !hasQuery;
               });
-              peopleFilter.addEventListener('click', () => peopleResults.hidden = false);
               })();
             </script>
         """.trimIndent()
@@ -130,15 +126,11 @@ class PlaywrightSlackDomFixtureTest {
               const autocomplete = document.querySelector('[data-search-autocomplete]');
               const peopleFilter = document.querySelector('[data-people-filter]');
               const peopleResults = document.querySelector('#people-search-results');
-              searchInput.addEventListener('input', () => autocomplete.hidden = !searchInput.value.trim());
-              searchInput.addEventListener('keydown', event => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  autocomplete.hidden = true;
-                  peopleFilter.hidden = false;
-                }
+              searchInput.addEventListener('input', () => {
+                const hasQuery = searchInput.value.trim().length > 0;
+                autocomplete.hidden = !hasQuery;
+                peopleResults.hidden = !hasQuery;
               });
-              peopleFilter.addEventListener('click', () => peopleResults.hidden = false);
               })();
             </script>
         """.trimIndent()
