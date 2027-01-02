@@ -24,6 +24,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.assertFailsWith
 
 class SlackBackendSelectionTest {
     @Test
@@ -33,6 +35,64 @@ class SlackBackendSelectionTest {
         assertEquals(SlackBackendMode.API, SlackBackendMode.fromArguments(arrayOf("api")))
     }
 
+    @Test
+    fun `config and data directory overrides isolate independent instances and preserve defaults`() {
+        val home = Path.of("/tmp/sphinx-test-home")
+        val playwrightConfig = Path.of("/tmp/sphinx-playwright-config")
+        val playwrightData = Path.of("/tmp/sphinx-playwright-data")
+        val apiConfig = Path.of("/tmp/sphinx-api-config")
+        val apiData = Path.of("/tmp/sphinx-api-data")
+
+        assertEquals(
+            playwrightConfig.resolve("sphinx.json"),
+            SphinxDesktopRuntime.defaultConfigFile(
+                environment = mapOf("SPHINX_CONFIG_DIR" to playwrightConfig.toString()),
+                userHome = home,
+                isWindows = false,
+            ),
+        )
+        assertEquals(
+            playwrightConfig.resolve("workspace.json"),
+            SphinxDesktopRuntime.defaultWorkspaceConfigFile(
+                environment = mapOf("SPHINX_CONFIG_DIR" to playwrightConfig.toString()),
+                userHome = home,
+                isWindows = false,
+            ),
+        )
+        assertEquals(
+            playwrightData,
+            SphinxDesktopRuntime.defaultAppDataDirectory(
+                environment = mapOf("SPHINX_DATA_DIR" to playwrightData.toString()),
+                userHome = home,
+                isWindows = false,
+            ),
+        )
+        assertEquals(
+            apiConfig.resolve("sphinx.json"),
+            SphinxDesktopRuntime.defaultConfigFile(
+                environment = mapOf("SPHINX_CONFIG_DIR" to apiConfig.toString()),
+                userHome = home,
+                isWindows = true,
+            ),
+        )
+        assertEquals(
+            apiData,
+            SphinxDesktopRuntime.defaultAppDataDirectory(
+                environment = mapOf("SPHINX_DATA_DIR" to apiData.toString()),
+                userHome = home,
+                isWindows = true,
+            ),
+        )
+
+        assertEquals(home.resolve(".config/sphinx/sphinx.json"), SphinxDesktopRuntime.defaultConfigFile(emptyMap(), home, false))
+        assertEquals(home.resolve(".local/share/sphinx"), SphinxDesktopRuntime.defaultAppDataDirectory(emptyMap(), home, false))
+        assertFailsWith<IllegalArgumentException> {
+            SphinxDesktopRuntime.defaultConfigFile(mapOf("SPHINX_CONFIG_DIR" to "relative/config"), home, false)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SphinxDesktopRuntime.defaultAppDataDirectory(mapOf("SPHINX_DATA_DIR" to "relative/data"), home, false)
+        }
+    }
     @Test
     fun `API runtime starts the shared MCP host without creating a Playwright profile`() = runBlocking {
         val appDirectory = Files.createTempDirectory("sphinx-api-backend-runtime")
