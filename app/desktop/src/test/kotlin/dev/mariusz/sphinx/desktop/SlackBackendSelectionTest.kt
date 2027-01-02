@@ -33,6 +33,9 @@ class SlackBackendSelectionTest {
         assertEquals(SlackBackendMode.PLAYWRIGHT, SlackBackendMode.fromArguments(emptyArray()))
         assertEquals(SlackBackendMode.PLAYWRIGHT, SlackBackendMode.fromArguments(arrayOf("run")))
         assertEquals(SlackBackendMode.API, SlackBackendMode.fromArguments(arrayOf("api")))
+        assertEquals(SlackBackendMode.API, SlackBackendMode.fromArguments(arrayOf("api", "login")))
+        assertEquals(SlackBackendMode.API, SlackBackendMode.fromArguments(arrayOf("api", "accounts")))
+        assertEquals(SlackBackendMode.API, SlackBackendMode.fromArguments(arrayOf("api", "logout", "T0123456789:U0123456789")))
     }
 
     @Test
