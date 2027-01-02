@@ -4,7 +4,7 @@
 **Specification:** [messaging-platform.md](specs/messaging-platform.md)  
 **Tracker:** [Issue #3](https://github.com/mariuszmarzec/sphinx/issues/3)  
 **Registry owner:** SDD delivery; each implementation PR must update its rows.  
-**Last reviewed:** 2026-12-30
+**Last reviewed:** 2027-01-02
 **Release scope:** [Sphinx 1.0 scope and acceptance](../docs/sphinx-1.0-scope.md)  
 
 This registry is deliberately conservative. A requirement is not `implemented` merely because code exists, and is not `verified` without passing, linked evidence. The initial state of every requirement is `planned`.
