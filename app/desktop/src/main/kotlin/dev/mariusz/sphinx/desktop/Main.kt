@@ -68,6 +68,7 @@ import java.net.URI
 fun main(args: Array<String>) {
     DesktopCrashDiagnostics.install()
     val slackBackendMode = SlackBackendMode.fromArguments(args)
+    DesktopCrashDiagnostics.recordLifecycleEvent("SLACK_BACKEND_${slackBackendMode.name}_SELECTED")
     if (args.firstOrNull() == "api" && args.getOrNull(1) in setOf(
             "login", "accounts", "logout", "users", "resolve", "conversations", "open",
         )
