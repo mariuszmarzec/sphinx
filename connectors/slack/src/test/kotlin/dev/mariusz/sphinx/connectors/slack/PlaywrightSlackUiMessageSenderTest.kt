@@ -148,7 +148,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun `opens an unopened DM from Slack nested member-name result without a dedicated action selector`() = runBlocking {
+    fun `opens an unopened DM from the New message To recipient result`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "channel",
@@ -183,7 +183,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun `search ignores a matching Unreads and drafts suggestion and resolves the People result`() = runBlocking {
+    fun `new message To recipient search resolves the user without global search submission`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "channel",
