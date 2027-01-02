@@ -61,7 +61,7 @@ These tests are part of the current open delivery branches, not yet merged into
 
 - [#459](https://github.com/mariuszmarzec/sphinx/pull/459): personal to-dos and user groups. Offline coverage includes todos list/create/update, cursor continuation, due-date clearing, typed scope failures, non-retrying writes, user-group metadata, exact membership reads, and snapshot-confirmed membership replacement.
 - [#460](https://github.com/mariuszmarzec/sphinx/pull/460): bounded unread/read-state inventory. Offline coverage includes messages after `last_read`, DM `unread_count`, missing markers, inaccessible conversations, bounded pagination and READ/UNREAD/UNKNOWN mapping through the shared application adapter.
-- [#461](https://github.com/mariuszmarzec/sphinx/pull/461): common MCP read-only tools for todos and user groups. It locks names, JSON schemas, read-only annotations, cursor passing and explicit unsupported behavior in Playwright mode.
+- [#461](https://github.com/mariuszmarzec/sphinx/pull/461): common MCP read-only tools for todos and user groups. It locks names, JSON schemas, read-only annotations, cursor passing and explicit unsupported behavior in Playwright mode. Its `SlackApiDirectoryApplicationApiTest.apiSelectedBackendUsesTheSharedMcpToolsAndExecutesWorkspaceReads` starts a real `LocalMcpHost`, checks `tools/list`, and invokes todos/groups/member reads against a fake Slack Web API. The Playwright `SlackMcpProviderModuleTest` checks the same three tool names and verifies explicit `UNSUPPORTED_CAPABILITY` responses.
 
 No test in these PRs performs a live Slack mutation. Mocked success is not live capability evidence.
 
@@ -78,7 +78,7 @@ Existing offline Playwright coverage remains a separate suite and is not replace
 
 The following parent acceptance criteria are not claimed as complete by this matrix:
 
-1. One contract harness sends the same MCP requests through both the real Playwright adapter and the real API adapter and compares tool names, JSON schemas, normalized output and error envelopes.
+1. The workspace-read slice now runs the same three MCP tool names against API mode and Playwright mode (success vs explicit unsupported). A full parity harness for every common Slack tool — comparing JSON schemas, normalized payloads and error envelopes across both implementations — remains open.
 2. The opt-in live comparison suite is gated by explicit workspace ID and an explicit live opt-in flag; it reports backend identity and differences separately.
 3. Live read-only acceptance for API history, search, threads, unread and user groups in a disposable workspace.
 4. Live mutation acceptance is separately opted into, auditable and never enabled in CI by default.
