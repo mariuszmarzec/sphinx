@@ -64,9 +64,13 @@
       "userSearch": {
         "searchTriggerSelector": "[data-qa='top_nav_search']",
         "searchInputSelector": "[data-qa='texty_input']",
-        "userResultItemsSelector": "[data-qa='member_name']",
+        "userResultItemsSelector": "#c-search_autocomplete__suggestion_list [data-qa='member_name']",
         "userIdAttribute": "data-member-id",
-        "displayNameSelector": "xpath=."
+        "displayNameSelector": "xpath=.",
+        "newMessageButtonSelector": "button[aria-label*='Add a direct message'], button[aria-label*='Add direct message'], [data-qa='add_dm_button']",
+        "newMessageRecipientInputSelector": "[data-qa='message_recipient_input']",
+        "newMessageRecipientResultItemsSelector": "[data-qa='member_name']",
+        "newMessageRecipientUserIdAttribute": "data-member-id"
       },
       "groupDmParticipantsContainerSelector": null,
       "groupDmParticipantsConversationIdAttribute": null,

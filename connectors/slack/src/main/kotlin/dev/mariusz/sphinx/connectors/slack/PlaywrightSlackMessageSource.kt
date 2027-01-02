@@ -585,6 +585,28 @@ class PlaywrightSlackMessageSource(
                     workspaceId,
                     if (config.mockFixturePath != null) config.workspaceUrl else activePage.url(),
                 )
+
+                // Preferred route: Direct messages "+" -> New message -> To recipient menu.
+                // This search queries workspace people while typing and never submits a
+                // general Slack search. The global top-bar contextual suggestions remain a
+                // secondary route below.
+                val recipientResults = searchUsersInNewMessageComposer(
+                    page = activePage,
+                    selectors = searchSelectors,
+                    workspaceId = workspaceId,
+                    query = query,
+                    traceId = traceId,
+                )
+                if (recipientResults.isNotEmpty()) {
+                    emitDiagnostic(
+                        traceId = traceId,
+                        stage = "USER_SEARCH_NEW_MESSAGE_RECIPIENTS",
+                        outcome = "SUCCEEDED",
+                        reasonCode = null,
+                    )
+                    return@withContext recipientResults
+                }
+
                 val results = try {
                     val trigger = activePage.locator(searchSelectors.searchTriggerSelector)
                     require(trigger.count() == 1 && trigger.first().isVisible) {
@@ -607,17 +629,9 @@ class PlaywrightSlackMessageSource(
                         "SLACK_USER_SEARCH_QUERY_NOT_APPLIED"
                     }
 
-                    // Slack autocomplete contains mixed destinations, drafts and recent places.
-                    // It is not authoritative People search. Commit the query, then explicitly
-                    // select the People result type before reading any member rows.
-                    input.first().press("Enter")
-                    clickUniqueVisibleExactText(
-                        page = activePage,
-                        exactText = "People",
-                        timeoutMillis = config.navigationTimeoutMillis,
-                        failureCode = "SLACK_USER_SEARCH_PEOPLE_FILTER_NOT_FOUND",
-                    )
-
+                    // Read the live contextual suggestions while typing. Pressing Enter
+                    // submits a global search for messages/files/channels and can omit people
+                    // who have never interacted with the workspace operator.
                     val rows = activePage.locator(searchSelectors.userResultItemsSelector)
                     waitForVisiblePeopleSearchResults(rows)
                     val visibleRowCount = (0 until rows.count().coerceAtMost(100)).count { index ->
@@ -793,34 +807,123 @@ class PlaywrightSlackMessageSource(
     private fun normalizeSlackSearchLabel(value: String): String =
         value.trim().removePrefix("@").lowercase().replace(Regex("\\s+"), " ")
 
-    /**
-     * Slack autocomplete is asynchronous. Wait briefly for the first visible People
-     * result instead of sampling the DOM after an arbitrary fixed 500 ms delay.
-     * A timeout is a legitimate empty search result; identity is still validated below.
-     */
-    private fun clickUniqueVisibleExactText(
+    private fun uniqueVisibleEnabledAction(
         page: Page,
-        exactText: String,
-        timeoutMillis: Double,
-        failureCode: String,
-    ) {
-        val candidates = page.getByText(exactText, Page.GetByTextOptions().setExact(true))
-        val deadline = System.nanoTime() + (timeoutMillis * 1_000_000).toLong()
-        while (System.nanoTime() < deadline) {
-            val visible = buildList {
-                for (index in 0 until candidates.count().coerceAtMost(20)) {
-                    val candidate = candidates.nth(index)
-                    if (runCatching { candidate.isVisible }.getOrDefault(false)) add(candidate)
-                }
-            }
-            if (visible.size == 1) {
-                visible.single().click()
-                return
-            }
-            check(visible.isEmpty()) { "SLACK_USER_SEARCH_PEOPLE_FILTER_AMBIGUOUS" }
-            page.waitForTimeout(50.0)
+        preferredSelector: String,
+    ): Locator? {
+        fun uniqueVisible(selector: String): Locator? {
+            val matches = page.locator(selector)
+            val visible = (0 until matches.count().coerceAtMost(10))
+                .map { matches.nth(it) }
+                .filter { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
+            return visible.singleOrNull()
         }
-        throw IllegalStateException(failureCode)
+
+        val configured = page.locator(preferredSelector)
+        val configuredCount = (0 until configured.count().coerceAtMost(10))
+            .map { configured.nth(it) }
+            .count { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
+        if (configuredCount == 1) return uniqueVisible(preferredSelector)
+        if (configuredCount > 1) return null
+
+        // Some Slack builds surface the same action as the upper-left compose button
+        // instead of the plus next to the Direct messages section.
+        return uniqueVisible("[data-qa='compose_button'], button[aria-label*='New message']")
+    }
+
+    private fun uniqueVisibleRecipientInput(
+        page: Page,
+        preferredSelector: String,
+    ): Locator? {
+        fun find(selector: String): Locator? {
+            val matches = page.locator(selector)
+            val visible = (0 until matches.count().coerceAtMost(10))
+                .map { matches.nth(it) }
+                .filter { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
+            return visible.singleOrNull()
+        }
+
+        val configured = find(preferredSelector)
+        if (configured != null) return configured
+        return find("input[placeholder*='@somebody'], [role='combobox']")
+    }
+
+    private fun searchUsersInNewMessageComposer(
+        page: Page,
+        selectors: SlackUserSearchDomSelectors,
+        workspaceId: String,
+        query: String,
+        traceId: String,
+    ): List<SlackUserDirectoryEntry> {
+        val buttonSelector = selectors.newMessageButtonSelector ?: return emptyList()
+        val inputSelector = selectors.newMessageRecipientInputSelector ?: return emptyList()
+        val resultSelector = selectors.newMessageRecipientResultItemsSelector ?: return emptyList()
+        val idAttribute = selectors.newMessageRecipientUserIdAttribute ?: return emptyList()
+
+        return try {
+            val input = uniqueVisibleRecipientInput(page, inputSelector)
+                ?: run {
+                    val button = uniqueVisibleEnabledAction(
+                        page = page,
+                        preferredSelector = buttonSelector,
+                    ) ?: return emptyList()
+                    button.click()
+                    uniqueVisibleRecipientInput(page, inputSelector)
+                        ?: throw IllegalStateException("SLACK_NEW_MESSAGE_RECIPIENT_INPUT_NOT_UNIQUE")
+                }
+            input.waitFor(
+                Locator.WaitForOptions()
+                    .setState(WaitForSelectorState.VISIBLE)
+                    .setTimeout(config.navigationTimeoutMillis),
+            )
+            input.fill(query)
+            val appliedQuery = runCatching { input.inputValue() }
+                .getOrElse { runCatching { input.innerText() }.getOrDefault("") }
+            require(appliedQuery.trim() == query.trim()) {
+                "SLACK_NEW_MESSAGE_RECIPIENT_QUERY_NOT_APPLIED"
+            }
+
+            val rows = page.locator(resultSelector)
+            waitForVisiblePeopleSearchResults(rows)
+            val now = Instant.now()
+            buildList {
+                for (index in 0 until rows.count().coerceAtMost(100)) {
+                    val row = rows.nth(index)
+                    if (!runCatching { row.isVisible }.getOrDefault(false)) continue
+                    val userId = findUserIdOnResultOrAncestors(row, idAttribute) ?: continue
+                    fun field(selector: String?): String? {
+                        if (selector == null) return null
+                        val match = row.locator(selector)
+                        if (match.count() != 1) return null
+                        return runCatching { match.first().innerText().trim() }
+                            .getOrNull()?.takeIf(String::isNotBlank)
+                    }
+                    add(
+                        SlackUserDirectoryEntry(
+                            workspaceId = workspaceId,
+                            userId = userId,
+                            displayName = field(selectors.displayNameSelector),
+                            realName = field(selectors.realNameSelector),
+                            username = field(selectors.usernameSelector)?.removePrefix("@"),
+                            firstSeenAt = now,
+                            lastSeenAt = now,
+                            updatedAt = now,
+                        ),
+                    )
+                }
+            }.distinctBy { it.userId }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "USER_SEARCH_NEW_MESSAGE_RECIPIENTS",
+                outcome = "FAILED",
+                reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                    ?: "NEW_MESSAGE_RECIPIENT_SEARCH_FAILED",
+            )
+            emptyList()
+        }
     }
 
     private fun waitForVisiblePeopleSearchResults(rows: Locator) {
@@ -3262,6 +3365,109 @@ class PlaywrightSlackMessageSource(
     }
 
     /**
+     * Primary recipient navigation flow: click "+" beside Direct messages, type in
+     * the New message "To" field, then select the exact canonical user suggestion.
+     * This is Slack's workspace people-recipient search and does not submit a global search.
+     */
+    private fun openDirectMessageFromNewMessageComposer(
+        page: Page,
+        destination: MessagingDestination.User,
+        expectedWorkspaceId: String,
+        traceId: String,
+    ): Boolean {
+        val search = config.selectors.userSearch ?: return false
+        val buttonSelector = search.newMessageButtonSelector ?: return false
+        val inputSelector = search.newMessageRecipientInputSelector ?: return false
+        val resultSelector = search.newMessageRecipientResultItemsSelector ?: return false
+        val idAttribute = search.newMessageRecipientUserIdAttribute ?: return false
+        if (!SlackUserIdFormat.isValid(destination.userId.value)) return false
+
+        val originalConversationId = currentConversationIdForSend(
+            page,
+            expectedWorkspaceId,
+            if (config.mockFixturePath != null) config.workspaceUrl else page.url(),
+        )
+        return try {
+            val input = uniqueVisibleRecipientInput(page, inputSelector)
+                ?: run {
+                    val button = uniqueVisibleEnabledAction(
+                        page = page,
+                        preferredSelector = buttonSelector,
+                    ) ?: return false
+                    button.click()
+                    uniqueVisibleRecipientInput(page, inputSelector) ?: return false
+                }
+            input.waitFor(
+                Locator.WaitForOptions()
+                    .setState(WaitForSelectorState.VISIBLE)
+                    .setTimeout(config.navigationTimeoutMillis),
+            )
+            val query = sequenceOf(destination.username, destination.displayName)
+                .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
+                .firstOrNull()
+                ?: destination.userId.value
+            input.fill(query)
+            val appliedQuery = runCatching { input.inputValue() }
+                .getOrElse { runCatching { input.innerText() }.getOrDefault("") }
+            if (appliedQuery.trim() != query.trim()) return false
+
+            val rows = page.locator(resultSelector)
+            waitForVisiblePeopleSearchResults(rows)
+            val visibleRows = (0 until rows.count().coerceAtMost(100))
+                .map { rows.nth(it) }
+                .filter { runCatching { it.isVisible && it.isEnabled }.getOrDefault(false) }
+            val exactRows = visibleRows.filter { row ->
+                findUserIdOnResultOrAncestors(row, idAttribute) == destination.userId.value
+            }
+            val row = exactRows.singleOrNull() ?: return false
+
+            // Selection is a navigation-only click. It is never followed by Enter or Send
+            // here; the route and DM peer must independently prove the selected identity.
+            row.click()
+            val deadline = System.nanoTime() + (config.navigationTimeoutMillis * 1_000_000).toLong()
+            var openedConversationId: String? = null
+            while (System.nanoTime() < deadline) {
+                val route = currentConversationIdForSend(
+                    page,
+                    expectedWorkspaceId,
+                    if (config.mockFixturePath != null) config.workspaceUrl else page.url(),
+                )
+                if (route != null && route != originalConversationId &&
+                    route.startsWith("D") &&
+                    activeConversationKind(page, route) == ConversationKind.DIRECT_MESSAGE &&
+                    activeDirectMessagePeer(page, route)?.first == destination.userId.value &&
+                    activeConversationIsRead(page, route)
+                ) {
+                    openedConversationId = route
+                    break
+                }
+                page.waitForTimeout(50.0)
+            }
+            val confirmed = openedConversationId != null &&
+                (config.mockFixturePath != null || isConfiguredWorkspacePage(page.url()))
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "DM_NEW_MESSAGE_RECIPIENT_OPEN",
+                outcome = if (confirmed) "SUCCEEDED" else "NOT_CONFIRMED",
+                conversationId = openedConversationId,
+                reasonCode = if (confirmed) null else "NEW_MESSAGE_SELECTION_DID_NOT_OPEN_VERIFIED_DM",
+            )
+            confirmed
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            emitDiagnostic(
+                traceId = traceId,
+                stage = "DM_NEW_MESSAGE_RECIPIENT_OPEN",
+                outcome = "FAILED",
+                reasonCode = error.message?.takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                    ?: error::class.simpleName ?: "NEW_MESSAGE_RECIPIENT_OPEN_FAILED",
+            )
+            false
+        }
+    }
+
+    /**
      * Opens a 1:1 DM from the capture-backed people search when the exact peer is not
      * already represented in the visible sidebar. The result row is selected by canonical
      * Slack USER ID, never by display-name ordering. A captured per-result action opens the
@@ -3282,6 +3488,18 @@ class PlaywrightSlackMessageSource(
         if (!runCatching { search.validate() }.isSuccess) return false
         if (!SlackUserIdFormat.isValid(destination.userId.value)) return false
         if (config.mockFixturePath == null && !isConfiguredWorkspacePage(page.url())) return false
+
+        // Preferred navigation route: Direct messages "+" -> New message -> To.
+        // Slack resolves the recipient from the contextual To menu without Enter.
+        if (openDirectMessageFromNewMessageComposer(
+                page = page,
+                destination = destination,
+                expectedWorkspaceId = expectedWorkspaceId,
+                traceId = traceId,
+            )
+        ) {
+            return true
+        }
 
         val originalConversationId = currentConversationIdForSend(
             page,
@@ -3310,16 +3528,9 @@ class PlaywrightSlackMessageSource(
                 .getOrElse { runCatching { input.first().innerText() }.getOrDefault("") }
             if (appliedQuery.trim() != query.trim()) return false
 
-            // Sending must use the same submitted People result set as directory
-            // resolution. Never select a mixed autocomplete draft/recent-place row.
-            input.first().press("Enter")
-            clickUniqueVisibleExactText(
-                page = page,
-                exactText = "People",
-                timeoutMillis = config.navigationTimeoutMillis,
-                failureCode = "SLACK_USER_SEARCH_PEOPLE_FILTER_NOT_FOUND",
-            )
-
+            // Select from the contextual user suggestions while the query is still
+            // in the global search dropdown. Do not submit Enter: that opens general Slack
+            // search (messages/files/channels), not the all-users recipient directory.
             val rows = page.locator(search.userResultItemsSelector)
             waitForVisiblePeopleSearchResults(rows)
             val visibleRows = (0 until rows.count().coerceAtMost(100))

@@ -148,7 +148,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun `opens an unopened DM from Slack nested member-name result without a dedicated action selector`() = runBlocking {
+    fun `opens an unopened DM from the New message To recipient result`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "channel",
@@ -183,7 +183,7 @@ class PlaywrightSlackUiMessageSenderTest {
     }
 
     @Test
-    fun `search ignores a matching Unreads and drafts suggestion and resolves the People result`() = runBlocking {
+    fun `new message To recipient search resolves the user without global search submission`() = runBlocking {
         val session = session(
             conversationId = "CMOCK123",
             conversationKind = "channel",
@@ -1538,13 +1538,17 @@ class PlaywrightSlackUiMessageSenderTest {
                 searchTriggerSelector = "[data-sphinx='people-search-trigger']",
                 searchInputSelector = "[data-sphinx='people-search-input']",
                 userResultItemsSelector = if (userSearchNestedResultConfigured) {
-                    "[data-qa='member_name']"
+                    "#c-search_autocomplete__suggestion_list [data-qa='member_name']"
                 } else {
                     "[data-sphinx='people-search-result']"
                 },
                 userIdAttribute = if (userSearchNestedResultConfigured) "data-member-id" else "data-user-id",
                 displayNameSelector = if (userSearchNestedResultConfigured) "xpath=." else "[data-sphinx='people-search-name']",
                 openDirectMessageSelector = if (userSearchNestedResultConfigured) null else "[data-sphinx='open-dm']",
+                newMessageButtonSelector = "[data-sphinx='new-message-trigger']",
+                newMessageRecipientInputSelector = "[data-sphinx='new-message-recipient-input']",
+                newMessageRecipientResultItemsSelector = "[data-sphinx='new-message-recipient-result']",
+                newMessageRecipientUserIdAttribute = "data-member-id",
             ) else null,
         )
         val source = PlaywrightSlackMessageSource(
@@ -1652,30 +1656,23 @@ class PlaywrightSlackUiMessageSenderTest {
               document.querySelector("[data-sphinx=conversation-title]").textContent = "Sphinx Tester";
             });
         """.trimIndent() else ""
-        val peopleSearch = if (!userSearchConfigured) "" else if (userSearchNestedResultConfigured) """
+        val peopleSearch = if (!userSearchConfigured) "" else """
+            <button type="button" data-sphinx="new-message-trigger">+</button>
+            <input data-sphinx="new-message-recipient-input" hidden>
+            <div data-sphinx="new-message-recipient-result"${if (userSearchNestedResultHasId) " data-member-id=\"UTESTER01\"" else ""} hidden>
+              <span data-qa="member_name" data-sphinx="people-search-name">Sphinx Tester</span>
+            </div>
             <button type="button" data-sphinx="people-search-trigger">Find people</button>
             <input data-sphinx="people-search-input" hidden>
             <div data-sphinx="search-autocomplete" hidden>
               <div data-sphinx="unreads-and-drafts">mmawsff02</div>
             </div>
-            <button type="button" data-sphinx="people-filter" hidden>People</button>
-            <div data-sphinx="people-search-result" hidden>
+            <div id="c-search_autocomplete__suggestion_list" data-sphinx="people-search-result" hidden>
               <div role="option"${if (userSearchNestedResultHasId) " data-member-id=\"UTESTER01\"" else ""}>
                 <span data-qa="member-entity__primary-name">
                   <span data-qa="member_name">Sphinx Tester</span>
                 </span>
               </div>
-            </div>
-        """.trimIndent() else """
-            <button type="button" data-sphinx="people-search-trigger">Find people</button>
-            <input data-sphinx="people-search-input" hidden>
-            <div data-sphinx="search-autocomplete" hidden>
-              <div data-sphinx="unreads-and-drafts">mmawsff02</div>
-            </div>
-            <button type="button" data-sphinx="people-filter" hidden>People</button>
-            <div data-sphinx="people-search-result" data-user-id="UTESTER01" hidden>
-              <span data-sphinx="people-search-name">Sphinx Tester</span>
-              <button type="button" data-sphinx="open-dm">Message</button>
             </div>
         """.trimIndent()
         val openActionSelector = if (userSearchNestedResultConfigured) {
@@ -1752,24 +1749,15 @@ class PlaywrightSlackUiMessageSenderTest {
                       input.addEventListener("input", () => {
                         document.querySelector('[data-sphinx="search-autocomplete"]').hidden =
                           input.value.trim().length === 0;
+                        document.querySelector('[data-sphinx="people-search-result"]').hidden =
+                          input.value.trim().length === 0;
                       });
                       input.addEventListener("keydown", event => {
                         if (event.key === "Enter") {
-                          event.preventDefault();
                           document.querySelector('[data-sphinx="search-autocomplete"]').hidden = true;
-                          document.querySelector('[data-sphinx="people-filter"]').hidden = false;
+                          document.querySelector('[data-sphinx="people-search-result"]').hidden = true;
                         }
                       });
-                    });
-                    document.querySelector('[data-sphinx="people-filter"]')?.addEventListener("click", () => {
-                      const showPeopleResults = () => {
-                        document.querySelector('[data-sphinx="people-search-result"]').hidden = false;
-                      };
-                      if ($userSearchNestedResultConfigured) {
-                        setTimeout(showPeopleResults, 800);
-                      } else {
-                        showPeopleResults();
-                      }
                     });
                     const openDm = () => {
                       const conversationId = "DMOCK456";
@@ -1789,6 +1777,19 @@ class PlaywrightSlackUiMessageSenderTest {
                     };
                     const openAction = document.querySelector('$openActionSelector');
                     openAction?.addEventListener("click", openDm);
+
+                    // Model Slack's Direct messages "+" -> New message -> To menu.
+                    const newMessageTrigger = document.querySelector('[data-sphinx="new-message-trigger"]');
+                    const recipientInput = document.querySelector('[data-sphinx="new-message-recipient-input"]');
+                    const recipientResult = document.querySelector('[data-sphinx="new-message-recipient-result"]');
+                    newMessageTrigger?.addEventListener("click", () => { recipientInput.hidden = false; });
+                    recipientInput?.addEventListener("input", () => {
+                      recipientResult.hidden = recipientInput.value.trim().length === 0;
+                    });
+                    recipientInput?.addEventListener("keydown", event => {
+                      if (event.key === "Enter") recipientResult.hidden = true;
+                    });
+                    recipientResult?.addEventListener("click", openDm);
                   }
                   $sidebarDmNavigation
                   $sendControlBehavior

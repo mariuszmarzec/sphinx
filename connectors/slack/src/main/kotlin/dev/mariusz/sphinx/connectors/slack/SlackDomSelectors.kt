@@ -332,6 +332,14 @@ data class SlackUserSearchDomSelectors(
     val usernameSelector: String? = null,
     /** Captured action inside one exact person result that opens its 1:1 DM. */
     val openDirectMessageSelector: String? = null,
+    /** Preferred entry point: the compose/new-message button next to Direct messages. */
+    val newMessageButtonSelector: String? = null,
+    /** Recipient "To" input inside the New message view. */
+    val newMessageRecipientInputSelector: String? = null,
+    /** People-only recipient suggestions shown while typing in the To field (no Enter). */
+    val newMessageRecipientResultItemsSelector: String? = null,
+    /** Attribute containing the canonical U.../W... ID on a To-field suggestion. */
+    val newMessageRecipientUserIdAttribute: String? = null,
 ) {
     fun validate() {
         val required = listOf(
@@ -352,6 +360,18 @@ data class SlackUserSearchDomSelectors(
         }
         require(openDirectMessageSelector == null || openDirectMessageSelector.isNotBlank()) {
             "openDirectMessageSelector must be null or a captured non-blank action selector"
+        }
+        val newMessageRecipientFields = listOf(
+            newMessageButtonSelector,
+            newMessageRecipientInputSelector,
+            newMessageRecipientResultItemsSelector,
+            newMessageRecipientUserIdAttribute,
+        )
+        require(
+            newMessageRecipientFields.all { it == null } ||
+                newMessageRecipientFields.all { !it.isNullOrBlank() },
+        ) {
+            "New-message recipient search selectors must be captured and configured as a complete set"
         }
     }
 }
