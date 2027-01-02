@@ -67,7 +67,7 @@
         "userResultItemsSelector": "[data-qa='member_name']",
         "userIdAttribute": "data-member-id",
         "displayNameSelector": "xpath=.",
-        "newMessageButtonSelector": "[data-qa='compose_button'], button[aria-label='New message']",
+        "newMessageButtonSelector": "button[aria-label*='Add a direct message'], button[aria-label*='Add direct message'], [data-qa='add_dm_button']",
         "newMessageRecipientInputSelector": "[data-qa='message_recipient_input']",
         "newMessageRecipientResultItemsSelector": "[data-qa='member_name']",
         "newMessageRecipientUserIdAttribute": "data-member-id"
