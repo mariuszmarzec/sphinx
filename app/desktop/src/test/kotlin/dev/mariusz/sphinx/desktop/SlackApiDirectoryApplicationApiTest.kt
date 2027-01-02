@@ -381,6 +381,78 @@ class SlackApiDirectoryApplicationApiTest {
         }
     }
     @Test
+    fun apiAndPlaywrightBackendsExposeIdenticalMcpToolNamesSchemasAndAnnotations() = runBlocking {
+        FakeSlackServer { exchange ->
+            exchange.respond(200, """{"ok":true,"todos":[],"usergroups":[],"users":[],"response_metadata":{"next_cursor":""}}""")
+        }.use { server ->
+            val apiApplication = server.applicationApi(withWorkspaceFeatures = true)
+            val playwrightConnector = dev.mariusz.sphinx.connectors.slack.SlackMessagingConnector(
+                source = dev.mariusz.sphinx.connectors.slack.SlackSnapshotReader { emptyList() },
+                workspaceName = server.workspace.displayName ?: "Slack parity test workspace",
+                workspaceUrl = "https://team.slack.com/client/${server.workspace.id.value}",
+                currentUserId = "U999999",
+            )
+            val playwrightApplication = PlaywrightSlackApplicationApi(
+                messaging = dev.mariusz.sphinx.application.MessagingApplicationApi(
+                    connector = playwrightConnector,
+                    workspace = playwrightConnector.workspaceReference,
+                    currentUser = playwrightConnector.operatorReference,
+                ),
+                connector = playwrightConnector,
+            )
+            val apiModule = SlackMcpProviderModule(applicationApiProvider = { apiApplication })
+            val playwrightModule = SlackMcpProviderModule(applicationApiProvider = { playwrightApplication })
+            val apiRegistry = ProviderNeutralMcpServerFactory(providerModules = listOf(apiModule))
+            val playwrightRegistry = ProviderNeutralMcpServerFactory(providerModules = listOf(playwrightModule))
+            val apiHost = LocalMcpHost(
+                config = McpHostConfig(port = 0),
+                providerLifecycle = apiRegistry,
+                serverFactory = apiRegistry::create,
+            )
+            val playwrightHost = LocalMcpHost(
+                config = McpHostConfig(port = 0),
+                providerLifecycle = playwrightRegistry,
+                serverFactory = playwrightRegistry::create,
+            )
+            val httpClient = HttpClient(CIO)
+            var apiClient: io.modelcontextprotocol.kotlin.sdk.client.Client? = null
+            var playwrightClient: io.modelcontextprotocol.kotlin.sdk.client.Client? = null
+            try {
+                val apiDiagnostics = apiHost.start()
+                val playwrightDiagnostics = playwrightHost.start()
+                apiClient = httpClient.mcpStreamableHttp(url = requireNotNull(apiDiagnostics.endpointUrl))
+                playwrightClient = httpClient.mcpStreamableHttp(url = requireNotNull(playwrightDiagnostics.endpointUrl))
+                val apiTools = apiClient.listTools().tools.associateBy { it.name }
+                val playwrightTools = playwrightClient.listTools().tools.associateBy { it.name }
+                assertEquals(apiTools.keys, playwrightTools.keys)
+                apiTools.forEach { (name, tool) ->
+                    val browserTool = requireNotNull(playwrightTools[name])
+                    assertEquals(tool.inputSchema, browserTool.inputSchema, "input schema for $name")
+                    assertEquals(tool.annotations, browserTool.annotations, "annotations for $name")
+                }
+                val expectedWorkspaceReads = setOf(
+                    "sphinx_list_todos",
+                    "sphinx_list_user_groups",
+                    "sphinx_list_user_group_members",
+                )
+                assertTrue(apiTools.keys.containsAll(expectedWorkspaceReads))
+                assertTrue(playwrightTools.keys.containsAll(expectedWorkspaceReads))
+            } finally {
+                apiClient?.let {
+                    (it.transport as StreamableHttpClientTransport).terminateSession()
+                    it.close()
+                }
+                playwrightClient?.let {
+                    (it.transport as StreamableHttpClientTransport).terminateSession()
+                    it.close()
+                }
+                httpClient.close()
+                apiHost.close()
+                playwrightHost.close()
+            }
+        }
+    }
+    @Test
     fun unauthenticatedApiWorkspaceReadsRequireOAuthRatherThanReturningUnsupported() {
         val workspace = WorkspaceReference(
             provider = ProviderReference(ProviderId("slack"), "Slack"),
